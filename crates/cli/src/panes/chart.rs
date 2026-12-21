@@ -157,6 +157,7 @@ impl View for Chart {
                 ("+ Zoom in", Char('+')),
                 ("- Zoom out", Char('-')),
                 ("r Refresh", Char('r')),
+                ("! Alert", Char('!')),
                 ("↵ Symbol", Enter),
             ],
             (false, false) => &[
@@ -167,6 +168,7 @@ impl View for Chart {
                 ("+ Zoom in", Char('+')),
                 ("- Zoom out", Char('-')),
                 ("r Refresh", Char('r')),
+                ("! Alert", Char('!')),
                 ("↵ Symbol", Enter),
             ],
         }
@@ -191,6 +193,7 @@ impl View for Chart {
             KeyCode::Char(']') => self.set_timeframe(self.timeframe + 1),
             KeyCode::Char('c') => self.candles = !self.candles,
             KeyCode::Char('l') => return Cmd::AskLowPass(self.lowpass),
+            KeyCode::Char('!') => return Cmd::AskAlert(Some(self.symbol.clone())),
             KeyCode::Char('r') => shared.bars.refresh(&self.bars()),
             _ => {}
         }

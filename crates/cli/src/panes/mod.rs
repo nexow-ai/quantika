@@ -3,6 +3,7 @@
 //! file of its own, with what only its pane needs; what several panes need is in [`Shared`].
 
 mod account;
+mod alerts;
 mod bars;
 mod chart;
 mod correlation;
@@ -30,7 +31,7 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::{Interval, Ts};
 use quantika_data::oanda::Env;
-use quantika_data::yahoo::Quote;
+use quantika_data::yahoo::{LastPrice, Quote};
 use quantika_data::{Catalog, RunInfo, SeriesInfo};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
@@ -171,6 +172,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, _| Ok(Box::new(live::Live::default())),
     },
     Kind {
+        key: "alerts",
+        name: "Alerts",
+        about: "Be told when a price gets where you say",
+        icon: r#"<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15z"/><path d="M10 21h4"/>"#,
+        glyph: "!",
+        open: |_, _| Ok(Box::new(alerts::Alerts::default())),
+    },
+    Kind {
         key: "account",
         name: "Account",
         about: "An OANDA account's positions and orders",
@@ -284,6 +293,12 @@ pub enum Cmd {
     None,
     /// Chart this symbol, at this timeframe if given, and whether to go there.
     Chart(String, Option<usize>, bool),
+    /// Ask for a price to be told of, of this symbol if given.
+    AskAlert(Option<String>),
+    /// An alert came or went, so other symbols' prices may be needed.
+    AlertsChanged,
+    /// Tell this in the footer.
+    Say(String),
     /// Ask for a symbol whose trades to follow.
     AskTape,
     /// Ask for a symbol to chart.
@@ -353,6 +368,8 @@ pub struct Shared {
     /// The watchlist's quotes, what their changes are over, an index into `yahoo::TIMEFRAMES`,
     /// and whether the last request for them failed.
     pub quotes: Vec<Quote>,
+    /// The last price of each symbol of the watchlist's and the alerts' that Yahoo has one for.
+    pub prices: HashMap<String, LastPrice>,
     pub timeframe: usize,
     pub offline: bool,
     pub bars: bars::Cache,
@@ -382,6 +399,7 @@ impl Shared {
             curves: HashMap::new(),
             strategies: Vec::new(),
             quotes: Vec::new(),
+            prices: HashMap::new(),
             timeframe: quantika_data::yahoo::D1,
             offline: false,
             bars: bars::Cache::default(),

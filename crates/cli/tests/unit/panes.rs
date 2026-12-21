@@ -86,6 +86,11 @@ impl Rig {
             let key = (watch.symbol, Interval::D1);
             shared.bars.on_bars(key, Ok((bars(300, Interval::D1), 2)));
         }
+        for alert in shared.catalog.alerts().unwrap() {
+            shared.catalog.remove_alert(alert.id).unwrap();
+        }
+        let fired = shared.catalog.add_alert("SPY", Some(true), 90.0).unwrap();
+        shared.catalog.fire_alert(fired, 91.0).unwrap();
         shared.oanda = Default::default();
         for env in &mut shared.oanda {
             assert!(env.due());
@@ -1344,4 +1349,85 @@ fn a_correlation_shows_each_pair_of_the_watchlist_and_says_what_is_missing() {
     }
     let shown = rig.rows(&mut pane, 30, 20).join("\n");
     assert!(shown.contains("2 of 4 across"), "{shown}");
+}
+
+#[test]
+fn alerts_show_how_far_their_prices_are_and_when_they_fired() {
+    let mut rig = Rig::new("alerts");
+    let catalog = &rig.shared.catalog;
+    for alert in catalog.alerts().unwrap() {
+        catalog.remove_alert(alert.id).unwrap();
+    }
+    let mut pane = rig.open(json!({"pane": "alerts"}));
+    let shown = rig.rows(&mut pane, 90, 12).join("\n");
+    assert!(shown.contains("a adds an alert"), "{shown}");
+    let catalog = &rig.shared.catalog;
+    catalog.add_alert("NOPE", None, 5.0).unwrap();
+    catalog.add_alert("EURUSD=X", Some(false), 1.0725).unwrap();
+    let fired = catalog.add_alert("SPY", Some(true), 700.0).unwrap();
+    catalog.fire_alert(fired, 701.5).unwrap();
+    assert!(
+        rig.rows(&mut pane, 90, 12)
+            .join("\n")
+            .contains("no price yet")
+    );
+    for (symbol, price, decimals) in [("SPY", 690.0, 2), ("EURUSD=X", 1.1, 4)] {
+        let last = LastPrice {
+            symbol: symbol.into(),
+            price,
+            decimals,
+        };
+        rig.shared.prices.insert(symbol.into(), last);
+    }
+    let shown = rig.rows(&mut pane, 90, 12).join("\n");
+    let row = |symbol: &str| -> String {
+        let row = shown.lines().find(|row| row.contains(symbol)).unwrap();
+        row.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        row("EURUSD=X"),
+        "● EURUSD=X under 1.0725 1.1000 -2.50% away"
+    );
+    assert_eq!(row("NOPE"), "? NOPE at 5.00 — Yahoo has no price");
+    assert!(
+        row("SPY").starts_with("✓ SPY over 700.00 690.00 20"),
+        "{shown}"
+    );
+    assert!(row("SPY").ends_with(" at 701.50"), "{shown}");
+
+    // The fired one waits again when asked to, and one that waits stays as it is.
+    rig.press(&mut pane, KeyCode::End);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Char('r')),
+        Cmd::AlertsChanged
+    ));
+    let waiting = |rig: &Rig| -> usize {
+        let alerts = rig.shared.catalog.alerts().unwrap();
+        alerts.iter().filter(|alert| alert.fired.is_none()).count()
+    };
+    assert_eq!(waiting(&rig), 3);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Char('r')),
+        Cmd::None
+    ));
+    rig.press(&mut pane, KeyCode::Home);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Char('d')),
+        Cmd::AlertsChanged
+    ));
+    assert_eq!(waiting(&rig), 2);
+    // Another Quantika's shows here too.
+    let other = Catalog::open(&rig.root.join("data")).unwrap();
+    other.add_alert("QQQ", Some(true), 1.0).unwrap();
+    assert!(pane.view.tend(&mut rig.shared));
+    assert!(!pane.view.tend(&mut rig.shared));
+    assert!(rig.rows(&mut pane, 90, 12).join("\n").contains("QQQ"));
+    for (width, height) in [(1, 1), (18, 4), (30, 8), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    let mut watchlist = rig.open(json!({"pane": "watchlist"}));
+    let Cmd::AskAlert(Some(symbol)) = rig.press(&mut watchlist, KeyCode::Char('!')) else {
+        panic!("! asks for one of the selected symbol");
+    };
+    assert_eq!(symbol, "SPY");
 }

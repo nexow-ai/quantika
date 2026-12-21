@@ -21,8 +21,8 @@ use crossterm::event::{
 use quantika_core::time::{fmt_date, parse_date};
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::oanda::Env;
-use quantika_data::yahoo::{self, Quote};
-use quantika_data::{Catalog, RunInfo, Watch};
+use quantika_data::yahoo::{self, LastPrice, Quote};
+use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
@@ -34,6 +34,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
+use crate::alerts;
 use crate::claude;
 use crate::commands;
 use crate::form::{self, Form};
@@ -42,7 +43,7 @@ use crate::grid::{self, Grid};
 use crate::keymap::{self, Action, Command, Place, Popover};
 use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
-use crate::modal::{Modal, Then, draw_modal, draw_shell, rank};
+use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
 use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
 use crate::session;
@@ -116,6 +117,8 @@ const ALL_RUNS: &str = "All runs, to sort and compare…";
 const QUOTE_TURN: u32 = 3;
 /// Seconds a status message shows, unless a key clears it first.
 const MESSAGE_SECONDS: u32 = 5;
+/// How long an alert that fired holds the footer, whatever is typed meanwhile.
+const ALARM: Duration = Duration::from_secs(30);
 /// How old quotes are when the footer grays them out, as the requests keep failing.
 const QUOTES_STALE: Duration = Duration::from_secs(3 * 60);
 /// How often the watchlist's quotes refresh.
@@ -138,9 +141,9 @@ pub enum Event {
     PtyExit {
         id: u64,
     },
-    /// The watchlist's quotes and the timeframe of their changes, or `None` when Yahoo couldn't
-    /// be reached.
-    Quotes(usize, Option<Vec<Quote>>),
+    /// The quotes of the watchlist's symbols and the alerts', the timeframe of their changes, and
+    /// their last prices, or `None` when Yahoo couldn't be reached.
+    Quotes(usize, Option<(Vec<Quote>, Vec<LastPrice>)>),
     /// A fetch or backtest finished: what to say, and the run it made, if any.
     Done(Result<(String, Option<i64>), String>),
     /// Quantika's strategies and the project's, now they're built, or why they weren't.
@@ -195,6 +198,21 @@ fn walk(exe: &str, spec: &str) -> String {
         }
     }
     format!("{exe} walk {} --train 3y --test 1y", kept.join(" "))
+}
+
+/// The watchlist's symbols, and those that alerts wait for.
+fn needed(catalog: &Catalog) -> Vec<Watch> {
+    let mut all = catalog.watchlist().unwrap_or_default();
+    for alert in catalog.alerts().unwrap_or_default() {
+        if alert.fired.is_none() && all.iter().all(|watch| watch.symbol != alert.symbol) {
+            all.push(Watch {
+                label: alert.symbol.clone(),
+                name: alert.symbol.clone(),
+                symbol: alert.symbol,
+            });
+        }
+    }
+    all
 }
 
 /// The run a Runs popover row opens.
@@ -304,6 +322,8 @@ pub struct App {
     areas: Vec<(PaneId, Rect)>,
     /// The panes' titles clicked, for a double click to rename one.
     clicks: Clicks<PaneId>,
+    /// The alerts that fired just now: when, and what each says.
+    alarms: Vec<(Instant, String)>,
     pub needs_draw: bool,
     /// The terminal changed size: draw it all again, as it may have lost some of what it showed,
     /// even if it's back to the size it had.
@@ -390,7 +410,7 @@ impl App {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> App {
         let config_path = session::config_path();
         let config = session::load_config(&config_path);
-        let watch = Arc::new(Mutex::new(catalog.watchlist().unwrap_or_default()));
+        let watch = Arc::new(Mutex::new(needed(&catalog)));
         let mut app = App {
             shared: Shared::new(root, catalog, tx),
             config_path,
@@ -406,6 +426,7 @@ impl App {
             main: Rect::default(),
             areas: Vec::new(),
             clicks: Clicks::default(),
+            alarms: Vec::new(),
             needs_draw: true,
             needs_clear: false,
             should_quit: false,
@@ -534,9 +555,33 @@ impl App {
     }
 
     fn watchlist_changed(&mut self) {
-        let list = self.shared.catalog.watchlist().unwrap_or_default();
-        *(self.watch.lock()).unwrap_or_else(|poisoned| poisoned.into_inner()) = list;
+        self.watch_what_is_needed();
         self.refresh_quotes();
+    }
+
+    /// Has the next quotes be of the watchlist's symbols and of those that alerts wait for.
+    fn watch_what_is_needed(&self) {
+        let needed = needed(&self.shared.catalog);
+        *(self.watch.lock()).unwrap_or_else(|poisoned| poisoned.into_inner()) = needed;
+    }
+
+    /// Tells of the alerts whose price has come.
+    fn on_prices(&mut self, prices: Vec<LastPrice>) {
+        match alerts::check(&self.shared.catalog, &prices) {
+            Ok(said) => {
+                for text in said {
+                    alerts::notify(&text);
+                    self.alarms.push((Instant::now(), text));
+                    self.needs_draw = true;
+                }
+            }
+            Err(err) => self.message = Some(format!("alerts: {err}")),
+        }
+        self.shared.prices = (prices.into_iter())
+            .map(|last| (last.symbol.clone(), last))
+            .collect();
+        // Another Quantika may have added some, or have quit and left them to this one.
+        self.watch_what_is_needed();
     }
 
     /// The watchlist's change over the timeframe `by` steps on. The quotes shown until the new
@@ -1257,10 +1302,18 @@ impl App {
                 self.tend();
             }
             // Those of a timeframe left before they came are dropped.
-            Event::Quotes(timeframe, quotes) => {
+            Event::Quotes(timeframe, heard) => {
+                let quotes = heard.map(|(quotes, prices)| {
+                    // Whatever timeframe they were asked for.
+                    self.on_prices(prices);
+                    quotes
+                });
                 if timeframe == self.timeframe.load(Ordering::Relaxed) {
                     self.shared.offline = quotes.is_none();
-                    if let Some(quotes) = quotes {
+                    if let Some(mut quotes) = quotes {
+                        // Not those only an alert is for.
+                        let listed = self.shared.catalog.watchlist().unwrap_or_default();
+                        quotes.retain(|quote| listed.iter().any(|w| w.symbol == quote.symbol));
                         self.shared.quotes = quotes;
                         self.quotes_at = Some(Instant::now());
                     }
@@ -1913,6 +1966,19 @@ impl App {
                 );
             }
             Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::AskAlert(symbol) => {
+                let title = "Alert when a price gets to: SPY 700, SPY > 700, BTC-USD < 40000";
+                // Kept, not selected as a prompt's text usually is: what's typed is the price.
+                let symbol = symbol.map_or_else(String::new, |symbol| format!("{symbol} "));
+                let (title, input) = (title.into(), LineInput::new(&symbol));
+                self.modal = Some(Modal::Input {
+                    title,
+                    input,
+                    then: Then::Alert,
+                });
+            }
+            Cmd::AlertsChanged => self.watchlist_changed(),
+            Cmd::Say(text) => self.message = Some(text),
             Cmd::AskTape => {
                 let title = "Follow a symbol's trades: binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
                 self.modal = Some(Modal::input(title, "", Then::Tape));
@@ -2607,6 +2673,33 @@ impl App {
                     }
                 }
             }
+            Then::Alert => {
+                if value.trim().is_empty() {
+                    return Ok(());
+                }
+                let (symbol, above, price) = alerts::parse(value)?;
+                let last = self.shared.prices.get(&symbol);
+                // Which side of it the price is on, if that's known, else once it is.
+                let from = last.map(|last| last.price < price);
+                if let Some(last) = last
+                    && (last.price == price || above.is_some_and(|above| from != Some(above)))
+                {
+                    let now = quantika_data::yahoo::format_price(last.price, last.decimals);
+                    return Err(format!("{symbol} is there already, at {now}"));
+                }
+                let above = above.or(from);
+                let id = (self.shared.catalog.add_alert(&symbol, above, price)).map_err(text)?;
+                let decimals = last.map_or(2, |last| last.decimals);
+                let alert = Alert {
+                    id,
+                    symbol,
+                    above,
+                    price,
+                    fired: None,
+                };
+                self.message = Some(format!("Alert set: {}", alerts::tell(&alert, decimals)));
+                self.watchlist_changed();
+            }
             Then::Tape => {
                 let symbol = symbol_text(value);
                 if !symbol.is_empty() {
@@ -2964,6 +3057,9 @@ impl App {
     /// Clears a message that has shown long enough, so it stops covering the footer for those
     /// who use the mouse.
     fn expire_message(&mut self) {
+        let before = self.alarms.len();
+        self.alarms.retain(|(at, _)| at.elapsed() < ALARM);
+        self.needs_draw |= self.alarms.len() < before;
         if self.message.is_none() || self.message != self.message_seen.0 {
             self.message_seen = (self.message.clone(), 0);
             return;
@@ -3343,8 +3439,19 @@ impl App {
     /// A message, or the keys of a mode the focused pane is in, for the footer to show instead of
     /// the quotes. A pane's usual keys are in the Keys popover.
     fn notice(&self) -> Option<Line<'static>> {
+        let mut says: Vec<Span> = Vec::new();
+        if !self.alarms.is_empty() {
+            let texts: Vec<&str> = self.alarms.iter().map(|(_, text)| text.as_str()).collect();
+            let loud = Style::new().fg(Color::Black).bg(theme::NOTE);
+            says.push(Span::styled(format!(" ! {} ", texts.join(" · ")), loud));
+        }
         if let Some(message) = &self.message {
-            return Some(Line::styled(message.clone(), Style::new().fg(theme::NOTE)));
+            let gap = if says.is_empty() { "" } else { "  " };
+            let text = format!("{gap}{message}");
+            says.push(Span::styled(text, Style::new().fg(theme::NOTE)));
+        }
+        if !says.is_empty() {
+            return Some(Line::from(says));
         }
         let hints = self.pane().view.hints(&self.shared)?;
         Some(Line::styled(hints, Style::new().fg(theme::MUTED)))
@@ -3795,6 +3902,80 @@ mod tests {
         rig.mouse(MouseEventKind::Down(Left), below.x + 3, below.y + 6);
         assert!(rig.app.resizing.is_none());
         rig.check();
+    }
+
+    #[test]
+    fn an_alert_of_any_symbol_is_watched_and_told_for_half_a_minute() {
+        let mut rig = Rig::new("alerts");
+        rig.show(json!({"pane": "watchlist"}));
+        let quotes = |price: f64| {
+            let quote = |symbol: &str| Quote {
+                label: symbol.into(),
+                symbol: symbol.into(),
+                name: symbol.into(),
+                price,
+                decimals: 2,
+                change: 0.0,
+                open: true,
+                chart: Vec::new(),
+            };
+            let last = |symbol: &str| LastPrice {
+                symbol: symbol.into(),
+                price,
+                decimals: 2,
+            };
+            let symbols = ["^GSPC", "TSLA"];
+            (symbols.map(quote).to_vec(), symbols.map(last).to_vec())
+        };
+        let watched = |rig: &Rig| -> Vec<String> {
+            let watch = rig.app.watch.lock().unwrap();
+            watch.iter().map(|watch| watch.symbol.clone()).collect()
+        };
+        assert!(!watched(&rig).contains(&"TSLA".to_owned()));
+        rig.app.finish(Then::Alert, "tsla 300".into());
+        assert_eq!(
+            rig.app.message.as_deref(),
+            Some("Alert set: TSLA at 300.00")
+        );
+        assert!(
+            watched(&rig).contains(&"TSLA".to_owned()),
+            "it's not on the watchlist"
+        );
+
+        // Below it, then over it, at a timeframe left meanwhile: its price is no less so.
+        rig.app
+            .handle(Event::Quotes(yahoo::D1, Some(quotes(290.0))));
+        let shown: Vec<&str> = rig
+            .app
+            .shared
+            .quotes
+            .iter()
+            .map(|q| q.symbol.as_str())
+            .collect();
+        assert_eq!(shown, ["^GSPC"], "nor does it get there for its alert");
+        assert!(rig.app.alarms.is_empty());
+        rig.app.finish(Then::Alert, "TSLA < 295".into());
+        let said = rig.app.message.clone().unwrap();
+        assert_eq!(said, "TSLA is there already, at 290.00");
+        rig.app
+            .handle(Event::Quotes(yahoo::D1 + 1, Some(quotes(300.5))));
+        let footer = |rig: &mut Rig| rig.draw().lines().last().unwrap().to_owned();
+        assert!(footer(&mut rig).contains("! TSLA over 300.00: 300.50 now"));
+        // Typing on doesn't put it away, and what a key says shows beside it.
+        rig.key(KeyCode::Down, NONE);
+        rig.app.message = Some("Something else".into());
+        let both = footer(&mut rig);
+        assert!(
+            both.contains("300.50 now") && both.contains("Something else"),
+            "{both}"
+        );
+        rig.app
+            .handle(Event::Quotes(yahoo::D1, Some(quotes(310.0))));
+        assert_eq!(rig.app.alarms.len(), 1, "once");
+        assert!(!watched(&rig).contains(&"TSLA".to_owned()), "it's over");
+        rig.app.alarms[0].0 -= ALARM;
+        rig.app.expire_message();
+        assert!(!footer(&mut rig).contains("TSLA"));
     }
 
     #[test]
