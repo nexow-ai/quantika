@@ -82,6 +82,10 @@ impl Rig {
         let account = json!({"id": "101", "positions": [{"instrument": "EUR_USD",
             "unrealizedPL": "12.3", "long": {"units": "1000", "averagePrice": "1.08500"},
             "short": {"units": "0"}}]});
+        for watch in shared.catalog.watchlist().unwrap() {
+            let key = (watch.symbol, Interval::D1);
+            shared.bars.on_bars(key, Ok((bars(300, Interval::D1), 2)));
+        }
         shared.oanda = Default::default();
         for env in &mut shared.oanda {
             assert!(env.due());
@@ -192,6 +196,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "tape", "symbol": "binance:BTCUSDT"}),
         json!({"pane": "monte-carlo", "spec": "sma_cross --symbols SPY --paths 500"}),
         json!({"pane": "replay", "run": 1, "at": 60}),
+        json!({"pane": "correlation", "days": 250}),
         json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
@@ -1252,4 +1257,91 @@ fn a_replay_of_a_series_has_no_fills_and_one_of_two_symbols_has_each() {
         second.contains("QQQ, one of 2") && second.contains("Long "),
         "{second}"
     );
+}
+
+#[test]
+fn a_correlation_shows_each_pair_of_the_watchlist_and_says_what_is_missing() {
+    let mut rig = Rig::new("correlation");
+    for watch in rig.shared.catalog.watchlist().unwrap() {
+        rig.shared.catalog.remove_watch(&watch.symbol).unwrap();
+    }
+    let mut pane = rig.open(json!({"pane": "correlation"}));
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    assert!(shown.contains("It takes two symbols"), "{shown}");
+
+    // B is A upside down, and C, which began late, has few days in common with either.
+    let up = bars(300, Interval::D1);
+    let mirror: Vec<Bar> = (up.iter())
+        .scan((0.0, 100.0), |(last, price), bar| {
+            let close = bar.close.to_f64();
+            let share = if *last == 0.0 {
+                0.0
+            } else {
+                close / *last - 1.0
+            };
+            (*last, *price) = (close, *price * (1.0 - share));
+            Some(Bar {
+                close: Price::from_f64(*price),
+                ..*bar
+            })
+        })
+        .collect();
+    for (label, bars) in [("A", up.clone()), ("B", mirror), ("C", up[290..].to_vec())] {
+        let watch = quantika_data::Watch {
+            symbol: label.into(),
+            label: format!("{label}-long-name"),
+            name: label.into(),
+        };
+        rig.shared.catalog.add_watch(&watch).unwrap();
+        rig.shared
+            .bars
+            .on_bars((label.into(), Interval::D1), Ok((bars, 2)));
+    }
+    let mut pane = rig.open(json!({"pane": "correlation"}));
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    for part in [
+        "A-long-name with B-long-name    -1.00    moved opposite each other    over 120 days",
+        "last 120 days    apart -1",
+        "›-1.00‹",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Right);
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    assert!(
+        shown.contains("with C-long-name    9 days in common, too few to say"),
+        "{shown}"
+    );
+    rig.press(&mut pane, KeyCode::Char('d'));
+    assert_eq!(pane.saved(&rig.shared)["days"], 250);
+    rig.press(&mut pane, KeyCode::Down);
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts the row's symbol");
+    };
+    assert_eq!(symbol, "B");
+
+    // One that couldn't come is named, and leaves the others be.
+    let watch = quantika_data::Watch {
+        symbol: "NOPE".into(),
+        label: "NOPE".into(),
+        name: "NOPE".into(),
+    };
+    rig.shared.catalog.add_watch(&watch).unwrap();
+    assert!(
+        rig.rows(&mut pane, 100, 20)
+            .join("\n")
+            .contains("3 of 4 in")
+    );
+    let key = ("NOPE".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Err("no such symbol".into()));
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    assert!(
+        shown.contains("no bars of NOPE") && shown.contains("-1.00"),
+        "{shown}"
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 8), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    let shown = rig.rows(&mut pane, 30, 20).join("\n");
+    assert!(shown.contains("2 of 4 across"), "{shown}");
 }

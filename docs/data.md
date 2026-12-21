@@ -92,6 +92,19 @@ guessed: at the ask or over it a buy, at the bid or under it a sell, and between
 price came from. Take that as a rough guide: on Binance's BTCUSDT, where the truth is known, the same
 guess was right about two times in three. Tick files don't keep the side.
 
+### What moves together
+
+The app's Correlation pane compares the daily moves of every two symbols of the watchlist, over the
+last 60, 120 or 250 days they have in common: 1 is always together, -1 always opposite. Days are
+matched by date, where a bar that opens after 21:00 UTC is of the next one, as currencies' do in
+summer, and a move goes from one day both were open to the next. Fewer than 20 of them say nothing.
+Markets close hours apart, so Tokyo's stocks seem to follow New York's less than they do.
+
+Yahoo's daily bars of currencies (`EURUSD=X`) close at about their own open: the price as the day
+starts, not as it ends. The pane takes the next day's open instead. Charts and backtests use the
+bars as Yahoo has them, which tells a strategy each day's close a day late. Its weekly and hourly
+bars of currencies don't have this.
+
 ## The catalog
 
 `catalog.db` is SQLite in WAL mode. Its tables:

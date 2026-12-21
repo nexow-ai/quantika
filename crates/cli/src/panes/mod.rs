@@ -5,6 +5,7 @@
 mod account;
 mod bars;
 mod chart;
+mod correlation;
 mod data;
 mod job;
 mod live;
@@ -96,6 +97,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h9M3 12h13M3 18h7"/><path d="M18 9V3.5M15.8 5.7L18 3.5l2.2 2.2M18 15v5.5M15.8 18.3l2.2 2.2 2.2-2.2"/>"#,
         glyph: "⇅",
         open: |_, saved| Ok(Box::new(Tape::open(saved))),
+    },
+    Kind {
+        key: "correlation",
+        name: "Correlation",
+        about: "How the watchlist moves together",
+        icon: r#"<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><path d="M12 6.800a6 6 0 0 1 0 10.400a6 6 0 0 1 0-10.400z" fill="currentColor"/>"#,
+        glyph: "≈",
+        open: |_, saved| Ok(Box::new(correlation::Correlation::open(saved))),
     },
     Kind {
         key: "strategies",

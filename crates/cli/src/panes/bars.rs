@@ -109,6 +109,25 @@ impl Cache {
         true
     }
 
+    /// Does so for each of `keys`, but starts no more fetches once `most` are on their way: the
+    /// others start as those come. Returns whether something changed.
+    pub fn tend_some(
+        &mut self,
+        keys: Vec<Key>,
+        most: usize,
+        catalog: &Catalog,
+        tx: &SyncSender<Event>,
+    ) -> bool {
+        let mut changed = false;
+        for key in keys {
+            if self.pending.len() >= most {
+                break;
+            }
+            changed |= self.tend(key, catalog, tx);
+        }
+        changed
+    }
+
     pub fn on_bars(&mut self, key: Key, result: Result<(Vec<Bar>, usize), String>) {
         self.pending.remove(&key);
         match result {
@@ -210,6 +229,41 @@ mod tests {
         assert_eq!(decimals(Price::from_f64(1.0)), 0);
         assert_eq!(decimals(Price::from_f64(0.00001)), 5);
         assert_eq!(decimals(Price(1)), 9);
+    }
+
+    #[test]
+    fn some_are_fetched_at_a_time_and_the_rest_as_those_come() {
+        let home = std::env::temp_dir().join(format!("quantika-some-{}", std::process::id()));
+        let catalog = Catalog::open(&home).unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let mut cache = Cache::default();
+        // Of a venue there isn't, so each fails without asking the network.
+        let keys: Vec<Key> = (0..10)
+            .map(|n| (format!("nowhere:{n}"), Interval::D1))
+            .collect();
+        let mut most = 0;
+        let mut asked = 0;
+        while asked < 10 {
+            cache.tend_some(keys.clone(), 4, &catalog, &tx);
+            most = most.max(cache.pending.len());
+            let Ok(Event::Bars {
+                symbol,
+                interval,
+                result,
+            }) = rx.recv()
+            else {
+                panic!("an answer");
+            };
+            cache.on_bars((symbol, interval), result);
+            asked += 1;
+        }
+        assert_eq!(most, 4);
+        assert!(
+            !cache.tend_some(keys.clone(), 4, &catalog, &tx),
+            "all failed just now"
+        );
+        assert!(keys.iter().all(|key| cache.error(key).is_some()));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

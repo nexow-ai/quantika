@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKin
 use quantika_engine::stats;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use super::job::Wait;
 use super::run::{KEY, key_number};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::commands;
-use crate::heat::Scale;
+use crate::heat::{Grid, Placed, Scale, legend as legend_of};
 use crate::theme::{FALL, MUTED};
 use crate::ui;
 
@@ -211,14 +211,6 @@ impl Map {
     }
 }
 
-/// Where the cells were drawn, for clicks: the first one's column and row, and each one's size.
-#[derive(Default)]
-struct Drawn {
-    area: Rect,
-    first: (usize, usize),
-    size: (u16, u16),
-}
-
 #[derive(Default)]
 pub struct Sweep {
     /// What it sweeps, as `quantika-cli sweep` takes it. Empty before it's asked.
@@ -231,7 +223,8 @@ pub struct Sweep {
     swept: Option<(Swept, Map)>,
     /// The cell selected, as a column and a row.
     at: (usize, usize),
-    drawn: Drawn,
+    /// Where its cells were drawn, for clicks.
+    placed: Placed,
 }
 
 impl Sweep {
@@ -407,18 +400,13 @@ impl View for Sweep {
         match mouse.kind {
             MouseEventKind::ScrollUp => self.step(0, -1),
             MouseEventKind::ScrollDown => self.step(0, 1),
-            MouseEventKind::Down(MouseButton::Left)
-                if self.drawn.area.contains((mouse.column, mouse.row).into()) =>
-            {
-                let Drawn { area, first, size } = self.drawn;
-                let at = (
-                    first.0 + usize::from((mouse.column - area.x) / size.0),
-                    first.1 + usize::from((mouse.row - area.y) / size.1),
-                );
-                if at == self.at {
-                    return self.pick();
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(at) = self.placed.at(mouse) {
+                    if at == self.at {
+                        return self.pick();
+                    }
+                    self.at = at;
                 }
-                self.at = at;
             }
             _ => {}
         }
@@ -442,7 +430,7 @@ impl View for Sweep {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
-        self.drawn = Drawn::default();
+        self.placed = Placed::default();
         if self.spec.is_empty() {
             let text = "Enter asks for a strategy and the values of its parameters to try, and \
                         backtests every mix of them.";
@@ -511,10 +499,9 @@ impl View for Sweep {
             .max(name(map.down).chars().count() + 2) as u16
             + 1;
 
-        let [about, key, legend, heads, tops, body] = Layout::vertical([
+        let [about, key, legend, heads, body] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(picked.len() as u16),
-            Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(0),
@@ -523,30 +510,23 @@ impl View for Sweep {
         frame.render_widget(Paragraph::new(swept.about.as_str()).style(muted), about);
         frame.render_widget(Paragraph::new(picked), key);
 
-        let grid = Rect {
-            x: body.x + labels.min(body.width),
-            width: body.width.saturating_sub(labels),
-            ..body
+        let cell = |at: (usize, usize)| {
+            let run = map.run(at);
+            let value = run.map_or(f64::NAN, |run| swept.runs[run].metrics[map.by]);
+            (run.map_or("·".to_owned(), number), map.scale.style(value))
         };
-        if grid.width < least || grid.height == 0 {
+        let grid = Grid {
+            across: &across,
+            down: &down,
+            at: self.at,
+            focused,
+            names: labels,
+            least,
+            cell: &cell,
+        };
+        let Some(placed) = grid.place(body) else {
             return;
-        }
-        // Bigger cells where there's room, for the map to read as one.
-        let size = (
-            (grid.width / map.columns as u16).clamp(least, least + 6),
-            (grid.height / map.rows as u16).clamp(1, 3),
-        );
-        let shown = (
-            usize::from(grid.width / size.0).min(map.columns),
-            usize::from(grid.height / size.1).min(map.rows),
-        );
-        // The cell selected in the middle, unless that leaves room at an edge.
-        let first =
-            |at: usize, shown: usize, all: usize| at.saturating_sub(shown / 2).min(all - shown);
-        let first = (
-            first(self.at.0, shown.0, map.columns),
-            first(self.at.1, shown.1, map.rows),
-        );
+        };
 
         // The metric and its colors from the worst to the best.
         let (worst, best) = map.scale.ends();
@@ -558,90 +538,41 @@ impl View for Sweep {
             ),
             muted,
         )];
-        scale.extend((0..12).map(|step| {
-            let value = worst + (best - worst) * f64::from(step) / 11.0;
-            Span::styled(" ", map.scale.style(value))
-        }));
+        scale.extend(legend_of(map.scale));
         let mut end = format!(" {}", stats::format(&metric.name, best));
         if swept.axes.len() > 2 {
             end += "  the best of the rest in each cell";
         }
-        if shown != (map.columns, map.rows) {
+        if placed.shown != (map.columns, map.rows) {
             end += &format!(
                 "  {} by {} of {} by {}",
-                shown.0, shown.1, map.columns, map.rows
+                placed.shown.0, placed.shown.1, map.columns, map.rows
             );
         }
         scale.push(Span::styled(end, muted));
         frame.render_widget(Paragraph::new(Line::from(scale)), legend);
 
-        // The parameters' names and values.
+        // The parameters' names.
         if map.across.is_some() {
-            let text = format!("{} →", name(map.across));
+            let text = Paragraph::new(format!("{} →", name(map.across))).style(muted);
+            let skip = (labels + 1).min(heads.width);
             let at = Rect {
-                x: grid.x + 1,
-                width: grid.width - 1,
+                x: heads.x + skip,
+                width: heads.width - skip,
                 ..heads
             };
-            frame.render_widget(Paragraph::new(text).style(muted), at);
+            frame.render_widget(text, at);
         }
         if map.down.is_some() {
+            let text = Paragraph::new(format!("{} ↓", name(map.down))).style(muted);
             let at = Rect {
                 width: labels,
-                ..tops
+                height: 1,
+                ..body
             };
-            frame.render_widget(
-                Paragraph::new(format!("{} ↓", name(map.down))).style(muted),
-                at,
-            );
+            frame.render_widget(text, at);
         }
-        let selected = |on: bool| if on { bold } else { muted };
-        for column in 0..shown.0 {
-            let at = first.0 + column;
-            let place = Rect::new(grid.x + column as u16 * size.0, tops.y, size.0, 1);
-            let text = Paragraph::new(across[at].as_str()).centered();
-            frame.render_widget(text.style(selected(at == self.at.0)), place);
-        }
-        for row in 0..shown.1 {
-            let at = first.1 + row;
-            let y = grid.y + row as u16 * size.1;
-            let middle = y + (size.1 - 1) / 2;
-            let place = Rect::new(body.x, middle, labels - 1, 1);
-            let text = Paragraph::new(down[at].as_str()).right_aligned();
-            frame.render_widget(text.style(selected(at == self.at.1)), place);
-            for column in 0..shown.0 {
-                let cell = (first.0 + column, at);
-                let place = Rect::new(grid.x + column as u16 * size.0, y, size.0, size.1);
-                let run = map.run(cell);
-                let value = run.map_or(f64::NAN, |run| swept.runs[run].metrics[map.by]);
-                let mut style = map.scale.style(value);
-                let mut text = run.map_or("·".to_owned(), number);
-                if cell == self.at {
-                    // By its marks too, where the colors don't show it.
-                    text = format!("›{text}‹");
-                    style = match focused {
-                        true => Style::new().bg(Color::White).fg(Color::Black),
-                        false => style,
-                    }
-                    .add_modifier(Modifier::BOLD);
-                }
-                frame.buffer_mut().set_style(place, style);
-                let line = Rect {
-                    y: middle,
-                    height: 1,
-                    ..place
-                };
-                frame.render_widget(Paragraph::new(text).centered().style(style), line);
-            }
-        }
-        self.drawn = Drawn {
-            area: Rect {
-                width: shown.0 as u16 * size.0,
-                height: shown.1 as u16 * size.1,
-                ..grid
-            },
-            first,
-            size,
-        };
+        grid.draw(frame, placed);
+        self.placed = placed;
     }
 }
