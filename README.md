@@ -189,6 +189,7 @@ Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`.
 | `walk NAME --symbols A,B [options] param=… --train 3y --test 1y [--by sharpe]` | Walk-forward: picks the best parameters over each training span, runs them over the span after it, and joins those into one out-of-sample result |
 | `mc NAME --symbols A,B [options] [--paths 10000] [--seed 1]` | Monte Carlo: backtests and keeps the run, then redraws its trades at random into many paths and shows how return and drawdown spread |
 | `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md) |
+| `tape SYMBOL [--json]` | A symbol's live trades as they happen, until Ctrl+C: Binance's, Hyperliquid's or Alpaca's, and OANDA's prices |
 | `oanda [--live] NAME [ARG…] [key=value…] [--body JSON]` | Calls any of OANDA's v20 endpoints and prints its JSON; with no NAME, lists them |
 | `bench [--instruments 100] [--bars 100000]` | How fast the engine replays and backtests, best and median of three |
 | `--version` | The installed version |

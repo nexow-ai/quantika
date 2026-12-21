@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -336,6 +336,45 @@ impl Asked {
         self.running.clone()
     }
 
+    /// Hands `each` what it prints, line by line, and whether it said it as an error, until it
+    /// ends. Fails with the last line of why it did.
+    pub fn follow(mut self, each: impl Fn(&str, bool) + Sync) -> Result<(), String> {
+        let (out, errors) = (self.child.stdout.take(), self.child.stderr.take());
+        let last = Mutex::new(String::new());
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let lines = errors
+                    .into_iter()
+                    .flat_map(|said| BufReader::new(said).lines());
+                for line in lines.map_while(Result::ok) {
+                    each(&line, true);
+                    if let Ok(mut last) = last.lock() {
+                        *last = line;
+                    }
+                }
+            });
+            let lines = out
+                .into_iter()
+                .flat_map(|said| BufReader::new(said).lines());
+            for line in lines.map_while(Result::ok) {
+                each(&line, false);
+            }
+        });
+        match self.wait()? {
+            true => Ok(()),
+            false => Err(why(last.into_inner().unwrap_or_default().as_bytes())),
+        }
+    }
+
+    /// Waits for it to end, once it says no more. Returns whether it did well.
+    fn wait(&mut self) -> Result<bool, String> {
+        // Its id may be another process's once it's waited for, so none cancels it from here on.
+        let mut process = self.running.0.lock().map_err(|err| err.to_string())?;
+        let status = self.child.wait();
+        *process = None;
+        Ok(status.map_err(|err| err.to_string())?.success())
+    }
+
     /// Waits for what it prints, or the last line of why it failed.
     pub fn answer(mut self) -> Result<String, String> {
         // Both at once, as a full pipe would hold it up.
@@ -350,15 +389,11 @@ impl Asked {
         let mut out = Vec::new();
         let read = (self.child.stdout.take()).map(|mut stdout| stdout.read_to_end(&mut out));
         let errors = errors.join().unwrap_or_default();
-        // Its id may be another process's once it's waited for, so none cancels it from here on.
-        let mut process = self.running.0.lock().map_err(|err| err.to_string())?;
-        let status = self.child.wait();
-        *process = None;
-        drop(process);
+        let well = self.wait()?;
         if let Some(Err(err)) = read {
             return Err(err.to_string());
         }
-        if status.map_err(|err| err.to_string())?.success() {
+        if well {
             return Ok(String::from_utf8_lossy(&out).into_owned());
         }
         Err(why(&errors))
@@ -418,6 +453,19 @@ mod tests {
         assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
         let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
         assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
+        // Line by line, as it comes, on both.
+        let heard = Mutex::new(Vec::new());
+        let says = "echo one; echo oops >&2; sleep 0.1; echo two; exit 3";
+        let ended = (start(shell, &dir, &["-c", says]).unwrap())
+            .follow(|line, error| heard.lock().unwrap().push((line.to_owned(), error)));
+        assert_eq!(ended, Err("oops".into()));
+        let mut heard = heard.into_inner().unwrap();
+        heard.sort();
+        let said = |line: &str, error| (line.to_owned(), error);
+        assert_eq!(
+            heard,
+            [said("one", false), said("oops", true), said("two", false)]
+        );
         // More than a pipe holds, on both.
         let much = "yes | head -c 300000 >&2; yes | head -c 300000";
         assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);

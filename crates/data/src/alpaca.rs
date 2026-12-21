@@ -431,6 +431,7 @@ fn parse_message(text: &str, symbols: &[(String, InstrumentId)]) -> Result<Vec<E
                     ts: ts?,
                     price: Price::from_f64(number("p")?),
                     qty: Qty::from_f64(number("s")?),
+                    taker: None,
                 };
                 Some(Event::Trade { id, trade })
             })(),
@@ -537,6 +538,7 @@ mod tests {
                         ts: at + SECOND,
                         price: Price::from_f64(500.15),
                         qty: Qty::from_f64(10.0),
+                        taker: None,
                     },
                 },
             ]

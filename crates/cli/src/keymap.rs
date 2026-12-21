@@ -161,6 +161,7 @@ const RUNS: Place = Kind("runs");
 const SWEEP: Place = Kind("sweep");
 const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
+const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
 #[rustfmt::skip] // A row each, to read as a table.
@@ -203,6 +204,7 @@ pub const COMMANDS: &[Command] = &[
 
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
+    open("Open a tape: live quotes and trades", "tape"),
     open("Open the strategies", "strategies"),
     open("Open the data and venues", "data"),
     open("Open a backtest", "backtest"),
@@ -250,6 +252,10 @@ pub const COMMANDS: &[Command] = &[
     keys("Chart: line or candles", "c", CHART, &[(Char('c'), NONE)]),
     keys("Chart: a low-pass filter over it", "l", CHART, &[(Char('l'), NONE)]),
     keys("Chart: refresh it", "r", CHART, &[(Char('r'), NONE)]),
+    keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
+    keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
+    keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),
+    keys("Tape: connect again", "r", TAPE, &[(Char('r'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
     keys("Backtest: delete the run", "x", RUN, &[(Char('x'), NONE)]),

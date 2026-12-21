@@ -57,6 +57,7 @@ fn help_names_every_command() {
         "bench",
         "backtest NAME",
         "live NAME",
+        "tape SYMBOL",
     ] {
         assert!(text.contains(command), "--help lacks {command}:\n{text}");
     }
@@ -210,6 +211,20 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert!(err.contains("strategies/mine.rs:1"), "{err}");
     let last = err.lines().last().unwrap();
     assert!(last.contains("strategies/ doesn't compile"), "{err}");
+}
+
+#[test]
+fn a_tape_needs_a_venue_with_live_trades() {
+    let home = home("tape");
+    for (args, why) in [
+        (&["tape"][..], "usage: quantika-cli tape SYMBOL"),
+        (&["tape", "SPY"], "Yahoo has no live trades"),
+        (&["tape", "ibkr:SPY", "--json"], "bars here, not trades"),
+        (&["tape", "kraken:XBT"], "no venue kraken"),
+    ] {
+        let err = stderr(&cli(&home, args));
+        assert!(err.contains(why), "{args:?}: {err}");
+    }
 }
 
 #[test]

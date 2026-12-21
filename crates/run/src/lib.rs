@@ -5,6 +5,7 @@
 pub mod commands;
 pub mod live;
 pub mod project;
+pub mod tape;
 
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};

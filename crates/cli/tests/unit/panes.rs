@@ -176,6 +176,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "data", "venues": true}),
         json!({"pane": "backtest", "run": 1}),
         json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10 slow=50,100"}),
+        json!({"pane": "tape", "symbol": "binance:BTCUSDT"}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
     ]);
@@ -229,21 +230,28 @@ fn every_pane_reopens_as_it_was() {
 #[test]
 fn every_action_a_pane_names_does_something() {
     let mut rig = Rig::new("actions");
+    // What an action runs says so, and stays until its pane closes.
+    let quantika = rig.root.join("bin/quantika-cli");
+    stub(&quantika, "#!/bin/sh\necho x >> asked\nexec sleep 60\n");
+    rig.shared.quantika = quantika;
+    let asked = |rig: &Rig| fs::read(rig.root.join("asked")).map_or(0, |said| said.len());
     for state in states() {
         let actions = rig.open(state.clone()).view.actions();
         for &(name, code) in actions {
             rig.fill(); // As one before may have changed it.
             let mut pane = rig.open(state.clone());
             let before = rig.draw(&mut pane, 160, 40);
+            let runs = asked(&rig);
             let cmd = rig.press(&mut pane, code);
             let told = !matches!(cmd, Cmd::None);
             // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do.
             let quiet = state["venues"] == true && code == KeyCode::Enter;
             let after = rig.draw(&mut pane, 160, 40);
-            assert!(
-                told || before != after || quiet,
-                "{name:?} in {state} does nothing"
-            );
+            if !(told || before != after || quiet) {
+                until(&format!("{name:?} in {state} does anything"), || {
+                    asked(&rig) > runs
+                });
+            }
         }
     }
 }
@@ -511,6 +519,24 @@ fn a_narrow_pane_never_cuts_a_number() {
     assert!(rows[1].contains("▼trades"), "{}", rows[1]);
 }
 
+/// Whether the program that wrote its id in `file` runs.
+fn runs(rig: &Rig, file: &str) -> bool {
+    let id = fs::read_to_string(rig.root.join(file)).unwrap_or_default();
+    !id.trim().is_empty() && Path::new("/proc").join(id.trim()).exists()
+}
+
+/// Waits until `right`, for as long as a busy machine may need.
+#[track_caller]
+fn until(what: &str, mut right: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if right() {
+            return;
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("never {what}");
+}
+
 /// A sweep of three parameters: what quantika-cli would say of `fast` by `slow` by `size`, with
 /// a return of what `value` gives. It refuses a `fast` that isn't under `slow`.
 fn swept(value: impl Fn(f64, f64, f64) -> Option<f64>) -> String {
@@ -684,37 +710,21 @@ fn a_sweep_stops_and_says_why_it_failed() {
     stub(&quantika, "#!/bin/sh\necho $$ > started\nsleep 60\n");
     rig.shared.quantika = quantika.clone();
     let mut pane = rig.open(json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10"}));
-    let running = |rig: &Rig| -> bool {
-        let id = fs::read_to_string(rig.root.join("started")).unwrap_or_default();
-        !id.trim().is_empty() && Path::new("/proc").join(id.trim()).exists()
-    };
-    let until = |rig: &Rig, on: bool| {
-        for _ in 0..1000 {
-            if running(rig) == on {
-                return;
-            }
-            thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!(
-            "the sweep should be {}",
-            if on { "running" } else { "over" }
-        );
-    };
     rig.press(&mut pane, KeyCode::Enter);
-    until(&rig, true);
+    until("running", || runs(&rig, "started"));
     let rows = rig.rows(&mut pane, 80, 20).join("\n");
     assert!(rows.contains("Running 2 backtests… "), "{rows}");
     rig.press(&mut pane, KeyCode::Char('s'));
-    until(&rig, false);
+    until("over", || !runs(&rig, "started"));
     assert!(rig.rows(&mut pane, 80, 20).join("\n").contains("Stopped."));
 
     // Closing the pane stops it too.
     fs::remove_file(rig.root.join("started")).unwrap();
     rig.press(&mut pane, KeyCode::Enter);
-    until(&rig, true);
+    until("running", || runs(&rig, "started"));
     pane.close(&mut rig.shared);
     drop(pane);
-    until(&rig, false);
+    until("over", || !runs(&rig, "started"));
 
     let mut pane = rig.open(json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5"}));
     for (script, why) in [
@@ -730,4 +740,166 @@ fn a_sweep_stops_and_says_why_it_failed() {
         let rows = rig.rows(&mut pane, 80, 20).join("\n");
         assert!(rows.contains(why), "{rows}");
     }
+}
+
+#[test]
+fn a_tape_follows_a_symbol_pauses_and_ends_with_its_pane() {
+    let mut rig = Rig::new("tape");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let line = |quote: Value, trades: Value, bought: f64, sold: f64| {
+        let count = trades.as_array().unwrap().len();
+        json!({"quote": quote, "trades": trades, "count": count, "bought": bought, "sold": sold})
+    };
+    let quote =
+        |bid: &str, ask: &str| json!({"bid": bid, "bid_qty": "2.5", "ask": ask, "ask_qty": "1"});
+    let first = line(
+        quote("61234.1", "61234.25"),
+        json!([
+            {"ts": 1_766_325_605_123_000_000_i64, "price": "61234.25", "qty": "0.75", "side": "buy"},
+            {"ts": 1_766_325_605_200_000_000_i64, "price": "61234.1", "qty": "0.25", "side": "sell"},
+        ]),
+        0.75,
+        0.25,
+    );
+    let next = line(
+        quote("61240", "61240.5"),
+        json!([{"ts": 1_766_325_606_000_000_000_i64, "price": "61240.5", "qty": "3", "side": null}]),
+        0.0,
+        0.0,
+    );
+    // The second line waits for a file, and then it stays quiet.
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" > asked\necho $$ > started\necho '{first}'\n\
+         while [ ! -e go ]; do sleep 0.02; done\n\
+         echo 'binance feed: reconnecting' >&2\nwhile [ -e go ]; do sleep 0.02; done\n\
+         echo '{next}'\nexec sleep 60\n"
+    );
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "tape", "symbol": "binance:BTCUSDT"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 20).join("\n")
+    };
+    until("connected", || {
+        screen(&mut rig, &mut pane).contains("last minute")
+    });
+    let asked = fs::read_to_string(rig.root.join("asked")).unwrap();
+    assert_eq!(asked.trim(), "tape binance:BTCUSDT --json");
+    let shown = screen(&mut rig, &mut pane);
+    for part in [
+        // All with as many decimals as the most precise.
+        "bid 61,234.10 × 2.50",
+        "ask 61,234.25 × 1.00",
+        "spread 0.15 (0.02 bp)",
+        "last minute 2 trades  ▲ 75% ━━━━━━━━━━━━━━━━━━━━ 25% ▼",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    // The newest first, each with its side.
+    let rows: Vec<&str> = shown
+        .lines()
+        .filter(|row| row.contains("14:00:0"))
+        .collect();
+    assert!(rows[0].contains("▼ 61,234.10 0.25 14:00:05.200"), "{shown}");
+    assert!(rows[1].contains("▲ 61,234.25 0.75 14:00:05.123"), "{shown}");
+
+    // What the feed runs into shows, until something comes again. Paused, neither does.
+    rig.press(&mut pane, KeyCode::Char('p'));
+    assert_eq!(pane.title(&rig.shared), "binance:BTCUSDT tape paused");
+    fs::write(rig.root.join("go"), "").unwrap();
+    thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!screen(&mut rig, &mut pane).contains("reconnecting"));
+    rig.press(&mut pane, KeyCode::Char('p'));
+    until("in trouble", || {
+        screen(&mut rig, &mut pane).contains("reconnecting")
+    });
+    fs::remove_file(rig.root.join("go")).unwrap();
+    until("back", || screen(&mut rig, &mut pane).contains("61,240.50"));
+    let shown = screen(&mut rig, &mut pane);
+    assert!(!shown.contains("reconnecting"), "{shown}");
+    assert!(shown.contains("last minute 3 trades"), "{shown}");
+
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Char('c')) else {
+        panic!("c charts it");
+    };
+    assert_eq!(symbol, "binance:BTCUSDT");
+    for (width, height) in [(1, 1), (18, 4), (30, 6), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    assert!(runs(&rig, "started"));
+    pane.close(&mut rig.shared);
+    drop(pane);
+    until("over", || !runs(&rig, "started"));
+}
+
+#[test]
+fn a_flooded_tape_keeps_the_newest_and_wakes_the_app_once() {
+    let mut rig = Rig::new("flood");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let line = json!({"trades": [{"ts": 0, "price": "7", "qty": "1", "side": "buy"}],
+        "count": 1000, "bought": 1000.0, "sold": 0.0});
+    let last = json!({"trades": [{"ts": 0, "price": "8", "qty": "1", "side": "sell"}],
+        "count": 1, "bought": 0.0, "sold": 1.0});
+    let script = format!("#!/bin/sh\nyes '{line}' | head -n 5000\necho '{last}'\nexec sleep 60\n");
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "tape", "symbol": "binance:BTCUSDT"}));
+    pane.view.tend(&mut rig.shared);
+    // Nobody looks meanwhile, as when another pane is zoomed.
+    let sides = |rig: &mut Rig, pane: &mut Pane, height: u16| -> Vec<String> {
+        let rows = rig.rows(pane, 60, height).into_iter();
+        let words = |row: String| row.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        rows.map(words)
+            .filter(|row| row.starts_with(['▲', '▼']))
+            .collect()
+    };
+    until("through", || {
+        sides(&mut rig, &mut pane, 8)
+            .first()
+            .is_some_and(|row| row == "▼ 8")
+    });
+    let shown = sides(&mut rig, &mut pane, 600);
+    assert_eq!(shown.len(), 500);
+    assert!(shown[1..].iter().all(|row| row == "▲ 7"));
+    let top = rig.rows(&mut pane, 60, 8).join("\n");
+    assert!(top.contains("last minute 5000001 trades"), "{top}");
+    let wakes = rig
+        ._rx
+        .try_iter()
+        .filter(|event| matches!(event, Event::Wake))
+        .count();
+    assert_eq!(wakes, 1, "the app's queue holds 32");
+}
+
+#[test]
+fn a_tape_that_ends_says_why_and_connects_again_when_asked() {
+    let mut rig = Rig::new("tape-ends");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let why = "quantika-cli: Alpaca's stock data and orders need an API key";
+    stub(
+        &quantika,
+        &format!("#!/bin/sh\necho x >> tries\necho \"{why}\" >&2\nexit 1\n"),
+    );
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "tape", "symbol": "alpaca:SPY"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 80, 10).join("\n")
+    };
+    until("told", || {
+        screen(&mut rig, &mut pane).contains("need an API key. r tries again.")
+    });
+    let tries = |rig: &Rig| {
+        fs::read_to_string(rig.root.join("tries"))
+            .unwrap_or_default()
+            .len()
+            / 2
+    };
+    for _ in 0..20 {
+        screen(&mut rig, &mut pane);
+    }
+    assert_eq!(tries(&rig), 1, "not over and over by itself");
+    rig.press(&mut pane, KeyCode::Char('r'));
+    until("tried again", || tries(&rig) == 2);
 }

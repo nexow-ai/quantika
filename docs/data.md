@@ -83,6 +83,15 @@ record and appends after it.
 Nothing deletes old days, and they add up: BTCUSDT's best bid and offer alone is about 0.85 GB a
 day.
 
+### Watching live
+
+`quantika-cli tape SYMBOL` prints a symbol's trades as they happen, and the app's Tape pane shows
+them under its quote, with how much of the last minute's trading bought. It records nothing. Binance
+and Hyperliquid say whether whoever didn't wait bought or sold. Alpaca doesn't, so its sides are
+guessed: at the ask or over it a buy, at the bid or under it a sell, and between them by where the
+price came from. Take that as a rough guide: on Binance's BTCUSDT, where the truth is known, the same
+guess was right about two times in three. Tick files don't keep the side.
+
 ## The catalog
 
 `catalog.db` is SQLite in WAL mode. Its tables:

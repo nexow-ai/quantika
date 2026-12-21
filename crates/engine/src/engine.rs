@@ -866,6 +866,7 @@ mod tests {
                 ts,
                 price: Price::from_f64(price),
                 qty: Qty::from_f64(1.0),
+                taker: None,
             },
         };
         let ticks = vec![
@@ -1172,6 +1173,7 @@ mod tests {
                     ts: LATER + 7 * DAY + 1,
                     price: Price::from_f64(110.0),
                     qty: Qty::from_f64(1.0),
+                    taker: None,
                 },
             },
         ] {
@@ -1245,6 +1247,7 @@ mod tests {
                 ts: 100_000 * DAY,
                 price: Price::from_f64(100.0),
                 qty: Qty::from_f64(1.0),
+                taker: None,
             },
         };
         for event in [Event::Account { ts: 1 }, later] {
@@ -1309,6 +1312,7 @@ mod tests {
                 ts: LATER + 2 * DAY,
                 price: Price::from_f64(97.0),
                 qty: Qty::from_f64(1.0),
+                taker: None,
             },
         };
         let bar = |day: i64| Event::Bar {

@@ -51,6 +51,8 @@ pub enum Then {
     Fetch,
     /// A symbol for the focused chart, or for a chart to open.
     Chart,
+    /// The same, for a tape.
+    Tape,
     /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
     /// `yes`, to start a live run that trades real money.

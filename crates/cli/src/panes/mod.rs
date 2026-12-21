@@ -15,6 +15,7 @@ mod runs;
 mod strategies;
 mod sweep;
 mod system;
+mod tape;
 mod watchlist;
 
 use std::any::Any;
@@ -49,6 +50,7 @@ pub use live::LiveRun;
 pub use program::Program;
 pub use run::RunPane;
 pub use sweep::Sweep;
+pub use tape::Tape;
 
 /// Something a pane can show.
 pub struct Kind {
@@ -83,6 +85,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#,
         glyph: "◉",
         open: |_, _| Ok(Box::new(watchlist::Watchlist::default())),
+    },
+    Kind {
+        key: "tape",
+        name: "Tape",
+        about: "A symbol's live quotes and trades",
+        icon: r#"<path d="M3 6h9M3 12h13M3 18h7"/><path d="M18 9V3.5M15.8 5.7L18 3.5l2.2 2.2M18 15v5.5M15.8 18.3l2.2 2.2 2.2-2.2"/>"#,
+        glyph: "⇅",
+        open: |_, saved| Ok(Box::new(Tape::open(saved))),
     },
     Kind {
         key: "strategies",
@@ -246,6 +256,8 @@ pub enum Cmd {
     None,
     /// Chart this symbol, at this timeframe if given, and whether to go there.
     Chart(String, Option<usize>, bool),
+    /// Ask for a symbol whose trades to follow.
+    AskTape,
     /// Ask for a symbol to chart.
     AskChart,
     /// Ask for the period of the chart's low-pass filter, which is this one's.
