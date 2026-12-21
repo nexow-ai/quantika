@@ -1,53 +1,18 @@
 //! The end-to-end lane: the real `quantika-cli` binary against a catalog of its own. Bars are
 //! written through `quantika-data`, as `fetch` writes them, so nothing here needs the network.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use quantika_core::time::DAY;
-use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty};
-use quantika_data::Catalog;
+use common::seed;
 
 /// An empty `QUANTIKA_HOME` for test `name`.
 fn home(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("quantika-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
-}
-
-/// Puts 300 daily bars of a sine wave under `SPY`, which crosses its averages again and again.
-fn seed(home: &Path) {
-    let catalog = Catalog::open(home).unwrap();
-    let id = catalog
-        .put_instrument(&Instrument {
-            id: InstrumentId::default(),
-            symbol: "SPY".into(),
-            venue: "yahoo".into(),
-            asset_class: AssetClass::Etf,
-            currency: "USD".into(),
-            tick: Price::from_f64(0.01),
-            lot: Qty::from_f64(1.0),
-            multiplier: 1,
-            name: "SPDR S&P 500".into(),
-        })
-        .unwrap();
-    let start = 19_000 * DAY; // 2022-01-08
-    let bars: Vec<Bar> = (0..300)
-        .map(|day| {
-            let price = Price::from_f64(100.0 + (day as f64 / 20.0).sin() * 20.0);
-            Bar {
-                ts: start + day * DAY,
-                open: price,
-                high: price,
-                low: price,
-                close: price,
-                volume: Qty::from_f64(1000.0),
-            }
-        })
-        .collect();
-    catalog
-        .save_bars(id, Interval::D1, &bars, "test", true)
-        .unwrap();
 }
 
 fn cli(home: &Path, args: &[&str]) -> Output {
