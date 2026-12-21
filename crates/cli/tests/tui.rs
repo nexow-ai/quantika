@@ -608,15 +608,15 @@ fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let tui = desk.start();
     tui.send(ENTER).sees("^GSPC · 1d · 299.00");
     tui.send(&split(BELOW)).pick("Claude Code");
-    tui.sees("claude--session-id ");
+    // Its conversation's id, whole, before anything moves it.
+    let said = |text: &str| -> Option<String> {
+        let (_, id) = text.split_once("claude--session-id ")?;
+        let id: String = id.chars().take(36).collect();
+        (id.len() == 36 && id.matches('-').count() == 4 && !id.contains(' ')).then_some(id)
+    };
+    tui.until("Claude's conversation", |text| said(text).is_some());
+    let id = said(&tui.text()).unwrap();
     tui.send(&resize(LEFT)).pane_at("2 ^GSPC 1d", (78, 0));
-    let (col, row) = tui.find("claude--session-id ");
-    let line = tui.text().lines().nth(row.into()).unwrap().to_owned();
-    let id: String = (line
-        .chars()
-        .skip(usize::from(col) + "claude--session-id ".len()))
-    .take(8)
-    .collect();
     // At once: what was opened since the last save must be saved too.
     tui.quit();
 
