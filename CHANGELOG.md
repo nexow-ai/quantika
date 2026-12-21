@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.22.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.22.0-dev.2...v0.22.0-dev.3) (2026-12-21)
+
+### Features
+
+* **cli:** show how much of a backtest was luck ([c7469d9](https://github.com/nexow-ai/quantika/commit/c7469d92bb6360be2212b7963658a3a5b6d8eb4f))
+* **run:** print a Monte Carlo as JSON, trade by trade ([06d276e](https://github.com/nexow-ai/quantika/commit/06d276e51d724b63478b23298b6586106c2e4ff2))
+
+### Documentation
+
+* describe the Monte Carlo pane and mc --json ([59f4f1f](https://github.com/nexow-ai/quantika/commit/59f4f1f0b796b914ac183cc644d7d524b04dc4fe))
+
 ## [0.22.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.22.0-dev.1...v0.22.0-dev.2) (2026-12-21)
 
 ### Features
