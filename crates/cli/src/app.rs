@@ -305,6 +305,9 @@ pub struct App {
     /// The panes' titles clicked, for a double click to rename one.
     clicks: Clicks<PaneId>,
     pub needs_draw: bool,
+    /// The terminal changed size: draw it all again, as it may have lost some of what it showed,
+    /// even if it's back to the size it had.
+    pub needs_clear: bool,
     pub should_quit: bool,
     /// Set on quitting to reopen in another folder, or on the welcome with `Some(None)` (Alt+O).
     pub switch: Option<Option<PathBuf>>,
@@ -404,6 +407,7 @@ impl App {
             areas: Vec::new(),
             clicks: Clicks::default(),
             needs_draw: true,
+            needs_clear: false,
             should_quit: false,
             switch: None,
             modal: None,
@@ -1228,7 +1232,9 @@ impl App {
             }
             Event::Input(TermEvent::Mouse(mouse)) => self.on_mouse(mouse),
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
-            Event::Input(TermEvent::Resize(..)) => self.needs_draw = true,
+            Event::Input(TermEvent::Resize(..)) => {
+                (self.needs_draw, self.needs_clear) = (true, true);
+            }
             Event::Input(_) => {}
             Event::Tick => {
                 self.save_session();

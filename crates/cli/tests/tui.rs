@@ -692,6 +692,23 @@ fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
 }
 
 #[test]
+fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
+    let desk = Desk::new("back");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Runs").sees("No runs yet");
+    for _ in 0..20 {
+        // A terminal forgets what was in the columns it loses.
+        tui.resize(90, 40).resize(160, 40);
+        tui.until("both panes to their right borders", |text| {
+            let first = text.lines().next().unwrap_or_default();
+            first.starts_with('╭') && first.trim_end().chars().count() == 160
+        });
+        tui.sees("No runs yet").sees("6,912.40");
+    }
+    tui.quit();
+}
+
+#[test]
 fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let desk = Desk::new("reopen");
     let tui = desk.start();
