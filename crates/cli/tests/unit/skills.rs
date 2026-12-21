@@ -233,10 +233,13 @@ fn reads_the_skills_a_conversation_called() {
 }
 
 #[test]
-fn every_skills_agent_runs_in_a_tab() {
+fn every_skills_agent_runs_in_a_pane() {
     for spec in &SPECS {
         assert!(
-            Kind::all().any(|kind| kind.name() == spec.program),
+            spec.program == Kind::Claude.name()
+                || crate::claude::AGENTS
+                    .iter()
+                    .any(|agent| agent.program == spec.program),
             "{}",
             spec.program
         );
@@ -277,8 +280,8 @@ fn lists_the_tabs_then_the_active_tabs_agent_first() {
     assert_eq!(
         items,
         [
-            "Tab 2 claude · Claude Code",
-            "Tab 3 codex · Codex",
+            "Pane 2 claude · Claude Code",
+            "Pane 3 codex · Codex",
             "Codex: 1 skill, 1 off",
             "$solana             does things",
             "Claude Code: 1 skill",
@@ -292,7 +295,7 @@ fn lists_the_tabs_then_the_active_tabs_agent_first() {
     assert_eq!(marks, [no, yes, None, no, None, yes, None, yes]);
     assert_eq!(
         view.rows[1],
-        Row::Tab {
+        Row::Pane {
             number: 3,
             active: true
         }

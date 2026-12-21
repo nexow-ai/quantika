@@ -4,17 +4,15 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
-use crate::app::Focus;
-use crate::explorer::{DATA, WATCHLIST};
-
 /// Where a command's keys go.
 #[derive(Clone, Copy)]
 pub enum Place {
     /// Wherever the focus is.
     Here,
-    Pane(Focus),
-    /// A tab of the Explorer pane.
-    Left(usize),
+    /// A pane of this kind, by its key in `panes::KINDS`.
+    Kind(&'static str),
+    /// A pane that runs a program.
+    Program,
 }
 
 #[derive(Clone, Copy)]
@@ -24,6 +22,12 @@ pub enum Action {
     Popover(Popover),
     /// Asks the Quantika window to do it, which has the keys for it, but for renaming's.
     Window(&'static str),
+    /// Goes to the pane of this kind used last, or opens one. A program is always a new one.
+    Open(&'static str),
+    /// Gives the panes even sizes.
+    Even,
+    /// Puts the panes in three columns: lists, programs and the rest.
+    Classic,
 }
 
 /// The footer's popovers: a button's commands and settings, in a list above it.
@@ -32,17 +36,17 @@ pub enum Popover {
     /// Switching and opening projects.
     Project,
     Keys,
-    /// Backtest runs: a new one, or one to open in the Monitor.
+    /// Backtest runs: a new one, or one to open.
     Runs,
     Claude,
     /// Every coding agent's skills.
     Skills,
     Layout,
     Theme,
-    /// The actions of the Explorer's tab that don't fit its row, behind its ….
+    /// The actions of the focused pane that don't fit its row, behind its ….
     Actions,
-    /// The right-click menu of a Terminal or Monitor tab.
-    Tab,
+    /// The right-click menu of a pane's title.
+    Pane,
     /// The right-click menu of a project's tab, on the Quantika window's tab row.
     ProjectTab,
     /// What the data home holds, and what the machine and Quantika use.
@@ -55,7 +59,7 @@ impl Popover {
         use Popover::*;
         matches!(
             self,
-            Project | Keys | Claude | Layout | Actions | Tab | ProjectTab
+            Project | Keys | Claude | Layout | Actions | Pane | ProjectTab
         )
     }
 }
@@ -126,334 +130,138 @@ const fn window(name: &'static str, keys: &'static str, what: &'static str) -> C
     }
 }
 
-use KeyCode::{Char, Enter, F, Left as ArrowLeft, Right as ArrowRight};
-use Place::{Here, Left, Pane};
+const fn open(name: &'static str, kind: &'static str) -> Command {
+    Command {
+        name,
+        keys: "",
+        place: Place::Here,
+        action: Action::Open(kind),
+    }
+}
 
+const fn layout(name: &'static str, action: Action) -> Command {
+    Command {
+        name,
+        keys: "",
+        place: Place::Here,
+        action,
+    }
+}
+
+use KeyCode::{Char, Down, Enter, F, Left, Right, Up};
+use Place::{Here, Kind, Program};
+
+const ALT_SHIFT: KeyModifiers = ALT.union(SHIFT);
+const CTRL_SHIFT: KeyModifiers = CTRL.union(SHIFT);
+const CHART: Place = Kind("chart");
+const WATCHLIST: Place = Kind("watchlist");
+const DATA: Place = Kind("data");
+const RUN: Place = Kind("backtest");
+const RUNS: Place = Kind("runs");
+const LIVE: Place = Kind("live");
+const ACCOUNT: Place = Kind("account");
+const STRATEGIES: Place = Kind("strategies");
+
+#[rustfmt::skip] // A row each, to read as a table.
 pub const COMMANDS: &[Command] = &[
     keys("Show every command", "F1", Here, &[(F(1), NONE)]),
     popover("Project: switch, open, new tab or window", Popover::Project),
     popover("Show the keys for the focused pane", Popover::Keys),
     popover("Runs: backtest, open a run, or go live", Popover::Runs),
-    popover("Claude: new tabs, model and effort", Popover::Claude),
-    popover(
-        "Skills: every agent's, on or off, into a tab",
-        Popover::Skills,
-    ),
-    popover("Layout: panes, zoom and quotes", Popover::Layout),
+    popover("Claude: open one, model and effort", Popover::Claude),
+    popover("Skills: every agent's, on or off, into its pane", Popover::Skills),
+    popover("Layout: split, zoom and quotes", Popover::Layout),
     popover("Change the theme or the accent color", Popover::Theme),
-    popover(
-        "Stats: the data on disk, the machine and Quantika's use",
-        Popover::Stats,
-    ),
-    keys(
-        "Next tab, on into the next pane",
-        "Alt+→",
-        Here,
-        &[(ArrowRight, ALT)],
-    ),
-    keys(
-        "Previous tab, back into the previous pane",
-        "Alt+←",
-        Here,
-        &[(ArrowLeft, ALT)],
-    ),
-    keys(
-        "Go to a tab of the focused pane, by number",
-        "Alt+1…9",
-        Here,
-        &[(Char('1'), ALT)],
-    ),
+    popover("Stats: the data on disk, the machine and Quantika's use", Popover::Stats),
+
+    keys("Split: a new pane on the right", "Alt+Shift+→", Here, &[(Right, ALT_SHIFT)]),
+    keys("Split: a new pane below", "Alt+Shift+↓", Here, &[(Down, ALT_SHIFT)]),
+    keys("Split: a new pane on the left", "Alt+Shift+←", Here, &[(Left, ALT_SHIFT)]),
+    keys("Split: a new pane above", "Alt+Shift+↑", Here, &[(Up, ALT_SHIFT)]),
+    keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
-    keys(
-        "Hide or show the Explorer pane",
-        "Ctrl+B",
-        Pane(Focus::Monitor),
-        &[(Char('b'), CTRL)],
-    ),
-    keys(
-        "New tab in the focused pane",
-        "Alt+T",
-        Here,
-        &[(Char('t'), ALT)],
-    ),
-    keys(
-        "Reopen the tab closed last",
-        "Alt+Shift+T",
-        Here,
-        &[(Char('T'), ALT.union(SHIFT))],
-    ),
-    keys(
-        "Duplicate the focused tab",
-        "Alt+Shift+D",
-        Here,
-        &[(Char('D'), ALT.union(SHIFT))],
-    ),
-    keys(
-        "Rename the focused tab",
-        "Alt+Shift+R",
-        Here,
-        &[(Char('R'), ALT.union(SHIFT))],
-    ),
-    keys("Close the focused tab", "Alt+W", Here, &[(Char('w'), ALT)]),
-    keys(
-        "Previous tab in the focused pane",
-        "Alt+PgUp",
-        Here,
-        &[(KeyCode::PageUp, ALT)],
-    ),
-    keys(
-        "Next tab in the focused pane",
-        "Alt+PgDn",
-        Here,
-        &[(KeyCode::PageDown, ALT)],
-    ),
-    keys(
-        "Open another folder: the welcome",
-        "Alt+O",
-        Here,
-        &[(Char('o'), ALT)],
-    ),
+    layout("Give the panes even sizes", Action::Even),
+    layout("Classic three panes: lists, programs, the rest", Action::Classic),
+    keys("Close the focused pane", "Alt+W", Here, &[(Char('w'), ALT)]),
+    keys("Reopen the pane closed last", "Alt+Shift+T", Here, &[(Char('T'), ALT_SHIFT)]),
+    keys("Duplicate the focused pane", "Alt+Shift+D", Here, &[(Char('D'), ALT_SHIFT)]),
+    keys("Rename the focused pane", "Alt+Shift+R", Here, &[(Char('R'), ALT_SHIFT)]),
+    keys("Go to the pane on the right", "Alt+→", Here, &[(Right, ALT)]),
+    keys("Go to the pane on the left", "Alt+←", Here, &[(Left, ALT)]),
+    keys("Go to the pane above", "Alt+↑", Here, &[(Up, ALT)]),
+    keys("Go to the pane below", "Alt+↓", Here, &[(Down, ALT)]),
+    keys("Go to a pane by number", "Alt+1…9", Here, &[(Char('1'), ALT)]),
+    keys("Previous pane", "Alt+PgUp", Here, &[(KeyCode::PageUp, ALT)]),
+    keys("Next pane", "Alt+PgDn", Here, &[(KeyCode::PageDown, ALT)]),
+    keys("First pane", "Alt+Home", Here, &[(KeyCode::Home, ALT)]),
+    keys("Last pane", "Alt+End", Here, &[(KeyCode::End, ALT)]),
+    keys("Resize the focused pane to the right", "Ctrl+Shift+→", Here, &[(Right, CTRL_SHIFT)]),
+    keys("Resize the focused pane to the left", "Ctrl+Shift+←", Here, &[(Left, CTRL_SHIFT)]),
+    keys("Resize the focused pane up", "Ctrl+Shift+↑", Here, &[(Up, CTRL_SHIFT)]),
+    keys("Resize the focused pane down", "Ctrl+Shift+↓", Here, &[(Down, CTRL_SHIFT)]),
+
+    open("Open a chart", "chart"),
+    open("Open the watchlist", "watchlist"),
+    open("Open the strategies", "strategies"),
+    open("Open the data and venues", "data"),
+    open("Open a backtest", "backtest"),
+    open("Open the runs, to sort and compare", "runs"),
+    open("Open the live run", "live"),
+    open("Open an OANDA account", "account"),
+    open("New terminal", "terminal"),
+    open("New Claude Code", "claude"),
+    open("New coding agent: pick one", "agent"),
+    open("Open the system's use", "system"),
+
+    keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "Ctrl+Shift+T", "tab"),
     window("New window: the welcome", "", "window"),
     window("Next project tab", "Ctrl+Tab", "next"),
     window("Previous project tab", "Ctrl+Shift+Tab", "previous"),
-    window(
-        "Reopen the project tab closed last",
-        "Ctrl+Shift+R",
-        "reopen",
-    ),
+    window("Reopen the project tab closed last", "Ctrl+Shift+R", "reopen"),
     window("Duplicate the project tab", "Ctrl+Shift+D", "duplicate"),
     window("Rename the project tab", "Alt+R", "rename"),
     window("Close the project tab", "Ctrl+Shift+W", "close"),
-    window(
-        "Full screen, and back to the small window",
-        "Alt+Enter",
-        "fullscreen",
-    ),
-    keys(
-        "First tab, in the Explorer pane",
-        "Alt+Home",
-        Here,
-        &[(KeyCode::Home, ALT)],
-    ),
-    keys(
-        "Last tab, in the Monitor pane",
-        "Alt+End",
-        Here,
-        &[(KeyCode::End, ALT)],
-    ),
+    window("Full screen, and back to the small window", "Alt+Enter", "fullscreen"),
     keys("Quit", "Ctrl+Q", Here, &[(Char('q'), CTRL)]),
-    keys(
-        "New terminal tab",
-        "Alt+T 1",
-        Pane(Focus::Terminal),
-        &[(Char('t'), ALT), (Char('1'), NONE)],
-    ),
-    keys(
-        "New Claude Code tab",
-        "Alt+T 2",
-        Pane(Focus::Terminal),
-        &[(Char('t'), ALT), (Char('2'), NONE)],
-    ),
-    keys(
-        "New Codex tab",
-        "Alt+T 3",
-        Pane(Focus::Terminal),
-        &[(Char('t'), ALT), (Char('3'), NONE)],
-    ),
-    keys(
-        "New tab: pick a coding agent",
-        "Alt+T",
-        Pane(Focus::Terminal),
-        &[(Char('t'), ALT)],
-    ),
-    keys(
-        "Terminal pane: scroll back (Esc leaves)",
-        "Alt+S",
-        Pane(Focus::Terminal),
-        &[(Char('s'), ALT)],
-    ),
-    keys(
-        "Terminal pane: next tab",
-        "Shift+→",
-        Pane(Focus::Terminal),
-        &[(ArrowRight, SHIFT)],
-    ),
-    keys(
-        "Explorer pane: next tab",
-        "Shift+→",
-        Pane(Focus::Explorer),
-        &[(ArrowRight, SHIFT)],
-    ),
-    keys(
-        "Watchlist: chart the selected symbol",
-        "Enter",
-        Left(WATCHLIST),
-        &[(Enter, NONE)],
-    ),
-    keys(
-        "Watchlist: add a symbol",
-        "a",
-        Left(WATCHLIST),
-        &[(Char('a'), NONE)],
-    ),
-    keys(
-        "Watchlist: remove the selected symbol",
-        "d",
-        Left(WATCHLIST),
-        &[(Char('d'), NONE)],
-    ),
-    keys(
-        "Watchlist: fetch the selected's daily bars into Data",
-        "f",
-        Left(WATCHLIST),
-        &[(Char('f'), NONE)],
-    ),
-    keys(
-        "Watchlist: refresh the quotes",
-        "r",
-        Left(WATCHLIST),
-        &[(Char('r'), NONE)],
-    ),
-    keys(
-        "Watchlist: change over a longer timeframe",
-        "→",
-        Left(WATCHLIST),
-        &[(ArrowRight, NONE)],
-    ),
-    keys(
-        "Watchlist: change over a shorter timeframe",
-        "←",
-        Left(WATCHLIST),
-        &[(ArrowLeft, NONE)],
-    ),
-    keys(
-        "Data: chart the selected series",
-        "Enter",
-        Left(DATA),
-        &[(Enter, NONE)],
-    ),
-    keys("Show the watchlist", "", Left(WATCHLIST), &[]),
-    keys(
-        "Data: fetch a series",
-        "n",
-        Left(DATA),
-        &[(Char('n'), NONE)],
-    ),
-    keys(
-        "Data: update the selected series",
-        "f",
-        Left(DATA),
-        &[(Char('f'), NONE)],
-    ),
-    keys(
-        "Data: backtest the selected series",
-        "b",
-        Left(DATA),
-        &[(Char('b'), NONE)],
-    ),
-    keys(
-        "Monitor: chart a symbol",
-        "Alt+T",
-        Pane(Focus::Monitor),
-        &[(Char('t'), ALT)],
-    ),
-    keys(
-        "Monitor: the chart's next timeframe",
-        "]",
-        Pane(Focus::Monitor),
-        &[(Char(']'), NONE)],
-    ),
-    keys(
-        "Monitor: the chart's previous timeframe",
-        "[",
-        Pane(Focus::Monitor),
-        &[(Char('['), NONE)],
-    ),
-    keys(
-        "Monitor: zoom the chart in",
-        "+",
-        Pane(Focus::Monitor),
-        &[(Char('+'), NONE)],
-    ),
-    keys(
-        "Monitor: zoom the chart out",
-        "-",
-        Pane(Focus::Monitor),
-        &[(Char('-'), NONE)],
-    ),
-    keys(
-        "Monitor: line or candles",
-        "c",
-        Pane(Focus::Monitor),
-        &[(Char('c'), NONE)],
-    ),
-    keys(
-        "Monitor: a low-pass filter over the chart",
-        "l",
-        Pane(Focus::Monitor),
-        &[(Char('l'), NONE)],
-    ),
-    keys(
-        "Monitor: refresh the chart",
-        "r",
-        Pane(Focus::Monitor),
-        &[(Char('r'), NONE)],
-    ),
-    keys(
-        "Monitor: edit the run's backtest and run it again",
-        "e",
-        Pane(Focus::Monitor),
-        &[(Char('e'), NONE)],
-    ),
-    keys(
-        "Monitor: delete the run",
-        "x",
-        Pane(Focus::Monitor),
-        &[(Char('x'), NONE)],
-    ),
-    keys(
-        "Monitor: open the run selected in the runs",
-        "Enter",
-        Pane(Focus::Monitor),
-        &[(Enter, NONE)],
-    ),
-    keys(
-        "Monitor: mark the run selected to compare its equity",
-        "Space",
-        Pane(Focus::Monitor),
-        &[(Char(' '), NONE)],
-    ),
-    keys(
-        "Monitor: sort the runs by the next column",
-        "s",
-        Pane(Focus::Monitor),
-        &[(Char('s'), NONE)],
-    ),
-    keys(
-        "Monitor: edit the live run and start it",
-        "e",
-        Pane(Focus::Monitor),
-        &[(Char('e'), NONE)],
-    ),
-    keys(
-        "Monitor: start the live run, or follow the one going",
-        "Enter",
-        Pane(Focus::Monitor),
-        &[(Enter, NONE)],
-    ),
-    keys(
-        "Monitor: stop the live run, which keeps it",
-        "s",
-        Pane(Focus::Monitor),
-        &[(Char('s'), NONE)],
-    ),
-    keys(
-        "Monitor pane: next tab",
-        "Shift+→",
-        Pane(Focus::Monitor),
-        &[(ArrowRight, SHIFT)],
-    ),
+
+    keys("Program: scroll back (Esc leaves)", "Alt+S", Program, &[(Char('s'), ALT)]),
+    keys("Watchlist: chart the selected symbol", "Enter", WATCHLIST, &[(Enter, NONE)]),
+    keys("Watchlist: add a symbol", "a", WATCHLIST, &[(Char('a'), NONE)]),
+    keys("Watchlist: remove the selected symbol", "d", WATCHLIST, &[(Char('d'), NONE)]),
+    keys("Watchlist: fetch the selected's daily bars into Data", "f", WATCHLIST, &[(Char('f'), NONE)]),
+    keys("Watchlist: refresh the quotes", "r", WATCHLIST, &[(Char('r'), NONE)]),
+    keys("Watchlist: change over a longer timeframe", "→", WATCHLIST, &[(Right, NONE)]),
+    keys("Watchlist: change over a shorter timeframe", "←", WATCHLIST, &[(Left, NONE)]),
+    keys("Strategies: backtest the selected one", "Enter", STRATEGIES, &[(Enter, NONE)]),
+    keys("Strategies: build the project's again", "r", STRATEGIES, &[(Char('r'), NONE)]),
+    keys("Data: chart the selected series", "Enter", DATA, &[(Enter, NONE)]),
+    keys("Data: fetch a series", "n", DATA, &[(Char('n'), NONE)]),
+    keys("Data: update the selected series", "f", DATA, &[(Char('f'), NONE)]),
+    keys("Data: backtest the selected series", "b", DATA, &[(Char('b'), NONE)]),
+    keys("Data: the venues, or back to the series", "v", DATA, &[(Char('v'), NONE)]),
+    keys("Chart: another symbol", "Enter", CHART, &[(Enter, NONE)]),
+    keys("Chart: the next timeframe", "]", CHART, &[(Char(']'), NONE)]),
+    keys("Chart: the previous timeframe", "[", CHART, &[(Char('['), NONE)]),
+    keys("Chart: zoom in", "+", CHART, &[(Char('+'), NONE)]),
+    keys("Chart: zoom out", "-", CHART, &[(Char('-'), NONE)]),
+    keys("Chart: line or candles", "c", CHART, &[(Char('c'), NONE)]),
+    keys("Chart: a low-pass filter over it", "l", CHART, &[(Char('l'), NONE)]),
+    keys("Chart: refresh it", "r", CHART, &[(Char('r'), NONE)]),
+    keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
+    keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
+    keys("Backtest: delete the run", "x", RUN, &[(Char('x'), NONE)]),
+    keys("Runs: open the selected one", "Enter", RUNS, &[(Enter, NONE)]),
+    keys("Runs: mark the selected one to compare its equity", "Space", RUNS, &[(Char(' '), NONE)]),
+    keys("Runs: sort by the next column", "s", RUNS, &[(Char('s'), NONE)]),
+    keys("Runs: backtest a new one", "n", RUNS, &[(Char('n'), NONE)]),
+    keys("Runs: delete the selected one", "x", RUNS, &[(Char('x'), NONE)]),
+    keys("Live: edit the run and start it", "e", LIVE, &[(Char('e'), NONE)]),
+    keys("Live: start the run, or follow the one going", "Enter", LIVE, &[(Enter, NONE)]),
+    keys("Live: stop the run, which keeps it", "s", LIVE, &[(Char('s'), NONE)]),
+    keys("Account: close or cancel the selected row", "x", ACCOUNT, &[(Char('x'), NONE)]),
+    keys("Account: read it again", "r", ACCOUNT, &[(Char('r'), NONE)]),
+    keys("Account: the practice or the live one", "m", ACCOUNT, &[(Char('m'), NONE)]),
 ];
 
 /// The footer's buttons, each with the command it runs. Those that open a popover get a ▴.
@@ -461,9 +269,9 @@ pub const FOOTER: [(&str, &str); 8] = [
     ("Project", "Project: switch, open, new tab or window"),
     ("Keys", "Show the keys for the focused pane"),
     ("Runs", "Runs: backtest, open a run, or go live"),
-    ("Claude", "Claude: new tabs, model and effort"),
-    ("Skills", "Skills: every agent's, on or off, into a tab"),
-    ("Layout", "Layout: panes, zoom and quotes"),
+    ("Claude", "Claude: open one, model and effort"),
+    ("Skills", "Skills: every agent's, on or off, into its pane"),
+    ("Layout", "Layout: split, zoom and quotes"),
     ("Theme", "Change the theme or the accent color"),
     (
         "Stats",

@@ -29,12 +29,32 @@ const ENTER: &str = "\r";
 const DOWN: &str = "\x1b[B";
 const F1: &str = "\x1bOP";
 const CTRL_Q: &str = "\x11";
-const SHIFT_RIGHT: &str = "\x1b[1;2C";
-const ALT_RIGHT: &str = "\x1b[1;3C";
+const ESC: &str = "\x1b";
+const RIGHT: char = 'C';
+const LEFT: char = 'D';
+const ABOVE: char = 'A';
+const BELOW: char = 'B';
+/// What the grid asks.
+const GRID: &str = "What should this pane show?";
 
 /// Alt and a character: `alt('T')` is Alt+Shift+T.
 fn alt(c: char) -> String {
     format!("\x1b{c}")
+}
+
+/// Alt+an arrow goes to the pane on that side.
+fn go(side: char) -> String {
+    format!("\x1b[1;3{side}")
+}
+
+/// Alt+Shift+an arrow splits the pane on that side.
+fn split(side: char) -> String {
+    format!("\x1b[1;4{side}")
+}
+
+/// Ctrl+Shift+an arrow moves the pane's border.
+fn resize(side: char) -> String {
+    format!("\x1b[1;6{side}")
 }
 
 /// Answers as Yahoo does, from the files next to it, notes every URL asked for, and is offline to
@@ -113,6 +133,30 @@ impl Desk {
     /// The app in the project, on a screen of 160 columns by 40 rows.
     fn open(&self) -> Tui {
         Tui::open(self, 160, 40)
+    }
+
+    /// The app opened for the first time, with the watchlist picked for its first pane.
+    #[track_caller]
+    fn start(&self) -> Tui {
+        let tui = self.open();
+        tui.pick("Watchlist").sees("6,912.40");
+        tui
+    }
+
+    /// The project's saved session, once there's one.
+    fn session(&self) -> PathBuf {
+        let mut folders = vec![self.0.join("config")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if fs::read_to_string(&path).unwrap().contains("\"layout\"") {
+                    return path;
+                }
+            }
+        }
+        panic!("no session was saved");
     }
 }
 
@@ -312,9 +356,45 @@ impl Tui {
     /// Presses and lets go of the left button on the first `text` on the screen.
     #[track_caller]
     fn click(&self, text: &str) -> &Tui {
-        let (col, row) = self.find(text);
-        let (col, row) = (col + 1, row + 1);
-        self.send(&format!("\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m"))
+        self.drag(self.find(text), self.find(text))
+    }
+
+    /// Presses the left button at a column and row, moves the mouse and lets go there.
+    fn drag(&self, from: (u16, u16), to: (u16, u16)) -> &Tui {
+        let at = |button: u8, (col, row): (u16, u16), end: char| {
+            format!("\x1b[<{button};{};{}{end}", col + 1, row + 1)
+        };
+        if from != to {
+            self.send(&at(0, from, 'M')).send(&at(32, to, 'M'));
+            return self.send(&at(0, to, 'm'));
+        }
+        self.send(&(at(0, from, 'M') + &at(0, to, 'm')))
+    }
+
+    /// Picks `kind` in the grid, by typing its name.
+    #[track_caller]
+    fn pick(&self, kind: &str) -> &Tui {
+        self.sees(GRID).send(kind);
+        self.until(&format!("the grid down to {kind}"), |text| {
+            text.contains(&format!("{GRID} {kind}"))
+        });
+        self.send(ENTER).loses(GRID)
+    }
+
+    /// Waits until pane `title`, like `2 Runs`, starts at `at`, a column and a row.
+    #[track_caller]
+    fn pane_at(&self, title: &str, at: (u16, u16)) -> &Tui {
+        let start = Instant::now();
+        // Its border's corner is just before the title.
+        while self.find(&format!(" {title} ")) != (at.0 + 1, at.1) {
+            assert!(
+                start.elapsed() < PATIENCE,
+                "{title:?} isn't at {at:?}:\n{}",
+                self.text()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        self
     }
 
     fn resize(&self, cols: u16, rows: u16) -> &Tui {
@@ -332,12 +412,17 @@ impl Tui {
         self
     }
 
-    /// Quits with Ctrl+Q, saying yes to closing the Terminal's tabs, and waits for it to end.
+    /// Quits with Ctrl+Q, saying yes to closing what runs, and waits for it to end.
     #[track_caller]
     fn quit(mut self) {
-        self.send(CTRL_Q).sees("Quit?").send("y");
+        self.send(CTRL_Q);
         let start = Instant::now();
+        let mut asked = false;
         loop {
+            if !asked && self.text().contains("Quit?") {
+                asked = true;
+                self.send("y");
+            }
             if let Some(status) = self.child.try_wait().unwrap() {
                 assert!(status.success(), "{status:?}:\n{}", self.text());
                 return;
@@ -349,11 +434,17 @@ impl Tui {
 }
 
 #[test]
-fn it_opens_on_the_project_with_the_watchlists_quotes() {
-    let desk = Desk::new("quotes");
+fn the_first_time_a_grid_asks_what_to_show() {
+    let desk = Desk::new("first");
     let tui = desk.open();
-    tui.sees("tides")
-        .sees("SP500")
+    tui.sees(GRID).sees("tides");
+    for option in ["Chart", "Watchlist", "Strategies", "Claude Code", "System"] {
+        tui.sees(option);
+    }
+    // Esc leaves the pane empty, and it says how to go on.
+    tui.send(ESC).loses(GRID).sees("Alt+T picks");
+    tui.send(&alt('t')).pick("Watchlist");
+    tui.sees("SP500")
         .sees("6,912.40")
         .sees("▲0.41%")
         .sees("▼1.72%");
@@ -366,49 +457,138 @@ fn it_opens_on_the_project_with_the_watchlists_quotes() {
 }
 
 #[test]
+fn panes_split_every_way_and_go_resize_zoom_and_close() {
+    let desk = Desk::new("split");
+    let tui = desk.start();
+    tui.pane_at("1 Watchlist", (0, 0));
+    tui.send(&split(RIGHT)).pick("Runs");
+    tui.pane_at("2 Runs", (80, 0)).sees("No runs yet");
+    tui.send(&split(BELOW)).pick("Data");
+    tui.pane_at("3 Data", (80, 20));
+    tui.send(&go(LEFT)).send(&split(LEFT)).pick("Live");
+    tui.pane_at("1 Live", (0, 0))
+        .pane_at("2 Watchlist", (40, 0));
+    tui.send(&go(RIGHT)).send(&split(ABOVE)).pick("Strategies");
+    tui.pane_at("2 Strategies", (40, 0))
+        .pane_at("3 Watchlist", (40, 20))
+        .pane_at("5 Data", (80, 20));
+
+    // Two columns a press; the Strategies pane has the focus, and the one beside it, in the same
+    // half of the screen, grows with it.
+    tui.send(&resize(RIGHT)).send(&resize(RIGHT));
+    tui.pane_at("4 Runs", (84, 0)).pane_at("5 Data", (84, 20));
+    tui.send(&resize(BELOW)).pane_at("3 Watchlist", (42, 21));
+
+    // Zoomed, only the focused pane shows, and the rest come back as they were.
+    tui.send(&alt('z')).pane_at("2 Strategies", (0, 0));
+    tui.loses("Watchlist").loses("4 Runs");
+    tui.send(&alt('z')).pane_at("4 Runs", (84, 0));
+
+    // By number, by arrow, and closed: the one beside takes the room.
+    tui.send(&alt('5')).send(&alt('w')).loses("Data");
+    tui.pane_at("4 Runs", (84, 0)).sees("No runs yet");
+    tui.send(&go(LEFT)).send(&alt('w')).loses("Strategies");
+    tui.pane_at("2 Watchlist", (42, 0));
+    tui.quit();
+}
+
+#[test]
+fn a_split_is_taken_back_with_esc_and_refused_when_theres_no_room() {
+    let desk = Desk::new("refuse");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).sees(GRID).sees("undo the split");
+    tui.sees(" 2 empty ");
+    tui.send(ESC).loses(GRID).loses("empty");
+    tui.pane_at("1 Watchlist", (0, 0));
+
+    // 39 columns don't hold two panes of 20.
+    tui.resize(39, 24);
+    tui.until("the pane at its new width", |text| {
+        text.lines().next().is_some_and(|line| line.ends_with('╮'))
+    });
+    tui.send(&split(RIGHT)).sees("No room to split");
+    assert!(!tui.text().contains(GRID));
+    // Nor do panes that shrink with the screen crash it.
+    tui.send(&split(BELOW)).pick("Data").sees(" 2 Data ");
+    tui.resize(12, 4).resize(1, 1).resize(160, 40);
+    tui.sees("1 Watchlist").sees("2 Data");
+    tui.quit();
+}
+
+#[test]
 fn a_watched_symbol_charts_and_its_chart_closes_and_comes_back() {
     let desk = Desk::new("chart");
-    let tui = desk.open();
-    tui.sees("6,912.40").send(ENTER);
-    tui.sees("^GSPC · 1d · 299.00").sees("▲");
+    let tui = desk.start();
+    tui.send(ENTER);
+    tui.sees("^GSPC · 1d · 299.00").sees("2 ^GSPC 1d").sees("▲");
     tui.send("[")
         .sees("^GSPC · 4h")
         .send("]")
-        .sees("^GSPC · 1d");
-    tui.send(&alt('w')).loses("^GSPC · 1d");
-    tui.send(&alt('T')).sees("^GSPC · 1d · 299.00");
+        .sees("^GSPC · 1d ·");
+    // Another symbol takes the chart's place, and Alt+Shift+D makes a second chart.
+    tui.send(&go(LEFT)).send(DOWN).send(ENTER);
+    tui.sees("2 BTC-USD 1d").loses("^GSPC");
+    tui.send(&alt('D')).sees("3 BTC-USD 1d");
+    tui.send("[").sees("3 BTC-USD 4h").sees("2 BTC-USD 1d");
+    tui.send(&alt('w')).loses("BTC-USD 4h");
+    tui.send(&alt('T')).sees("3 BTC-USD 4h");
     tui.quit();
 }
 
 #[test]
 fn a_stored_series_backtests_from_the_form_and_the_run_opens() {
     let desk = Desk::new("backtest");
-    let tui = desk.open();
-    tui.sees("6,912.40").send(SHIFT_RIGHT).sees("300");
+    let tui = desk.start();
+    tui.send(&alt('t')).pick("Data").sees("300");
     tui.send("b").sees("Strategy").sees("sma_cross");
     // A mistake stays in the form, under its field.
     tui.send(DOWN).send("QQQ").send(ENTER);
     tui.sees("✗ no 1d bars of SPYQQQ");
     tui.send("\x7f\x7f\x7f").send(ENTER);
-    tui.sees("#1 · 2022-01-0")
+    tui.sees("2 run #1")
+        .sees("#1 · 2022-01-0")
         .sees("Max drawdown")
         .sees("Fills ·");
+    // It opened beside Data, which kept the focus, and the runs list it.
+    tui.send(&split(BELOW)).pick("Runs").sees("▼#");
+    tui.pane_at("2 Runs", (0, 20)).sees("sma_cross  SPY");
     tui.quit();
 }
 
 #[test]
-fn a_shell_runs_commands_and_keeps_its_output_when_the_screen_changes_size() {
+fn a_strategy_is_picked_from_its_pane_to_backtest() {
+    let desk = Desk::new("strategies");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Strategies");
+    tui.sees("sma_cross").sees("fast=20").send(ENTER);
+    tui.sees("Strategy").send(ESC).loses("Strategy");
+    // Its card asks for a backtest at once; Esc leaves the pane, to go on from.
+    tui.send(&split(BELOW)).pick("Backtest");
+    tui.sees("Strategy").send(ESC).loses("Strategy");
+    tui.sees("No run yet");
+    tui.quit();
+}
+
+#[test]
+fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     let desk = Desk::new("shell");
-    let tui = desk.open();
-    tui.sees("6,912.40").sees("claude--session-id");
+    let tui = desk.start();
     // F1's list runs a command from wherever the focus is.
     tui.send(F1).sees("Every command");
-    tui.send("new terminal tab")
-        .sees("New terminal tab")
-        .send(ENTER);
-    tui.loses("Every command").loses("claude--session-id");
+    tui.send("new terminal").sees("New terminal").send(ENTER);
+    tui.loses("Every command").sees("$ ");
     tui.send("echo $((6 * 7))-is-the-answer; pwd").send(ENTER);
     tui.sees("42-is-the-answer").sees("/tides");
+    // Shift+arrows and Ctrl+B are the program's now, not Quantika's.
+    tui.send("cat -v").send(ENTER);
+    tui.send("\x1b[1;2C\x02").sees("^[[1;2C^B");
+    tui.send("\x03");
+    tui.send(&split(BELOW)).pick("Runs");
+    tui.sees("42-is-the-answer").sees("No runs yet");
+    tui.send(&split(RIGHT)).pick("System");
+    tui.sees("42-is-the-answer").send(&alt('w'));
+    tui.send(&alt('w')).loses("No runs yet");
+    tui.sees("42-is-the-answer");
     tui.resize(110, 30)
         .sees("42-is-the-answer")
         .sees("Watchlist");
@@ -416,14 +596,20 @@ fn a_shell_runs_commands_and_keeps_its_output_when_the_screen_changes_size() {
     tui.send("echo still-$((40 + 2))")
         .send(ENTER)
         .sees("still-42");
+    // Its shell ending closes the pane.
+    tui.send("exit").send(ENTER).loses("still-42");
+    tui.pane_at("1 Watchlist", (0, 0));
     tui.quit();
 }
 
 #[test]
-fn reopening_brings_back_the_charts_and_claudes_conversation() {
+fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let desk = Desk::new("reopen");
-    let tui = desk.open();
-    tui.sees("6,912.40").send(ENTER).sees("^GSPC · 1d · 299.00");
+    let tui = desk.start();
+    tui.send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.send(&split(BELOW)).pick("Claude Code");
+    tui.sees("claude--session-id ");
+    tui.send(&resize(LEFT)).pane_at("2 ^GSPC 1d", (78, 0));
     let (col, row) = tui.find("claude--session-id ");
     let line = tui.text().lines().nth(row.into()).unwrap().to_owned();
     let id: String = (line
@@ -437,30 +623,68 @@ fn reopening_brings_back_the_charts_and_claudes_conversation() {
     let tui = desk.open();
     tui.sees(&format!("claude--resume {id}"));
     tui.sees("^GSPC · 1d · 299.00");
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 ^GSPC 1d", (78, 0));
+    let (col, row) = tui.find("claude--resume");
+    assert!(col > 78 && row > 20, "Claude is under the chart: {row}");
+    assert!(!tui.text().contains(GRID));
     tui.quit();
 }
 
 #[test]
-fn the_mouse_charts_a_symbol_and_opens_the_footers_popovers() {
+fn a_session_from_before_panes_split_opens_with_nothing_lost() {
+    let desk = Desk::new("upgrade");
+    desk.start().quit();
+    let path = desk.session();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let old = json!({
+        "root": saved["root"],
+        "tabs": [
+            {"kind": "terminal", "session": null, "name": "logs"},
+            {"kind": "claude", "session": "0a1b2c3d-0000-4000-8000-000000000000"},
+        ],
+        "tab": 1,
+        "monitor": [
+            {"chart": "SPY", "timeframe": "1d", "candles": true, "lowpass": null},
+            {"runs": true},
+        ],
+        "monitor_tab": 0,
+    });
+    fs::write(&path, old.to_string()).unwrap();
+
+    let tui = desk.open();
+    tui.sees("1 Watchlist").sees("6,912.40").sees("3 SPY 1d");
+    tui.sees("claude--session-id 0a1b2c3d");
+    assert!(!tui.text().contains(GRID));
+    // The other tabs come back one by one.
+    tui.send(&alt('3')).send(&alt('T')).sees(" 4 logs ");
+    tui.send(&alt('T')).sees("Runs").sees("No runs yet");
+    tui.send(&alt('T')).sees("No closed pane to reopen");
+    tui.quit();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("\"layout\"") && !saved.contains("\"monitor\""),
+        "{saved}"
+    );
+}
+
+#[test]
+fn the_mouse_picks_drags_and_clicks() {
     let desk = Desk::new("mouse");
     let tui = desk.open();
-    tui.sees("6,912.40")
-        .click("BTC ")
-        .sees("BTC-USD · 1d · 299.00");
-    tui.click("Theme ▴").sees("Quantika Steel").send("\x1b");
+    // A card of the grid, a quote, then an action of the chart's row.
+    tui.sees(GRID).click("Live prices").loses(GRID);
+    tui.sees("6,912.40").click("BTC ");
+    tui.sees("BTC-USD · 1d · 299.00").sees("c Line");
+    tui.click("c Line").sees("c Candles");
+    // The border between them, dragged to the left.
+    tui.pane_at("2 BTC-USD 1d", (80, 0));
+    tui.drag((80, 12), (60, 14))
+        .pane_at("2 BTC-USD 1d", (60, 0));
+    // A double click on a title renames the pane.
+    tui.click("2 BTC-USD").click("2 BTC-USD").sees("Rename");
+    tui.send(ESC).loses("Rename");
+    tui.click("Theme ▴").sees("Quantika Steel").send(ESC);
     tui.loses("Quantika Steel");
-    tui.quit();
-}
-
-#[test]
-fn alt_right_walks_through_every_tab_and_round() {
-    let desk = Desk::new("walk");
-    let tui = desk.open();
-    tui.sees("SP500     6,912.40").send(ALT_RIGHT);
-    tui.sees("SPY      1d       300").send(ALT_RIGHT);
-    tui.sees("Yahoo Fi").loses("SPY      1d");
-    // Claude's tab, the empty Monitor, and the Watchlist again.
-    tui.send(ALT_RIGHT).send(ALT_RIGHT).send(ALT_RIGHT);
-    tui.sees("SP500     6,912.40");
     tui.quit();
 }

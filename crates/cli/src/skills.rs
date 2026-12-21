@@ -243,7 +243,7 @@ pub struct Skill {
     pub locked: bool,
 }
 
-/// The agents the user has: their folder is in HOME, or a tab runs them.
+/// The agents the user has: their folder is in HOME, or a pane runs them.
 pub fn agents(dirs: &Dirs, open: &[&str]) -> Vec<&'static Spec> {
     (SPECS.iter())
         .filter(|spec| open.contains(&spec.program) || dirs.home(spec, spec.config).is_dir())
@@ -731,8 +731,8 @@ const NAME_WIDTH: usize = 30;
 /// What a row of the Skills popover is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Row {
-    /// A tab that runs a skills agent, by its number.
-    Tab { number: u64, active: bool },
+    /// A pane that runs a skills agent, by its program's number.
+    Pane { number: u64, active: bool },
     /// An agent's name and how many skills it has.
     Header,
     /// The `skill`th skill of the `agent`th agent.
@@ -744,29 +744,29 @@ pub enum Row {
 pub struct View {
     pub agents: Vec<(&'static Spec, Vec<Skill>)>,
     pub rows: Vec<Row>,
-    /// The skills the active Claude tab's conversation has called.
+    /// The skills the active Claude's conversation has called.
     pub used: HashSet<String>,
 }
 
 impl View {
-    /// The rows for `tabs`: the tabs that run a skills agent, then each agent's skills, the
-    /// active tab's agent first.
-    pub fn rebuild(&mut self, tabs: &[Running]) -> Vec<String> {
+    /// The rows for `programs`: those that are a skills agent, then each agent's skills, the
+    /// active program's first.
+    pub fn rebuild(&mut self, programs: &[Running]) -> Vec<String> {
         let mut items = Vec::new();
         self.rows.clear();
-        for tab in tabs {
-            if let Some(spec) = spec_of(tab.kind.name()) {
-                items.push(format!("Tab {} · {}", tab.title, spec.label));
-                self.rows.push(Row::Tab {
-                    number: tab.number,
-                    active: tab.active,
+        for program in programs {
+            if let Some(spec) = spec_of(program.kind.name()) {
+                items.push(format!("Pane {} · {}", program.title, spec.label));
+                self.rows.push(Row::Pane {
+                    number: program.number,
+                    active: program.active,
                 });
             }
         }
-        let active = tabs
+        let active = programs
             .iter()
-            .find(|tab| tab.active)
-            .map(|tab| tab.kind.name());
+            .find(|program| program.active)
+            .map(|program| program.kind.name());
         let mut order: Vec<usize> = (0..self.agents.len()).collect();
         order.sort_by_key(|&agent| Some(self.agents[agent].0.program) != active);
         let shown = |spec: &Spec, skill: &Skill| match spec.call {
@@ -811,10 +811,10 @@ impl View {
         items
     }
 
-    /// The ✓ of row `index`: the tab skills go to, and the skills that are on.
+    /// The ✓ of row `index`: the program skills go to, and the skills that are on.
     pub fn mark(&self, index: usize) -> Option<bool> {
         match *self.rows.get(index)? {
-            Row::Tab { active, .. } => Some(active),
+            Row::Pane { active, .. } => Some(active),
             Row::Skill { agent, skill } => Some(self.agents[agent].1[skill].on),
             Row::Header => None,
         }

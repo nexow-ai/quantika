@@ -1,6 +1,6 @@
 //! Claude Code, and the other coding agents' CLIs, run unmodified in the Terminal pane. People sign
 //! in through their own logins, with their plan or a key. Quantika never sees or stores those
-//! credentials: each tab is a terminal running `claude`, `codex` and the like, as if it had been
+//! credentials: each pane is a terminal running `claude`, `codex` and the like, as if it had been
 //! typed in a shell. From kalipso's claude.rs, adapted: the install question's OSC is quantika's,
 //! and `claude_dir` comes from kalipso's ide.rs.
 
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use portable_pty::CommandBuilder;
 
-/// The models and efforts a new Claude tab can start with, chosen in the footer's Claude popover.
+/// The models and efforts a new Claude can start with, chosen in the footer's Claude popover.
 /// `/model` and `/effort` change them within a session.
 pub const MODELS: [&str; 4] = [
     "claude-fable-5-2",
@@ -19,7 +19,7 @@ pub const MODELS: [&str; 4] = [
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// The model and effort until the user picks others.
 pub const DEFAULT: (&str, &str) = ("claude-opus-5-5", "xhigh");
-/// Told to every Claude tab, as a folder opened as a project may not have the rules a new project
+/// Told to every Claude, as a folder opened as a project may not have the rules a new project
 /// starts with, and may be a Quantika checkout.
 const RULES: &str = "You are in Quantika's terminal app, in the user's project folder. A trading \
     strategy you write goes in this folder as strategies/NAME.rs, with an ENTRY named NAME, and \
@@ -29,7 +29,7 @@ const RULES: &str = "You are in Quantika's terminal app, in the user's project f
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// A coding agent's CLI other than Claude Code, which runs as it is, offered for install first if
-/// it's missing. It can't be told a session id, so a reopened tab runs it with `resume`, which
+/// it's missing. It can't be told a session id, so a reopened pane runs it with `resume`, which
 /// picks up its last session there: as close as it gets to its own.
 #[derive(PartialEq, Eq, Debug)]
 pub struct Agent {
@@ -100,7 +100,7 @@ pub static AGENTS: [Agent; 11] = [
         "curl https://cursor.com/install -fsS | bash",
         &["resume"],
     ),
-    // No flag picks up Amp's last thread, so a reopened tab starts a new one.
+    // No flag picks up Amp's last thread, so a reopened pane starts a new one.
     agent_row(
         "Amp",
         "amp",
@@ -149,10 +149,10 @@ start() {
 }
 
 start "$@"
-printf "%s isn't installed. Its official installer is:\n\n    %s\n\nClick Install, or type y and press Enter, to run it here. Anything else closes this tab.\n" "$name" "$install"
+printf "%s isn't installed. Its official installer is:\n\n    %s\n\nClick Install, or type y and press Enter, to run it here. Anything else closes this pane.\n" "$name" "$install"
 # Quantika shows an Install button while this is on, and a click on it types y.
 printf '\033]quantika-install;on\007'
-# Only an explicit yes runs it: an Enter typed ahead, while picking the tab, must not.
+# Only an explicit yes runs it: an Enter typed ahead, while picking it, must not.
 read -r answer || exit 1
 printf '\033]quantika-install;off\007'
 case $answer in
@@ -160,12 +160,12 @@ y | Y | yes | Yes) ;;
 *) exit 1 ;;
 esac
 sh -c "$install" && start "$@"
-printf "\n%s didn't install. Press Enter to close this tab.\n" "$name"
+printf "\n%s didn't install. Press Enter to close this pane.\n" "$name"
 read -r _"#;
 
-/// The command for a Claude tab in `root`, with `env` added to what it inherits, running
+/// The command for a Claude in `root`, with `env` added to what it inherits, running
 /// `model` at `effort`. The conversation is `id`'s: resumed if `resume`, as it has been saved,
-/// or else started under that id, so the tab can resume it when Quantika reopens. A `prompt` is
+/// or else started under that id, so its pane can resume it when Quantika reopens. A `prompt` is
 /// sent as the first message.
 pub fn launch(
     root: &Path,
@@ -184,7 +184,7 @@ pub fn launch(
     command
 }
 
-/// The command for `agent`'s tab in `root`, with `env` added to what it inherits. With `resume`,
+/// The command for `agent` in `root`, with `env` added to what it inherits. With `resume`,
 /// it picks up the last session there.
 pub fn agent(agent: &Agent, root: &Path, env: &[(String, String)], resume: bool) -> CommandBuilder {
     let mut command = command(agent.program, agent.label, agent.install, root, env);
@@ -242,7 +242,7 @@ pub fn new_id() -> String {
     )
 }
 
-/// `program` in `root`, or its installer. `env` is added to what the tab inherits.
+/// `program` in `root`, or its installer. `env` is added to what it inherits.
 fn command(
     program: &str,
     name: &str,

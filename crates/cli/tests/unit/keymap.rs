@@ -2,6 +2,7 @@
 //! they reach private items.
 
 use super::*;
+use crate::panes::KINDS;
 
 #[test]
 fn every_button_runs_a_command_and_names_are_unique() {
@@ -19,5 +20,19 @@ fn every_button_runs_a_command_and_names_are_unique() {
         Popover::Theme,
     ] {
         assert!(popover_command(kind).is_some(), "{kind:?}");
+    }
+}
+
+#[test]
+fn every_kind_of_pane_opens_from_f1_and_every_place_is_one() {
+    for kind in KINDS {
+        let opens =
+            |command: &Command| matches!(command.action, Action::Open(key) if key == kind.key);
+        assert!(COMMANDS.iter().any(opens), "nothing opens {}", kind.key);
+    }
+    for command in COMMANDS {
+        if let Place::Kind(key) = command.place {
+            assert!(crate::panes::kind(key).is_some(), "{}: {key}", command.name);
+        }
     }
 }
