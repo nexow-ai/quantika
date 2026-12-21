@@ -3,10 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::{Constraint, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType};
+use ratatui::widgets::{Block, BorderType, Cell, Row, Table};
 use unicode_width::UnicodeWidthStr;
 
 use crate::theme::{FALL, MUTED, RISE};
@@ -51,6 +51,39 @@ impl<T: PartialEq> Clicks<T> {
         self.0 = (!double).then(|| (target, Instant::now()));
         double
     }
+}
+
+/// A table's column: its header, its width, and its rank, 0 for one that always shows.
+pub type Column<'a> = (Cell<'a>, Constraint, u8);
+
+/// A table with the columns that fit in `width`, those of the lowest ranks first: a pane can be
+/// narrow, and a number with its first digits cut off reads as another.
+pub fn table<'a>(width: u16, columns: Vec<Column<'a>>, rows: Vec<Vec<Cell<'a>>>) -> Table<'a> {
+    let mut order: Vec<usize> = (0..columns.len()).collect();
+    order.sort_by_key(|&at| columns[at].2);
+    let mut left = i32::from(width) + 1;
+    let mut fits = vec![false; columns.len()];
+    for at in order {
+        let (_, constraint, rank) = &columns[at];
+        let least = match constraint {
+            Constraint::Length(width) | Constraint::Min(width) => i32::from(*width),
+            _ => 16,
+        } + 1; // And the space before the next.
+        if *rank == 0 || least <= left {
+            (fits[at], left) = (true, left - least);
+        }
+    }
+    let shown = |cells: Vec<Cell<'a>>| {
+        let cells = cells.into_iter().zip(&fits).filter(|(_, fits)| **fits);
+        Row::new(cells.map(|(cell, _)| cell))
+    };
+    let widths: Vec<Constraint> = (columns.iter().zip(&fits))
+        .filter(|(_, fits)| **fits)
+        .map(|(column, _)| column.1)
+        .collect();
+    let rows: Vec<Row> = rows.into_iter().map(shown).collect();
+    let header = shown(columns.into_iter().map(|column| column.0).collect());
+    Table::new(rows, widths).header(header.style(Style::new().fg(MUTED)))
 }
 
 /// A row of tab titles, scrolled so the active one is always visible. A … stands for the tabs
@@ -183,5 +216,59 @@ pub fn direction_color(change: f64) -> Color {
         FALL
     } else {
         MUTED
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_table_drops_columns_and_never_cuts_a_number() {
+        let right = |text: &'static str| Cell::from(Line::from(text).right_aligned());
+        let screen = |width: u16| {
+            let columns = vec![
+                (Cell::from("name"), Constraint::Min(6), 0),
+                (right("price"), Constraint::Length(9), 2),
+                (right("change"), Constraint::Length(7), 1),
+                (Cell::from("open"), Constraint::Length(4), 3),
+            ];
+            let rows = vec![vec![
+                "SP500".into(),
+                right("61,438.76"),
+                right("+12.34%"),
+                "yes".into(),
+            ]];
+            let backend = ratatui::backend::TestBackend::new(width, 2);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let table = table(width, columns, rows);
+            terminal
+                .draw(|frame| frame.render_widget(table, frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            (0..width)
+                .map(|x| buffer[(x, 1)].symbol())
+                .collect::<String>()
+        };
+        assert_eq!(screen(29), "SP500  61,438.76 +12.34% yes ");
+        assert_eq!(
+            screen(24),
+            "SP500  61,438.76 +12.34%",
+            "no room for the last"
+        );
+        assert_eq!(screen(20), "SP500   +12.34% yes ", "the price goes first");
+        for width in 1..40 {
+            let row = screen(width);
+            assert_eq!(
+                row.contains("438"),
+                row.contains("61,438.76"),
+                "{width}: {row}"
+            );
+            assert_eq!(
+                row.contains("34%"),
+                row.contains("+12.34%"),
+                "{width}: {row}"
+            );
+        }
     }
 }

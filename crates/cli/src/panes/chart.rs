@@ -1,0 +1,470 @@
+//! A chart: one symbol at a timeframe of the row above it, as candles or a line.
+
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use quantika_core::time::{fmt_date, fmt_ts};
+use quantika_core::{Bar, Interval};
+use quantika_data::yahoo::format_price;
+use quantika_engine::indicators::LowPass;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use serde_json::{Value, json};
+
+use super::bars::{Bars, DAILY, Key, TIMEFRAMES, resample};
+use super::pictures::{Pictures, compact};
+use super::{Action, Cmd, Shared, View, hint};
+use crate::chart::{self, Plot};
+use crate::media;
+use crate::theme::MUTED;
+use crate::ui::{self, TabHits, tab_line};
+
+/// The fewest bars a chart zooms in to.
+const FEWEST: usize = 10;
+
+/// What part of a chart shows: how many bars, a column each until zoomed, how many of the newest
+/// are scrolled off to the right, and the bar the cursor is on, counted from the oldest.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Window {
+    pub bars: Option<usize>,
+    pub end: usize,
+    pub cursor: Option<usize>,
+}
+
+impl Window {
+    /// Of `len` bars, with `columns` of room: the first shown and how many.
+    pub fn window(&self, len: usize, columns: usize) -> (usize, usize) {
+        let count = self.bars.unwrap_or(columns).min(len).max(FEWEST.min(len));
+        let end = self.end.min(len - count);
+        (len - end - count, count)
+    }
+
+    /// Zooms, scrolls or moves the cursor over `len` bars with `columns` of room, by `code`.
+    /// Returns whether it was one of those keys.
+    fn on_key(&mut self, code: KeyCode, len: usize, columns: usize) -> bool {
+        if len == 0 {
+            return false;
+        }
+        let (start, count) = self.window(len, columns);
+        match code {
+            KeyCode::Char('+' | '=') => self.bars = Some((count * 4 / 5).max(FEWEST)),
+            KeyCode::Char('-') => self.bars = Some((count * 5 / 4 + 1).min(len)),
+            KeyCode::PageUp => self.end += count / 2,
+            KeyCode::PageDown => self.end = self.end.min(len - count).saturating_sub(count / 2),
+            KeyCode::Home => self.end = len,
+            KeyCode::End => self.end = 0,
+            KeyCode::Esc => self.cursor = None,
+            KeyCode::Left | KeyCode::Right if len > 0 => {
+                let at = self.cursor.unwrap_or(start + count - 1);
+                let at = match code {
+                    KeyCode::Left => at.saturating_sub(1),
+                    _ => (at + 1).min(len - 1),
+                };
+                // The view follows the cursor out of it.
+                let end = len - 1 - at;
+                self.end = self
+                    .end
+                    .min(len - count)
+                    .clamp(end.saturating_sub(count - 1), end);
+                self.cursor = Some(at);
+            }
+            _ => return false,
+        }
+        let (_, count) = self.window(len, columns);
+        self.end = self.end.min(len - count);
+        true
+    }
+}
+
+#[derive(Default)]
+pub struct Chart {
+    /// As the command line names it: `SPY`, `binance:BTCUSDT`. Empty before one is picked.
+    symbol: String,
+    pub timeframe: usize,
+    candles: bool,
+    /// The period of the low-pass filter over its closes, if it has one.
+    lowpass: Option<usize>,
+    window: Window,
+    pictures: Pictures,
+    /// Where its bars were drawn, the first shown and how many, for clicks; and how many it has
+    /// and the columns they had, for its keys.
+    plot: Option<(Rect, usize, usize)>,
+    size: (usize, usize),
+    /// Where its timeframes were drawn.
+    frames: TabHits,
+}
+
+impl Chart {
+    /// The chart `saved` gave, or one with no symbol yet.
+    pub fn open(saved: &Value) -> Chart {
+        let timeframe = (TIMEFRAMES.iter())
+            .position(|(name, ..)| saved["timeframe"] == *name)
+            .unwrap_or(DAILY);
+        Chart {
+            symbol: saved["symbol"].as_str().unwrap_or_default().to_owned(),
+            timeframe,
+            candles: saved["candles"].as_bool().unwrap_or(true),
+            lowpass: (saved["lowpass"].as_u64()).and_then(|n| usize::try_from(n).ok()),
+            ..Chart::default()
+        }
+    }
+
+    /// Charts another symbol, at the same timeframe.
+    pub fn set_symbol(&mut self, symbol: String) {
+        self.symbol = symbol;
+        self.window = Window::default();
+    }
+
+    /// Draws a low-pass filter of `period` bars over it, or none.
+    pub fn set_lowpass(&mut self, period: Option<usize>) {
+        self.lowpass = period;
+    }
+
+    /// Goes to another timeframe, whose bars are others: its view starts afresh.
+    pub fn set_timeframe(&mut self, timeframe: usize) {
+        self.timeframe = timeframe.min(TIMEFRAMES.len() - 1);
+        self.window = Window::default();
+    }
+
+    /// The bars it shows: its symbol and interval.
+    fn bars(&self) -> Key {
+        (self.symbol.clone(), TIMEFRAMES[self.timeframe].1)
+    }
+}
+
+impl View for Chart {
+    fn key(&self) -> &'static str {
+        "chart"
+    }
+
+    fn title(&self, _: &Shared) -> String {
+        match self.symbol.as_str() {
+            "" => "Chart".into(),
+            symbol => format!("{symbol} {}", TIMEFRAMES[self.timeframe].0),
+        }
+    }
+
+    fn actions(&self) -> &'static [Action] {
+        use KeyCode::{Char, Enter};
+        match (self.symbol.is_empty(), self.candles) {
+            (true, _) => &[("↵ Symbol", Enter)],
+            (false, true) => &[
+                ("[ Shorter", Char('[')),
+                ("] Longer", Char(']')),
+                ("c Line", Char('c')),
+                ("l Low-pass", Char('l')),
+                ("+ Zoom in", Char('+')),
+                ("- Zoom out", Char('-')),
+                ("r Refresh", Char('r')),
+                ("↵ Symbol", Enter),
+            ],
+            (false, false) => &[
+                ("[ Shorter", Char('[')),
+                ("] Longer", Char(']')),
+                ("c Candles", Char('c')),
+                ("l Low-pass", Char('l')),
+                ("+ Zoom in", Char('+')),
+                ("- Zoom out", Char('-')),
+                ("r Refresh", Char('r')),
+                ("↵ Symbol", Enter),
+            ],
+        }
+    }
+
+    fn opened(&self) -> Cmd {
+        match self.symbol.is_empty() {
+            true => Cmd::AskChart,
+            false => Cmd::None,
+        }
+    }
+
+    /// `[`/`]` change its timeframe, `c` its kind, `l` asks for its low-pass filter's period,
+    /// `r` fetches it again and Enter asks for another symbol; ←/→ move its cursor (Esc hides
+    /// it), `+`/`-` zoom, PgUp/PgDn scroll and Home/End go to its oldest and newest bars.
+    fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
+        match key.code {
+            KeyCode::Enter => return Cmd::AskChart,
+            _ if self.symbol.is_empty() => {}
+            code if self.window.on_key(code, self.size.0, self.size.1) => {}
+            KeyCode::Char('[') => self.set_timeframe(self.timeframe.saturating_sub(1)),
+            KeyCode::Char(']') => self.set_timeframe(self.timeframe + 1),
+            KeyCode::Char('c') => self.candles = !self.candles,
+            KeyCode::Char('l') => return Cmd::AskLowPass(self.lowpass),
+            KeyCode::Char('r') => shared.bars.refresh(&self.bars()),
+            _ => {}
+        }
+        Cmd::None
+    }
+
+    /// A click on a timeframe goes to it, and on a bar puts the cursor on it. The wheel zooms.
+    fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
+        let at = (mouse.column, mouse.row).into();
+        if let Some((area, start, count)) = self.plot.filter(|(area, ..)| area.contains(at)) {
+            let (len, columns) = self.size;
+            let mut zoom = |key| {
+                self.window.on_key(KeyCode::Char(key), len, columns);
+            };
+            match mouse.kind {
+                MouseEventKind::ScrollUp => zoom('+'),
+                MouseEventKind::ScrollDown => zoom('-'),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let column = usize::from(mouse.column - area.x);
+                    let at = column * count / usize::from(area.width.max(1));
+                    self.window.cursor = Some(start + at.min(count.saturating_sub(1)));
+                }
+                _ => {}
+            }
+        } else if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && let Some(timeframe) = self.frames.at(mouse.column, mouse.row)
+        {
+            self.set_timeframe(timeframe);
+        }
+        Cmd::None
+    }
+
+    fn tend(&mut self, shared: &mut Shared) -> bool {
+        !self.symbol.is_empty() && (shared.bars).tend(self.bars(), &shared.catalog, &shared.tx)
+    }
+
+    fn saved(&self, _: &Shared) -> Value {
+        json!({
+            "symbol": self.symbol,
+            "timeframe": TIMEFRAMES[self.timeframe].0,
+            "candles": self.candles,
+            "lowpass": self.lowpass,
+        })
+    }
+
+    fn shows(&self, saved: &Value) -> bool {
+        saved["symbol"] == self.symbol.as_str()
+    }
+
+    /// A chart: its timeframes, its title and the bar under the cursor, then the picture, with
+    /// prices on its right and times under it.
+    fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, shared: &mut Shared) {
+        (self.frames, self.plot) = (TabHits::default(), None);
+        if self.symbol.is_empty() {
+            return hint(
+                frame,
+                area,
+                "Enter picks a symbol to chart. So does Enter on one in the Watchlist or Data.",
+            );
+        }
+        let (symbol, timeframe) = (self.symbol.as_str(), self.timeframe);
+        let (candles, lowpass, window) = (self.candles, self.lowpass, self.window);
+        let [frames, heading, info, plot, times] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let labels = TIMEFRAMES.map(|(name, ..)| name.to_owned());
+        let (line, hits) = tab_line(&labels, &[], timeframe, frames);
+        self.frames = hits;
+        frame.render_widget(Paragraph::new(line), frames);
+
+        let (name, interval, factor) = TIMEFRAMES[timeframe];
+        let key = (symbol.to_owned(), interval);
+        let muted = Style::new().fg(MUTED);
+        let Some(Bars { bars, decimals, at }) = shared.bars.get(&key) else {
+            let text = match shared.bars.error(&key) {
+                Some(err) => format!("Can't chart {symbol}: {err}"),
+                None => format!("Fetching {symbol} {name}…"),
+            };
+            frame.render_widget(Paragraph::new(text).style(muted), heading);
+            return;
+        };
+        let (decimals, fetched) = (*decimals, at.is_some());
+        let bars = match factor {
+            1 => bars.clone(),
+            _ => resample(bars, interval.nanos() * factor as i64),
+        };
+        if bars.is_empty() || plot.height == 0 {
+            return;
+        }
+        let price = |value: f64| format_price(value, decimals);
+        // Room on the right for the widest price.
+        let (low, high) = chart::range(&bars);
+        let axis = (price(high).len().max(price(low).len()) + 1) as u16;
+        let picture = Rect {
+            width: plot.width.saturating_sub(axis),
+            ..plot
+        };
+        let columns = usize::from(picture.width);
+        let (start, count) = window.window(bars.len(), columns);
+        self.size = (bars.len(), columns);
+        let shown = &bars[start..start + count];
+        let (first, last) = (&shown[0], &shown[count - 1]);
+        let change = match first.open.0 {
+            0 => 0.0,
+            _ => (last.close.to_f64() / first.open.to_f64() - 1.0) * 100.0,
+        };
+
+        let arrow = if change >= 0.0 { "▲" } else { "▼" };
+        let mut title = vec![
+            Span::raw(format!(
+                "{symbol} · {name} · {} ",
+                price(last.close.to_f64())
+            )),
+            Span::styled(
+                format!("{arrow}{:.2}%", change.abs()),
+                Style::new().fg(ui::direction_color(change)),
+            ),
+        ];
+        let source = match (fetched, shared.bars.is_pending(&key)) {
+            (_, true) => " · updating",
+            (false, false) => " · from the catalog",
+            (true, false) => "",
+        };
+        title.push(Span::styled(source, muted));
+        frame.render_widget(Paragraph::new(Line::from(title)), heading);
+
+        // The bar under the cursor, else the newest.
+        let cursor = window
+            .cursor
+            .filter(|at| (start..start + count).contains(at));
+        let under = &bars[cursor.unwrap_or(start + count - 1)];
+        let when = |bar: &Bar| match interval < Interval::D1 {
+            true => fmt_ts(bar.ts),
+            false => fmt_date(bar.ts),
+        };
+        let mut values = vec![Span::styled(when(under), muted)];
+        let ohlc = [
+            ("O", under.open),
+            ("H", under.high),
+            ("L", under.low),
+            ("C", under.close),
+        ];
+        for (label, value) in ohlc {
+            values.push(Span::styled(format!("  {label} "), muted));
+            values.push(Span::raw(price(value.to_f64())));
+        }
+        values.push(Span::styled("  V ", muted));
+        values.push(Span::raw(compact(under.volume.to_f64())));
+        // Over every bar, so the filter has settled by the first one shown.
+        let filtered: Vec<f64> = lowpass.map_or_else(Vec::new, |period| {
+            let mut filter = LowPass::new(period);
+            (bars.iter())
+                .map(|bar| {
+                    filter.update(bar.close.to_f64());
+                    filter.value().unwrap_or_default()
+                })
+                .collect()
+        });
+        if let (Some(period), Some(value)) = (lowpass, filtered.get(start + count - 1)) {
+            let value = cursor.map_or(*value, |at| filtered[at]);
+            values.push(Span::styled(format!("  LP{period} "), muted));
+            values.push(Span::styled(price(value), Style::new().fg(chart::OVERLAY)));
+        }
+        frame.render_widget(Paragraph::new(Line::from(values)), info);
+
+        // The picture, drawn again only when what it shows changed.
+        let range = chart::range(shown);
+        let drawn =
+            format!("chart {key:?} {candles} {lowpass:?} {last:?} {start} {count} {cursor:?}");
+        let candles = Plot {
+            bars: shown,
+            candles,
+            overlay: filtered.get(start..start + count).unwrap_or_default(),
+            cursor: cursor.map(|at| at - start),
+            range,
+        };
+        // ponytail: draws and sends the whole picture again on each change; keep a picture
+        // of the bars and draw only the cursor over it if moving it gets slow.
+        let render = |width, height| chart::render(&candles, width, height);
+        let pixels = (self.pictures).picture(frame, picture, (0, drawn), render);
+        let (_, height) = media::cell_size();
+        self.plot = Some((picture, start, count));
+
+        // Prices down the right, on every few rows of the prices' part, and the last one.
+        let rows = (chart::prices_height(pixels.1) / f32::from(height.max(1))) as u16;
+        let price_at = |row: u16| {
+            let middle =
+                (f32::from(row) + 0.5) * f32::from(height) / chart::prices_height(pixels.1);
+            range.1 - f64::from(middle) * (range.1 - range.0)
+        };
+        let gap = (rows / 5).max(2);
+        let x = picture.right();
+        for row in (0..rows).step_by(usize::from(gap)) {
+            let label = Paragraph::new(price(price_at(row)))
+                .style(muted)
+                .right_aligned();
+            frame.render_widget(label, Rect::new(x, plot.y + row, axis, 1));
+        }
+        let fraction = (range.1 - last.close.to_f64()) / (range.1 - range.0);
+        let row = (fraction * f64::from(chart::prices_height(pixels.1)) / f64::from(height)) as u16;
+        if row < plot.height {
+            let style = Style::new()
+                .fg(Color::Black)
+                .bg(ui::direction_color(change));
+            let label = Paragraph::new(price(last.close.to_f64()))
+                .style(style)
+                .right_aligned();
+            frame.render_widget(label, Rect::new(x, plot.y + row, axis, 1));
+        }
+
+        // Times along the bottom, as far apart as they are wide.
+        let sample = when(last);
+        let spacing = (sample.len() + 3) as u16;
+        let mut column = 0;
+        while column + spacing <= picture.width {
+            let at = start + usize::from(column) * count / columns.max(1);
+            let label = Paragraph::new(when(&bars[at])).style(muted);
+            let room = Rect::new(times.x + column, times.y, spacing, 1);
+            frame.render_widget(label, room);
+            column += spacing;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chart_s_zoom_scroll_and_cursor_stay_inside_its_bars() {
+        use KeyCode::{Char, End, Esc, Home, Left, PageUp, Right};
+        let mut view = Window::default();
+        let key = |view: &mut Window, code| view.on_key(code, 100, 40);
+        // 100 bars in 40 columns: the newest 40, one a column.
+        assert_eq!(view.window(100, 40), (60, 40));
+        assert_eq!(view.window(5, 40), (0, 5), "fewer bars than columns");
+        key(&mut view, Char('+'));
+        assert_eq!(view.window(100, 40), (68, 32));
+        for _ in 0..20 {
+            key(&mut view, Char('+'));
+        }
+        assert_eq!(view.window(100, 40), (90, FEWEST));
+        for _ in 0..30 {
+            key(&mut view, Char('-'));
+        }
+        assert_eq!(view.window(100, 40), (0, 100));
+
+        let mut view = Window::default();
+        key(&mut view, PageUp);
+        assert_eq!(view.window(100, 40), (40, 40));
+        key(&mut view, Home);
+        assert_eq!(view.window(100, 40), (0, 40));
+        key(&mut view, End);
+        assert_eq!(view.window(100, 40), (60, 40));
+        // The cursor starts by the newest bar, and the view follows it out of the window.
+        key(&mut view, Left);
+        assert_eq!(view.cursor, Some(98));
+        for _ in 0..50 {
+            key(&mut view, Left);
+        }
+        let (start, count) = view.window(100, 40);
+        assert_eq!(view.cursor, Some(48));
+        assert!((start..start + count).contains(&48), "{start} {count}");
+        for _ in 0..200 {
+            key(&mut view, Right);
+        }
+        assert_eq!((view.cursor, view.window(100, 40)), (Some(99), (60, 40)));
+        key(&mut view, Esc);
+        assert_eq!(view.cursor, None);
+        assert!(!Window::default().on_key(Char('+'), 0, 40), "no bars yet");
+    }
+}

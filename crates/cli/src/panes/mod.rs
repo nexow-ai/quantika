@@ -1,0 +1,594 @@
+//! What a pane can show. [`KINDS`] lists it all: the grid that asks what a new pane shows, the
+//! saved sessions and the tests read it from there. Each kind is a [`View`] in a
+//! file of its own, with what only its pane needs; what several panes need is in [`Shared`].
+
+mod account;
+mod bars;
+mod chart;
+mod data;
+mod live;
+mod pictures;
+mod program;
+mod run;
+mod runs;
+mod strategies;
+mod system;
+mod watchlist;
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::SyncSender;
+use std::thread;
+
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use quantika_core::{Interval, Ts};
+use quantika_data::oanda::Env;
+use quantika_data::yahoo::Quote;
+use quantika_data::{Catalog, RunInfo, SeriesInfo};
+use quantika_run::project::{self, Info};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
+use serde_json::{Value, json};
+
+use crate::app::Event;
+use crate::oanda::{self, Act};
+use crate::term::{self, Terminals};
+use crate::theme::{self, MUTED};
+use crate::ui::{self, Column, TabHits, action_row};
+use crate::usage::Usage;
+
+pub use bars::TIMEFRAMES;
+pub use chart::Chart;
+pub use live::LiveRun;
+pub use program::Program;
+pub use run::RunPane;
+
+/// Something a pane can show.
+pub struct Kind {
+    /// What a saved session calls it.
+    pub key: &'static str,
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Its icon: what's drawn, in `currentColor`, inside a 24 by 24 SVG.
+    pub icon: &'static str,
+    /// A character in its place, where the terminal draws no pictures.
+    pub glyph: &'static str,
+    /// Opens it as `saved`, by [`View::saved`], or afresh when that's null.
+    open: Open,
+}
+
+type Open = fn(&mut Shared, &Value) -> Result<Box<dyn View>, String>;
+
+/// Everything a pane can show, in the order the grid offers it.
+pub const KINDS: &[Kind] = &[
+    Kind {
+        key: "chart",
+        name: "Chart",
+        about: "A symbol's price, as candles or a line",
+        icon: r#"<path d="M7 3v4M7 15v5M17 5v3M17 16v3"/><rect x="4.5" y="7" width="5" height="8" rx="1"/><rect x="14.5" y="8" width="5" height="8" rx="1" fill="currentColor"/>"#,
+        glyph: "▟",
+        open: |_, saved| Ok(Box::new(Chart::open(saved))),
+    },
+    Kind {
+        key: "watchlist",
+        name: "Watchlist",
+        about: "Live prices of the symbols you follow",
+        icon: r#"<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#,
+        glyph: "◉",
+        open: |_, _| Ok(Box::new(watchlist::Watchlist::default())),
+    },
+    Kind {
+        key: "strategies",
+        name: "Strategies",
+        about: "Quantika's and yours, ready to backtest",
+        icon: r#"<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-11 5.5"/>"#,
+        glyph: "⑂",
+        open: |_, _| Ok(Box::new(strategies::Strategies::default())),
+    },
+    Kind {
+        key: "data",
+        name: "Data",
+        about: "The bars you have, and where more come from",
+        icon: r#"<ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8v-13M4 12c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8"/>"#,
+        glyph: "≡",
+        open: |_, saved| Ok(Box::new(data::Data::open(saved))),
+    },
+    Kind {
+        key: "backtest",
+        name: "Backtest",
+        about: "Run a strategy over the past and see how it did",
+        icon: r#"<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5M12 7.5V12l3.5 2"/>"#,
+        glyph: "↺",
+        open: |_, saved| Ok(Box::new(RunPane::open(saved))),
+    },
+    Kind {
+        key: "runs",
+        name: "Runs",
+        about: "Every backtest, to sort and compare",
+        icon: r#"<path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/>"#,
+        glyph: "▤",
+        open: |_, _| Ok(Box::new(runs::Runs::default())),
+    },
+    Kind {
+        key: "live",
+        name: "Live",
+        about: "The live run: its account, orders and log",
+        icon: r#"<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 16a5.7 5.7 0 0 1 0-8M16 8a5.7 5.7 0 0 1 0 8M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14"/>"#,
+        glyph: "●",
+        open: |_, _| Ok(Box::new(live::Live::default())),
+    },
+    Kind {
+        key: "account",
+        name: "Account",
+        about: "An OANDA account's positions and orders",
+        icon: r#"<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M15 14.5h3"/>"#,
+        glyph: "$",
+        open: |_, saved| Ok(Box::new(account::Account::open(saved))),
+    },
+    Kind {
+        key: "terminal",
+        name: "Terminal",
+        about: "A shell in the project's folder",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>"#,
+        glyph: ">",
+        open: |shared, saved| Program::open(shared, term::Kind::Shell, saved),
+    },
+    Kind {
+        key: "claude",
+        name: "Claude Code",
+        about: "Anthropic's coding agent, on this project",
+        icon: r#"<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>"#,
+        glyph: "✻",
+        open: |shared, saved| Program::open(shared, term::Kind::Claude, saved),
+    },
+    Kind {
+        key: "agent",
+        name: "Other agent",
+        about: "Codex, Gemini and more coding agents",
+        icon: r#"<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9.5 4h5M9.5 13v1.5M14.5 13v1.5M2.5 12v4M21.5 12v4"/>"#,
+        glyph: "@",
+        open: program::Agents::open,
+    },
+    Kind {
+        key: "system",
+        name: "System",
+        about: "What the machine and Quantika are using",
+        icon: r#"<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>"#,
+        glyph: "▦",
+        open: |_, _| Ok(Box::new(system::System)),
+    },
+];
+
+/// The kind a session calls `key`.
+pub fn kind(key: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|kind| kind.key == key)
+}
+
+/// A key a pane takes, as its row of actions shows it: `f Fetch`.
+pub type Action = (&'static str, KeyCode);
+
+/// What a pane shows. The pane around it, [`Pane`], draws its border, title and actions.
+pub trait View: Any {
+    /// Its row in [`KINDS`].
+    fn key(&self) -> &'static str;
+
+    /// What it shows now: a symbol, a run.
+    fn title(&self, _: &Shared) -> String {
+        kind(self.key()).map_or_else(String::new, |kind| kind.name.to_owned())
+    }
+
+    /// Its keys' names, for the row under its title. None for no row.
+    fn actions(&self) -> &'static [Action] {
+        &[]
+    }
+
+    /// What to ask as soon as someone picks it: a new chart's symbol.
+    fn opened(&self) -> Cmd {
+        Cmd::None
+    }
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared);
+
+    fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd;
+
+    fn on_mouse(&mut self, _: MouseEvent, _: &mut Shared) -> Cmd {
+        Cmd::None
+    }
+
+    /// Gets what it shows, while it's on the screen, if it's due. Returns whether it changed.
+    fn tend(&mut self, _: &mut Shared) -> bool {
+        false
+    }
+
+    /// The keys of a mode it's in, for the footer.
+    fn hints(&self, _: &Shared) -> Option<&'static str> {
+        None
+    }
+
+    /// What it needs to open the same again. Asked every second.
+    fn saved(&self, _: &Shared) -> Value {
+        json!({})
+    }
+
+    /// What opens another like it.
+    fn copied(&self, shared: &Shared) -> Value {
+        self.saved(shared)
+    }
+
+    /// Lets go of what only it uses. Returns what reopens it.
+    fn close(&mut self, shared: &mut Shared) -> Value {
+        self.saved(shared)
+    }
+
+    /// Whether it already shows what opening its kind as `saved` would.
+    fn shows(&self, _: &Value) -> bool {
+        true
+    }
+}
+
+/// What a key or click in a pane asks of the app.
+pub enum Cmd {
+    None,
+    /// Chart this symbol, at this timeframe if given, and whether to go there.
+    Chart(String, Option<usize>, bool),
+    /// Ask for a symbol to chart.
+    AskChart,
+    /// Ask for the period of the chart's low-pass filter, which is this one's.
+    AskLowPass(Option<usize>),
+    AskWatch,
+    Unwatch(String),
+    /// The watchlist's quotes, now.
+    Refresh,
+    /// The watchlist's change over a longer timeframe, or a shorter one.
+    Timeframe(isize),
+    Fetch(String, Interval),
+    AskFetch,
+    /// A backtest to edit before it runs: this one, or else like the last.
+    AskBacktest(Option<String>),
+    /// A backtest of this strategy, over what the last one was, to edit before it runs.
+    AskStrategy(&'static str),
+    /// Build the project's strategies again.
+    BuildStrategies,
+    OpenRun(i64),
+    /// The run's backtest, to edit and run again.
+    EditRun(i64),
+    DeleteRun(i64),
+    /// The live run to start, to edit.
+    EditLive,
+    /// Start the live run, or attach to the one going.
+    StartLive,
+    StopLive,
+    /// An OANDA account's pane.
+    Account(Env),
+    /// Close or cancel something on an OANDA account, once asked.
+    OandaAct(Env, Act),
+    /// Run this in the pane.
+    Run(term::Kind),
+    /// The actions that didn't fit their row.
+    More,
+}
+
+/// What more than one pane needs.
+pub struct Shared {
+    pub root: PathBuf,
+    pub tx: SyncSender<Event>,
+    pub catalog: Catalog,
+    /// The catalog's series, and its backtest runs, newest first.
+    pub series: Vec<SeriesInfo>,
+    pub runs: Vec<RunInfo>,
+    /// The runs' equity, as they're compared.
+    curves: HashMap<i64, Vec<(Ts, f64)>>,
+    /// Quantika's strategies and the project's, as they were last built.
+    pub strategies: Vec<Info>,
+    /// The watchlist's quotes, what their changes are over, an index into `yahoo::TIMEFRAMES`,
+    /// and whether the last request for them failed.
+    pub quotes: Vec<Quote>,
+    pub timeframe: usize,
+    pub offline: bool,
+    pub bars: bars::Cache,
+    pub live: LiveRun,
+    /// The OANDA accounts, practice's and live's.
+    pub oanda: [oanda::View; 2],
+    pub terms: Terminals,
+    /// What the data home holds, and what the machine and Quantika use.
+    pub stats: Vec<String>,
+    pub usage: Usage,
+}
+
+impl Shared {
+    pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> Shared {
+        Shared {
+            terms: Terminals::new(root.clone(), tx.clone()),
+            root,
+            tx,
+            catalog,
+            series: Vec::new(),
+            runs: Vec::new(),
+            curves: HashMap::new(),
+            strategies: Vec::new(),
+            quotes: Vec::new(),
+            timeframe: quantika_data::yahoo::D1,
+            offline: false,
+            bars: bars::Cache::default(),
+            live: LiveRun::new(),
+            oanda: Default::default(),
+            stats: Vec::new(),
+            usage: Usage::default(),
+        }
+    }
+
+    /// Quantika's strategies and the project's, with the parameters of those built.
+    pub fn all_strategies(&self) -> Vec<Info> {
+        let mut all = project::unbuilt(&self.root);
+        for info in &mut all {
+            if let Some(known) = self.strategies.iter().find(|known| known.name == info.name) {
+                *info = *known;
+            }
+        }
+        all
+    }
+
+    /// Builds the project's strategies on a thread of its own, if it has any, for their
+    /// parameters.
+    pub fn build_strategies(&self) {
+        if project::names(&self.root).is_empty() {
+            return;
+        }
+        let (root, tx) = (self.root.clone(), self.tx.clone());
+        thread::spawn(move || {
+            let built = (std::env::current_exe().map_err(|err| err.to_string()))
+                .and_then(|quantika| project::built(&quantika, &root));
+            let _ = tx.send(Event::Strategies(built));
+        });
+    }
+}
+
+/// A pane: what it shows, the name it was given, if any, and where its actions were drawn.
+pub struct Pane {
+    pub view: Box<dyn View>,
+    pub name: Option<String>,
+    actions: TabHits,
+}
+
+impl Pane {
+    pub fn new(view: Box<dyn View>) -> Pane {
+        Pane {
+            view,
+            name: None,
+            actions: TabHits::default(),
+        }
+    }
+
+    /// One that shows nothing yet.
+    pub fn empty() -> Pane {
+        Pane::new(Box::new(Empty))
+    }
+
+    /// Opens what `saved`, by [`Pane::saved`], says.
+    pub fn open(shared: &mut Shared, saved: &Value) -> Result<Pane, String> {
+        let key = saved["pane"].as_str().unwrap_or_default();
+        let kind = kind(key).ok_or_else(|| format!("no pane shows {key:?}"))?;
+        let mut pane = Pane::new((kind.open)(shared, saved)?);
+        pane.name = saved["name"].as_str().map(str::to_owned);
+        Ok(pane)
+    }
+
+    pub fn saved(&self, shared: &Shared) -> Value {
+        self.labeled(self.view.saved(shared))
+    }
+
+    /// What opens another like it.
+    pub fn copied(&self, shared: &Shared) -> Value {
+        self.labeled(self.view.copied(shared))
+    }
+
+    /// Ends what it runs. Returns what reopens it.
+    pub fn close(&mut self, shared: &mut Shared) -> Value {
+        let saved = self.view.close(shared);
+        self.labeled(saved)
+    }
+
+    fn labeled(&self, mut saved: Value) -> Value {
+        saved["pane"] = json!(self.view.key());
+        if let Some(name) = &self.name {
+            saved["name"] = json!(name);
+        }
+        saved
+    }
+
+    /// Its view, if it's a `V`.
+    pub fn is<V: View>(&self) -> Option<&V> {
+        (self.view.as_ref() as &dyn Any).downcast_ref()
+    }
+
+    pub fn is_mut<V: View>(&mut self) -> Option<&mut V> {
+        (self.view.as_mut() as &mut dyn Any).downcast_mut()
+    }
+
+    pub fn title(&self, shared: &Shared) -> String {
+        (self.name.clone()).unwrap_or_else(|| self.view.title(shared))
+    }
+
+    /// How many of its actions its row shows, before the … for the rest.
+    pub fn actions_shown(&self) -> usize {
+        let all = self.view.actions().len();
+        self.actions
+            .0
+            .iter()
+            .filter(|(index, _)| *index < all)
+            .count()
+    }
+
+    /// Where the action `code` presses was drawn.
+    pub fn action_rect(&self, code: KeyCode) -> Option<Rect> {
+        let index = (self.view.actions().iter()).position(|action| action.1 == code)?;
+        self.actions.rect(index)
+    }
+
+    /// The key of the action clicked, or `None` in it for the … that stands for the rest.
+    pub fn action_at(&self, mouse: MouseEvent) -> Option<Option<KeyCode>> {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+            return None;
+        }
+        let index = self.actions.at(mouse.column, mouse.row)?;
+        Some(self.view.actions().get(index).map(|action| action.1))
+    }
+
+    /// Draws it in `area`, inside its border.
+    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
+        self.actions = TabHits::default();
+        if area.is_empty() {
+            return;
+        }
+        let actions = self.view.actions();
+        if actions.is_empty() {
+            return self.view.draw(frame, area, focused, shared);
+        }
+        let row = Rect { height: 1, ..area };
+        let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
+        let (line, hits) = action_row(&titles, row);
+        self.actions = hits;
+        frame.render_widget(Paragraph::new(line), row);
+        let body = Rect {
+            y: area.y + 1,
+            height: area.height - 1,
+            ..area
+        };
+        if !body.is_empty() {
+            self.view.draw(frame, body, focused, shared);
+        }
+    }
+}
+
+/// A pane nothing was picked for.
+struct Empty;
+
+impl View for Empty {
+    fn key(&self) -> &'static str {
+        ""
+    }
+
+    fn title(&self, _: &Shared) -> String {
+        "empty".into()
+    }
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, _: &mut Shared) {
+        hint(
+            frame,
+            area,
+            "Alt+T picks what this pane shows. Alt+Shift+←→↑↓ splits it.",
+        );
+    }
+
+    fn on_key(&mut self, _: KeyEvent, _: &mut Shared) -> Cmd {
+        Cmd::None
+    }
+
+    fn shows(&self, _: &Value) -> bool {
+        false
+    }
+}
+
+/// Says in gray what to do in an empty pane or list.
+fn hint(frame: &mut Frame, area: Rect, text: &str) {
+    let text = Paragraph::new(text).style(Style::new().fg(MUTED));
+    frame.render_widget(text.wrap(Wrap { trim: true }), area);
+}
+
+/// A table's selected row, and where its rows were drawn, for clicks.
+#[derive(Default)]
+struct List {
+    state: TableState,
+    rows: Rect,
+}
+
+impl List {
+    /// The selected row of `len`.
+    fn selected(&self, len: usize) -> Option<usize> {
+        let last = len.checked_sub(1)?;
+        Some(self.state.selected().unwrap_or(0).min(last))
+    }
+
+    fn step(&mut self, by: isize, len: usize) {
+        if let Some(at) = self.selected(len) {
+            let at = at.saturating_add_signed(by).min(len - 1);
+            self.state.select(Some(at));
+        }
+    }
+
+    /// Moves the selection over `len` rows. Returns whether `code` is one of the keys that do.
+    fn on_key(&mut self, code: KeyCode, len: usize) -> bool {
+        let by = match code {
+            KeyCode::Up | KeyCode::Char('k') => -1,
+            KeyCode::Down | KeyCode::Char('j') => 1,
+            KeyCode::PageUp => -10,
+            KeyCode::PageDown => 10,
+            KeyCode::Home => isize::MIN,
+            KeyCode::End => isize::MAX,
+            _ => return false,
+        };
+        self.step(by, len);
+        true
+    }
+
+    /// The wheel moves the selection and a click on a row selects it. Returns whether one was
+    /// clicked, and if so, whether it was selected already.
+    fn on_mouse(&mut self, mouse: MouseEvent, len: usize) -> Option<bool> {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.step(-1, len),
+            MouseEventKind::ScrollDown => self.step(1, len),
+            MouseEventKind::Down(MouseButton::Left)
+                if self.rows.contains((mouse.column, mouse.row).into()) =>
+            {
+                let at = self.state.offset() + usize::from(mouse.row - self.rows.y);
+                if at < len {
+                    let again = self.state.selected() == Some(at);
+                    self.state.select(Some(at));
+                    return Some(again);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Draws `rows` with those of `columns` that fit.
+    fn draw<'a>(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        columns: Vec<Column<'a>>,
+        rows: Vec<Vec<Cell<'a>>>,
+    ) {
+        self.state.select(self.selected(rows.len()));
+        self.rows = Rect {
+            y: area.y + 1,
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        let highlight = match focused {
+            true => Style::new().fg(Color::Black).bg(theme::accent()),
+            false => Style::new().add_modifier(Modifier::REVERSED),
+        };
+        let table = ui::table(area.width, columns, rows).row_highlight_style(highlight);
+        frame.render_stateful_widget(table, area, &mut self.state);
+    }
+}
+
+/// A number, or its column's name, at the right of its column.
+fn right<'a>(text: impl Into<Line<'a>>) -> Cell<'a> {
+    Cell::from(text.into().right_aligned())
+}
+
+fn muted<'a>(text: impl Into<Span<'a>>) -> Cell<'a> {
+    Cell::from(text.into().style(Style::new().fg(MUTED)))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/panes.rs"]
+mod tests;
