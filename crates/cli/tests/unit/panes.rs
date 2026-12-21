@@ -230,21 +230,28 @@ fn every_pane_reopens_as_it_was() {
 #[test]
 fn every_action_a_pane_names_does_something() {
     let mut rig = Rig::new("actions");
+    // What an action runs says so, and stays until its pane closes.
+    let quantika = rig.root.join("bin/quantika-cli");
+    stub(&quantika, "#!/bin/sh\necho x >> asked\nexec sleep 60\n");
+    rig.shared.quantika = quantika;
+    let asked = |rig: &Rig| fs::read(rig.root.join("asked")).map_or(0, |said| said.len());
     for state in states() {
         let actions = rig.open(state.clone()).view.actions();
         for &(name, code) in actions {
             rig.fill(); // As one before may have changed it.
             let mut pane = rig.open(state.clone());
             let before = rig.draw(&mut pane, 160, 40);
+            let runs = asked(&rig);
             let cmd = rig.press(&mut pane, code);
             let told = !matches!(cmd, Cmd::None);
             // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do.
             let quiet = state["venues"] == true && code == KeyCode::Enter;
             let after = rig.draw(&mut pane, 160, 40);
-            assert!(
-                told || before != after || quiet,
-                "{name:?} in {state} does nothing"
-            );
+            if !(told || before != after || quiet) {
+                until(&format!("{name:?} in {state} does anything"), || {
+                    asked(&rig) > runs
+                });
+            }
         }
     }
 }
