@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::Event;
 use crate::term::{Kind, Term, spawn};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -62,17 +62,10 @@ fn run_claude(home: &Path, shell: &str, path: &str) -> (Term, mpsc::Receiver<Eve
 
 /// Types `text` and presses Enter.
 fn answer(term: &mut Term, text: &str) {
-    let mut scroll = false;
     for c in text.chars() {
-        term.on_key(
-            KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
-            &mut scroll,
-        );
+        term.on_key(KeyCode::Char(c).into());
     }
-    term.on_key(
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        &mut scroll,
-    );
+    term.on_key(KeyCode::Enter.into());
 }
 
 fn exits(term: &mut Term, rx: &mpsc::Receiver<Event>) -> bool {

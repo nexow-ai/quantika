@@ -1,7 +1,6 @@
-//! What was open in a project, saved as it changes and reopened next time: the Terminal pane's
-//! tabs, Claude's with their conversations, and the Monitor's charts and runs. Also where the
-//! settings live, and writing both safely. From kalipso's session.rs, adapted: Monitor tabs in
-//! place of the editor's files, and `write_atomic` from kalipso's editor.rs.
+//! Where a project's layout is saved as it changes, to reopen next time, and how one saved by
+//! the three panes before 0.21 reads now. Also where the settings live, and writing both safely.
+//! From kalipso's session.rs, with `write_atomic` from kalipso's editor.rs.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -10,9 +9,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
-
-use crate::monitor::Monitor;
-use crate::term::{Kind, Terminals};
 
 /// `$XDG_CONFIG_HOME/quantika/config.json`, else `~/.config/quantika/config.json`. Tests get one
 /// of their own each, never the user's.
@@ -152,48 +148,73 @@ pub fn window_tabs(config: &Path, pane: u64) -> Vec<WindowTab> {
         .collect()
 }
 
-/// What's open now in `root`.
-pub fn save(root: &Path, terms: &Terminals, monitor: &Monitor) -> Value {
-    let (tabs, tab) = terms.saved();
-    let tabs: Vec<Value> = (tabs.iter())
-        .map(|(kind, session, name)| {
-            let mut tab = json!({"kind": kind.name(), "session": session});
-            if let Some(name) = name {
-                tab["name"] = json!(name);
-            }
-            tab
-        })
-        .collect();
-    json!({
-        "root": root.to_string_lossy(),
-        "tabs": tabs,
-        "tab": tab,
-        "monitor": monitor.saved(),
-        "monitor_tab": monitor.active,
-    })
-}
-
-/// Reopens what `saved` says was open in `root`. Returns why a tab couldn't start.
-pub fn restore(
-    saved: &Value,
-    root: &Path,
-    terms: &mut Terminals,
-    monitor: &mut Monitor,
-) -> Option<String> {
-    if saved["root"].as_str() != Some(&root.to_string_lossy()) {
-        return None; // Another folder's, whose name came out the same.
+/// A session as the layout reads it. One from before panes could be split had three of them,
+/// two with tabs: `config`'s widths, the watchlist, and the tabs that showed stay on screen, and
+/// the other tabs are as if just closed, for Alt+Shift+T to bring back in order.
+pub fn upgraded(saved: Value, config: &Value) -> Value {
+    if !saved["layout"].is_null() {
+        return saved;
     }
     let list = |key: &str| saved[key].as_array().map_or(&[][..], Vec::as_slice);
-    let index = |key: &str| saved[key].as_u64().unwrap_or(0) as usize;
-    monitor.restore(list("monitor"), index("monitor_tab"));
-    let tabs = (list("tabs").iter())
-        .filter_map(|tab| {
-            let kind = Kind::all().find(|kind| tab["kind"] == kind.name())?;
-            let text = |key: &str| tab[key].as_str().map(str::to_owned);
-            Some((kind, text("session"), text("name")))
-        })
-        .collect();
-    terms.restore(tabs, index("tab"))
+    let program = |tab: &Value| {
+        let kind = tab["kind"].as_str()?;
+        let mut pane = match kind {
+            "terminal" => json!({"pane": "terminal"}),
+            "claude" => json!({"pane": "claude", "session": tab["session"]}),
+            agent => json!({"pane": "agent", "program": agent}),
+        };
+        if tab["name"].is_string() {
+            pane["name"] = tab["name"].clone();
+        }
+        Some(pane)
+    };
+    let shown = |tab: &Value| match tab {
+        _ if tab["chart"].is_string() => {
+            let mut pane = tab.clone();
+            pane["symbol"] = tab["chart"].clone();
+            pane["pane"] = json!("chart");
+            Some(pane)
+        }
+        _ if tab["run"].is_i64() => Some(json!({"pane": "backtest", "run": tab["run"]})),
+        _ if tab["runs"] == true => Some(json!({"pane": "runs"})),
+        _ if tab["live"] == true => Some(json!({"pane": "live"})),
+        _ if tab["oanda"].is_string() => Some(json!({"pane": "account", "env": tab["oanda"]})),
+        _ => None,
+    };
+    // The tab that showed, then the others.
+    let split = |mut panes: Vec<Value>, active: &str| {
+        let at = saved[active].as_u64().unwrap_or(0) as usize;
+        let on = (!panes.is_empty()).then(|| panes.remove(at.min(panes.len() - 1)));
+        (on, panes)
+    };
+    let (program, programs) = split(list("tabs").iter().filter_map(program).collect(), "tab");
+    let (chart, charts) = split(
+        list("monitor").iter().filter_map(shown).collect(),
+        "monitor_tab",
+    );
+    let share = |pane: &str, default: f64| {
+        (config["panes"][pane].as_f64())
+            .filter(|share| (0.05..0.9).contains(share))
+            .unwrap_or(default)
+    };
+    let (left, right) = (share("explorer", 0.2), share("monitor", 0.4));
+    let across = |share: f64, first: Value, second: Value| json!({"split": "across", "share": share, "parts": [first, second]});
+    let middle = ((1.0 - left - right) / (1.0 - left)).clamp(0.1, 0.9);
+    let rest = match (program, chart) {
+        (Some(program), Some(chart)) => Some(across(middle, program, chart)),
+        (one, other) => one.or(other),
+    };
+    let watchlist = json!({"pane": "watchlist"});
+    json!({
+        "root": saved["root"],
+        "layout": match rest {
+            Some(rest) => across(left, watchlist, rest),
+            None => watchlist,
+        },
+        "focus": 0,
+        // The last closed comes back first.
+        "closed": charts.into_iter().rev().chain(programs.into_iter().rev()).collect::<Vec<_>>(),
+    })
 }
 
 /// Creates the temp file for a save. It holds what the real file holds, so it must never be

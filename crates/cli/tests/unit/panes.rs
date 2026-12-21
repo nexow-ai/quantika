@@ -1,0 +1,511 @@
+use std::fs;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, sync_channel};
+
+use quantika_core::time::DAY;
+use quantika_core::{Bar, Price, Qty};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use super::*;
+
+/// Everything panes need, with something of each to show: a series, a run, quotes, a live run,
+/// an OANDA account. Its folder goes with it, and so do the programs it started.
+struct Rig {
+    shared: Shared,
+    root: PathBuf,
+    _rx: Receiver<Event>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Rig {
+    fn new(name: &str) -> Rig {
+        let root =
+            std::env::temp_dir().join(format!("quantika-panes-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("bin")).unwrap();
+        // Never the user's own Claude.
+        stub(&root.join("bin/claude"), "#!/bin/sh\nexec cat\n");
+        let catalog = Catalog::open(&root.join("data")).unwrap();
+        let (tx, rx) = sync_channel(1024);
+        let mut shared = Shared::new(root.clone(), catalog, tx);
+        let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
+        shared.terms.env.push(("PATH".into(), path));
+        let mut rig = Rig {
+            shared,
+            root,
+            _rx: rx,
+        };
+        rig.fill();
+        rig
+    }
+
+    fn fill(&mut self) {
+        let shared = &mut self.shared;
+        shared.strategies = Vec::new();
+        shared.quotes = ["SPY", "BTC-USD"]
+            .map(|symbol| Quote {
+                label: symbol.into(),
+                symbol: symbol.into(),
+                name: symbol.into(),
+                price: 100.0,
+                decimals: 2,
+                change: 1.0,
+                open: true,
+                chart: Vec::new(),
+            })
+            .to_vec();
+        shared.series = vec![series("BTCUSDT", "binance", Interval::H1)];
+        shared.runs = vec![run(1, 0.1, 0.3), run(2, 0.2, 0.1)];
+        for (symbol, interval) in TIMEFRAMES.map(|frame| ("SPY".to_owned(), frame.1)) {
+            shared
+                .bars
+                .on_bars((symbol, interval), Ok((bars(1200, interval), 2)));
+        }
+        let account = json!({"id": "101", "positions": [{"instrument": "EUR_USD",
+            "unrealizedPL": "12.3", "long": {"units": "1000", "averagePrice": "1.08500"},
+            "short": {"units": "0"}}]});
+        shared.oanda = Default::default();
+        for env in &mut shared.oanda {
+            assert!(env.due());
+            env.set(Ok(json!({ "account": account })));
+        }
+    }
+
+    fn open(&mut self, saved: Value) -> Pane {
+        Pane::open(&mut self.shared, &saved).unwrap()
+    }
+
+    /// The screen after drawing `pane` alone on one of `width` by `height`.
+    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
+            .unwrap();
+        // Its colors too, as a selection or a line moves without a word changing.
+        format!("{:?}", terminal.backend().buffer())
+    }
+
+    /// The same, as its rows of text.
+    fn rows(&mut self, pane: &mut Pane, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    fn press(&mut self, pane: &mut Pane, code: KeyCode) -> Cmd {
+        pane.view.on_key(code.into(), &mut self.shared)
+    }
+}
+
+fn stub(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn series(symbol: &str, venue: &str, interval: Interval) -> SeriesInfo {
+    SeriesInfo {
+        id: 1,
+        instrument: quantika_core::Instrument {
+            id: quantika_core::InstrumentId::default(),
+            symbol: symbol.into(),
+            venue: venue.into(),
+            asset_class: quantika_core::AssetClass::Crypto,
+            currency: "USDT".into(),
+            tick: Price::from_f64(0.01),
+            lot: Qty::from_f64(0.001),
+            multiplier: 1,
+            name: symbol.into(),
+        },
+        interval,
+        first: 0,
+        last: 0,
+        count: 10,
+        updated_at: 0,
+    }
+}
+
+fn run(id: i64, total_return: f64, max_drawdown: f64) -> RunInfo {
+    RunInfo {
+        id,
+        created_at: 0,
+        strategy: "sma_cross".into(),
+        spec: "sma_cross --symbols SPY".into(),
+        from: 0,
+        to: 300 * DAY,
+        metrics: vec![
+            ("total_return".into(), total_return),
+            ("max_drawdown".into(), max_drawdown),
+        ],
+    }
+}
+
+fn bars(count: i64, interval: Interval) -> Vec<Bar> {
+    (0..count)
+        .map(|n| {
+            let price = |by: f64| Price::from_f64(100.0 + (n as f64 / 9.0).sin() * 20.0 + by);
+            Bar {
+                ts: n * interval.nanos(),
+                open: price(0.0),
+                high: price(2.0),
+                low: price(-2.0),
+                close: price(1.0),
+                volume: Qty::from_f64(10.0),
+            }
+        })
+        .collect()
+}
+
+/// Every state of every kind of pane worth trying: afresh, and showing something.
+fn states() -> Vec<Value> {
+    let mut states: Vec<Value> = KINDS.iter().map(|kind| json!({"pane": kind.key})).collect();
+    states.extend([
+        json!({"pane": "chart", "symbol": "SPY", "timeframe": "4h", "candles": false, "lowpass": 20}),
+        json!({"pane": "chart", "symbol": "SPY", "timeframe": "1d", "candles": true, "lowpass": null}),
+        json!({"pane": "data", "venues": true}),
+        json!({"pane": "backtest", "run": 1}),
+        json!({"pane": "account", "env": "live"}),
+        json!({"pane": "terminal", "name": "logs"}),
+    ]);
+    states
+}
+
+#[test]
+fn every_pane_draws_at_any_size() {
+    let mut rig = Rig::new("draw");
+    for saved in states() {
+        let mut pane = rig.open(saved.clone());
+        assert_eq!(saved["pane"], pane.view.key(), "KINDS and the view agree");
+        assert!(!pane.title(&rig.shared).is_empty(), "{saved}");
+        for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+            let screen = rig.draw(&mut pane, width, height);
+            assert!(!screen.is_empty());
+        }
+        pane.close(&mut rig.shared);
+    }
+    assert!(
+        rig.shared.terms.is_empty(),
+        "closing a pane ends its program"
+    );
+}
+
+#[test]
+fn every_pane_reopens_as_it_was() {
+    let mut rig = Rig::new("reopen");
+    for state in states() {
+        let mut pane = rig.open(state.clone());
+        let saved = pane.saved(&rig.shared);
+        for (key, value) in state.as_object().unwrap() {
+            assert_eq!(&saved[key], value, "{state} saves its {key}");
+        }
+        let mut again = rig.open(saved.clone());
+        assert_eq!(again.saved(&rig.shared), saved, "{state}");
+        assert_eq!(again.title(&rig.shared), pane.title(&rig.shared));
+        // Closing says enough to reopen it too.
+        let closed = pane.close(&mut rig.shared);
+        for (key, value) in saved.as_object().unwrap() {
+            assert_eq!(&closed[key], value, "{state} closes with its {key}");
+        }
+        again.close(&mut rig.shared);
+    }
+    let Err(err) = Pane::open(&mut rig.shared, &json!({"pane": "order book"})) else {
+        panic!("a kind this version hasn't is an error, not a crash");
+    };
+    assert!(err.contains("order book"), "{err}");
+}
+
+#[test]
+fn every_action_a_pane_names_does_something() {
+    let mut rig = Rig::new("actions");
+    for state in states() {
+        let actions = rig.open(state.clone()).view.actions();
+        for &(name, code) in actions {
+            rig.fill(); // As one before may have changed it.
+            let mut pane = rig.open(state.clone());
+            let before = rig.draw(&mut pane, 160, 40);
+            let cmd = rig.press(&mut pane, code);
+            let told = !matches!(cmd, Cmd::None);
+            // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do.
+            let quiet = state["venues"] == true && code == KeyCode::Enter;
+            let after = rig.draw(&mut pane, 160, 40);
+            assert!(
+                told || before != after || quiet,
+                "{name:?} in {state} does nothing"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_actions_that_fit_are_clicked_and_the_rest_are_behind_the_dots() {
+    let mut rig = Rig::new("row");
+    let mut pane = rig.open(json!({"pane": "watchlist"}));
+    let click = |rect: Rect| MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: rect.x + 1,
+        row: rect.y,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    rig.draw(&mut pane, 160, 20);
+    let all = pane.view.actions().len();
+    assert_eq!(pane.actions_shown(), all);
+    for &(_, code) in pane.view.actions() {
+        let rect = pane.action_rect(code).unwrap();
+        assert_eq!(pane.action_at(click(rect)), Some(Some(code)));
+    }
+    rig.draw(&mut pane, 40, 20);
+    let shown = pane.actions_shown();
+    assert!((1..all).contains(&shown), "{shown} of {all} fit 40 columns");
+    let dots = pane.actions.rect(all).expect("a … for the rest");
+    assert_eq!(pane.action_at(click(dots)), Some(None));
+    let (_, last) = pane.view.actions()[all - 1];
+    assert_eq!(pane.action_rect(last), None);
+}
+
+#[test]
+fn data_rows_chart_at_their_interval_and_prefill_a_backtest() {
+    let mut rig = Rig::new("data");
+    let mut pane = rig.open(json!({"pane": "data"}));
+    let Cmd::Chart(symbol, timeframe, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts the series");
+    };
+    assert_eq!(symbol, "binance:BTCUSDT");
+    assert_eq!(timeframe.map(|t| TIMEFRAMES[t].0), Some("1h"));
+    let Cmd::AskBacktest(Some(spec)) = rig.press(&mut pane, KeyCode::Char('b')) else {
+        panic!("b asks for a backtest");
+    };
+    assert!(
+        spec.contains("--symbols binance:BTCUSDT --interval 1h"),
+        "{spec}"
+    );
+
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.title(&rig.shared), "Venues");
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None),
+        "Yahoo has no account"
+    );
+    // IBKR is last, OANDA's live account before it.
+    rig.press(&mut pane, KeyCode::End);
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
+    rig.press(&mut pane, KeyCode::Up);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Enter),
+        Cmd::Account(Env::Live)
+    ));
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.title(&rig.shared), "Data", "and back");
+
+    rig.shared.quotes.clear();
+    let mut watchlist = rig.open(json!({"pane": "watchlist"}));
+    assert!(
+        matches!(rig.press(&mut watchlist, KeyCode::Enter), Cmd::None),
+        "no quote yet"
+    );
+}
+
+#[test]
+fn runs_sort_newest_first_or_best_first_and_compare_in_the_order_marked() {
+    let mut rig = Rig::new("runs");
+    rig.shared.runs = vec![run(1, 0.1, 0.3), run(2, f64::NAN, 0.1), run(3, 0.5, 0.2)];
+    let mut pane = rig.open(json!({"pane": "runs"}));
+    let order = |rig: &mut Rig, pane: &mut Pane| {
+        rig.draw(pane, 120, 30);
+        let opened = |rig: &mut Rig, pane: &mut Pane| match rig.press(pane, KeyCode::Enter) {
+            Cmd::OpenRun(id) => id,
+            _ => panic!("Enter opens the selected run"),
+        };
+        rig.press(pane, KeyCode::Home);
+        let mut ids = vec![opened(rig, pane)];
+        for _ in 1..3 {
+            rig.press(pane, KeyCode::Down);
+            ids.push(opened(rig, pane));
+        }
+        ids
+    };
+    assert_eq!(order(&mut rig, &mut pane), [3, 2, 1]);
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(
+        order(&mut rig, &mut pane),
+        [3, 1, 2],
+        "no return sorts last"
+    );
+    rig.press(&mut pane, KeyCode::Char('s'));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(
+        order(&mut rig, &mut pane),
+        [2, 3, 1],
+        "the least drawdown is best"
+    );
+
+    for key in [
+        KeyCode::End,
+        KeyCode::Char(' '),
+        KeyCode::Home,
+        KeyCode::Char(' '),
+    ] {
+        rig.press(&mut pane, key);
+    }
+    let screen = rig.rows(&mut pane, 120, 30).concat();
+    assert!(
+        screen.contains("━ #1 ━ #2"),
+        "the runs compared are named over them"
+    );
+}
+
+#[test]
+fn the_live_run_is_followed_and_stopped() {
+    use crate::live::{Holding, Run, Snapshot, Update};
+    use quantika_core::time::now;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+
+    let mut rig = Rig::new("live");
+    let mut pane = rig.open(json!({"pane": "live"}));
+    let (conn, daemon) = UnixStream::pair().unwrap();
+    let live = &mut rig.shared.live;
+    assert_eq!(live.stop(), "No live run to stop");
+    live.attach(Run::new(live.spec.clone()), conn);
+    let snap = |equity, closed| Snapshot {
+        at: now(),
+        equity,
+        closed,
+        lag: Some(42_000_000),
+        holdings: vec![Holding {
+            symbol: "BTCUSDT".into(),
+            qty: 0.5,
+            entry: 50_000.0,
+            mark: 50_100.0,
+            pnl: 50.0,
+        }],
+        orders: Vec::new(),
+    };
+    live.on_update(Update::Snap(snap(100_000.0, false)));
+    live.on_update(Update::Snap(snap(100_050.0, true)));
+    live.on_update(Update::Said("binance feed: reconnecting".into(), true));
+    let run = live.run.as_ref().unwrap();
+    assert_eq!((run.start, run.equity.len()), (Some(100_000.0), 1));
+
+    let screen = rig.rows(&mut pane, 80, 40).concat();
+    for shown in [
+        "lag 42 ms",
+        "P&L 50.00",
+        "BTCUSDT",
+        "50,100",
+        "reconnecting",
+    ] {
+        assert!(screen.contains(shown), "{shown} isn't on the screen");
+    }
+
+    // Closing its pane leaves it running: it's a process of its own.
+    pane.close(&mut rig.shared);
+    assert!(rig.shared.live.is_running());
+
+    let live = &mut rig.shared.live;
+    assert_eq!(live.stop(), "Stopping the live run");
+    let mut said = String::new();
+    BufReader::new(daemon).read_line(&mut said).unwrap();
+    assert_eq!(said, "stop\n");
+    let ended = live.on_update(Update::Done(Ok("run #1".into())));
+    assert_eq!(ended.as_deref(), Some("The live run stopped"));
+    assert!(!live.is_running());
+    assert_eq!(live.stop(), "No live run to stop");
+}
+
+#[test]
+fn a_copy_of_a_program_is_another_one_like_it() {
+    let mut rig = Rig::new("copy");
+    let mut claude = rig.open(json!({"pane": "claude"}));
+    let session = claude.saved(&rig.shared)["session"].clone();
+    assert!(session.is_string(), "its conversation, to go on with");
+    let copy = claude.copied(&rig.shared);
+    assert!(copy.get("session").is_none(), "a copy has one of its own");
+    assert_eq!(claude.close(&mut rig.shared)["session"], session);
+
+    let bin = rig.root.join("bin");
+    let mut shell = rig.open(json!({"pane": "terminal", "cwd": bin}));
+    assert_eq!(
+        shell.copied(&rig.shared)["cwd"],
+        json!(bin),
+        "in the same folder"
+    );
+    assert_eq!(shell.close(&mut rig.shared)["cwd"], json!(bin));
+    // A folder that's gone is no reason not to have a shell.
+    let mut gone = rig.open(json!({"pane": "terminal", "cwd": "/nowhere"}));
+    gone.close(&mut rig.shared);
+}
+
+#[test]
+fn another_agent_asks_which_and_then_runs_it() {
+    let mut rig = Rig::new("agents");
+    let mut pane = rig.open(json!({"pane": "agent"}));
+    assert!(
+        rig.shared.terms.is_empty(),
+        "nothing runs until one is picked"
+    );
+    let first = crate::claude::AGENTS[0].program;
+    for keys in [&[KeyCode::Enter][..], &[KeyCode::Char('1')]] {
+        let mut cmd = Cmd::None;
+        for &key in keys {
+            cmd = rig.press(&mut pane, key);
+        }
+        let Cmd::Run(term::Kind::Agent(agent)) = cmd else {
+            panic!("{keys:?} picks an agent");
+        };
+        assert_eq!(agent.program, first);
+    }
+    stub(&rig.root.join("bin").join(first), "#!/bin/sh\nexec cat\n");
+    let mut agent = rig.open(json!({"pane": "agent", "program": first}));
+    assert_eq!(agent.saved(&rig.shared)["program"], first);
+    assert_eq!(agent.view.key(), "agent");
+    agent.close(&mut rig.shared);
+}
+
+#[test]
+fn a_narrow_pane_never_cuts_a_number() {
+    let mut rig = Rig::new("narrow");
+    rig.shared.runs = vec![run(1, 1.0416, 0.1869)];
+    let mut runs = rig.open(json!({"pane": "runs"}));
+    let mut backtest = rig.open(json!({"pane": "backtest", "run": 1}));
+    let mut watchlist = rig.open(json!({"pane": "watchlist"}));
+    let whole = |rows: &[String], end: &str, number: &str| {
+        for row in rows {
+            assert_eq!(row.contains(end), row.contains(number), "{row}");
+        }
+    };
+    for width in 18..130 {
+        let rows = rig.rows(&mut runs, width, 10);
+        whole(&rows, "4.16%", "104.16%");
+        whole(&rows, "8.69%", "18.69%");
+        assert!(
+            rows[2].contains("#1") && rows[2].contains("104.16%"),
+            "{width}: {}",
+            rows[2]
+        );
+        let rows = rig.rows(&mut backtest, width, 30);
+        whole(&rows, "4.16%", "104.16%");
+        whole(&rows, "8.69%", "18.69%");
+        let text = rows.concat();
+        for number in ["Return 104.16%", "Sharpe ", "Max drawdown 18.69"] {
+            assert!(text.contains(number), "{width}: no {number:?} in {rows:#?}");
+        }
+        whole(&rig.rows(&mut watchlist, width, 10), "0.00 ", "100.00 ");
+    }
+    // What they're sorted by always shows.
+    for _ in 0..4 {
+        rig.press(&mut runs, KeyCode::Char('s'));
+    }
+    let rows = rig.rows(&mut runs, 30, 10);
+    assert!(rows[1].contains("▼trades"), "{}", rows[1]);
+}

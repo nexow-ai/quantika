@@ -3,14 +3,15 @@
 mod app;
 mod chart;
 mod claude;
-mod explorer;
 mod form;
 mod git;
+mod grid;
 mod keymap;
+mod layout;
 mod media;
 mod modal;
-mod monitor;
 mod oanda;
+mod panes;
 mod session;
 mod shell;
 mod skills;
