@@ -17,7 +17,9 @@ use std::sync::OnceLock;
 use quantika_core::{Bar, Event, Instrument, InstrumentId, Ts};
 use serde_json::Value;
 
-pub use catalog::{Catalog, FillRow, NewRun, Result, RunInfo, SeriesInfo, Watch, default_home};
+pub use catalog::{
+    Alert, Catalog, FillRow, NewRun, Result, RunInfo, SeriesInfo, Watch, default_home,
+};
 pub use store::Series;
 
 type Notes = Box<dyn Fn(String) + Send + Sync>;

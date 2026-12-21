@@ -5,7 +5,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use quantika_core::{AssetClass, Bar, Fill, Instrument, InstrumentId, Interval, Price, Qty, Ts};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 
 use crate::store::{self, Series};
@@ -75,6 +75,20 @@ CREATE TABLE watchlist (
 );
 ";
 
+/// What each version after the first adds to the one before it, for a catalog to be brought up to
+/// date from whichever it is at. Never changed once released: another version is added.
+const UPGRADES: [&str; 1] = ["
+CREATE TABLE alerts (
+    id INTEGER PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    above INTEGER,
+    price REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    fired_at INTEGER,
+    fired_price REAL
+);
+"];
+
 /// A bar series the catalog knows of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeriesInfo {
@@ -95,6 +109,19 @@ pub struct Watch {
     /// What the Markets tab calls it: `SP500`.
     pub label: String,
     pub name: String,
+}
+
+/// A price to be told of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub id: i64,
+    pub symbol: String,
+    /// Whether it waits for the price to come up to it, or down. None until it's known which side
+    /// of it the price is on.
+    pub above: Option<bool>,
+    pub price: f64,
+    /// When it fired and the price then, if it has.
+    pub fired: Option<(Ts, f64)>,
 }
 
 /// A backtest run to keep.
@@ -147,17 +174,29 @@ impl Catalog {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version == 0 {
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(SCHEMA)?;
-            for (position, (label, symbol, name)) in crate::yahoo::DEFAULTS.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO watchlist VALUES (?1, ?2, ?3, ?4)",
-                    params![symbol, label, name, position as i64],
-                )?;
+        let newest = 1 + UPGRADES.len() as i64;
+        let version = |conn: &Connection| -> rusqlite::Result<i64> {
+            conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+        };
+        if version(&conn)? < newest {
+            // Locked before it's read again: another Quantika may be at it too.
+            let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+            let mut at = version(&tx)?;
+            if at == 0 {
+                tx.execute_batch(SCHEMA)?;
+                for (position, (label, symbol, name)) in crate::yahoo::DEFAULTS.iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO watchlist VALUES (?1, ?2, ?3, ?4)",
+                        params![symbol, label, name, position as i64],
+                    )?;
+                }
+                at = 1;
             }
-            tx.pragma_update(None, "user_version", 1)?;
+            for upgrade in UPGRADES.iter().skip(at as usize - 1) {
+                tx.execute_batch(upgrade)?;
+            }
+            // One made by a later Quantika is left as it is: it has all this one needs.
+            tx.pragma_update(None, "user_version", at.max(newest))?;
             tx.commit()?;
         }
         Ok(Catalog {
@@ -438,6 +477,72 @@ impl Catalog {
         Ok(())
     }
 
+    /// The alerts, those waiting first and then those that fired, the latest first of each.
+    pub fn alerts(&self) -> Result<Vec<Alert>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, symbol, above, price, fired_at, fired_price FROM alerts
+             ORDER BY fired_at IS NOT NULL, fired_at DESC, id DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let fired: Option<Ts> = row.get(4)?;
+            Ok(Alert {
+                id: row.get(0)?,
+                symbol: row.get(1)?,
+                above: row.get(2)?,
+                price: row.get(3)?,
+                fired: match fired {
+                    Some(at) => Some((at, row.get(5)?)),
+                    None => None,
+                },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Adds an alert for when `symbol` gets to `price`: from below if it's `above`, from above if
+    /// it isn't, or from wherever it turns out to be. Returns its id.
+    pub fn add_alert(&self, symbol: &str, above: Option<bool>, price: f64) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO alerts (symbol, above, price, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![symbol, above, price, quantika_core::time::now()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Which way alert `id` waits for its price, once that's known.
+    pub fn aim_alert(&self, id: i64, above: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE alerts SET above = ?2 WHERE id = ?1 AND above IS NULL",
+            params![id, above],
+        )?;
+        Ok(())
+    }
+
+    /// Notes that alert `id` fired at `price`. Returns whether it was this that did it: of more
+    /// than one Quantika that see its price, one tells.
+    pub fn fire_alert(&self, id: i64, price: f64) -> Result<bool> {
+        let fired = self.conn.execute(
+            "UPDATE alerts SET fired_at = ?2, fired_price = ?3 WHERE id = ?1 AND fired_at IS NULL",
+            params![id, quantika_core::time::now(), price],
+        )?;
+        Ok(fired == 1)
+    }
+
+    /// Has alert `id` wait again, for its price from wherever it is now.
+    pub fn renew_alert(&self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE alerts SET above = NULL, fired_at = NULL, fired_price = NULL WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_alert(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM alerts WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn remove_watch(&self, symbol: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM watchlist WHERE symbol = ?1", [symbol])?;
@@ -597,5 +702,94 @@ mod tests {
         let again = Catalog::open(&home).unwrap().watchlist().unwrap();
         assert_eq!(again.len(), first.len(), "not seeded twice");
         assert_eq!(again.last(), Some(&aapl));
+    }
+
+    #[test]
+    fn a_version_1_catalog_gains_alerts_and_loses_nothing() {
+        let home = temp("upgrade");
+        // As v0.22.0 and before made it, with a series, a run and a watchlist of its owner's.
+        std::fs::create_dir_all(&home).unwrap();
+        let old = Connection::open(home.join("catalog.db")).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        old.execute_batch(
+            "INSERT INTO instruments VALUES (7, 'SPY', 'yahoo', 'etf', 'USD', 10000000, 1000000000, 1, 'SPDR');
+             INSERT INTO series VALUES (7, '1d', 1, 2, 3, 'yahoo', 4);
+             INSERT INTO runs VALUES (9, 1, 'sma_cross', 'sma_cross --symbols SPY', 1, 2, '[]', x'');
+             INSERT INTO watchlist VALUES ('QQQ', 'Nasdaq', 'Invesco QQQ', 0);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(old);
+        // Two at once, as two tabs reopened together: one upgrades it and the other waits.
+        let open = |home: PathBuf| std::thread::spawn(move || Catalog::open(&home).map(drop));
+        let opened = [open(home.clone()), open(home.clone())].map(|thread| thread.join().unwrap());
+        assert!(opened.iter().all(std::result::Result::is_ok), "{opened:?}");
+        let catalog = Catalog::open(&home).unwrap();
+        assert_eq!(catalog.instrument("SPY", "yahoo").unwrap().unwrap().0, 7);
+        assert_eq!(catalog.series().unwrap()[0].count, 3);
+        assert_eq!(catalog.runs().unwrap()[0].id, 9);
+        let watched: Vec<String> = (catalog.watchlist().unwrap().into_iter())
+            .map(|watch| watch.symbol)
+            .collect();
+        assert_eq!(watched, ["QQQ"], "not the first catalog's defaults");
+        assert_eq!(catalog.alerts().unwrap(), []);
+        let version = |catalog: &Catalog| -> i64 {
+            let ask = |row: &rusqlite::Row| row.get(0);
+            catalog
+                .conn
+                .query_row("PRAGMA user_version", [], ask)
+                .unwrap()
+        };
+        assert_eq!(version(&catalog), 2);
+        // A later Quantika's is left at its version.
+        catalog.conn.pragma_update(None, "user_version", 5).unwrap();
+        drop(catalog);
+        assert_eq!(version(&Catalog::open(&home).unwrap()), 5);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn an_alert_fires_once_whoever_sees_its_price() {
+        let home = temp("alerts");
+        let (one, other) = (Catalog::open(&home).unwrap(), Catalog::open(&home).unwrap());
+        let id = one.add_alert("SPY", Some(true), 700.0).unwrap();
+        let later = one.add_alert("BTC-USD", None, 40_000.0).unwrap();
+        let ids = |catalog: &Catalog| -> Vec<i64> {
+            catalog
+                .alerts()
+                .unwrap()
+                .iter()
+                .map(|alert| alert.id)
+                .collect()
+        };
+        assert_eq!(ids(&other), [later, id], "the latest first");
+        other.aim_alert(later, false).unwrap();
+        one.aim_alert(later, true).unwrap();
+        assert_eq!(one.alerts().unwrap()[0].above, Some(false), "aimed once");
+
+        assert_eq!(
+            [&one, &other, &one].map(|catalog| catalog.fire_alert(id, 700.5).unwrap()),
+            [true, false, false]
+        );
+        let alerts = Catalog::open(&home).unwrap().alerts().unwrap();
+        assert_eq!(
+            (alerts[1].id, alerts[1].fired.unwrap().1),
+            (id, 700.5),
+            "after the waiting"
+        );
+        // It waits again only when asked to, and an alert there isn't doesn't fire.
+        other.renew_alert(id).unwrap();
+        let renewed = one
+            .alerts()
+            .unwrap()
+            .into_iter()
+            .find(|alert| alert.id == id)
+            .unwrap();
+        assert_eq!((renewed.fired, renewed.above), (None, None));
+        assert!(other.fire_alert(id, 701.0).unwrap());
+        one.remove_alert(id).unwrap();
+        assert!(!other.fire_alert(id, 702.0).unwrap());
+        assert_eq!(ids(&other), [later]);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }
