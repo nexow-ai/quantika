@@ -178,6 +178,24 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert!(mine.iter().any(|line| line.contains("sharpe")), "{mine:?}");
     assert_eq!(mine, metrics("sma_cross"));
 
+    // Swept as JSON, for the app's map: nothing else on stdout, and the same numbers too.
+    let sweep = |name: &str| -> serde_json::Value {
+        let args = [
+            "sweep",
+            name,
+            "--symbols",
+            "SPY",
+            "fast=5,10",
+            "slow=30",
+            "--json",
+        ];
+        serde_json::from_str(&stdout(&cli_in(&project, &home, &args))).unwrap()
+    };
+    let (mine, theirs) = (sweep("mine"), sweep("sma_cross"));
+    assert_eq!(mine["backtest"], "mine --symbols SPY");
+    assert_eq!(mine["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(mine["runs"], theirs["runs"]);
+
     // Elsewhere it isn't there.
     let args = ["backtest", "mine", "--symbols", "SPY"];
     let err = stderr(&cli(&home, &args));

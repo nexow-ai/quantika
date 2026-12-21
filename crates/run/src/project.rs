@@ -6,9 +6,12 @@
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use quantika_data::default_home;
 
@@ -286,21 +289,90 @@ pub fn backtest(quantika: &Path, root: &Path, words: &[String]) -> Result<i64, S
 
 /// What `quantika` prints with `args` in `root`, or the last line of why it failed.
 fn ask(quantika: &Path, root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(quantika)
+    start(quantika, root, args)?.answer()
+}
+
+/// A quantika-cli that runs.
+pub struct Asked {
+    child: Child,
+    /// Its process, until it has ended.
+    running: Running,
+}
+
+/// Ends a quantika-cli and all it started, such as the compiler. Shared with whoever waits for
+/// its answer.
+#[derive(Clone)]
+pub struct Running(Arc<Mutex<Option<u32>>>);
+
+impl Running {
+    pub fn cancel(&self) {
+        if let Ok(process) = self.0.lock()
+            && let Some(id) = *process
+        {
+            // Its group, by the shell's kill, as std has none. Debian's sh takes no -- here.
+            let kill = format!("kill -TERM -{id}");
+            let _ = Command::new("/bin/sh").args(["-c", &kill]).status();
+        }
+    }
+}
+
+/// Starts `quantika` with `args` in `root`, in a process group of its own.
+pub fn start(quantika: &Path, root: &Path, args: &[&str]) -> Result<Asked, String> {
+    let child = Command::new(quantika)
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
         .map_err(|err| format!("{}: {err}", quantika.display()))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    let running = Running(Arc::new(Mutex::new(Some(child.id()))));
+    Ok(Asked { child, running })
+}
+
+impl Asked {
+    pub fn running(&self) -> Running {
+        self.running.clone()
     }
-    let said = String::from_utf8_lossy(&out.stderr);
+
+    /// Waits for what it prints, or the last line of why it failed.
+    pub fn answer(mut self) -> Result<String, String> {
+        // Both at once, as a full pipe would hold it up.
+        let mut errors = self.child.stderr.take();
+        let errors = thread::spawn(move || {
+            let mut said = Vec::new();
+            if let Some(errors) = &mut errors {
+                let _ = errors.read_to_end(&mut said);
+            }
+            said
+        });
+        let mut out = Vec::new();
+        let read = (self.child.stdout.take()).map(|mut stdout| stdout.read_to_end(&mut out));
+        let errors = errors.join().unwrap_or_default();
+        // Its id may be another process's once it's waited for, so none cancels it from here on.
+        let mut process = self.running.0.lock().map_err(|err| err.to_string())?;
+        let status = self.child.wait();
+        *process = None;
+        drop(process);
+        if let Some(Err(err)) = read {
+            return Err(err.to_string());
+        }
+        if status.map_err(|err| err.to_string())?.success() {
+            return Ok(String::from_utf8_lossy(&out).into_owned());
+        }
+        Err(why(&errors))
+    }
+}
+
+/// The last line a quantika-cli that failed said.
+fn why(errors: &[u8]) -> String {
+    let said = String::from_utf8_lossy(errors);
     let why = said
         .lines()
         .last()
         .unwrap_or("it failed, without saying why");
-    Err(why.strip_prefix("quantika-cli: ").unwrap_or(why).to_owned())
+    why.strip_prefix("quantika-cli: ").unwrap_or(why).to_owned()
 }
 
 // ponytail: never freed, a few words per strategy each time a form lists them. Give Info Strings
@@ -325,6 +397,30 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn canceling_ends_what_the_command_started_too() {
+        let dir = std::env::temp_dir();
+        let shell = Path::new("/bin/sh");
+        // Its child holds the pipe open, as a compiler does.
+        let asked = start(shell, &dir, &["-c", "sleep 60 & echo started; wait"]).unwrap();
+        let running = asked.running();
+        let waits = thread::spawn(move || asked.answer());
+        thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waits.is_finished());
+        let at = std::time::Instant::now();
+        running.cancel();
+        assert!(waits.join().unwrap().is_err());
+        assert!(at.elapsed().as_secs() < 30, "the sleep ended with it");
+        running.cancel(); // Nothing left to end.
+
+        assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
+        let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
+        assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
+        // More than a pipe holds, on both.
+        let much = "yes | head -c 300000 >&2; yes | head -c 300000";
+        assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);
     }
 
     #[test]

@@ -47,7 +47,16 @@ fn run_here(command: &str, args: &[String]) -> Result<(), String> {
         "strategies" if args == ["--json"] => commands::strategies_json(),
         "strategies" => commands::strategies(),
         "backtest" => commands::report_text(&commands::backtest(&catalog()?, args)?),
-        "sweep" => commands::sweep(&catalog()?, args)?,
+        "sweep" => {
+            let words: Vec<String> = (args.iter().filter(|arg| *arg != "--json"))
+                .cloned()
+                .collect();
+            let swept = commands::sweep(&catalog()?, &words)?;
+            match words.len() < args.len() {
+                true => swept.json(),
+                false => swept.text(),
+            }
+        }
         "walk" => commands::walk(&catalog()?, args)?,
         "mc" => commands::mc(&catalog()?, args)?,
         "live" => {

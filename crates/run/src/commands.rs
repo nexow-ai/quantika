@@ -480,30 +480,47 @@ pub fn backtest(catalog: &Catalog, words: &[String]) -> Result<Ran, String> {
 
 pub const SWEEP_USAGE: &str =
     "sweep NAME --symbols A,B [backtest's options…] param=5,10,20 param=50..200:50 …
-         [--by sharpe] [--top 20]
+         [--by sharpe] [--top 20] [--json]
          Backtests every combination of the parameters' values over the same bars, on every
          core, and lists the best by --by, any metric backtest gives. Bars only, not --ticks,
-         and the runs aren't kept: the best's backtest line keeps one.";
+         and the runs aren't kept: the best's backtest line keeps one. --json prints every
+         combination with all its metrics, for programs.";
 
 /// The most combinations one sweep runs.
 const MOST_COMBINATIONS: usize = 100_000;
 
-/// Backtests the strategy `words` describe with every combination of their parameters' values,
-/// in parallel over the same bars, and lists the best.
-pub fn sweep(catalog: &Catalog, words: &[String]) -> Result<String, String> {
-    let (words, axes, by, top) = sweep_words(words)?;
-    let mut spec = parse_spec(&words)?;
+/// A sweep's backtests.
+pub struct Swept {
+    /// The backtest's words, without the parameters swept.
+    words: Vec<String>,
+    axes: Vec<Axis>,
+    by: String,
+    top: usize,
+    notes: Vec<String>,
+    /// Best first by `by`.
+    rows: Vec<Row>,
+    /// How many combinations the strategy refused, and why it did the first.
+    refused: Option<(usize, String)>,
+    elapsed: Duration,
+}
+
+/// The backtest `words` sweep the parameters of, and how many combinations of them that is, or
+/// what's wrong with them.
+pub fn sweep_spec(words: &[String]) -> Result<(Spec, usize), String> {
+    let (rest, axes, _, _) = sweep_words(words)?;
+    let spec = parse_spec(&rest)?;
     if spec.config.tick_latency.is_some() {
         return Err("sweep replays bars, not --ticks".into());
     }
+    Ok((spec, axes.iter().map(|(_, values)| values.len()).product()))
+}
+
+/// Backtests the strategy `words` describe with every combination of their parameters' values,
+/// in parallel over the same bars.
+pub fn sweep(catalog: &Catalog, words: &[String]) -> Result<Swept, String> {
+    let (mut spec, _) = sweep_spec(words)?;
+    let (words, axes, by, top) = sweep_words(words)?;
     let entry = strategy(&spec.strategy)?;
-    let combinations = combinations(&axes);
-    if combinations.len() > MOST_COMBINATIONS {
-        return Err(format!(
-            "{} combinations: at most {MOST_COMBINATIONS}",
-            combinations.len()
-        ));
-    }
     let mut notes = Vec::new();
     let traded = spec.symbols.len();
     let (found, fx) = priced(catalog, &mut spec, &mut notes)?;
@@ -521,51 +538,99 @@ pub fn sweep(catalog: &Catalog, words: &[String]) -> Result<String, String> {
         config: spec.config,
     };
     let started = Instant::now();
-    let (rows, refused) = ranked(&combinations, &by, |params| entry.backtest(&setup, params))?;
-    let elapsed = started.elapsed();
+    let (rows, refused) = ranked(&combinations(&axes), &by, |params| {
+        entry.backtest(&setup, params)
+    })?;
+    Ok(Swept {
+        words,
+        axes,
+        by,
+        top,
+        notes,
+        rows,
+        refused,
+        elapsed: started.elapsed(),
+    })
+}
 
-    let mut out = String::new();
-    for note in &notes {
-        out += &format!("{note}\n");
-    }
-    let shown = ["total_return", "sharpe", "max_drawdown", "trades"];
-    let columns: Vec<&str> = std::iter::once(by.as_str())
-        .chain(shown.into_iter().filter(|name| *name != by))
-        .collect();
-    let names: Vec<&str> = axes.iter().map(|(name, _)| name.as_str()).collect();
-    for name in names.iter().chain(&columns) {
-        out += &format!("{name:>14}");
-    }
-    out += "\n";
-    for (params, metrics) in rows.iter().take(top) {
-        for (_, value) in params {
-            out += &format!("{value:>14}");
+impl Swept {
+    /// The best, as a table.
+    pub fn text(&self) -> String {
+        let by = self.by.as_str();
+        let mut out = String::new();
+        for note in &self.notes {
+            out += &format!("{note}\n");
         }
-        for name in &columns {
-            out += &format!("{:>14}", stats::format(name, metric(metrics, name)));
+        let shown = ["total_return", "sharpe", "max_drawdown", "trades"];
+        let columns: Vec<&str> = std::iter::once(by)
+            .chain(shown.into_iter().filter(|name| *name != by))
+            .collect();
+        let names: Vec<&str> = self.axes.iter().map(|(name, _)| name.as_str()).collect();
+        for name in names.iter().chain(&columns) {
+            out += &format!("{name:>14}");
         }
         out += "\n";
+        for (params, metrics) in self.rows.iter().take(self.top) {
+            for (_, value) in params {
+                out += &format!("{value:>14}");
+            }
+            for name in &columns {
+                out += &format!("{:>14}", stats::format(name, metric(metrics, name)));
+            }
+            out += "\n";
+        }
+        out += &format!(
+            "{} runs in {:.2} s on {} thread(s)",
+            self.rows.len(),
+            self.elapsed.as_secs_f64(),
+            rayon::current_num_threads()
+        );
+        if let Some((count, why)) = &self.refused {
+            out += &format!(", {count} refused, as: {why}");
+        }
+        let (params, _) = &self.rows[0];
+        let given: Vec<String> = params
+            .iter()
+            .map(|(name, v)| format!("{name}={v}"))
+            .collect();
+        out += &format!(
+            "\nto keep the best: quantika-cli backtest {} {}\n",
+            self.words.join(" "),
+            given.join(" ")
+        );
+        out
     }
-    out += &format!(
-        "{} runs in {:.2} s on {} thread(s)",
-        rows.len(),
-        elapsed.as_secs_f64(),
-        rayon::current_num_threads()
-    );
-    if let Some((count, why)) = refused {
-        out += &format!(", {count} refused, as: {why}");
+
+    /// All of it, as JSON for programs. A metric with no value is null.
+    pub fn json(&self) -> String {
+        let axes: Vec<_> = (self.axes.iter())
+            .map(|(name, values)| json!({"name": name, "values": values}))
+            .collect();
+        let names: Vec<&str> = self.rows[0].1.iter().map(|(name, _)| *name).collect();
+        let metrics: Vec<_> = (names.iter())
+            .map(|name| json!({"name": name, "lower_is_better": lower_is_better(name)}))
+            .collect();
+        let runs: Vec<_> = (self.rows.iter())
+            .map(|(params, metrics)| {
+                let params: Vec<f64> = params.iter().map(|(_, value)| *value).collect();
+                let metrics: Vec<f64> = metrics.iter().map(|(_, value)| *value).collect();
+                json!({"params": params, "metrics": metrics})
+            })
+            .collect();
+        let refused =
+            (self.refused.as_ref()).map(|(count, why)| json!({"count": count, "why": why}));
+        let all = json!({
+            "backtest": self.words.join(" "),
+            "axes": axes,
+            "by": self.by,
+            "metrics": metrics,
+            "runs": runs,
+            "refused": refused,
+            "notes": self.notes,
+            "seconds": self.elapsed.as_secs_f64(),
+        });
+        format!("{all}\n")
     }
-    let (params, _) = &rows[0];
-    let given: Vec<String> = params
-        .iter()
-        .map(|(name, v)| format!("{name}={v}"))
-        .collect();
-    out += &format!(
-        "\nto keep the best: quantika-cli backtest {} {}\n",
-        words.join(" "),
-        given.join(" ")
-    );
-    Ok(out)
 }
 
 pub const WALK_USAGE: &str =
@@ -942,6 +1007,9 @@ fn joined<'c>(curves: impl IntoIterator<Item = &'c [(Ts, f64)]>) -> Vec<(Ts, f64
     curve
 }
 
+/// A parameter and its values to sweep.
+type Axis = (String, Vec<f64>);
+
 /// A run's parameters and metrics.
 type Row = (Vec<(String, f64)>, Vec<(&'static str, f64)>);
 
@@ -1007,9 +1075,7 @@ fn between(bars: &[Bar], from: Ts, to: Ts) -> &[Bar] {
 
 /// `words` without the sweep's own: the parameters' values to sweep, `--by` and `--top`.
 #[allow(clippy::type_complexity)]
-fn sweep_words(
-    words: &[String],
-) -> Result<(Vec<String>, Vec<(String, Vec<f64>)>, String, usize), String> {
+fn sweep_words(words: &[String]) -> Result<(Vec<String>, Vec<Axis>, String, usize), String> {
     let (mut rest, mut axes, mut by, mut top) = (Vec::new(), Vec::new(), "sharpe".into(), 20);
     let mut words = words.iter();
     while let Some(word) = words.next() {
@@ -1024,12 +1090,22 @@ fn sweep_words(
             }
             _ if !word.starts_with("--") && word.contains('=') => {
                 let (name, list) = word.split_once('=').expect("has =");
-                axes.push((name.to_owned(), values(list)?));
+                let values = values(list).map_err(|err| format!("{name}={err}"))?;
+                axes.push((name.to_owned(), values));
             }
             _ => rest.push(word.clone()),
         }
     }
-    Ok((rest, axes, by, top))
+    let count = (axes.iter()).try_fold(1_usize, |count, (_, values): &Axis| {
+        count.checked_mul(values.len())
+    });
+    match count {
+        Some(count) if count <= MOST_COMBINATIONS => Ok((rest, axes, by, top)),
+        Some(count) => Err(format!("{count} combinations: at most {MOST_COMBINATIONS}")),
+        None => Err(format!(
+            "too many combinations: at most {MOST_COMBINATIONS}"
+        )),
+    }
 }
 
 /// A parameter's values to sweep: `5,10,20`, `50..200:50` from 50 to 200 in steps of 50, or a
@@ -1059,7 +1135,7 @@ fn values(list: &str) -> Result<Vec<f64>, String> {
 }
 
 /// Every combination of `axes`' values, the last axis's changing first.
-fn combinations(axes: &[(String, Vec<f64>)]) -> Vec<Vec<(String, f64)>> {
+fn combinations(axes: &[Axis]) -> Vec<Vec<(String, f64)>> {
     axes.iter()
         .fold(vec![Vec::new()], |combinations, (name, values)| {
             (combinations.iter())
@@ -1829,6 +1905,8 @@ mod tests {
             &words("sma_cross --symbols TEST fast=5,10 slow=20..40:20 --by sharpe --top 4"),
         )
         .unwrap();
+        let read: serde_json::Value = serde_json::from_str(&swept.json()).unwrap();
+        let swept = swept.text();
         let lines: Vec<&str> = swept.lines().collect();
         assert_eq!(lines.len(), 1 + 4 + 2, "{swept}");
         assert!(lines[5].starts_with("4 runs in "), "{swept}");
@@ -1849,18 +1927,60 @@ mod tests {
             .find(|(name, _)| *name == "sharpe");
         let cells: Vec<&str> = lines[1].split_whitespace().collect();
         assert_eq!(cells[2], stats::format("sharpe", sharpe.unwrap().1));
+
+        // The JSON says the same: every run in the table's order, and each as a backtest gives.
+        assert_eq!(read["backtest"], "sma_cross --symbols TEST");
+        assert_eq!(
+            read["axes"],
+            json!([
+                {"name": "fast", "values": [5.0, 10.0]},
+                {"name": "slow", "values": [20.0, 40.0]},
+            ])
+        );
+        assert_eq!(
+            (&read["by"], &read["refused"]),
+            (&json!("sharpe"), &json!(null))
+        );
+        let names = read["metrics"].as_array().unwrap();
+        let at = |name: &str| names.iter().position(|m| m["name"] == name).unwrap();
+        assert_eq!(names[at("max_drawdown")]["lower_is_better"], true);
+        assert_eq!(names[at("sharpe")]["lower_is_better"], false);
+        let runs = read["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), 4);
+        for (run, line) in runs.iter().zip(&lines[1..5]) {
+            let cells: Vec<&str> = line.split_whitespace().collect();
+            let param = |at: usize| run["params"][at].as_f64().unwrap();
+            assert_eq!([param(0), param(1)].map(|p| p.to_string()), cells[..2]);
+            let spec = format!(
+                "sma_cross --symbols TEST fast={} slow={}",
+                param(0),
+                param(1)
+            );
+            let alone = backtest(&catalog, &words(&spec)).unwrap();
+            for (at, (name, value)) in alone.report.metrics.iter().enumerate() {
+                assert_eq!(names[at]["name"], *name);
+                // Reading a number back may change its last digit.
+                let near = |a: f64, b: f64| (a - b).abs() <= b.abs() * 1e-12;
+                let swept = run["metrics"][at].as_f64();
+                let same = match swept {
+                    Some(swept) => near(swept, *value),
+                    None => !value.is_finite(),
+                };
+                assert!(same, "{name}, {spec}: {swept:?} {value}");
+            }
+        }
         let err = sweep(
             &catalog,
             &words("sma_cross --symbols TEST fast=1..100001:1"),
         );
-        assert_eq!(err.unwrap_err(), "100001 combinations: at most 100000");
+        assert_eq!(err.err().unwrap(), "100001 combinations: at most 100000");
         let err = sweep(&catalog, &words("sma_cross --symbols TEST nope=1,2"));
-        assert!(err.unwrap_err().contains("no parameter nope"));
+        assert!(err.err().unwrap().contains("no parameter nope"));
         let err = sweep(
             &catalog,
             &words("sma_cross --symbols TEST fast=5 --by luck"),
         );
-        assert!(err.unwrap_err().starts_with("--by luck?"));
+        assert!(err.err().unwrap().starts_with("--by luck?"));
 
         // A walk picks on bars before each test span only: changing later bars doesn't
         // change earlier steps.
@@ -1912,7 +2032,8 @@ mod tests {
             &catalog,
             &words("sma_cross --symbols TEST --to 1970-04-01 fast=3,5,10 slow=20,40"),
         )
-        .unwrap();
+        .unwrap()
+        .text();
         let best: Vec<&str> = swept.lines().nth(1).unwrap().split_whitespace().collect();
         let first: Vec<&str> = lines[1].split_whitespace().collect();
         assert_eq!(first[3..6], best[..3], "{walked}{swept}");
@@ -2110,6 +2231,19 @@ mod tests {
         let named = |fast, slow| vec![("fast".to_owned(), fast), ("slow".to_owned(), slow)];
         assert_eq!(combinations, [named(5.0, 50.0), named(10.0, 50.0)]);
         assert_eq!(super::combinations(&[]), [Vec::new()]);
+
+        let err = sweep_words(&words("sma_cross --symbols SPY fast=5,x")).unwrap_err();
+        assert_eq!(err, "fast=5,x: x isn't a number", "it names the parameter");
+        let sweeps = |line: &str| sweep_spec(&words(line)).map(|(_, count)| count);
+        assert_eq!(
+            sweeps("sma_cross --symbols SPY fast=5..50:5 slow=50,100"),
+            Ok(20)
+        );
+        assert_eq!(sweeps("sma_cross --symbols SPY"), Ok(1));
+        // Counted before they're made, as this many wouldn't fit in memory.
+        let many = "sma_cross --symbols SPY fast=1..90000:1 slow=1..90000:1 cash=1..90000:1";
+        assert!(sweeps(many).unwrap_err().contains("at most 100000"));
+        assert!(sweeps("sma_cross --symbols SPY --ticks fast=5").is_err());
     }
 
     #[test]
