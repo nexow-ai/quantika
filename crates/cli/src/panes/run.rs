@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use quantika_core::time::fmt_date;
-use quantika_core::{Bar, Ts};
+use quantika_core::{Bar, Interval, Ts};
 use quantika_data::yahoo::format_price;
 use quantika_data::{Catalog, FillRow, RunInfo};
 use quantika_engine::stats;
@@ -50,8 +50,8 @@ struct Record {
     id: i64,
     equity: Vec<(Ts, f64)>,
     fills: Vec<FillRow>,
-    /// Its first symbol, as the command line names it, and its bars over the run, if the
-    /// catalog has them.
+    /// Its first symbol, as the command line names it, and its bars over the run, each at the
+    /// time it closed as the equity and the fills are, if the catalog has them.
     symbol: String,
     bars: Vec<Bar>,
 }
@@ -67,10 +67,7 @@ impl Record {
             let (venue, name) = commands::split_symbol(&symbol).ok()?;
             let (id, _) = catalog.instrument(name, venue).ok()??;
             let series = catalog.open_series(id, spec.interval).ok()?;
-            let bars = series.bars();
-            let from = bars.partition_point(|bar| bar.ts < run.from);
-            let to = bars.partition_point(|bar| bar.ts <= run.to);
-            Some(bars[from..to].to_vec())
+            Some(closed(series.bars(), spec.interval, (run.from, run.to)))
         });
         Record {
             id: run.id,
@@ -114,6 +111,7 @@ impl View for RunPane {
             Some(_) => &[
                 ("e Edit", Char('e')),
                 ("m Monte Carlo", Char('m')),
+                ("p Replay", Char('p')),
                 ("x Delete", Char('x')),
                 ("↵ New", Enter),
             ],
@@ -133,6 +131,7 @@ impl View for RunPane {
             (KeyCode::Enter, _) => Cmd::AskBacktest(None),
             (KeyCode::Char('e'), Some(id)) => Cmd::EditRun(id),
             (KeyCode::Char('m'), Some(id)) => Cmd::MonteCarlo(id),
+            (KeyCode::Char('p'), Some(id)) => Cmd::ReplayRun(id),
             (KeyCode::Char('x') | KeyCode::Delete, Some(id)) => Cmd::DeleteRun(id),
             _ => Cmd::None,
         }
@@ -373,6 +372,19 @@ impl View for RunPane {
     }
 }
 
+/// The `bars` of `interval` that closed from a run's first moment to its last, at that time
+/// rather than when they opened.
+fn closed(bars: &[Bar], interval: Interval, (first, last): (Ts, Ts)) -> Vec<Bar> {
+    (bars.iter())
+        .map(|bar| Bar {
+            ts: bar.ts + interval.nanos(),
+            ..*bar
+        })
+        .skip_while(|bar| bar.ts < first)
+        .take_while(|bar| bar.ts <= last)
+        .collect()
+}
+
 /// What the equity's first value would be worth at each of its times held in the asset whose
 /// `bars` these are: the buy-and-hold a run has to beat.
 fn benchmark(equity: &[(Ts, f64)], bars: &[Bar]) -> Vec<(f64, f64)> {
@@ -428,5 +440,25 @@ mod tests {
         let x = |hour: i64| (hour * HOUR) as f64;
         assert_eq!(held, [(x(1), 1000.0), (x(2), 2000.0), (x(3), 500.0)]);
         assert!(benchmark(&equity, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_run_s_bars_are_those_that_closed_in_it_when_they_did() {
+        // Opened at hours 0 to 4; the run started as the second closed and ended with the fourth.
+        let opened: Vec<Bar> = [9.0, 10.0, 20.0, 5.0, 7.0]
+            .into_iter()
+            .zip(0..)
+            .map(|(price, hour)| bar(hour, price, price, price, price))
+            .collect();
+        let bars = closed(&opened, Interval::H1, (2 * HOUR, 4 * HOUR));
+        let hours: Vec<Ts> = bars.iter().map(|bar| bar.ts / HOUR).collect();
+        assert_eq!(hours, [2, 3, 4]);
+        // Held from the run's first close, and each hour at that hour's, not at the next one's.
+        let equity = [(2 * HOUR, 1000.0), (3 * HOUR, 1100.0), (4 * HOUR, 900.0)];
+        let held: Vec<f64> = benchmark(&equity, &bars)
+            .iter()
+            .map(|point| point.1)
+            .collect();
+        assert_eq!(held, [1000.0, 2000.0, 500.0]);
     }
 }

@@ -19,14 +19,17 @@ pub const OVERLAY: Color = Color::Yellow;
 const VOLUME: f32 = 0.18;
 
 /// What a chart shows: its bars, as candles or a line of closes, an indicator's line over them,
-/// a value a bar or none, the bar the cursor is on, if any, and the prices from its bottom to its
-/// top.
+/// a value a bar or none, the bar the cursor is on, if any, the prices from its bottom to its top,
+/// the fills to mark, each at its bar's index, and how many bars it has room for: with fewer, the
+/// rest of it, on the right, is empty.
 pub struct Plot<'a> {
     pub bars: &'a [Bar],
     pub candles: bool,
     pub overlay: &'a [f64],
     pub cursor: Option<usize>,
     pub range: (f64, f64),
+    pub marks: &'a [Mark],
+    pub room: usize,
 }
 
 /// The prices `bars` span, low and high, with a little room over and under them.
@@ -153,23 +156,8 @@ pub fn lines(
     }
     let size = (w / 120.0).clamp(6.0, 10.0);
     for mark in marks {
-        let (middle, tip) = (x(mark.x), y(mark.y));
-        let base = if mark.buy { tip + size } else { tip - size };
-        let mut path = PathBuilder::new();
-        path.move_to(middle, tip);
-        path.line_to(middle - size / 2.0, base);
-        path.line_to(middle + size / 2.0, base);
-        path.close();
-        if let Some(path) = path.finish() {
-            let paint = solid(if mark.buy { RISE } else { FALL }, 255);
-            pixmap.fill_path(
-                &path,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
-        }
+        let color = if mark.buy { RISE } else { FALL };
+        triangle(&mut pixmap, (x(mark.x), y(mark.y)), size, mark.buy, color);
     }
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take_demultiplied())
 }
@@ -186,7 +174,7 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
     if let (Some(first), Some(last)) = (bars.first(), bars.last()) {
         let (w, h) = (width as f32, height as f32);
         let prices = prices_height(height);
-        let step = w / bars.len() as f32;
+        let step = w / bars.len().max(plot.room) as f32;
         let x = |index: usize| (index as f32 + 0.5) * step;
         let (low, high) = plot.range;
         let y = |price: f64| ((high - price) / (high - low)) as f32 * prices;
@@ -287,6 +275,13 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
             pixmap.stroke_path(&overlay, &paint, &stroke, Transform::identity(), None);
         }
 
+        // White, as the candles are already green and red: which it is, its direction says.
+        let size = step.clamp(8.0, 14.0);
+        for mark in plot.marks.iter().filter(|mark| mark.x < bars.len() as f64) {
+            let at = (x(mark.x as usize), y(mark.y));
+            triangle(&mut pixmap, at, size, mark.buy, Color::White);
+        }
+
         let last_y = y(last.close.to_f64());
         line(&mut pixmap, (0.0, last_y), (w, last_y), MUTED, 170, true);
         if let Some(cursor) = plot.cursor.filter(|&cursor| cursor < bars.len()) {
@@ -301,6 +296,25 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
         }
     }
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take_demultiplied())
+}
+
+/// A fill's ▲, under its price if it's a buy, else its ▼, over it.
+fn triangle(pixmap: &mut Pixmap, tip: (f32, f32), size: f32, up: bool, color: Color) {
+    let base = if up { tip.1 + size } else { tip.1 - size };
+    let mut path = PathBuilder::new();
+    path.move_to(tip.0, tip.1);
+    path.line_to(tip.0 - size / 2.0, base);
+    path.line_to(tip.0 + size / 2.0, base);
+    path.close();
+    if let Some(path) = path.finish() {
+        pixmap.fill_path(
+            &path,
+            &solid(color, 255),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 fn solid(color: Color, alpha: u8) -> Paint<'static> {

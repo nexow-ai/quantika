@@ -53,6 +53,8 @@ pub enum Then {
     Chart,
     /// The same, for a tape.
     Tape,
+    /// `#12`, a run, or `SYMBOL [interval]`, a stored series, to replay.
+    Replay,
     /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
     /// `yes`, to start a live run that trades real money.

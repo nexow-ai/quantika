@@ -7,7 +7,11 @@ use quantika_core::{Bar, Price, Qty};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+use super::replay::{Tape, What};
 use super::*;
+
+#[path = "../common/mod.rs"]
+mod common;
 
 /// Everything panes need, with something of each to show: a series, a run, quotes, a live run,
 /// an OANDA account. Its folder goes with it, and so do the programs it started.
@@ -41,6 +45,14 @@ impl Rig {
             root,
             _rx: rx,
         };
+        common::seed(&rig.root.join("data"));
+        // The two runs that `fill` lists.
+        for spec in [
+            "buy_hold --symbols SPY",
+            "sma_cross --symbols SPY fast=5 slow=20",
+        ] {
+            backtested(&mut rig, spec);
+        }
         rig.fill();
         rig
     }
@@ -142,8 +154,9 @@ fn run(id: i64, total_return: f64, max_drawdown: f64) -> RunInfo {
         created_at: 0,
         strategy: "sma_cross".into(),
         spec: "sma_cross --symbols SPY".into(),
-        from: 0,
-        to: 300 * DAY,
+        // The bars that `common::seed` stores.
+        from: 19_001 * DAY,
+        to: 19_300 * DAY,
         metrics: vec![
             ("total_return".into(), total_return),
             ("max_drawdown".into(), max_drawdown),
@@ -178,6 +191,8 @@ fn states() -> Vec<Value> {
         json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10 slow=50,100"}),
         json!({"pane": "tape", "symbol": "binance:BTCUSDT"}),
         json!({"pane": "monte-carlo", "spec": "sma_cross --symbols SPY --paths 500"}),
+        json!({"pane": "replay", "run": 1, "at": 60}),
+        json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
     ]);
@@ -529,7 +544,7 @@ fn runs(rig: &Rig, file: &str) -> bool {
 /// Waits until `right`, for as long as a busy machine may need.
 #[track_caller]
 fn until(what: &str, mut right: impl FnMut() -> bool) {
-    for _ in 0..1000 {
+    for _ in 0..6000 {
         if right() {
             return;
         }
@@ -1050,4 +1065,191 @@ fn a_run_s_monte_carlo_is_asked_from_its_pane_and_from_the_runs() {
         rig.press(&mut runs, KeyCode::Char('m')),
         Cmd::MonteCarlo(2)
     ));
+}
+
+/// Backtests `spec` over the seeded bars and keeps the run, as its id.
+fn backtested(rig: &mut Rig, spec: &str) -> i64 {
+    let words: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
+    let id = crate::commands::backtest(&rig.shared.catalog, &words)
+        .unwrap()
+        .id;
+    rig.shared.runs = rig.shared.catalog.runs().unwrap();
+    id
+}
+
+#[test]
+fn a_replay_has_nothing_from_after_its_moment() {
+    let mut rig = Rig::new("replay");
+    let id = backtested(&mut rig, "sma_cross --symbols SPY fast=5 slow=20");
+    let tape = Tape::read(&rig.shared, &What::Run(id), 0).unwrap();
+    let all = tape.bars();
+    assert_eq!((all.len(), tape.fills.len() > 4), (300, true));
+    for count in 1..=all.len() {
+        let seen = tape.seen(count);
+        assert_eq!(seen.bars, &all[..count]);
+        let now = tape.closed(&all[count - 1]);
+        assert!(seen.fills.iter().all(|fill| fill.ts < now));
+        assert!(seen.equity.iter().all(|point| point.0 <= now));
+        // And it lacks nothing from before.
+        let next = tape.fills.get(seen.fills.len());
+        assert!(next.is_none_or(|fill| fill.ts >= now), "{count}");
+        let next = tape.equity.get(seen.equity.len());
+        assert!(next.is_none_or(|point| point.0 > now), "{count}");
+        // A point a bar, after the one it started from.
+        assert_eq!(seen.equity.len(), count + 1);
+        assert!(seen.fills.iter().all(|fill| tape.bar_of(fill) < count));
+    }
+    // Each fill is on the bar it came in, at that bar's open, as market orders fill.
+    for fill in &tape.fills {
+        assert_eq!(all[tape.bar_of(fill)].open, fill.price);
+    }
+    assert_eq!(tape.seen(300).fills.len(), tape.fills.len());
+
+    // Over part of the bars, it plays those, from the run's first to its last.
+    let spec = "sma_cross --symbols SPY fast=5 slow=20 --from 2022-03-01 --to 2022-06-01";
+    let id = backtested(&mut rig, spec);
+    let tape = Tape::read(&rig.shared, &What::Run(id), 0).unwrap();
+    let days = [tape.bars().first(), tape.bars().last()]
+        .map(|bar| quantika_core::time::fmt_date(bar.unwrap().ts));
+    assert_eq!(days, ["2022-03-01", "2022-05-31"]);
+}
+
+#[test]
+fn a_replay_steps_plays_and_stops_at_the_end() {
+    let mut rig = Rig::new("replay-keys");
+    let id = backtested(&mut rig, "sma_cross --symbols SPY fast=5 slow=20");
+    let mut pane = rig.open(json!({"pane": "replay", "run": id}));
+    assert_eq!(pane.title(&rig.shared), format!("run #{id} replay"));
+    let shown = |rig: &mut Rig, pane: &mut Pane| rig.rows(pane, 120, 40).join("\n");
+    let first = shown(&mut rig, &mut pane);
+    for part in [
+        "‖ 2022-01-08",
+        "bar 1 of 300",
+        "5 a second",
+        "Equity 100,000 +0.00%",
+        "Holds nothing",
+    ] {
+        assert!(first.contains(part), "no {part:?}:\n{first}");
+    }
+    assert!(
+        !first.contains("2022-01-09"),
+        "tomorrow isn't there yet:\n{first}"
+    );
+    let at = |rig: &Rig, pane: &Pane| pane.saved(&rig.shared)["at"].as_u64().unwrap();
+    for (key, expected) in [
+        (KeyCode::Right, 2),
+        (KeyCode::Right, 3),
+        (KeyCode::Left, 2),
+        (KeyCode::PageDown, 22),
+        (KeyCode::PageUp, 2),
+        (KeyCode::PageUp, 1),
+        (KeyCode::End, 300),
+        (KeyCode::Right, 300),
+        (KeyCode::Home, 1),
+    ] {
+        rig.press(&mut pane, key);
+        assert_eq!(at(&rig, &pane), expected, "{key:?}");
+    }
+    // f goes from fill to fill, buys and sells in turn, then to the end.
+    let mut holds = Vec::new();
+    while at(&rig, &pane) < 300 {
+        rig.press(&mut pane, KeyCode::Char('f'));
+        holds.push(shown(&mut rig, &mut pane).contains("Long "));
+    }
+    assert!(holds.len() > 4, "{holds:?}");
+    let turns = holds.iter().take(holds.len() - 1).enumerate();
+    assert!(
+        turns.into_iter().all(|(n, long)| *long == (n % 2 == 0)),
+        "{holds:?}"
+    );
+
+    // At the end, playing starts over. It ends there again by itself, paused. The session keeps
+    // where it was meanwhile, not every bar.
+    for _ in 0..10 {
+        rig.press(&mut pane, KeyCode::Char('+'));
+    }
+    assert!(shown(&mut rig, &mut pane).contains("250 a second"));
+    rig.press(&mut pane, KeyCode::Char(' '));
+    assert!(shown(&mut rig, &mut pane).contains("▶ 2022-01-08"));
+    until("halfway", || {
+        pane.view.tend(&mut rig.shared);
+        !rig.rows(&mut pane, 120, 2).concat().contains("bar 1 of")
+    });
+    assert_eq!(at(&rig, &pane), 300, "where it rested last");
+    until("played", || {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(&mut pane, 120, 2)
+            .concat()
+            .contains("‖ 2022-11-03")
+    });
+    // A step pauses it.
+    rig.press(&mut pane, KeyCode::Char('-'));
+    rig.press(&mut pane, KeyCode::Char(' '));
+    rig.press(&mut pane, KeyCode::Right);
+    assert!(shown(&mut rig, &mut pane).contains("‖ "));
+    for (width, height) in [(1, 1), (18, 4), (30, 8), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    let Cmd::AskReplay = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter asks for another");
+    };
+}
+
+#[test]
+fn a_replay_of_a_series_has_no_fills_and_one_of_two_symbols_has_each() {
+    let mut rig = Rig::new("replay-series");
+    // QQQ, the same bars as SPY's.
+    let catalog = &rig.shared.catalog;
+    let (id, spy) = catalog.instrument("SPY", "yahoo").unwrap().unwrap();
+    let bars = catalog
+        .open_series(id, Interval::D1)
+        .unwrap()
+        .bars()
+        .to_vec();
+    let qqq = quantika_core::Instrument {
+        symbol: "QQQ".into(),
+        ..spy
+    };
+    let id = catalog.put_instrument(&qqq).unwrap();
+    catalog
+        .save_bars(id, Interval::D1, &bars, "test", true)
+        .unwrap();
+
+    let mut data = rig.open(json!({"pane": "data"}));
+    let Cmd::ReplayBars(symbol, interval) = rig.press(&mut data, KeyCode::Char('p')) else {
+        panic!("p replays the series");
+    };
+    assert_eq!(
+        (symbol.as_str(), interval),
+        ("binance:BTCUSDT", Interval::H1)
+    );
+    let mut pane = rig.open(json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 40}));
+    assert_eq!(pane.title(&rig.shared), "SPY 1d replay");
+    let shown = rig.rows(&mut pane, 120, 40).join("\n");
+    assert!(
+        shown.contains("bar 40 of 300") && !shown.contains("Equity"),
+        "{shown}"
+    );
+    let mut none = rig.open(json!({"pane": "replay", "symbol": "SPY", "interval": "1h"}));
+    let shown = rig.rows(&mut none, 120, 10).join("\n");
+    assert!(shown.contains("No 1h bars of SPY are stored."), "{shown}");
+    let mut gone = rig.open(json!({"pane": "replay", "run": 99}));
+    let shown = rig.rows(&mut gone, 120, 10).join("\n");
+    assert!(
+        shown.contains("Run #99 isn't in the catalog any more."),
+        "{shown}"
+    );
+
+    let id = backtested(&mut rig, "sma_cross --symbols SPY,QQQ fast=5 slow=20");
+    let mut pane = rig.open(json!({"pane": "replay", "run": id}));
+    rig.press(&mut pane, KeyCode::Char('f'));
+    let first = rig.rows(&mut pane, 120, 40).join("\n");
+    assert!(first.contains("SPY, one of 2: s for the next"), "{first}");
+    assert!(first.contains("Long "), "{first}");
+    rig.press(&mut pane, KeyCode::Char('s'));
+    let second = rig.rows(&mut pane, 120, 40).join("\n");
+    assert!(
+        second.contains("QQQ, one of 2") && second.contains("Long "),
+        "{second}"
+    );
 }

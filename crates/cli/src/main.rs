@@ -268,6 +268,14 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     }
 }
 
+/// Has the next frame draw everything again, on a clear screen, as a terminal that changes size may
+/// lose some of what it showed, and ratatui does so only if the size isn't the same afterwards.
+pub fn forget(terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
+    // Not clear(), which asks where the cursor is: the input thread takes the answer.
+    let size = terminal.size()?;
+    terminal.resize(size.into())
+}
+
 fn release_terminal() -> io::Result<()> {
     if theme::THEMED.load(Ordering::Relaxed) {
         execute!(stdout(), Print(theme::RESET))?;
@@ -348,6 +356,9 @@ fn event_loop(
             theme::THEMED.store(app.themed, Ordering::Relaxed);
         }
         if app.needs_draw && Instant::now() >= next_frame {
+            if std::mem::take(&mut app.needs_clear) {
+                forget(terminal)?;
+            }
             terminal.draw(|frame| app.draw(frame))?;
             app.needs_draw = false;
             next_frame = Instant::now() + FRAME;

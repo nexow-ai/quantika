@@ -11,6 +11,7 @@ mod live;
 mod monte_carlo;
 mod pictures;
 mod program;
+mod replay;
 mod run;
 mod runs;
 mod strategies;
@@ -119,6 +120,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5M12 7.5V12l3.5 2"/>"#,
         glyph: "↺",
         open: |_, saved| Ok(Box::new(RunPane::open(saved))),
+    },
+    Kind {
+        key: "replay",
+        name: "Replay",
+        about: "Watch a run or a chart unfold, bar by bar",
+        icon: r#"<path d="M9 8.5v7l6-3.500z" fill="currentColor"/><circle cx="12" cy="12" r="9"/>"#,
+        glyph: "▸",
+        open: |_, saved| Ok(Box::new(replay::Replay::open(saved))),
     },
     Kind {
         key: "sweep",
@@ -290,6 +299,11 @@ pub enum Cmd {
     Backtest(String),
     /// A Monte Carlo to edit before it runs: this one, or else of the last backtest.
     AskMonteCarlo(Option<String>),
+    /// Ask for a run or a stored series to replay.
+    AskReplay,
+    /// Replay a run, or a stored series by its symbol and its interval.
+    ReplayRun(i64),
+    ReplayBars(String, Interval),
     /// The Monte Carlo of this run's trades.
     MonteCarlo(i64),
     /// Build the project's strategies again.
