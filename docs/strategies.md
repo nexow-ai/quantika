@@ -183,6 +183,14 @@ spans into one out-of-sample curve. On the command above, Sharpe averages 1.18 i
 in testing: the gap is what fitting the parameters to the past is worth, and the out-of-sample
 line is the number to expect.
 
+### Replays
+
+The app's Replay pane plays a run's bars one after another as they came: `p` on a backtest, or on a
+row of the runs, opens it. It shows the bars up to a moment with the fills, the position and the
+equity by then, and nothing from later on, so a trade can be judged by what the strategy knew when
+it made it. Space plays and pauses, ←/→ step a bar, `f` goes on to the next fill and `+`/`-` change
+the speed. `p` on a series in the Data pane plays its bars alone.
+
 ### Monte Carlo
 
 ```sh
