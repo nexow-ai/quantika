@@ -4,6 +4,22 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.22.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.22.0-dev.1...v0.22.0-dev.2) (2026-12-21)
+
+### Features
+
+* **cli:** follow a symbol's trades in a tape ([21f5901](https://github.com/nexow-ai/quantika/commit/21f59012c369d905a6bf188ddcc5d1b2511c41cc))
+* **data:** say whether a live trade was bought or sold ([186af8f](https://github.com/nexow-ai/quantika/commit/186af8f420ed6cac6cb8df206e3e0c9d9ed25cc4))
+* **run:** print a symbol's live trades with quantika-cli tape ([6454741](https://github.com/nexow-ai/quantika/commit/6454741c8e17b789465cb72330fd71236d62213e))
+
+### Documentation
+
+* describe watching a symbol's trades live ([0f06099](https://github.com/nexow-ai/quantika/commit/0f060990ad11ee5facb0364cb7bebe99469a1ff9))
+
+### Tests
+
+* **cli:** wait for what a pane's action starts ([99a2142](https://github.com/nexow-ai/quantika/commit/99a21426a0e735f600529dddca825fef186b3cd1))
+
 ## [0.22.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.21.0...v0.22.0-dev.1) (2026-12-21)
 
 ### Features
