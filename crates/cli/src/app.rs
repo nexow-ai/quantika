@@ -44,7 +44,7 @@ use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
 use crate::modal::{Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
-use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared, Sweep, Tape};
+use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -106,9 +106,9 @@ const FULL_SCREEN: &str = "Full screen, and back to the small window";
 /// `#id`.
 const NEW_BACKTEST: &str = "New backtest…";
 const SWEEP: &str = "Sweep the last backtest's parameters…";
-/// Its rows that type a research command at a new terminal's prompt.
-const WALK: &str = "Walk the last backtest forward…";
 const MONTE_CARLO: &str = "Monte Carlo of the last backtest…";
+/// Its row that types a command at a new terminal's prompt.
+const WALK: &str = "Walk the last backtest forward…";
 /// Its rows that open the live run's pane, and every run's.
 const LIVE_RUN: &str = "Live run…";
 const ALL_RUNS: &str = "All runs, to sort and compare…";
@@ -177,36 +177,24 @@ fn project_in(item: &str) -> Option<PathBuf> {
     }
 }
 
-/// The command line a Runs popover's research row types for the backtest `spec`, run by `exe`,
-/// and what to edit in it.
-fn research(item: &str, exe: &str, spec: &str) -> (String, &'static str) {
+/// The command line the Runs popover's walk-forward row types for the backtest `spec`, run by
+/// `exe`.
+fn walk(exe: &str, spec: &str) -> String {
     let exe = match exe.contains(|c: char| !c.is_ascii_alphanumeric() && !"/._-".contains(c)) {
         true => format!("'{}'", exe.replace('\'', r"'\''")),
         false => exe.to_owned(),
-    };
-    let (command, more, hint) = match item {
-        WALK => (
-            "walk",
-            " --train 3y --test 1y",
-            "Give parameters values to try, and the spans, then Enter",
-        ),
-        _ => (
-            "mc",
-            " --paths 10000",
-            "Enter draws its trades 10,000 times",
-        ),
     };
     // Walks replay bars, not ticks.
     let mut words = spec.split_whitespace();
     let mut kept = Vec::new();
     while let Some(word) = words.next() {
         match word {
-            "--ticks" if item != MONTE_CARLO => {}
-            "--latency-ms" if item != MONTE_CARLO => drop(words.next()),
+            "--ticks" => {}
+            "--latency-ms" => drop(words.next()),
             word => kept.push(word),
         }
     }
-    (format!("{exe} {command} {}{more}", kept.join(" ")), hint)
+    format!("{exe} walk {} --train 3y --test 1y", kept.join(" "))
 }
 
 /// The run a Runs popover row opens.
@@ -755,14 +743,15 @@ impl App {
             }
             NEW_BACKTEST => self.backtest_form(&self.spec.clone()),
             SWEEP => self.open_form(form::Kind::Sweep, &self.spec.clone()),
-            WALK | MONTE_CARLO => {
+            MONTE_CARLO => self.open_form(form::Kind::MonteCarlo, &self.spec.clone()),
+            WALK => {
                 self.modal = None;
-                let exe = std::env::current_exe().map(|path| path.display().to_string());
-                let (line, hint) =
-                    research(item, &exe.unwrap_or("quantika-cli".into()), &self.spec);
+                let exe = self.shared.quantika.display().to_string();
+                let line = walk(&exe, &self.spec);
                 if self.open_new(&json!({"pane": "terminal"}), true).is_some() {
                     // Typed ahead of the shell's prompt, to edit before Enter runs it.
                     self.paste_in_program(&line);
+                    let hint = "Give parameters values to try, and the spans, then Enter";
                     self.message = Some(hint.into());
                 }
             }
@@ -818,6 +807,7 @@ impl App {
                 self.shared.live.spec = words.join(" ");
                 self.go_live(false);
             }
+            form::Kind::MonteCarlo => self.monte_carlo(words.join(" ")),
             form::Kind::Sweep => {
                 let sweep = json!({"pane": "sweep", "spec": words.join(" ")});
                 if let Some(id) = self.show(sweep, true)
@@ -826,6 +816,16 @@ impl App {
                     pane.start(&self.shared);
                 }
             }
+        }
+    }
+
+    /// Draws the trades of the backtest `spec` at random, in the pane for it.
+    fn monte_carlo(&mut self, spec: String) {
+        let pane = json!({"pane": "monte-carlo", "spec": spec});
+        if let Some(id) = self.show(pane, true)
+            && let Some(pane) = self.panes.get_mut(&id).and_then(Pane::is_mut::<MonteCarlo>)
+        {
+            pane.start(&self.shared);
         }
     }
 
@@ -1855,6 +1855,16 @@ impl App {
             Cmd::Backtest(spec) => {
                 self.spec = spec;
                 self.backtest();
+            }
+            Cmd::AskMonteCarlo(spec) => {
+                let spec = spec.unwrap_or_else(|| self.spec.clone());
+                self.open_form(form::Kind::MonteCarlo, &spec);
+            }
+            Cmd::MonteCarlo(id) => {
+                let run = self.shared.runs.iter().find(|run| run.id == id);
+                if let Some(spec) = run.map(|run| run.spec.clone()) {
+                    self.monte_carlo(spec);
+                }
             }
             Cmd::BuildStrategies => {
                 self.shared.build_strategies();
@@ -3917,21 +3927,14 @@ mod tests {
     }
 
     #[test]
-    fn research_rows_type_the_last_backtest_s_command() {
-        let spec = "sma_cross --symbols SPY fast=20 slow=100";
-        let line = |item, exe| research(item, exe, spec).0;
+    fn the_walk_row_types_the_last_backtest_s_command() {
         assert_eq!(
-            line(WALK, "quantika-cli"),
-            "quantika-cli walk sma_cross --symbols SPY fast=20 slow=100 --train 3y --test 1y"
+            walk("/usr/bin/quantika-cli", "sma_cross --symbols SPY fast=20"),
+            "/usr/bin/quantika-cli walk sma_cross --symbols SPY fast=20 --train 3y --test 1y"
         );
         assert_eq!(
-            research(MONTE_CARLO, "/my bin/it's", "x --ticks").0,
-            r"'/my bin/it'\''s' mc x --ticks --paths 10000"
-        );
-        let ticked = "x --ticks --latency-ms 5 fast=5";
-        assert_eq!(
-            research(WALK, "q", ticked).0,
-            "q walk x fast=5 --train 3y --test 1y"
+            walk("/my bin/it's", "x --ticks --latency-ms 5 fast=5"),
+            r"'/my bin/it'\''s' walk x fast=5 --train 3y --test 1y"
         );
     }
 

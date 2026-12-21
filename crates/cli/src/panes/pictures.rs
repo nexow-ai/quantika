@@ -22,6 +22,8 @@ pub struct Lines<'a> {
     pub marks: Vec<Mark>,
     /// How a value down its right reads.
     pub label: &'a dyn Fn(f64) -> String,
+    /// How a value along its bottom reads, where it isn't a time.
+    pub along: Option<&'a dyn Fn(f64) -> String>,
     /// Which of the pictures it is, and what it shows, to draw it again only when that changes.
     pub slot: usize,
     pub key: String,
@@ -95,11 +97,13 @@ impl Pictures {
             frame.render_widget(text, Rect::new(picture.right(), plot.y + row, axis, 1));
         }
         // Times along the bottom, as far apart as they are wide: dates, or times within days.
-        let when = |ts: f64| match last - first < 2.0 * Interval::D1.nanos() as f64 {
-            true => fmt_ts(ts as Ts),
-            false => fmt_date(ts as Ts),
+        let within_days = last - first < 2.0 * Interval::D1.nanos() as f64;
+        let when = |ts: f64| match (lines.along, within_days) {
+            (Some(along), _) => along(ts),
+            (None, true) => fmt_ts(ts as Ts),
+            (None, false) => fmt_date(ts as Ts),
         };
-        let spacing = (when(first).len() + 3) as u16;
+        let spacing = (when(first).len().max(when(last).len()) + 3) as u16;
         let mut column = 0;
         while column + spacing <= picture.width {
             let ts = first + f64::from(column) / f64::from(picture.width) * (last - first);

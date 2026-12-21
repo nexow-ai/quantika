@@ -49,12 +49,21 @@ fn padded(low: f64, high: f64) -> (f64, f64) {
     (low - room, high + room)
 }
 
-/// A line through `points`, x then y, and whether the area between it and zero, or the bottom
-/// when zero is off the chart, is filled faintly.
+/// A line through `points`, x then y.
 pub struct Series {
     pub points: Vec<(f64, f64)>,
     pub color: Color,
-    pub fill: bool,
+    pub fill: Fill,
+}
+
+/// What of a [`Series`] is filled, faintly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fill {
+    None,
+    /// The area between it and zero, or the bottom when zero is off the chart.
+    Under,
+    /// The shape its points go around, with no line.
+    Shape,
 }
 
 /// A fill, at `x` and its price `y`: ▲ under a buy, ▼ over a sell.
@@ -112,7 +121,9 @@ pub fn lines(
                 _ => path.line_to(x(px), y(py)),
             }
         }
-        if let Some(stroked) = path.clone().finish() {
+        if line.fill != Fill::Shape
+            && let Some(stroked) = path.clone().finish()
+        {
             let stroke = Stroke {
                 width: 1.5,
                 ..Stroke::default()
@@ -120,11 +131,13 @@ pub fn lines(
             let paint = solid(line.color, 255);
             pixmap.stroke_path(&stroked, &paint, &stroke, Transform::identity(), None);
         }
-        if let (true, Some(first), Some(last)) =
-            (line.fill, line.points.first(), line.points.last())
+        if let (Some(first), Some(last)) = (line.points.first(), line.points.last())
+            && line.fill != Fill::None
         {
-            path.line_to(x(last.0), base);
-            path.line_to(x(first.0), base);
+            if line.fill == Fill::Under {
+                path.line_to(x(last.0), base);
+                path.line_to(x(first.0), base);
+            }
             path.close();
             if let Some(area) = path.finish() {
                 let paint = solid(line.color, 40);

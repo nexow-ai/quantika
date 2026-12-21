@@ -14,7 +14,7 @@ use ratatui::widgets::{Cell, Paragraph};
 
 use super::pictures::{Lines, Pictures};
 use super::{Action, Cmd, List, Shared, View, hint, right};
-use crate::chart::Series;
+use crate::chart::{Fill, Series};
 use crate::commands;
 use crate::theme::MUTED;
 use crate::ui::{self, Column};
@@ -68,6 +68,7 @@ impl View for Runs {
             ("↵ Open", Enter),
             ("␣ Compare", Char(' ')),
             ("s Sort", Char('s')),
+            ("m Monte Carlo", Char('m')),
             ("n New", Char('n')),
             ("x Delete", Char('x')),
         ]
@@ -87,6 +88,7 @@ impl View for Runs {
                 }
             }
             (KeyCode::Enter, Some(id)) => return Cmd::OpenRun(id),
+            (KeyCode::Char('m'), Some(id)) => return Cmd::MonteCarlo(id),
             (KeyCode::Char('x') | KeyCode::Delete, Some(id)) => return Cmd::DeleteRun(id),
             _ => {}
         }
@@ -206,11 +208,12 @@ impl View for Runs {
                 Series {
                     points,
                     color,
-                    fill: false,
+                    fill: Fill::None,
                 }
             })
             .collect();
         let lines = Lines {
+            along: None,
             title: Some(Line::from(title)),
             series,
             marks: Vec::new(),

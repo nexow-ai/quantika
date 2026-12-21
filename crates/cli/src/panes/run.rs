@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::pictures::{Lines, Pictures, short};
 use super::{Action, Cmd, Shared, View, hint, right};
-use crate::chart::{Mark, Series};
+use crate::chart::{Fill, Mark, Series};
 use crate::commands;
 use crate::theme::{FALL, MUTED, RISE};
 use crate::ui;
@@ -113,6 +113,7 @@ impl View for RunPane {
         match self.id {
             Some(_) => &[
                 ("e Edit", Char('e')),
+                ("m Monte Carlo", Char('m')),
                 ("x Delete", Char('x')),
                 ("↵ New", Enter),
             ],
@@ -131,6 +132,7 @@ impl View for RunPane {
         match (key.code, self.id) {
             (KeyCode::Enter, _) => Cmd::AskBacktest(None),
             (KeyCode::Char('e'), Some(id)) => Cmd::EditRun(id),
+            (KeyCode::Char('m'), Some(id)) => Cmd::MonteCarlo(id),
             (KeyCode::Char('x') | KeyCode::Delete, Some(id)) => Cmd::DeleteRun(id),
             _ => Cmd::None,
         }
@@ -294,11 +296,12 @@ impl View for RunPane {
                 Span::styled(" sells", muted),
             ]);
             let lines = Lines {
+                along: None,
                 title: Some(title),
                 series: vec![Series {
                     points: closes,
                     color: Color::Gray,
-                    fill: false,
+                    fill: Fill::None,
                 }],
                 marks,
                 label: &short,
@@ -315,7 +318,7 @@ impl View for RunPane {
         let mut series = vec![Series {
             points: points.clone(),
             color,
-            fill: true,
+            fill: Fill::Under,
         }];
         let mut title = vec![
             Span::raw("Equity "),
@@ -326,11 +329,12 @@ impl View for RunPane {
             series.push(Series {
                 points: held,
                 color: MUTED,
-                fill: false,
+                fill: Fill::None,
             });
             title.push(Span::styled(format!("  ━ {} held", view.symbol), muted));
         }
         let lines = Lines {
+            along: None,
             title: Some(Line::from(title)),
             series,
             marks: Vec::new(),
@@ -353,11 +357,12 @@ impl View for RunPane {
             })
             .collect();
         let lines = Lines {
+            along: None,
             title: Some(Line::from("Drawdown")),
             series: vec![Series {
                 points: under,
                 color: FALL,
-                fill: true,
+                fill: Fill::Under,
             }],
             marks: Vec::new(),
             label: &|value| format!("{value:.1}%"),

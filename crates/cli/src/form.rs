@@ -1,5 +1,6 @@
-//! The form for a backtest, a sweep or a live run: a field for each part of its command line. It
-//! builds the words `quantika-cli backtest`, `sweep` and `live` take and checks them with the same parser, so a
+//! The form for a backtest, a sweep, a Monte Carlo or a live run: a field for each part of its
+//! command line. It builds the words `quantika-cli backtest`, `sweep`, `mc` and `live` take and
+//! checks them with the same parser, so a
 //! mistake shows under the field it's in, and the form stays open.
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -22,6 +23,8 @@ pub enum Kind {
     Backtest,
     /// A backtest whose parameters take many values each.
     Sweep,
+    /// A backtest whose trades are drawn at random.
+    MonteCarlo,
     Live,
 }
 
@@ -127,7 +130,7 @@ pub struct Form {
 }
 
 impl Form {
-    /// The form for `kind`, filled in from `spec`, the words after `backtest`, `sweep` or `live`,
+    /// The form for `kind`, filled in from `spec`, the words after `backtest`, `sweep`, `mc` or `live`,
     /// to choose from `strategies`, of which there is at least one. What it has no field for goes
     /// in Other. A sweep of a backtest's words tries values around its parameters'.
     pub fn new(kind: Kind, spec: &str, strategies: Vec<Info>) -> Form {
@@ -141,7 +144,7 @@ impl Form {
             Interval::ALL.iter().map(|i| i.name()).collect(),
         );
         interval.set(match kind {
-            Kind::Backtest | Kind::Sweep => "1d",
+            Kind::Backtest | Kind::Sweep | Kind::MonteCarlo => "1d",
             Kind::Live => "1m",
         });
         let mut fields = vec![
@@ -169,6 +172,10 @@ impl Form {
                 "YYYY-MM-DD, or the last bar",
             ));
         }
+        if kind == Kind::MonteCarlo {
+            let paths = Field::text("Times drawn", Part::Option("--paths"), "10000");
+            fields.push(paths);
+        }
         fields.extend([
             Field::text("Cash", Part::Option("--cash"), "100000").more(),
             Field::text("Fees, bps", Part::Option("--fee-bps"), "0").more(),
@@ -179,7 +186,7 @@ impl Form {
             Field::text("Budget", Part::Option("--budget"), "all of the equity").more(),
             Field::text("Max drawdown", Part::Option("--max-drawdown"), "none").more(),
         ]);
-        if kind == Kind::Backtest {
+        if matches!(kind, Kind::Backtest | Kind::MonteCarlo) {
             fields.extend([
                 Field::choice("Ticks", Part::Switch("--ticks"), YES_NO.to_vec()).more(),
                 Field::text("Latency, ms", Part::Option("--latency-ms"), "0").more(),
@@ -397,6 +404,7 @@ impl Form {
         let checked = match self.kind {
             Kind::Backtest => commands::parse_spec(&words).and_then(stored),
             Kind::Sweep => commands::sweep_spec(&words).and_then(|(spec, _)| stored(spec)),
+            Kind::MonteCarlo => commands::mc_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::Live => commands::live_spec(&words).map(drop),
         };
         let Err(err) = checked else {
@@ -518,6 +526,7 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
             Some(count) => (format!("New sweep · {count} backtests"), "run"),
             None => ("New sweep".to_owned(), "run"),
         },
+        Kind::MonteCarlo => ("New Monte Carlo".to_owned(), "run"),
         Kind::Live => ("Live run".to_owned(), "start"),
     };
     let accent = Style::new()

@@ -2,19 +2,17 @@
 //! them, each cell the color of a metric.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_engine::stats;
-use quantika_run::project;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
-use super::job::Job;
+use super::job::Wait;
 use super::run::{KEY, key_number};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::commands;
@@ -229,9 +227,7 @@ pub struct Sweep {
     across: Option<String>,
     down: Option<String>,
     by: Option<String>,
-    job: Option<Job<Swept>>,
-    /// Why there's no map: the sweep failed, or was stopped.
-    said: Option<(String, bool)>,
+    wait: Wait<Swept>,
     swept: Option<(Swept, Map)>,
     /// The cell selected, as a column and a row.
     at: (usize, usize),
@@ -257,11 +253,8 @@ impl Sweep {
             .chain(self.spec.split_whitespace())
             .chain(["--json"])
             .collect();
-        (self.swept, self.said) = (None, None);
-        match Job::start(shared, &words, Swept::read) {
-            Ok(job) => self.job = Some(job),
-            Err(err) => self.said = Some((err, true)),
-        }
+        self.swept = None;
+        self.wait.start(shared, &words, Swept::read);
     }
 
     fn take(&mut self, swept: Swept) {
@@ -334,9 +327,9 @@ impl View for Sweep {
 
     fn actions(&self) -> &'static [Action] {
         use KeyCode::{Char, Enter};
-        match (&self.job, &self.swept) {
-            (Some(_), _) => &[("s Stop", Char('s'))],
-            (None, Some(_)) => &[
+        match (self.wait.is_running(), &self.swept) {
+            (true, _) => &[("s Stop", Char('s'))],
+            (false, Some(_)) => &[
                 ("↵ Backtest", Enter),
                 ("m Metric", Char('m')),
                 ("x Across", Char('x')),
@@ -345,8 +338,8 @@ impl View for Sweep {
                 ("e Edit", Char('e')),
                 ("r Run again", Char('r')),
             ],
-            (None, None) if self.spec.is_empty() => &[("↵ Sweep", Enter)],
-            (None, None) => &[("↵ Run", Enter), ("e Edit", Char('e'))],
+            (false, None) if self.spec.is_empty() => &[("↵ Sweep", Enter)],
+            (false, None) => &[("↵ Run", Enter), ("e Edit", Char('e'))],
         }
     }
 
@@ -358,10 +351,9 @@ impl View for Sweep {
     }
 
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
-        if self.job.is_some() {
+        if self.wait.is_running() {
             if key.code == KeyCode::Char('s') {
-                self.job = None;
-                self.said = Some(("Stopped.".into(), false));
+                self.wait.stop();
             }
             return Cmd::None;
         }
@@ -434,17 +426,11 @@ impl View for Sweep {
     }
 
     fn tend(&mut self, _: &mut Shared) -> bool {
-        let Some(job) = &self.job else {
-            return false;
-        };
-        if let Some(answer) = job.poll() {
-            self.job = None;
-            match answer {
-                Ok(swept) => self.take(swept),
-                Err(err) => self.said = Some((err, true)),
-            }
+        let running = self.wait.is_running();
+        if let Some(swept) = self.wait.poll() {
+            self.take(swept);
         }
-        true // For how long it has run, else.
+        running // It shows for how long, else what came of it.
     }
 
     fn saved(&self, _: &Shared) -> Value {
@@ -463,7 +449,12 @@ impl View for Sweep {
             return hint(frame, area, text);
         }
         let Some((swept, map)) = &self.swept else {
-            return self.draw_wait(frame, area, &shared.root);
+            let words: Vec<String> = self.spec.split_whitespace().map(str::to_owned).collect();
+            let count = commands::sweep_spec(&words).map_or(0, |(_, count)| count);
+            let what = format!("its {count} backtests");
+            return self
+                .wait
+                .draw(frame, area, (&self.spec, &what), &shared.root);
         };
         let muted = Style::new().fg(MUTED);
         let run = map.run(self.at);
@@ -652,46 +643,5 @@ impl View for Sweep {
             first,
             size,
         };
-    }
-}
-
-impl Sweep {
-    /// What it sweeps, and why there's no map yet.
-    fn draw_wait(&self, frame: &mut Frame, area: Rect, root: &Path) {
-        let words: Vec<String> = self.spec.split_whitespace().map(str::to_owned).collect();
-        let count = commands::sweep_spec(&words).map_or(0, |(_, count)| count);
-        let (text, style) = match (&self.job, &self.said) {
-            (Some(job), _) => (
-                format!(
-                    "Running {count} backtests… {} s",
-                    job.started.elapsed().as_secs()
-                ),
-                Style::new(),
-            ),
-            (None, Some((said, failed))) => {
-                let color = if *failed { FALL } else { MUTED };
-                (said.clone(), Style::new().fg(color))
-            }
-            (None, None) => (
-                format!("Enter runs its {count} backtests."),
-                Style::new().fg(MUTED),
-            ),
-        };
-        let mut lines = vec![
-            Line::styled(self.spec.as_str(), Style::new().fg(MUTED)),
-            Line::styled(text, style),
-        ];
-        // Long enough to wonder, and one of the project's own.
-        let slow = (self.job.as_ref()).is_some_and(|job| job.started.elapsed().as_secs() >= 5);
-        if slow
-            && words
-                .first()
-                .is_some_and(|own| project::names(root).contains(own))
-        {
-            let text = "The project's strategies take a few minutes to build the first time, \
-                        then seconds.";
-            lines.push(Line::styled(text, Style::new().fg(MUTED)));
-        }
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
     }
 }
