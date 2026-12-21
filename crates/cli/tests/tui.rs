@@ -635,6 +635,21 @@ fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
 }
 
 #[test]
+fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
+    let desk = Desk::new("typed");
+    let tui = desk.start();
+    tui.send(&alt('t')).pick("Terminal").sees("$ ");
+    for turn in 0..60 {
+        // Not at the next key, which never comes.
+        tui.resize(if turn % 2 == 0 { 120 } else { 100 }, 30);
+        let word = format!("k{turn},");
+        tui.send(&word).sees(&word);
+        tui.send("\x15").loses(&word); // Ctrl+U, for the line not to wrap.
+    }
+    tui.quit();
+}
+
+#[test]
 fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let desk = Desk::new("reopen");
     let tui = desk.start();
