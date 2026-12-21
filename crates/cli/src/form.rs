@@ -1,5 +1,5 @@
-//! The form for a backtest or a live run: a field for each part of its command line. It builds
-//! the words `quantika-cli backtest` and `live` take and checks them with the same parser, so a
+//! The form for a backtest, a sweep or a live run: a field for each part of its command line. It
+//! builds the words `quantika-cli backtest`, `sweep` and `live` take and checks them with the same parser, so a
 //! mistake shows under the field it's in, and the form stays open.
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -20,6 +20,8 @@ use crate::ui::TabHits;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Backtest,
+    /// A backtest whose parameters take many values each.
+    Sweep,
     Live,
 }
 
@@ -125,9 +127,9 @@ pub struct Form {
 }
 
 impl Form {
-    /// The form for `kind`, filled in from `spec`, the words after `backtest` or `live`, to
-    /// choose from `strategies`, of which there is at least one. What it has no field for goes in
-    /// Other.
+    /// The form for `kind`, filled in from `spec`, the words after `backtest`, `sweep` or `live`,
+    /// to choose from `strategies`, of which there is at least one. What it has no field for goes
+    /// in Other. A sweep of a backtest's words tries values around its parameters'.
     pub fn new(kind: Kind, spec: &str, strategies: Vec<Info>) -> Form {
         let words: Vec<&str> = spec.split_whitespace().collect();
         let strategy = (strategies.iter().copied())
@@ -139,7 +141,7 @@ impl Form {
             Interval::ALL.iter().map(|i| i.name()).collect(),
         );
         interval.set(match kind {
-            Kind::Backtest => "1d",
+            Kind::Backtest | Kind::Sweep => "1d",
             Kind::Live => "1m",
         });
         let mut fields = vec![
@@ -160,7 +162,7 @@ impl Form {
             fields.push(Field::choice("Mode", Part::Mode, modes));
         }
         fields.push(Field::text("From", Part::Option("--from"), "YYYY-MM-DD"));
-        if kind == Kind::Backtest {
+        if kind != Kind::Live {
             fields.push(Field::text(
                 "To",
                 Part::Option("--to"),
@@ -194,6 +196,9 @@ impl Form {
         };
         form.pick_strategy(strategy);
         form.fill(words.get(1..).unwrap_or_default());
+        if kind == Kind::Sweep {
+            form.sweep(&words);
+        }
         // Something under More options was given: show them.
         form.more = (form.fields.iter()).any(|f| f.more && !matches!(f.value(), "" | "no"));
         form
@@ -210,6 +215,16 @@ impl Form {
             _ => None,
         };
         let mut form = Form::new(self.kind, &self.words().join(" "), strategies);
+        // A sweep's as typed, for one value to stay one.
+        let same = self.fields[0].value() == form.fields[0].value();
+        for field in self.fields.iter().filter(|_| same) {
+            if let Part::Param(name, _) = field.part {
+                let named = |f: &&mut Field| matches!(f.part, Part::Param(n, _) if n == name);
+                if let Some(now) = form.fields.iter_mut().find(named) {
+                    now.set(field.value());
+                }
+            }
+        }
         form.more |= self.more;
         let on = part(self);
         let rows = form.rows();
@@ -263,6 +278,52 @@ impl Form {
         self.set(Part::Rest, &rest.join(" "));
     }
 
+    /// Has each parameter try some values, unless `words` are a sweep's, which say which.
+    fn sweep(&mut self, words: &[&str]) {
+        let mut rest: Vec<&str> = Vec::new();
+        let mut other = (self.fields.iter())
+            .find(|field| field.part == Part::Rest)
+            .map_or("", Field::value)
+            .split_whitespace();
+        // It replays bars, not ticks.
+        while let Some(word) = other.next() {
+            match word {
+                "--ticks" => {}
+                "--latency-ms" => drop(other.next()),
+                word => rest.push(word),
+            }
+        }
+        let rest = rest.join(" ");
+        self.set(Part::Rest, &rest);
+        let many = |word: &&str| word.contains('=') && (word.contains(',') || word.contains(".."));
+        if !words.iter().any(many) {
+            self.spread();
+        }
+    }
+
+    /// Has each parameter try values around the one it has.
+    fn spread(&mut self) {
+        // The agent pays for each new call it makes, so how many is left to say.
+        if self.fields[0].value() == "agent" {
+            return;
+        }
+        for field in &mut self.fields {
+            if let Part::Param(..) = field.part
+                && let Ok(value) = field.value().parse()
+            {
+                field.set(&around(value));
+            }
+        }
+    }
+
+    /// How many backtests a sweep is, once its values are right.
+    fn count(&self) -> Option<usize> {
+        let words = self.words();
+        (self.kind == Kind::Sweep)
+            .then(|| commands::sweep_spec(&words).ok().map(|(_, count)| count))
+            .flatten()
+    }
+
     fn set(&mut self, part: Part, text: &str) {
         if let Some(field) = self.fields.iter_mut().find(|field| field.part == part) {
             field.set(text);
@@ -310,7 +371,7 @@ impl Form {
                 }
                 Part::Switch(flag) if value == "yes" => words.push(flag.to_owned()),
                 Part::Param(name, default) if !value.is_empty() && value.parse() != Ok(default) => {
-                    words.push(format!("{name}={value}"))
+                    words.push(format!("{name}={}", value.replace(' ', "")))
                 }
                 Part::Mode if value == "Simulator" => words.push("--paper".to_owned()),
                 Part::Mode if value == "Mainnet" => words.push("--mainnet".to_owned()),
@@ -325,16 +386,17 @@ impl Form {
     /// bars. Otherwise the error goes under the field it names, which gets the focus.
     pub fn check(&mut self, catalog: &Catalog) -> Option<Vec<String>> {
         let words = self.words();
+        let stored = |spec: commands::Spec| {
+            let found = commands::instruments(catalog, &spec.symbols, spec.interval);
+            found.map(drop).map_err(|err| {
+                // The command to fetch them is for the command line: here it's Data's n.
+                let (missing, _) = err.split_once(": quantika-cli").unwrap_or((&err, ""));
+                format!("{missing}: fetch them in Data (n)")
+            })
+        };
         let checked = match self.kind {
-            Kind::Backtest => commands::parse_spec(&words)
-                .and_then(|spec| {
-                    commands::instruments(catalog, &spec.symbols, spec.interval).map_err(|err| {
-                        // The command to fetch them is for the command line: here it's Data's n.
-                        let (missing, _) = err.split_once(": quantika-cli").unwrap_or((&err, ""));
-                        format!("{missing}: fetch them in Data (n)")
-                    })
-                })
-                .map(drop),
+            Kind::Backtest => commands::parse_spec(&words).and_then(stored),
+            Kind::Sweep => commands::sweep_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::Live => commands::live_spec(&words).map(drop),
         };
         let Err(err) = checked else {
@@ -387,6 +449,9 @@ impl Form {
                     && let Some(strategy) = self.strategy(next)
                 {
                     self.pick_strategy(strategy);
+                    if self.kind == Kind::Sweep {
+                        self.spread();
+                    }
                 }
             }
         }
@@ -412,6 +477,21 @@ impl Form {
     }
 }
 
+/// Values to try around `value`: from half of it to twice it, whole if it is.
+fn around(value: f64) -> String {
+    let whole = value.fract() == 0.0;
+    let mut values: Vec<f64> = ([0.5, 0.75, 1.0, 1.5, 2.0].into_iter())
+        .map(|times| match whole {
+            true => (value * times).round(),
+            false => (value * times * 1e9).round() / 1e9,
+        })
+        .collect();
+    values.sort_by(f64::total_cmp);
+    values.dedup();
+    let values: Vec<String> = values.iter().map(f64::to_string).collect();
+    values.join(",")
+}
+
 /// How wide the labels are.
 const LABEL: u16 = 19;
 
@@ -433,8 +513,12 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
         .buffer_mut()
         .set_style(screen, Style::new().add_modifier(Modifier::DIM));
     let (title, action) = match form.kind {
-        Kind::Backtest => ("New backtest", "run"),
-        Kind::Live => ("Live run", "start"),
+        Kind::Backtest => ("New backtest".to_owned(), "run"),
+        Kind::Sweep => match form.count() {
+            Some(count) => (format!("New sweep · {count} backtests"), "run"),
+            None => ("New sweep".to_owned(), "run"),
+        },
+        Kind::Live => ("Live run".to_owned(), "start"),
     };
     let accent = Style::new()
         .fg(theme::accent())
@@ -449,7 +533,7 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
         hints.push(Span::styled(key, accent));
         hints.push(Span::raw(format!(" {what}  ")));
     }
-    let block = popup_block(title).title_bottom(Line::from(hints).right_aligned());
+    let block = popup_block(&title).title_bottom(Line::from(hints).right_aligned());
     let inner = block.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);

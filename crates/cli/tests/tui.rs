@@ -570,6 +570,38 @@ fn a_strategy_is_picked_from_its_pane_to_backtest() {
 }
 
 #[test]
+fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
+    let desk = Desk::new("sweep");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Sweep map");
+    // Its form tries values around the strategy's own.
+    tui.sees("New sweep · 25 backtests").sees("10,15,20,30,40");
+    tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
+    tui.send(DOWN).send(DOWN).send("\x155,10");
+    tui.send(DOWN).send("\x1520..40:10");
+    tui.sees("New sweep · 6 backtests").send(ENTER);
+    tui.sees("6 backtests in ").sees("2 sma_cross sweep");
+    tui.sees("fast →").sees("slow ↓").sees("sharpe");
+    // The best is the first; the one on its right opens as a run beside the map, with the same
+    // numbers in both.
+    tui.sees("fast=5 slow=20").sees("Sharpe 11.76");
+    tui.send("\x1b[C")
+        .sees("fast=10 slow=20")
+        .sees("Sharpe 10.96");
+    tui.send(ENTER).sees("3 run #1");
+    tui.until("the run with the cell's numbers", |text| {
+        text.matches("Sharpe 10.96").count() == 2
+    });
+    tui.quit();
+
+    // Reopened, it says what it would sweep, and runs it only when asked to.
+    let tui = desk.open();
+    tui.sees("Enter runs its 6 backtests.").sees("3 run #1");
+    tui.send(&alt('2')).send(ENTER).sees("6 backtests in ");
+    tui.quit();
+}
+
+#[test]
 fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     let desk = Desk::new("shell");
     let tui = desk.start();

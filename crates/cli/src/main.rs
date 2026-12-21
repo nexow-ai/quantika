@@ -6,6 +6,7 @@ mod claude;
 mod form;
 mod git;
 mod grid;
+mod heat;
 mod keymap;
 mod layout;
 mod media;

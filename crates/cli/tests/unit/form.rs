@@ -170,3 +170,49 @@ fn a_projects_strategies_show_their_parameters_once_built() {
     };
     assert_eq!(form.fields[at].label, "Symbols");
 }
+
+#[test]
+fn a_sweep_tries_values_around_a_backtests_and_keeps_those_of_a_sweep() {
+    let swept = |spec: &str| Form::new(Kind::Sweep, spec, commands::infos()).words();
+    // A backtest's words: each parameter around what it was, and nothing about ticks.
+    assert_eq!(
+        swept("sma_cross --symbols SPY fast=10 --ticks --latency-ms 5"),
+        words("sma_cross --symbols SPY --interval 1d fast=5,8,10,15,20 slow=50,75,100,150,200")
+    );
+    // A sweep's are left alone, and a parameter it leaves out stays at its default.
+    let own = "sma_cross --symbols SPY --interval 1d fast=5..20:5";
+    assert_eq!(swept(own), words(own));
+    // Each of the agent's backtests can cost money, so it isn't given any to try.
+    assert!(
+        !swept("agent --symbols SPY")
+            .iter()
+            .any(|word| word.contains(','))
+    );
+    assert_eq!(around(0.1), "0.05,0.075,0.1,0.15,0.2");
+    assert_eq!((around(1.0), around(0.0)), ("1,2".into(), "0".into()));
+
+    let mut form = Form::new(Kind::Sweep, own, commands::infos());
+    assert!(screen(&form).contains("New sweep · 4 backtests"));
+    let row = (form.rows().iter())
+        .position(|row| matches!(row, Row::Field(at) if form.fields[*at].label == "slow"));
+    form.click(row.unwrap());
+    retype(&mut form, "50, 100");
+    assert!(screen(&form).contains("New sweep · 8 backtests"));
+    assert_eq!(form.words().last().unwrap(), "slow=50,100");
+    // Learning the same strategies again keeps what was typed, one value too.
+    retype(&mut form, "60");
+    form.learn(commands::infos().into_iter().rev().collect());
+    assert_eq!(form.words().last().unwrap(), "slow=60");
+
+    // A mistake in its values goes under them.
+    let (home, catalog) = catalog("sweep");
+    retype(&mut form, "50..10");
+    assert_eq!(form.check(&catalog), None);
+    let shown = screen(&form);
+    let under = shown
+        .lines()
+        .skip_while(|line| !line.contains("50..10"))
+        .nth(1);
+    assert!(under.unwrap().contains("✗ slow="), "{shown}");
+    std::fs::remove_dir_all(home).unwrap();
+}
