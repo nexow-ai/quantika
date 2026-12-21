@@ -3,14 +3,15 @@
 mod app;
 mod chart;
 mod claude;
-mod explorer;
 mod form;
 mod git;
+mod grid;
 mod keymap;
+mod layout;
 mod media;
 mod modal;
-mod monitor;
 mod oanda;
+mod panes;
 mod session;
 mod shell;
 mod skills;
@@ -335,6 +336,7 @@ fn event_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if app.should_quit {
+            app.save_session(); // What was opened since the last tick.
             break;
         }
         if !app.to_terminal.is_empty() {

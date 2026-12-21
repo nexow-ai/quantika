@@ -97,3 +97,83 @@ fn window_tabs_are_those_of_the_window_with_this_pane_each_with_its_title() {
     );
     assert!(window_tabs(&config, 4).is_empty(), "a pane in none of them");
 }
+
+/// A session as 0.20 saved it.
+fn three_panes() -> Value {
+    json!({
+        "root": "/code/tides",
+        "tabs": [
+            {"kind": "claude", "session": "one"},
+            {"kind": "terminal", "session": null, "name": "logs"},
+            {"kind": "codex", "session": null},
+        ],
+        "tab": 1,
+        "monitor": [
+            {"chart": "SPY", "timeframe": "1h", "candles": false, "lowpass": 20},
+            {"run": 4},
+            {"runs": true},
+            {"live": true},
+            {"oanda": "live"},
+        ],
+        "monitor_tab": 0,
+    })
+}
+
+#[test]
+fn an_old_session_shows_what_it_did_and_keeps_the_rest_to_reopen() {
+    let config = json!({"panes": {"explorer": 0.25, "monitor": 0.375}});
+    let now = upgraded(three_panes(), &config);
+    let layout = &now["layout"];
+    assert_eq!(layout["share"], 0.25);
+    assert_eq!(layout["parts"][0], json!({"pane": "watchlist"}));
+    let rest = &layout["parts"][1];
+    assert_eq!(rest["share"], 0.5, "the Monitor had half of what's left");
+    assert_eq!(
+        rest["parts"][0],
+        json!({"pane": "terminal", "name": "logs"})
+    );
+    let chart = &rest["parts"][1];
+    assert_eq!(
+        (&chart["pane"], &chart["symbol"]),
+        (&json!("chart"), &json!("SPY"))
+    );
+    assert_eq!(
+        (&chart["timeframe"], &chart["lowpass"]),
+        (&json!("1h"), &json!(20))
+    );
+    // Alt+Shift+T takes from the end: the programs first, in the order they were.
+    assert_eq!(
+        now["closed"],
+        json!([
+            {"pane": "account", "env": "live"},
+            {"pane": "live"},
+            {"pane": "runs"},
+            {"pane": "backtest", "run": 4},
+            {"pane": "agent", "program": "codex"},
+            {"pane": "claude", "session": "one"},
+        ])
+    );
+    assert_eq!(upgraded(now.clone(), &config), now, "only once");
+}
+
+#[test]
+fn an_old_session_with_nothing_open_or_broken_is_the_watchlist() {
+    let watchlist = json!({"pane": "watchlist"});
+    let none =
+        json!({"root": "/x", "tabs": [], "tab": 3, "monitor": [{"what": 1}], "monitor_tab": 9});
+    for saved in [
+        none,
+        json!({"root": "/x"}),
+        json!({"root": "/x", "tabs": 5}),
+    ] {
+        let now = upgraded(saved, &json!({"panes": {"explorer": 7}}));
+        assert_eq!((&now["layout"], &now["closed"]), (&watchlist, &json!([])));
+    }
+    let mut one = three_panes();
+    one["tabs"] = json!([]);
+    let now = upgraded(one, &json!({}));
+    assert_eq!(
+        now["layout"]["parts"][1]["pane"], "chart",
+        "no program to show"
+    );
+}

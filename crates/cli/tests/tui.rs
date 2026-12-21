@@ -1,0 +1,690 @@
+//! The terminal app end to end: the real `quantika-cli` in a pseudo-terminal, driven by the bytes
+//! a terminal sends for keys and the mouse, and read off the screen it draws. Each test has a
+//! home, settings, a catalog and a project of its own, and finds stand-ins for `curl` and
+//! `claude` first on its `PATH`, so nothing here needs the network or the user's own files.
+//!
+//! Tests wait for what they expect to see rather than sleep, and fail with the screen as it was.
+
+mod common;
+
+use std::fs;
+use std::io::{Read, Write};
+use std::num::NonZeroU16;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::seed;
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use quantika_core::time::{DAY, SECOND, now};
+use serde_json::{Value, json};
+
+/// How long to wait for the screen to show something: far longer than it takes, as a busy CI
+/// runner is slow, and only a failing test waits it out.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+const ENTER: &str = "\r";
+const DOWN: &str = "\x1b[B";
+const F1: &str = "\x1bOP";
+const CTRL_Q: &str = "\x11";
+const ESC: &str = "\x1b";
+const RIGHT: char = 'C';
+const LEFT: char = 'D';
+const ABOVE: char = 'A';
+const BELOW: char = 'B';
+/// What the grid asks.
+const GRID: &str = "What should this pane show?";
+
+/// Alt and a character: `alt('T')` is Alt+Shift+T.
+fn alt(c: char) -> String {
+    format!("\x1b{c}")
+}
+
+/// Alt+an arrow goes to the pane on that side.
+fn go(side: char) -> String {
+    format!("\x1b[1;3{side}")
+}
+
+/// Alt+Shift+an arrow splits the pane on that side.
+fn split(side: char) -> String {
+    format!("\x1b[1;4{side}")
+}
+
+/// Ctrl+Shift+an arrow moves the pane's border.
+fn resize(side: char) -> String {
+    format!("\x1b[1;6{side}")
+}
+
+/// Answers as Yahoo does, from the files next to it, notes every URL asked for, and is offline to
+/// any other.
+const CURL: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+for url; do :; done
+echo "$url" >> "$here/asked"
+case "$url" in
+  *finance.yahoo.com/v7/finance/spark*) cat "$here/spark.json" ;;
+  *finance.yahoo.com/v8/finance/chart/*) cat "$here/chart.json" ;;
+  *) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+esac
+"#;
+
+/// Says what it was started with, keeps the conversation where Claude Code does, and stays open.
+const CLAUDE: &str = r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --session-id|--resume)
+      folder="$HOME/.claude/projects/$(printf %s "$PWD" | sed 's/[^a-zA-Z0-9]/-/g')"
+      mkdir -p "$folder" && echo "{}" >> "$folder/$2.jsonl"
+      echo "claude$1 $2" ;;
+  esac
+  shift
+done
+exec cat
+"#;
+
+/// A test's own machine: everything the app reads and writes, removed when the test ends.
+struct Desk(PathBuf);
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Desk {
+    /// With a seeded catalog and an empty project called `tides`.
+    fn new(name: &str) -> Desk {
+        let dir = std::env::temp_dir().join(format!("quantika-tui-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for folder in ["bin", "home", "config", "tides"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let desk = Desk(dir.canonicalize().unwrap());
+        for (program, script) in [("curl", CURL), ("claude", CLAUDE)] {
+            let path = desk.bin().join(program);
+            fs::write(&path, script).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(desk.bin().join("spark.json"), spark().to_string()).unwrap();
+        fs::write(desk.bin().join("chart.json"), chart().to_string()).unwrap();
+        seed(&desk.data());
+        desk
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.0.join("bin")
+    }
+
+    fn data(&self) -> PathBuf {
+        self.0.join("data")
+    }
+
+    fn project(&self) -> PathBuf {
+        self.0.join("tides")
+    }
+
+    /// The URLs asked of `curl` so far.
+    fn asked(&self) -> String {
+        fs::read_to_string(self.bin().join("asked")).unwrap_or_default()
+    }
+
+    /// The app in the project, on a screen of 160 columns by 40 rows.
+    fn open(&self) -> Tui {
+        Tui::open(self, 160, 40)
+    }
+
+    /// The app opened for the first time, with the watchlist picked for its first pane.
+    #[track_caller]
+    fn start(&self) -> Tui {
+        let tui = self.open();
+        tui.pick("Watchlist").sees("6,912.40");
+        tui
+    }
+
+    /// The project's saved session, once there's one.
+    fn session(&self) -> PathBuf {
+        let mut folders = vec![self.0.join("config")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if fs::read_to_string(&path).unwrap().contains("\"layout\"") {
+                    return path;
+                }
+            }
+        }
+        panic!("no session was saved");
+    }
+}
+
+/// Yahoo's quotes: the S&P 500 up and Bitcoin down.
+fn spark() -> Value {
+    let quote = |symbol: &str, price: f64, change: f64| {
+        json!({"symbol": symbol, "response": [{
+            "meta": {"regularMarketPrice": price, "regularMarketChangePercent": change, "priceHint": 2},
+            "timestamp": [], "indicators": {"quote": [{"close": []}]},
+        }]})
+    };
+    json!({"spark": {"result": [quote("^GSPC", 6912.4, 0.41), quote("BTC-USD", 46861.02, -1.72)]}})
+}
+
+/// Yahoo's history of whatever is asked: 200 days up to yesterday, closing a dollar higher each
+/// day, the last at 299.
+fn chart() -> Value {
+    let today = now() - now().rem_euclid(DAY);
+    let times: Vec<i64> = (0..200)
+        .map(|day| (today - (200 - day) * DAY) / SECOND)
+        .collect();
+    let closes: Vec<f64> = (0..200).map(|day| 100.0 + f64::from(day)).collect();
+    json!({"chart": {"result": [{
+        "meta": {"currency": "USD", "instrumentType": "ETF", "priceHint": 2, "longName": "Canned"},
+        "timestamp": times,
+        "indicators": {
+            "quote": [{
+                "open": closes, "high": closes, "low": closes, "close": closes,
+                "volume": vec![1000; 200],
+            }],
+            "adjclose": [{"adjclose": closes}],
+        },
+    }]}})
+}
+
+/// Answers what the app asks its terminal as it starts, for it not to wait the answers out.
+#[derive(Default)]
+struct Answers(Vec<u8>);
+
+impl vt100::Callbacks for Answers {
+    fn unhandled_csi(
+        &mut self,
+        _: &mut vt100::Screen,
+        first: Option<u8>,
+        _: Option<u8>,
+        _: &[&[u16]],
+        c: char,
+    ) {
+        // Its device attributes, and so no kitty keyboard, which is asked for just before.
+        if (first, c) == (None, 'c') {
+            self.0.extend(b"\x1b[?62c");
+        }
+    }
+}
+
+/// A screen's size as vt100 takes it.
+fn cells(rows: u16, cols: u16) -> (NonZeroU16, NonZeroU16) {
+    (rows.try_into().unwrap(), cols.try_into().unwrap())
+}
+
+type Input = Arc<Mutex<Box<dyn Write + Send>>>;
+
+/// The app running in a pseudo-terminal, killed if the test ends before it does.
+struct Tui {
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    input: Input,
+    screen: Arc<Mutex<vt100::Parser<Answers>>>,
+}
+
+impl Drop for Tui {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Tui {
+    fn open(desk: &Desk, cols: u16, rows: u16) -> Tui {
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        let pty = native_pty_system().openpty(size).unwrap();
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_quantika-cli"));
+        command.arg(desk.project());
+        command.cwd(desk.project());
+        // Nothing of the user's: not their settings, their keys nor their coding agents.
+        command.env_clear();
+        let path = std::env::join_paths(
+            [desk.bin(), "/usr/bin".into(), "/bin".into()]
+                .iter()
+                .map(Path::new),
+        );
+        command.env("PATH", path.unwrap());
+        command.env("HOME", desk.0.join("home"));
+        command.env("XDG_CONFIG_HOME", desk.0.join("config"));
+        command.env("QUANTIKA_HOME", desk.data());
+        command.env("SHELL", "/bin/sh");
+        command.env("PS1", "$ ");
+        command.env("LANG", "C.UTF-8");
+        command.env("TERM", "xterm-256color");
+        command.env("TERM_PROGRAM", "quantika"); // Draws no pictures, so it doesn't ask how.
+        let child = pty.slave.spawn_command(command).unwrap();
+        drop(pty.slave);
+
+        let input: Input = Arc::new(Mutex::new(pty.master.take_writer().unwrap()));
+        let (rows, cols) = cells(rows, cols);
+        let parser = vt100::Parser::new_with_callbacks(rows, cols, 0, Answers::default());
+        let screen = Arc::new(Mutex::new(parser));
+        let mut output = pty.master.try_clone_reader().unwrap();
+        let (answers, shown) = (input.clone(), screen.clone());
+        thread::spawn(move || {
+            let mut bytes = [0; 8192];
+            while let Ok(count @ 1..) = output.read(&mut bytes) {
+                let mut parser = shown.lock().unwrap();
+                parser.process(&bytes[..count]);
+                let answer = std::mem::take(&mut parser.callbacks_mut().0);
+                drop(parser);
+                if !answer.is_empty() {
+                    let _ = answers.lock().unwrap().write_all(&answer);
+                }
+            }
+        });
+        Tui {
+            master: pty.master,
+            child,
+            input,
+            screen,
+        }
+    }
+
+    fn text(&self) -> String {
+        self.screen.lock().unwrap().screen().contents()
+    }
+
+    /// Types `keys`: text, or the bytes a terminal sends for a key.
+    fn send(&self, keys: &str) -> &Tui {
+        self.input
+            .lock()
+            .unwrap()
+            .write_all(keys.as_bytes())
+            .unwrap();
+        self
+    }
+
+    /// Waits until the screen is `right`, which is described by `what`.
+    #[track_caller]
+    fn until(&self, what: &str, right: impl Fn(&str) -> bool) -> &Tui {
+        let start = Instant::now();
+        loop {
+            let text = self.text();
+            if right(&text) {
+                return self;
+            }
+            assert!(start.elapsed() < PATIENCE, "never saw {what}:\n{text}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[track_caller]
+    fn sees(&self, text: &str) -> &Tui {
+        self.until(&format!("{text:?}"), |screen| screen.contains(text))
+    }
+
+    #[track_caller]
+    fn loses(&self, text: &str) -> &Tui {
+        self.until(&format!("the end of {text:?}"), |screen| {
+            !screen.contains(text)
+        })
+    }
+
+    /// Where `text` is first on the screen, as a column and a row from 0.
+    #[track_caller]
+    fn find(&self, text: &str) -> (u16, u16) {
+        self.sees(text);
+        let parser = self.screen.lock().unwrap();
+        let screen = parser.screen();
+        let (rows, cols) = screen.size();
+        for row in 0..rows.get() {
+            // A cell at a time, as a column isn't a byte.
+            let cells: Vec<&str> = (0..cols.get())
+                .map(|col| screen.cell(row, col).map_or("", |cell| cell.contents()))
+                .map(|cell| if cell.is_empty() { " " } else { cell })
+                .collect();
+            for col in 0..cells.len() {
+                if cells[col..].concat().starts_with(text) {
+                    return (col as u16, row);
+                }
+            }
+        }
+        panic!("{text:?} is broken over lines:\n{}", screen.contents());
+    }
+
+    /// Presses and lets go of the left button on the first `text` on the screen.
+    #[track_caller]
+    fn click(&self, text: &str) -> &Tui {
+        self.drag(self.find(text), self.find(text))
+    }
+
+    /// Presses the left button at a column and row, moves the mouse and lets go there.
+    fn drag(&self, from: (u16, u16), to: (u16, u16)) -> &Tui {
+        let at = |button: u8, (col, row): (u16, u16), end: char| {
+            format!("\x1b[<{button};{};{}{end}", col + 1, row + 1)
+        };
+        if from != to {
+            self.send(&at(0, from, 'M')).send(&at(32, to, 'M'));
+            return self.send(&at(0, to, 'm'));
+        }
+        self.send(&(at(0, from, 'M') + &at(0, to, 'm')))
+    }
+
+    /// Picks `kind` in the grid, by typing its name.
+    #[track_caller]
+    fn pick(&self, kind: &str) -> &Tui {
+        self.sees(GRID).send(kind);
+        self.until(&format!("the grid down to {kind}"), |text| {
+            text.contains(&format!("{GRID} {kind}"))
+        });
+        self.send(ENTER).loses(GRID)
+    }
+
+    /// Waits until pane `title`, like `2 Runs`, starts at `at`, a column and a row.
+    #[track_caller]
+    fn pane_at(&self, title: &str, at: (u16, u16)) -> &Tui {
+        let start = Instant::now();
+        // Its border's corner is just before the title.
+        while self.find(&format!(" {title} ")) != (at.0 + 1, at.1) {
+            assert!(
+                start.elapsed() < PATIENCE,
+                "{title:?} isn't at {at:?}:\n{}",
+                self.text()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        self
+    }
+
+    fn resize(&self, cols: u16, rows: u16) -> &Tui {
+        let (high, wide) = cells(rows, cols);
+        let mut parser = self.screen.lock().unwrap();
+        parser.screen_mut().set_size(high, wide);
+        drop(parser);
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        self.master.resize(size).unwrap();
+        self
+    }
+
+    /// Quits with Ctrl+Q, saying yes to closing what runs, and waits for it to end.
+    #[track_caller]
+    fn quit(mut self) {
+        self.send(CTRL_Q);
+        let start = Instant::now();
+        let mut asked = false;
+        loop {
+            if !asked && self.text().contains("Quit?") {
+                asked = true;
+                self.send("y");
+            }
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "{status:?}:\n{}", self.text());
+                return;
+            }
+            assert!(start.elapsed() < PATIENCE, "didn't quit:\n{}", self.text());
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn the_first_time_a_grid_asks_what_to_show() {
+    let desk = Desk::new("first");
+    let tui = desk.open();
+    tui.sees(GRID).sees("tides");
+    for option in ["Chart", "Watchlist", "Strategies", "Claude Code", "System"] {
+        tui.sees(option);
+    }
+    // Esc leaves the pane empty, and it says how to go on.
+    tui.send(ESC).loses(GRID).sees("Alt+T picks");
+    tui.send(&alt('t')).pick("Watchlist");
+    tui.sees("SP500")
+        .sees("6,912.40")
+        .sees("▲0.41%")
+        .sees("▼1.72%");
+    assert!(
+        desk.asked().lines().all(|url| url.contains("/spark?")),
+        "only quotes are asked for:\n{}",
+        desk.asked()
+    );
+    tui.quit();
+}
+
+#[test]
+fn panes_split_every_way_and_go_resize_zoom_and_close() {
+    let desk = Desk::new("split");
+    let tui = desk.start();
+    tui.pane_at("1 Watchlist", (0, 0));
+    tui.send(&split(RIGHT)).pick("Runs");
+    tui.pane_at("2 Runs", (80, 0)).sees("No runs yet");
+    tui.send(&split(BELOW)).pick("Data");
+    tui.pane_at("3 Data", (80, 20));
+    tui.send(&go(LEFT)).send(&split(LEFT)).pick("Live");
+    tui.pane_at("1 Live", (0, 0))
+        .pane_at("2 Watchlist", (40, 0));
+    tui.send(&go(RIGHT)).send(&split(ABOVE)).pick("Strategies");
+    tui.pane_at("2 Strategies", (40, 0))
+        .pane_at("3 Watchlist", (40, 20))
+        .pane_at("5 Data", (80, 20));
+
+    // Two columns a press; the Strategies pane has the focus, and the one beside it, in the same
+    // half of the screen, grows with it.
+    tui.send(&resize(RIGHT)).send(&resize(RIGHT));
+    tui.pane_at("4 Runs", (84, 0)).pane_at("5 Data", (84, 20));
+    tui.send(&resize(BELOW)).pane_at("3 Watchlist", (42, 21));
+
+    // Zoomed, only the focused pane shows, and the rest come back as they were.
+    tui.send(&alt('z')).pane_at("2 Strategies", (0, 0));
+    tui.loses("Watchlist").loses("4 Runs");
+    tui.send(&alt('z')).pane_at("4 Runs", (84, 0));
+
+    // By number, by arrow, and closed: the one beside takes the room.
+    tui.send(&alt('5')).send(&alt('w')).loses("Data");
+    tui.pane_at("4 Runs", (84, 0)).sees("No runs yet");
+    tui.send(&go(LEFT)).send(&alt('w')).loses("Strategies");
+    tui.pane_at("2 Watchlist", (42, 0));
+    tui.quit();
+}
+
+#[test]
+fn a_split_is_taken_back_with_esc_and_refused_when_theres_no_room() {
+    let desk = Desk::new("refuse");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).sees(GRID).sees("undo the split");
+    tui.sees(" 2 empty ");
+    tui.send(ESC).loses(GRID).loses("empty");
+    tui.pane_at("1 Watchlist", (0, 0));
+
+    // 39 columns don't hold two panes of 20.
+    tui.resize(39, 24);
+    tui.until("the pane at its new width", |text| {
+        text.lines().next().is_some_and(|line| line.ends_with('╮'))
+    });
+    tui.send(&split(RIGHT)).sees("No room to split");
+    assert!(!tui.text().contains(GRID));
+    // Nor do panes that shrink with the screen crash it.
+    tui.send(&split(BELOW)).pick("Data").sees(" 2 Data ");
+    tui.resize(12, 4).resize(1, 1).resize(160, 40);
+    tui.sees("1 Watchlist").sees("2 Data");
+    tui.quit();
+}
+
+#[test]
+fn a_watched_symbol_charts_and_its_chart_closes_and_comes_back() {
+    let desk = Desk::new("chart");
+    let tui = desk.start();
+    tui.send(ENTER);
+    tui.sees("^GSPC · 1d · 299.00").sees("2 ^GSPC 1d").sees("▲");
+    tui.send("[")
+        .sees("^GSPC · 4h")
+        .send("]")
+        .sees("^GSPC · 1d ·");
+    // Another symbol takes the chart's place, and Alt+Shift+D makes a second chart.
+    tui.send(&go(LEFT)).send(DOWN).send(ENTER);
+    tui.sees("2 BTC-USD 1d").loses("^GSPC");
+    tui.send(&alt('D')).sees("3 BTC-USD 1d");
+    tui.send("[").sees("3 BTC-USD 4h").sees("2 BTC-USD 1d");
+    tui.send(&alt('w')).loses("BTC-USD 4h");
+    tui.send(&alt('T')).sees("3 BTC-USD 4h");
+    tui.quit();
+}
+
+#[test]
+fn a_stored_series_backtests_from_the_form_and_the_run_opens() {
+    let desk = Desk::new("backtest");
+    let tui = desk.start();
+    tui.send(&alt('t')).pick("Data").sees("300");
+    tui.send("b").sees("Strategy").sees("sma_cross");
+    // A mistake stays in the form, under its field.
+    tui.send(DOWN).send("QQQ").send(ENTER);
+    tui.sees("✗ no 1d bars of SPYQQQ");
+    tui.send("\x7f\x7f\x7f").send(ENTER);
+    tui.sees("2 run #1")
+        .sees("#1 · 2022-01-0")
+        .sees("Max drawdown")
+        .sees("Fills ·");
+    // It opened beside Data, which kept the focus, and the runs list it.
+    tui.send(&split(BELOW)).pick("Runs").sees("▼#");
+    tui.pane_at("2 Runs", (0, 20)).sees("sma_cross  SPY");
+    tui.quit();
+}
+
+#[test]
+fn a_strategy_is_picked_from_its_pane_to_backtest() {
+    let desk = Desk::new("strategies");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Strategies");
+    tui.sees("sma_cross").sees("fast=20").send(ENTER);
+    tui.sees("Strategy").send(ESC).loses("Strategy");
+    // Its card asks for a backtest at once; Esc leaves the pane, to go on from.
+    tui.send(&split(BELOW)).pick("Backtest");
+    tui.sees("Strategy").send(ESC).loses("Strategy");
+    tui.sees("No run yet");
+    tui.quit();
+}
+
+#[test]
+fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
+    let desk = Desk::new("shell");
+    let tui = desk.start();
+    // F1's list runs a command from wherever the focus is.
+    tui.send(F1).sees("Every command");
+    tui.send("new terminal").sees("New terminal").send(ENTER);
+    tui.loses("Every command").sees("$ ");
+    tui.send("echo $((6 * 7))-is-the-answer; pwd").send(ENTER);
+    tui.sees("42-is-the-answer").sees("/tides");
+    // Shift+arrows and Ctrl+B are the program's now, not Quantika's.
+    tui.send("cat -v").send(ENTER);
+    tui.send("\x1b[1;2C\x02").sees("^[[1;2C^B");
+    tui.send("\x03");
+    tui.send(&split(BELOW)).pick("Runs");
+    tui.sees("42-is-the-answer").sees("No runs yet");
+    tui.send(&split(RIGHT)).pick("System");
+    tui.sees("42-is-the-answer").send(&alt('w'));
+    tui.send(&alt('w')).loses("No runs yet");
+    tui.sees("42-is-the-answer");
+    tui.resize(110, 30)
+        .sees("42-is-the-answer")
+        .sees("Watchlist");
+    tui.resize(200, 50).sees("42-is-the-answer").sees("SP500");
+    tui.send("echo still-$((40 + 2))")
+        .send(ENTER)
+        .sees("still-42");
+    // Its shell ending closes the pane.
+    tui.send("exit").send(ENTER).loses("still-42");
+    tui.pane_at("1 Watchlist", (0, 0));
+    tui.quit();
+}
+
+#[test]
+fn reopening_brings_back_the_layout_and_claudes_conversation() {
+    let desk = Desk::new("reopen");
+    let tui = desk.start();
+    tui.send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.send(&split(BELOW)).pick("Claude Code");
+    tui.sees("claude--session-id ");
+    tui.send(&resize(LEFT)).pane_at("2 ^GSPC 1d", (78, 0));
+    let (col, row) = tui.find("claude--session-id ");
+    let line = tui.text().lines().nth(row.into()).unwrap().to_owned();
+    let id: String = (line
+        .chars()
+        .skip(usize::from(col) + "claude--session-id ".len()))
+    .take(8)
+    .collect();
+    // At once: what was opened since the last save must be saved too.
+    tui.quit();
+
+    let tui = desk.open();
+    tui.sees(&format!("claude--resume {id}"));
+    tui.sees("^GSPC · 1d · 299.00");
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 ^GSPC 1d", (78, 0));
+    let (col, row) = tui.find("claude--resume");
+    assert!(col > 78 && row > 20, "Claude is under the chart: {row}");
+    assert!(!tui.text().contains(GRID));
+    tui.quit();
+}
+
+#[test]
+fn a_session_from_before_panes_split_opens_with_nothing_lost() {
+    let desk = Desk::new("upgrade");
+    desk.start().quit();
+    let path = desk.session();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let old = json!({
+        "root": saved["root"],
+        "tabs": [
+            {"kind": "terminal", "session": null, "name": "logs"},
+            {"kind": "claude", "session": "0a1b2c3d-0000-4000-8000-000000000000"},
+        ],
+        "tab": 1,
+        "monitor": [
+            {"chart": "SPY", "timeframe": "1d", "candles": true, "lowpass": null},
+            {"runs": true},
+        ],
+        "monitor_tab": 0,
+    });
+    fs::write(&path, old.to_string()).unwrap();
+
+    let tui = desk.open();
+    tui.sees("1 Watchlist").sees("6,912.40").sees("3 SPY 1d");
+    tui.sees("claude--session-id 0a1b2c3d");
+    assert!(!tui.text().contains(GRID));
+    // The other tabs come back one by one.
+    tui.send(&alt('3')).send(&alt('T')).sees(" 4 logs ");
+    tui.send(&alt('T')).sees("Runs").sees("No runs yet");
+    tui.send(&alt('T')).sees("No closed pane to reopen");
+    tui.quit();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains("\"layout\"") && !saved.contains("\"monitor\""),
+        "{saved}"
+    );
+}
+
+#[test]
+fn the_mouse_picks_drags_and_clicks() {
+    let desk = Desk::new("mouse");
+    let tui = desk.open();
+    // A card of the grid, a quote, then an action of the chart's row.
+    tui.sees(GRID).click("Live prices").loses(GRID);
+    tui.sees("6,912.40").click("BTC ");
+    tui.sees("BTC-USD · 1d · 299.00").sees("c Line");
+    tui.click("c Line").sees("c Candles");
+    // The border between them, dragged to the left.
+    tui.pane_at("2 BTC-USD 1d", (80, 0));
+    tui.drag((80, 12), (60, 14))
+        .pane_at("2 BTC-USD 1d", (60, 0));
+    // A double click on a title renames the pane.
+    tui.click("2 BTC-USD").click("2 BTC-USD").sees("Rename");
+    tui.send(ESC).loses("Rename");
+    tui.click("Theme ▴").sees("Quantika Steel").send(ESC);
+    tui.loses("Quantika Steel");
+    tui.quit();
+}

@@ -1,8 +1,8 @@
-//! The terminal app: kalipso's three panes, footer, popovers and themes, with quantika's Explorer
-//! on the left, kalipso's Terminal in the middle and the Monitor on the right. From kalipso's
-//! app.rs, adapted: no editor, files or git.
+//! The terminal app: a screen divided into panes, each showing one of [`panes::KINDS`], over kalipso's
+//! footer, popovers and themes. From kalipso's app.rs, adapted: no editor or files, and a layout
+//! that splits in place of its three panes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -36,24 +36,28 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::claude;
 use crate::commands;
-use crate::explorer::{self, Explorer};
 use crate::form::{self, Form};
 use crate::git;
+use crate::grid::{self, Grid};
 use crate::keymap::{self, Action, Command, Place, Popover};
+use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
 use crate::modal::{Modal, Then, draw_modal, draw_shell, rank};
-use crate::monitor::{self, Monitor};
 use crate::oanda;
+use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared};
 use crate::session;
 use crate::skills;
-use crate::term::{self, Kind, Terminals};
+use crate::term::{self, Term};
 use crate::theme;
-use crate::ui::{TabHits, tab_line};
+use crate::ui::{Clicks, TabHits, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
 
-/// Columns a pane keeps when the border beside it is dragged.
-const MIN_PANE_WIDTH: u16 = 10;
+/// The panes Alt+Shift+T can bring back.
+const CLOSED: usize = 50;
+/// How far a key moves a border: two columns, or a row, which is about as tall.
+const COLUMNS_STEP: u16 = 2;
+const ROWS_STEP: u16 = 1;
 
 // The popovers' settings, as their rows read. A row's text says what choosing it does.
 const THEME: &str = "Theme: ";
@@ -62,16 +66,6 @@ const MODEL: &str = "Model: ";
 const EFFORT: &str = "Effort: ";
 /// The command whose row has a ✓ while zoomed.
 const ZOOM: &str = "Zoom the focused pane";
-const SHOW_EXPLORER: &str = "Show the Explorer pane";
-const SHOW_MONITOR: &str = "Show the Monitor pane";
-/// The Layout popover's arrangements: the Explorer and Monitor panes' shares of the width, 0 for
-/// hidden. Each also shows the Monitor pane and ends a zoom. The first is the default.
-const LAYOUTS: [(&str, f32, f32); 4] = [
-    ("Layout: default", 0.2, 0.4),
-    ("Layout: wide terminal", 0.15, 0.3),
-    ("Layout: wide monitor", 0.15, 0.6),
-    ("Layout: terminal and monitor, half each", 0.0, 0.5),
-];
 const SHOW_QUOTES: &str = "Show the watchlist's quotes in the footer";
 /// Followed by a percent. Only in the Quantika window.
 const OPACITY: &str = "Window opacity: ";
@@ -82,14 +76,16 @@ const DEFAULT_OPACITY: u8 = 70;
 const SHELL: &str = "Switch from a shell: cd, then Ctrl+O";
 const REVEAL_ROOT: &str = "Open the project in the file manager";
 const COPY_ROOT: &str = "Copy the project's path";
-/// The Runs popover's first row. The others start with their run's `#id`.
-/// The right-click menu of a Terminal or Monitor tab: each row's label, and the command it runs.
-const TAB_MENU: [(&str, &str); 5] = [
-    ("New tab", "New tab in the focused pane"),
-    ("Reopen the tab closed last", "Reopen the tab closed last"),
-    ("Duplicate", "Duplicate the focused tab"),
-    ("Rename", "Rename the focused tab"),
-    ("Close", "Close the focused tab"),
+/// The right-click menu of a pane's title: each row's label, and the command it runs.
+const PANE_MENU: [(&str, &str); 8] = [
+    ("Show something else", "Choose what the focused pane shows"),
+    ("Split right", "Split: a new pane on the right"),
+    ("Split below", "Split: a new pane below"),
+    ("Zoom", ZOOM),
+    ("Duplicate", "Duplicate the focused pane"),
+    ("Rename", "Rename the focused pane"),
+    ("Reopen the pane closed last", "Reopen the pane closed last"),
+    ("Close", "Close the focused pane"),
 ];
 /// A project tab's, on the Quantika window's tab row.
 const PROJECT_TAB_MENU: [(&str, &str); 5] = [
@@ -106,12 +102,13 @@ const PROJECT_TAB_MENU: [(&str, &str); 5] = [
 const QUIT_ALL: &str = "Quit Quantika: all ";
 /// The Layout popover's row for Alt+Enter in the Quantika window.
 const FULL_SCREEN: &str = "Full screen, and back to the small window";
+/// The Runs popover's first row. After these, each starts with its run's `#id`.
 const NEW_BACKTEST: &str = "New backtest…";
-/// The Runs popover's rows that type a research command at a new Terminal tab's prompt.
+/// Its rows that type a research command at a new terminal's prompt.
 const SWEEP: &str = "Sweep the last backtest…";
 const WALK: &str = "Walk the last backtest forward…";
 const MONTE_CARLO: &str = "Monte Carlo of the last backtest…";
-/// The Runs popover's row for the Live tab.
+/// Its rows that open the live run's pane, and every run's.
 const LIVE_RUN: &str = "Live run…";
 const ALL_RUNS: &str = "All runs, to sort and compare…";
 /// Seconds before the footer's quotes move on by one, when they don't all fit.
@@ -163,29 +160,10 @@ pub enum Event {
     Usage(usage::Usage),
     /// What the live run attached to says.
     Live(Update),
-    /// An OANDA account as it was read, for its tab.
+    /// An OANDA account as it was read.
     Oanda(Env, Result<Value, String>),
     /// What closing or canceling something on an OANDA account came to.
     Acted(Env, Result<String, String>),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Focus {
-    Explorer,
-    Terminal,
-    Monitor,
-}
-
-impl Focus {
-    const ALL: [Focus; 3] = [Focus::Explorer, Focus::Terminal, Focus::Monitor];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Focus::Explorer => " 1 Explorer ",
-            Focus::Terminal => " 2 Terminal ",
-            Focus::Monitor => " 3 Monitor ",
-        }
-    }
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -196,7 +174,6 @@ fn project_in(item: &str) -> Option<PathBuf> {
     }
 }
 
-/// The run a Runs popover row opens.
 /// The command line a Runs popover's research row types for the backtest `spec`, run by `exe`,
 /// and what to edit in it.
 fn research(item: &str, exe: &str, spec: &str) -> (String, &'static str) {
@@ -234,6 +211,7 @@ fn research(item: &str, exe: &str, spec: &str) -> (String, &'static str) {
     (format!("{exe} {command} {}{more}", kept.join(" ")), hint)
 }
 
+/// The run a Runs popover row opens.
 fn run_in(item: &str) -> Option<i64> {
     item.strip_prefix('#')?
         .split_whitespace()
@@ -251,103 +229,9 @@ fn symbol_text(text: &str) -> String {
     }
 }
 
-/// Where Alt+←/→ lands: `delta` tabs on from tab `at` of pane `from`, through the panes' tabs
-/// in a row, the Explorer's then the Terminal's then the Monitor's, and round. `tabs` counts each
-/// pane's; a pane with none is one stop, so the walk still reaches it.
-pub fn walk(tabs: [usize; 3], from: Focus, at: usize, delta: isize) -> (Focus, usize) {
-    let stops: Vec<(Focus, usize)> = (Focus::ALL.into_iter().zip(tabs))
-        .flat_map(|(pane, count)| (0..count.max(1)).map(move |tab| (pane, tab)))
-        .collect();
-    let here = stops
-        .iter()
-        .position(|&stop| stop == (from, at))
-        .unwrap_or(0);
-    stops[(here as isize + delta).rem_euclid(stops.len() as isize) as usize]
-}
-
-/// Screen regions. A pane is an empty `Rect` when another pane is zoomed.
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Areas {
-    pub explorer: Rect,
-    pub terminal: Rect,
-    pub monitor: Rect,
-    pub status: Rect,
-}
-
-impl Areas {
-    /// `explorer` and `monitor` are those panes' shares of the width, from 0 to 1.
-    pub fn compute(area: Rect, zoomed: Option<Focus>, explorer: f32, monitor: f32) -> Areas {
-        let [main, status] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        let mut areas = Areas {
-            status,
-            ..Areas::default()
-        };
-        if let Some(pane) = zoomed {
-            *areas.get_mut(pane) = main;
-            return areas;
-        }
-        let share = |share: f32| Constraint::Length((main.width as f32 * share).round() as u16);
-        let [explorer, terminal, monitor] =
-            Layout::horizontal([share(explorer), Constraint::Min(0), share(monitor)]).areas(main);
-        Areas {
-            explorer,
-            terminal,
-            monitor,
-            status,
-        }
-    }
-
-    pub fn get(&self, pane: Focus) -> Rect {
-        match pane {
-            Focus::Explorer => self.explorer,
-            Focus::Terminal => self.terminal,
-            Focus::Monitor => self.monitor,
-        }
-    }
-
-    fn get_mut(&mut self, pane: Focus) -> &mut Rect {
-        match pane {
-            Focus::Explorer => &mut self.explorer,
-            Focus::Terminal => &mut self.terminal,
-            Focus::Monitor => &mut self.monitor,
-        }
-    }
-
-    /// Where the pane right of a border starts, if the panes on both sides are shown. A border
-    /// is named by the pane whose width it changes: Explorer or Monitor.
-    fn edge(&self, border: Focus) -> Option<u16> {
-        let (left, right) = match border {
-            Focus::Explorer => (self.explorer, self.terminal),
-            _ => (self.terminal, self.monitor),
-        };
-        (!left.is_empty() && !right.is_empty()).then_some(right.x)
-    }
-
-    /// The border a press is on, and how far left of its edge, so the border doesn't jump when
-    /// grabbed.
-    pub fn border_at(&self, column: u16, row: u16) -> Option<(Focus, u16)> {
-        [Focus::Explorer, Focus::Monitor]
-            .into_iter()
-            .find_map(|border| {
-                let edge = self.edge(border)?;
-                let on = (edge - 1..=edge).contains(&column)
-                    && (self.terminal.y..self.terminal.bottom()).contains(&row);
-                on.then(|| (border, edge - column))
-            })
-    }
-
-    pub fn pane_at(&self, column: u16, row: u16) -> Option<Focus> {
-        let pos = Position::new(column, row);
-        Focus::ALL
-            .into_iter()
-            .find(|&pane| self.get(pane).contains(pos))
-    }
-}
-
-/// A mouse selection over what's on screen in the Terminal pane.
+/// A mouse selection over what's on screen in a program's pane.
 struct TextSelection {
-    pane: Focus,
+    pane: PaneId,
     start: (u16, u16),
     end: (u16, u16),
     /// Set when the mouse is released. The next draw reads the text and copies it.
@@ -413,34 +297,31 @@ fn read_selection(buffer: &mut ScreenBuffer, rect: Rect, a: (u16, u16), b: (u16,
 }
 
 pub struct App {
-    pub root: PathBuf,
-    tx: SyncSender<Event>,
-    catalog: Catalog,
-    /// Quantika's strategies and the project's, as they were last built.
-    strategies: Vec<Info>,
+    /// What more than one pane needs, the project and its catalog among it.
+    pub shared: Shared,
     config_path: PathBuf,
     config: Value,
-    pub focus: Focus,
+    /// How the screen is divided, the panes it divides into, and the one with the focus.
+    layout: Tree,
+    panes: BTreeMap<PaneId, Pane>,
+    pub focus: PaneId,
+    /// The panes in the order they last had the focus, the latest last.
+    recent: Vec<PaneId>,
+    next_pane: PaneId,
+    /// What reopens the panes that closed, the last last, for Alt+Shift+T.
+    closed: Vec<Value>,
     pub zoom: bool,
-    hide_explorer: bool,
-    hide_monitor: bool,
-    /// The Explorer and Monitor panes' shares of the width. The Terminal gets the rest.
-    explorer_width: f32,
-    monitor_width: f32,
-    /// The border being dragged, and the grab's offset from it.
-    resizing: Option<(Focus, u16)>,
-    /// Whether the widths changed since they were saved.
-    resized: bool,
-    pub areas: Areas,
+    /// The border being dragged, and the grab's offset from its edge.
+    resizing: Option<(Border, u16)>,
+    /// Where the panes share the screen, each one's part of it, as they show, and the footer.
+    main: Rect,
+    areas: Vec<(PaneId, Rect)>,
+    /// The panes' titles clicked, for a double click to rename one.
+    clicks: Clicks<PaneId>,
     pub needs_draw: bool,
     pub should_quit: bool,
     /// Set on quitting to reopen in another folder, or on the welcome with `Some(None)` (Alt+O).
     pub switch: Option<Option<PathBuf>>,
-    pub explorer: Explorer,
-    pub terms: Terminals,
-    pub monitor: Monitor,
-    /// The catalog's backtest runs, newest first.
-    runs: Vec<RunInfo>,
     pub modal: Option<Modal>,
     /// Shown in the footer until the next key press, or for [`MESSAGE_SECONDS`].
     pub message: Option<String>,
@@ -484,8 +365,8 @@ pub struct App {
     /// How many times the Quantika window was asked to do something, to tell each ask from the
     /// last.
     window_asks: u32,
-    /// What the Quantika window was last told of the Terminal tabs: how many are blocked,
-    /// working, done and failed, for this project's tab.
+    /// What the Quantika window was last told of the programs: how many are blocked, working,
+    /// done and failed, for this project's tab.
     agents_sent: [usize; 4],
     /// In the Quantika window: this tab's pane, and the window's tabs as its record last had
     /// them, which this draws on its top row, so a right-click on one opens its menu.
@@ -510,11 +391,9 @@ pub struct App {
     /// The project's git status, `None` outside a repository, and whether a check is running.
     git: Option<git::Status>,
     git_running: bool,
-    /// The Stats popover's last Data rows, its tab (an index into `usage::TABS`), its charts, and
-    /// where a popover's tabs were drawn, for clicks.
-    stats: Vec<String>,
+    /// The Stats popover's tab (an index into `usage::TABS`), and where a popover's tabs were
+    /// drawn, for clicks.
     stats_tab: usize,
-    usage: usage::Usage,
     modal_tabs: TabHits,
 }
 
@@ -522,31 +401,25 @@ impl App {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> App {
         let config_path = session::config_path();
         let config = session::load_config(&config_path);
-        let (explorer_width, monitor_width) = saved_widths(&config);
         let watch = Arc::new(Mutex::new(catalog.watchlist().unwrap_or_default()));
         let mut app = App {
-            terms: Terminals::new(root.clone(), tx.clone()),
-            root,
-            tx,
-            catalog,
-            strategies: Vec::new(),
+            shared: Shared::new(root, catalog, tx),
             config_path,
             config,
-            focus: Focus::Explorer,
+            layout: Tree::Pane(0),
+            panes: BTreeMap::from([(0, Pane::empty())]),
+            focus: 0,
+            recent: vec![0],
+            next_pane: 1,
+            closed: Vec::new(),
             zoom: false,
-            hide_explorer: false,
-            hide_monitor: false,
-            explorer_width,
-            monitor_width,
             resizing: None,
-            resized: false,
-            areas: Areas::default(),
+            main: Rect::default(),
+            areas: Vec::new(),
+            clicks: Clicks::default(),
             needs_draw: true,
             should_quit: false,
             switch: None,
-            explorer: Explorer::default(),
-            monitor: Monitor::default(),
-            runs: Vec::new(),
             modal: None,
             message: None,
             message_seen: (None, 0),
@@ -582,24 +455,21 @@ impl App {
             busy: None,
             git: None,
             git_running: false,
-            stats: Vec::new(),
             stats_tab: usage::DATA,
-            usage: usage::Usage::default(),
             modal_tabs: TabHits::default(),
             spec: String::new(),
         };
-        app.monitor.live_spec = monitor::LIVE_SPEC.into();
         app.reload();
         // A live run started earlier goes on without Quantika: follow it again.
-        if let Ok(stream) = UnixStream::connect(live::socket(app.catalog.home())) {
-            attach(app.tx.clone(), stream);
+        if let Ok(stream) = UnixStream::connect(live::socket(app.shared.catalog.home())) {
+            attach(app.shared.tx.clone(), stream);
         }
-        let daily: Vec<_> = (app.explorer.series.iter())
+        let daily: Vec<_> = (app.shared.series.iter())
             .filter(|s| s.interval == Interval::D1)
             .map(|s| commands::label(&s.instrument))
             .take(3)
             .collect();
-        app.spec = match (app.runs.first(), daily.is_empty()) {
+        app.spec = match (app.shared.runs.first(), daily.is_empty()) {
             (Some(run), _) => run.spec.clone(),
             (None, false) => format!("sma_cross --symbols {} fast=20 slow=100", daily.join(",")),
             (None, true) => "sma_cross --symbols SPY fast=20 slow=100".into(),
@@ -614,16 +484,17 @@ impl App {
             theme::set_accent(accent);
         }
         if let Some(model) = config["claude_model"].as_str() {
-            self.terms.model = model.to_owned();
+            self.shared.terms.model = model.to_owned();
         }
         if let Some(effort) = config["claude_effort"].as_str() {
-            self.terms.effort = effort.to_owned();
+            self.shared.terms.effort = effort.to_owned();
         }
         self.show_quotes = config["market_quotes"].as_bool().unwrap_or(true);
         let timeframe = (yahoo::TIMEFRAMES.iter())
             .position(|(label, ..)| config["market_timeframe"] == *label)
             .unwrap_or(yahoo::D1);
         self.timeframe.store(timeframe, Ordering::Relaxed);
+        self.shared.timeframe = timeframe;
         let theme = config["theme"]
             .as_str()
             .unwrap_or(theme::DEFAULT)
@@ -638,7 +509,7 @@ impl App {
 
     /// Starts asking Yahoo for the watchlist's quotes, now and every [`QUOTES_EVERY`].
     pub fn watch_quotes(&mut self) {
-        let (tx, watch) = (self.tx.clone(), self.watch.clone());
+        let (tx, watch) = (self.shared.tx.clone(), self.watch.clone());
         let timeframe = self.timeframe.clone();
         let watcher = thread::spawn(move || {
             loop {
@@ -666,17 +537,14 @@ impl App {
 
     /// Reads the catalog's series and runs again.
     fn reload(&mut self) {
-        match (self.catalog.series(), self.catalog.runs()) {
-            (Ok(series), Ok(runs)) => {
-                self.explorer.set_series(series);
-                self.runs = runs;
-            }
+        match (self.shared.catalog.series(), self.shared.catalog.runs()) {
+            (Ok(series), Ok(runs)) => (self.shared.series, self.shared.runs) = (series, runs),
             (Err(err), _) | (_, Err(err)) => self.message = Some(format!("catalog: {err}")),
         }
     }
 
     fn watchlist_changed(&mut self) {
-        let list = self.catalog.watchlist().unwrap_or_default();
+        let list = self.shared.catalog.watchlist().unwrap_or_default();
         *(self.watch.lock()).unwrap_or_else(|poisoned| poisoned.into_inner()) = list;
         self.refresh_quotes();
     }
@@ -692,7 +560,8 @@ impl App {
             return;
         }
         self.timeframe.store(next, Ordering::Relaxed);
-        self.explorer.set_quotes(Vec::new());
+        self.shared.timeframe = next;
+        self.shared.quotes.clear();
         self.quotes_at = None;
         self.refresh_quotes();
         self.save_setting("market_timeframe", json!(yahoo::TIMEFRAMES[next].0));
@@ -743,23 +612,24 @@ impl App {
                     items.extend(command("New window: the welcome"));
                 }
                 items.extend([REVEAL_ROOT, COPY_ROOT].map(str::to_owned));
-                items.extend(command("New terminal tab"));
+                items.extend(command("New terminal"));
                 let home = home();
                 let recent = session::recent(&self.config_path);
                 items.extend(recent.iter().map(|root| welcome::tilde(root, &home)));
                 (
-                    format!("Project: {}", welcome::tilde(&self.root, &home)),
+                    format!("Project: {}", welcome::tilde(&self.shared.root, &home)),
                     items,
                 )
             }
             Popover::Keys => {
-                let (focus, tab) = (self.focus, self.explorer.tab);
+                let (kind, program) = (self.pane().view.key(), self.program().is_some());
                 let items = commands_where(&|command| match command.place {
                     Place::Here => !command.keys.is_empty(),
-                    Place::Pane(pane) => pane == focus,
-                    Place::Left(left) => focus == Focus::Explorer && left == tab,
+                    Place::Kind(key) => key == kind,
+                    Place::Program => program,
                 });
-                (format!("Keys in {}", focus.title().trim()), items)
+                let title = self.pane().title(&self.shared);
+                (format!("Keys in {title}"), items)
             }
             Popover::Runs => {
                 let metric = |run: &RunInfo, name: &str| {
@@ -769,7 +639,7 @@ impl App {
                 let mut items = [NEW_BACKTEST, SWEEP, WALK, MONTE_CARLO, LIVE_RUN, ALL_RUNS]
                     .map(str::to_owned)
                     .to_vec();
-                items.extend(self.runs.iter().map(|run| {
+                items.extend(self.shared.runs.iter().map(|run| {
                     format!(
                         "#{:<4} {:<12} {:>9}  sharpe {:>6}  dd {:>8}  {}",
                         run.id,
@@ -780,34 +650,27 @@ impl App {
                         fmt_date(run.created_at)
                     )
                 }));
-                let title = "Runs: Enter opens one in the Monitor".to_owned();
+                let title = "Runs: Enter opens one".to_owned();
                 (title, items)
             }
             Popover::Claude => {
-                let mut items = commands_where(&|command| {
-                    matches!(command.place, Place::Pane(Focus::Terminal))
+                let mut items = commands_where(&|command| match command.action {
+                    Action::Open(kind) => ["terminal", "claude", "agent"].contains(&kind),
+                    _ => matches!(command.place, Place::Program),
                 });
                 items.extend(claude::MODELS.map(|model| format!("{MODEL}{model}")));
                 items.extend(claude::EFFORTS.map(|effort| format!("{EFFORT}{effort}")));
                 (
-                    "Claude: model and effort are for new tabs".to_owned(),
+                    "Claude: model and effort are for new ones".to_owned(),
                     items,
                 )
             }
             Popover::Layout => {
-                let panes = [
-                    "Next tab, on into the next pane",
-                    "Previous tab, back into the previous pane",
-                    ZOOM,
-                ];
-                let mut items: Vec<String> = (panes.into_iter())
-                    .filter_map(keymap::named)
-                    .map(Command::item)
-                    .collect();
-                // A setting rather than Ctrl+B's command, which would move the focus first.
-                items.push(keymap::row(SHOW_EXPLORER, "Ctrl+B"));
-                items.push(SHOW_MONITOR.to_owned());
-                items.extend(LAYOUTS.map(|(name, ..)| name.to_owned()));
+                let mut items = commands_where(&|command| {
+                    command.name.starts_with("Split")
+                        || command.name == ZOOM
+                        || matches!(command.action, Action::Even | Action::Classic)
+                });
                 if self.in_window {
                     items.extend(keymap::named(FULL_SCREEN).map(Command::item));
                     items.extend(OPACITIES.map(|percent| match percent {
@@ -833,11 +696,8 @@ impl App {
             }
             Popover::Skills => {
                 self.find_skills();
-                let title = "Skills: Enter types it in its tab · Tab turns it on/off";
-                (
-                    title.to_owned(),
-                    self.skills.rebuild(&self.terms.programs()),
-                )
+                let title = "Skills: Enter types it in its pane · Tab turns it on/off";
+                (title.to_owned(), self.skills.rebuild(&self.programs()))
             }
             Popover::ProjectTab => {
                 let tabs = &self.window_tabs;
@@ -850,28 +710,19 @@ impl App {
                     self.menu(kind).into_iter().map(|(row, _)| row).collect(),
                 )
             }
-            Popover::Tab => {
-                let title = match self.focus {
-                    Focus::Monitor => self.monitor.title(),
-                    _ => (self.terms.programs().into_iter())
-                        .find(|tab| tab.active)
-                        .map(|tab| tab.title),
-                };
-                let title = title.unwrap_or_else(|| format!("{} tab", self.focus.title().trim()));
-                (
-                    title,
-                    self.menu(kind).into_iter().map(|(row, _)| row).collect(),
-                )
-            }
+            Popover::Pane => (
+                self.pane().title(&self.shared),
+                self.menu(kind).into_iter().map(|(row, _)| row).collect(),
+            ),
             Popover::Actions => {
-                let (actions, shown, tab) = self.pane_actions();
-                let items = (actions[shown..].iter())
+                let pane = self.pane();
+                let items = (pane.view.actions()[pane.actions_shown()..].iter())
                     .map(|(title, _)| {
                         let (key, label) = title.split_once(' ').unwrap_or((title, ""));
                         keymap::row(label, key)
                     })
                     .collect();
-                (format!("More in {tab}"), items)
+                (format!("More in {}", pane.title(&self.shared)), items)
             }
         };
         let mut modal = Modal::popover(kind, title, items, anchor);
@@ -894,13 +745,13 @@ impl App {
             SHELL => self.open_shell(),
             REVEAL_ROOT => {
                 self.modal = None;
-                if let Err(err) = term::open_url(&self.root.to_string_lossy()) {
+                if let Err(err) = term::open_url(&self.shared.root.to_string_lossy()) {
                     self.message = Some(format!("Can't open the file manager: {err}"));
                 }
             }
             COPY_ROOT => {
                 self.modal = None;
-                let path = self.root.display().to_string();
+                let path = self.shared.root.display().to_string();
                 self.message = Some(format!("Copied {path}"));
                 self.copy(path);
             }
@@ -910,31 +761,24 @@ impl App {
                 let exe = std::env::current_exe().map(|path| path.display().to_string());
                 let (line, hint) =
                     research(item, &exe.unwrap_or("quantika-cli".into()), &self.spec);
-                match self.terms.new_tab(Kind::Shell, None) {
-                    Ok(()) => {
-                        // Typed ahead of the shell's prompt, to edit before Enter runs it.
-                        self.terms.paste(&line);
-                        self.set_focus(Focus::Terminal);
-                        self.message = Some(hint.into());
-                    }
-                    Err(err) => self.message = Some(format!("Can't start a shell: {err}")),
+                if self.open_new(&json!({"pane": "terminal"}), true).is_some() {
+                    // Typed ahead of the shell's prompt, to edit before Enter runs it.
+                    self.paste_in_program(&line);
+                    self.message = Some(hint.into());
                 }
             }
             ALL_RUNS => {
                 self.modal = None;
-                self.monitor.open_runs();
-                self.set_focus(Focus::Monitor);
+                self.show(json!({"pane": "runs"}), true);
             }
             LIVE_RUN => {
                 self.modal = None;
-                self.monitor.open_live();
-                self.set_focus(Focus::Monitor);
+                self.show(json!({"pane": "live"}), true);
             }
             _ => {
                 if let Some(id) = run_in(item) {
                     self.modal = None;
-                    self.monitor.open_run(id);
-                    self.set_focus(Focus::Monitor);
+                    self.show(json!({"pane": "backtest", "run": id}), true);
                 } else if let Some(dir) = project_in(item) {
                     self.open_project(dir);
                 }
@@ -950,22 +794,9 @@ impl App {
     /// Opens the form for `kind`, and builds the project's strategies meanwhile, if it has any,
     /// for their parameters.
     fn open_form(&mut self, kind: form::Kind, spec: &str) {
-        let mut strategies = project::unbuilt(&self.root);
-        for info in &mut strategies {
-            if let Some(known) = self.strategies.iter().find(|known| known.name == info.name) {
-                *info = *known;
-            }
-        }
+        let strategies = self.shared.all_strategies();
         self.modal = Some(Modal::Form(Box::new(Form::new(kind, spec, strategies))));
-        if project::names(&self.root).is_empty() {
-            return;
-        }
-        let (root, tx) = (self.root.clone(), self.tx.clone());
-        thread::spawn(move || {
-            let built = (std::env::current_exe().map_err(|err| err.to_string()))
-                .and_then(|quantika| project::built(&quantika, &root));
-            let _ = tx.send(Event::Strategies(built));
-        });
+        self.shared.build_strategies();
     }
 
     /// Runs the form's backtest or starts its live run, if it checks out. Otherwise the form
@@ -974,7 +805,7 @@ impl App {
         let Some(Modal::Form(form)) = &mut self.modal else {
             return;
         };
-        let Some(words) = form.check(&self.catalog) else {
+        let Some(words) = form.check(&self.shared.catalog) else {
             return;
         };
         let kind = form.kind;
@@ -985,7 +816,7 @@ impl App {
                 self.backtest();
             }
             form::Kind::Live => {
-                self.monitor.live_spec = words.join(" ");
+                self.shared.live.spec = words.join(" ");
                 self.go_live(false);
             }
         }
@@ -1001,10 +832,10 @@ impl App {
     /// The Project popover's shell, in the project, by the same button.
     fn open_shell(&mut self) {
         self.keep_anchor();
-        self.modal = match self.terms.shell_in(&self.root) {
+        self.modal = match self.shared.terms.shell_in(&self.shared.root) {
             Ok(term) => Some(Modal::Shell {
                 term: Box::new(term),
-                cwd: self.root.clone(),
+                cwd: self.shared.root.clone(),
             }),
             Err(err) => {
                 self.message = Some(format!("Can't start a shell: {err}"));
@@ -1013,10 +844,10 @@ impl App {
         };
     }
 
-    /// Reopens Quantika in `dir`, asking first if that would close tabs.
+    /// Reopens Quantika in `dir`, asking first if that would close programs.
     fn open_project(&mut self, dir: PathBuf) {
         self.modal = None;
-        if dir == self.root {
+        if dir == self.shared.root {
             self.message = Some("That's the project open now".into());
         } else {
             self.leave(Then::Switch(Some(dir)));
@@ -1029,15 +860,15 @@ impl App {
                 .map(PathBuf::from)
                 .unwrap_or_default(),
             claude: claude::claude_dir(),
-            root: self.root.clone(),
+            root: self.shared.root.clone(),
         }
     }
 
-    /// Finds the skills of every agent the user has, and starts looking for those the active
-    /// Claude tab has called.
+    /// Finds the skills of every agent the user has, and starts looking for those Claude, if it
+    /// had the focus last, has called.
     fn find_skills(&mut self) {
         let dirs = self.skill_dirs();
-        let tabs = self.terms.programs();
+        let tabs = self.shared.terms.programs();
         let open: Vec<&str> = tabs.iter().map(|tab| tab.kind.name()).collect();
         self.skills.agents = (skills::agents(&dirs, &open).into_iter())
             .map(|spec| (spec, skills::list(spec, &dirs)))
@@ -1045,15 +876,20 @@ impl App {
         self.scan_used();
     }
 
-    /// Reads, in the background, which skills the active Claude tab's conversation called.
+    /// Reads, in the background, which skills the active Claude's conversation called.
     fn scan_used(&mut self) {
         self.skills.used.clear();
-        let active = self.terms.programs().into_iter().find(|tab| tab.active);
+        let active = self
+            .shared
+            .terms
+            .programs()
+            .into_iter()
+            .find(|tab| tab.active);
         let Some(session) = active.and_then(|tab| tab.session) else {
             return;
         };
-        let transcript = claude::conversation(&claude::claude_dir(), &self.root, &session);
-        let tx = self.tx.clone();
+        let transcript = claude::conversation(&claude::claude_dir(), &self.shared.root, &session);
+        let tx = self.shared.tx.clone();
         thread::spawn(move || {
             let _ = tx.send(Event::SkillsUsed(session, skills::used(&transcript)));
         });
@@ -1061,7 +897,7 @@ impl App {
 
     /// Rebuilds the open Skills popover's rows, keeping what was typed and the selection.
     fn refresh_skills(&mut self) {
-        let rows = self.skills.rebuild(&self.terms.programs());
+        let rows = self.skills.rebuild(&self.programs());
         if let Some(Modal::Pick {
             then: Then::Popover(Popover::Skills),
             items,
@@ -1078,12 +914,12 @@ impl App {
         }
     }
 
-    /// The Skills popover's row `index`: a tab becomes the one skills go to, and a skill is typed
-    /// into a tab of its agent.
+    /// The Skills popover's row `index`: a program becomes the one skills go to, and a skill is
+    /// typed into one of its agent.
     fn choose_skill(&mut self, index: usize) {
         match self.skills.rows.get(index) {
-            Some(&skills::Row::Tab { number, .. }) => {
-                self.terms.show(number);
+            Some(&skills::Row::Pane { number, .. }) => {
+                self.focus_program(number);
                 self.scan_used();
                 self.refresh_skills();
             }
@@ -1096,31 +932,32 @@ impl App {
         }
     }
 
-    /// Types the call of skill `name` into a tab of `spec`'s agent, without Enter: the active
-    /// tab if it runs that agent, else its newest tab, else a new one.
+    /// Types the call of skill `name` into `spec`'s agent, without Enter: the active program if
+    /// it's that agent, else its newest, else a new one.
     fn type_skill(&mut self, spec: &'static skills::Spec, name: &str) {
         if spec.call.is_empty() {
             self.message = Some(format!("{} runs skills from its own menu", spec.label));
             return;
         }
         self.modal = None;
-        self.set_focus(Focus::Terminal);
-        let tabs = self.terms.programs();
-        let runs = |tab: &&term::Running| tab.kind.name() == spec.program;
-        if !tabs.iter().any(|tab| tab.active && runs(&tab)) {
-            match tabs.iter().rev().find(runs) {
-                Some(tab) => self.terms.show(tab.number),
-                None => {
-                    let kind = Kind::all().find(|kind| kind.name() == spec.program);
-                    let kind = kind.expect("every skills agent has a tab");
-                    if let Err(err) = self.terms.new_tab(kind, None) {
-                        self.message = Some(format!("Can't start {}: {err}", spec.label));
-                        return;
-                    }
+        let programs = self.shared.terms.programs();
+        let runs = |program: &&term::Running| program.kind.name() == spec.program;
+        let running = (programs.iter().filter(runs))
+            .max_by_key(|program| (program.active, program.number))
+            .map(|program| program.number);
+        match running {
+            Some(number) => self.focus_program(number),
+            None => {
+                let pane = match spec.program {
+                    "claude" => json!({"pane": "claude"}),
+                    agent => json!({"pane": "agent", "program": agent}),
+                };
+                if self.open_new(&pane, true).is_none() {
+                    return;
                 }
             }
         }
-        self.terms.paste(&spec.call.replace("{}", name));
+        self.paste_in_program(&spec.call.replace("{}", name));
     }
 
     /// Tab, or a click on the ✓, on a Skills popover row: turns that skill on or off for every
@@ -1171,29 +1008,21 @@ impl App {
     fn is_set(&self, item: &str) -> Option<bool> {
         let saved = |key: &str| self.config[key].as_str();
         if let Some(dir) = project_in(item) {
-            Some(dir == self.root)
+            Some(dir == self.shared.root)
         } else if let Some(name) = item.strip_prefix(THEME) {
             Some(name == saved("theme").unwrap_or(theme::DEFAULT))
         } else if let Some(name) = item.strip_prefix(ACCENT) {
             Some(name == saved("accent").unwrap_or(theme::ACCENTS[0].0))
         } else if let Some(model) = item.strip_prefix(MODEL) {
-            Some(model == self.terms.model)
+            Some(model == self.shared.terms.model)
         } else if let Some(effort) = item.strip_prefix(EFFORT) {
-            Some(effort == self.terms.effort)
+            Some(effort == self.shared.terms.effort)
         } else if item == SHOW_QUOTES {
             Some(self.show_quotes)
         } else if let Some(percent) = opacity_in(item) {
             Some(percent == self.opacity)
         } else if item.starts_with(ZOOM) {
             Some(self.zoom)
-        } else if item.starts_with(SHOW_EXPLORER) {
-            Some(!self.hide_explorer)
-        } else if item == SHOW_MONITOR {
-            Some(!self.hide_monitor)
-        } else if let Some(&(_, explorer, monitor)) = LAYOUTS.iter().find(|l| l.0 == item) {
-            let near = |a: f32, b: f32| (a - b).abs() < 0.005;
-            let (shown_explorer, shown_monitor) = self.shown_widths();
-            Some(!self.zoom && near(shown_explorer, explorer) && near(shown_monitor, monitor))
         } else {
             None
         }
@@ -1208,10 +1037,10 @@ impl App {
             theme::set_accent(name);
             ("accent", json!(name))
         } else if let Some(model) = item.strip_prefix(MODEL) {
-            self.terms.model = model.to_owned();
+            self.shared.terms.model = model.to_owned();
             ("claude_model", json!(model))
         } else if let Some(effort) = item.strip_prefix(EFFORT) {
-            self.terms.effort = effort.to_owned();
+            self.shared.terms.effort = effort.to_owned();
             ("claude_effort", json!(effort))
         } else if item == SHOW_QUOTES {
             self.show_quotes = !self.show_quotes;
@@ -1219,19 +1048,6 @@ impl App {
         } else if let Some(percent) = opacity_in(item) {
             self.set_opacity(percent);
             ("opacity", json!(percent))
-        } else if item.starts_with(SHOW_EXPLORER) {
-            return self.show_panes(self.hide_explorer, !self.hide_monitor);
-        } else if item == SHOW_MONITOR {
-            return self.show_panes(!self.hide_explorer, self.hide_monitor);
-        } else if let Some(&(_, explorer, monitor)) = LAYOUTS.iter().find(|l| l.0 == item) {
-            self.zoom = false;
-            self.show_panes(explorer > 0.0, true);
-            if explorer > 0.0 {
-                self.explorer_width = explorer;
-            }
-            self.monitor_width = monitor;
-            self.resized = true; // Saved on the next tick.
-            return;
         } else {
             return self.other_row(item);
         };
@@ -1291,11 +1107,24 @@ impl App {
     fn run_command(&mut self, command: &Command) {
         match command.place {
             Place::Here => {}
-            Place::Pane(pane) => self.set_focus(pane),
-            Place::Left(tab) => {
-                self.set_focus(Focus::Explorer);
-                self.explorer.tab = tab;
-            }
+            Place::Kind(kind) => match self.last_of(kind) {
+                Some(id) => self.set_focus(id),
+                None => {
+                    self.open_kind(kind);
+                    // It may have asked what it needs, as a chart its symbol, or had no room.
+                    if self.modal.is_some() || self.last_of(kind).is_none() {
+                        return;
+                    }
+                }
+            },
+            Place::Program if self.program().is_some() => {}
+            Place::Program => match self.shared.terms.get(self.shared.terms.active) {
+                Some(_) => self.focus_program(self.shared.terms.active),
+                None => {
+                    self.message = Some("No program is open".into());
+                    return;
+                }
+            },
         }
         match command.action {
             Action::Keys(keys) => {
@@ -1305,37 +1134,81 @@ impl App {
             }
             Action::Popover(kind) => self.open_popover(kind),
             Action::Window(what) => self.window_command(what, self.window_pane),
+            Action::Open(kind) => self.open_kind(kind),
+            Action::Even => self.layout.even(),
+            Action::Classic => self.classic(),
         }
     }
 
-    /// Reopens the tabs that were open here last time.
+    /// Reopens the layout that was here last time, or asks what the first pane shows.
     pub fn restore_session(&mut self) {
         self.read_window(); // Before the first frame, which draws its tabs.
-        if self.fresh {
-            return;
+        let path = session::file(&self.config_path, &self.shared.root);
+        let saved = (fs::read(&path).ok())
+            .filter(|_| !self.fresh)
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            // Not another folder's, whose name came out the same.
+            .filter(|saved| saved["root"].as_str() == Some(&self.shared.root.to_string_lossy()));
+        if let Some(saved) = saved {
+            self.session = saved.clone();
+            self.restore_layout(&session::upgraded(saved, &self.config));
         }
-        let path = session::file(&self.config_path, &self.root);
-        let Some(saved) =
-            (fs::read(&path).ok()).and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        else {
-            return;
-        };
-        self.message = session::restore(&saved, &self.root, &mut self.terms, &mut self.monitor);
-        self.session = saved;
+        if self.pane().view.key().is_empty() && self.panes.len() == 1 {
+            self.ask_kind(false);
+        }
         self.needs_draw = true;
     }
 
-    /// Saves what's open, when it has changed, so closing the window loses none of it.
-    fn save_session(&mut self) {
-        let now = session::save(&self.root, &self.terms, &self.monitor);
-        if now == self.session || self.fresh {
+    fn restore_layout(&mut self, saved: &Value) {
+        self.closed = saved["closed"].as_array().cloned().unwrap_or_default();
+        self.shared.terms.resume_last = claude::AGENTS.iter().collect();
+        let mut panes = BTreeMap::new();
+        let layout = Tree::restore(&saved["layout"], &mut |saved| {
+            match Pane::open(&mut self.shared, saved) {
+                Ok(pane) => {
+                    let id = self.next_pane;
+                    self.next_pane += 1;
+                    panes.insert(id, pane);
+                    Some(id)
+                }
+                Err(err) => {
+                    self.message.get_or_insert(err);
+                    self.closed.push(saved.clone()); // To try again.
+                    None
+                }
+            }
+        });
+        self.shared.terms.resume_last.clear();
+        if let Some(layout) = layout {
+            let order = layout.panes();
+            let focus = saved["focus"].as_u64().unwrap_or(0) as usize;
+            (self.layout, self.panes) = (layout, panes);
+            self.recent = order.clone();
+            self.set_focus(order[focus.min(order.len() - 1)]);
+        }
+    }
+
+    /// Saves the layout, when it has changed, so closing the window loses none of it.
+    pub fn save_session(&mut self) {
+        if self.fresh {
             return;
         }
-        let path = session::file(&self.config_path, &self.root);
+        let order = self.layout.panes();
+        let layout = (self.layout).save(&mut |id| self.panes[&id].saved(&self.shared));
+        let now = json!({
+            "root": self.shared.root.to_string_lossy(),
+            "layout": layout,
+            "focus": order.iter().position(|&id| id == self.focus),
+            "closed": self.closed,
+        });
+        if now == self.session {
+            return;
+        }
+        let path = session::file(&self.config_path, &self.shared.root);
         let saved = (path.parent().map_or(Ok(()), fs::create_dir_all))
             .and_then(|()| session::write_atomic(&path, now.to_string().as_bytes()));
         if let Err(err) = saved {
-            self.message = Some(format!("Can't save the open tabs: {err}"));
+            self.message = Some(format!("Can't save the layout: {err}"));
         }
         self.session = now; // Tried once until it changes again.
     }
@@ -1357,22 +1230,19 @@ impl App {
                     self.check_git();
                 }
                 self.ticks = self.ticks.wrapping_add(1);
-                if std::mem::take(&mut self.resized) {
-                    self.save_widths();
-                }
                 // The quotes that don't fit take turns.
-                let quotes = !self.explorer.quotes.is_empty();
+                let quotes = !self.shared.quotes.is_empty();
                 self.needs_draw |= quotes && self.ticks.is_multiple_of(QUOTE_TURN);
                 self.expire_message();
-                self.needs_draw |= self.terms.tick(Instant::now());
-                self.tend_monitor();
+                self.needs_draw |= self.shared.terms.tick(Instant::now());
+                self.tend();
             }
             // Those of a timeframe left before they came are dropped.
             Event::Quotes(timeframe, quotes) => {
                 if timeframe == self.timeframe.load(Ordering::Relaxed) {
-                    self.explorer.offline = quotes.is_none();
+                    self.shared.offline = quotes.is_none();
                     if let Some(quotes) = quotes {
-                        self.explorer.set_quotes(quotes);
+                        self.shared.quotes = quotes;
                         self.quotes_at = Some(Instant::now());
                     }
                     self.needs_draw = true;
@@ -1383,10 +1253,14 @@ impl App {
                 self.reload();
                 match result {
                     Ok((said, run)) => {
-                        self.message = Some(said);
-                        if let Some(id) = run {
-                            self.monitor.open_run(id);
-                        }
+                        let shown = run.is_none_or(|id| {
+                            let run = json!({"pane": "backtest", "run": id});
+                            self.show(run, false).is_some()
+                        });
+                        self.message = Some(match shown {
+                            true => said,
+                            false => format!("{said}. No room to show it: the Runs button does"),
+                        });
                     }
                     Err(err) => self.message = Some(err),
                 }
@@ -1397,11 +1271,11 @@ impl App {
                 interval,
                 result,
             } => {
-                self.monitor.on_bars(symbol, interval, result);
+                self.shared.bars.on_bars((symbol, interval), result);
                 self.needs_draw = true;
             }
             Event::Oanda(env, read) => {
-                self.monitor.on_oanda(env, read);
+                self.shared.oanda[env as usize].set(read);
                 self.needs_draw = true;
             }
             Event::Strategies(built) => {
@@ -1410,7 +1284,7 @@ impl App {
                         if let Some(Modal::Form(form)) = &mut self.modal {
                             form.learn(strategies.clone());
                         }
-                        self.strategies = strategies;
+                        self.shared.strategies = strategies;
                     }
                     Err(err) => self.message = Some(err),
                 }
@@ -1418,7 +1292,7 @@ impl App {
             }
             Event::Acted(env, result) => {
                 self.message = Some(result.unwrap_or_else(|err| err));
-                self.monitor.refresh_oanda(env);
+                self.shared.oanda[env as usize].on_key(KeyCode::Char('r'));
                 self.needs_draw = true;
             }
             Event::PtyOutput { id, bytes } => {
@@ -1430,7 +1304,7 @@ impl App {
                             *cwd = dir;
                         }
                     }
-                    _ => self.terms.on_output(id, &bytes),
+                    _ => self.shared.terms.on_output(id, &bytes),
                 }
                 self.needs_draw = true;
             }
@@ -1438,18 +1312,22 @@ impl App {
                 match &self.modal {
                     // `exit` in the Project popover's shell closes it.
                     Some(Modal::Shell { term, .. }) if term.id() == id => self.modal = None,
-                    _ => self.terms.on_exit(id),
+                    _ => {
+                        if let Some(number) = self.shared.terms.on_exit(id) {
+                            self.close_program(number);
+                        }
+                    }
                 }
                 self.needs_draw = true;
             }
             Event::Stats(rows) => {
-                self.stats = rows;
+                self.shared.stats = rows;
                 self.refresh_stats();
             }
             Event::Usage(usage) => {
-                self.usage = usage;
-                self.needs_draw |=
-                    self.stats_tab != usage::DATA && self.popover() == Some(Popover::Stats);
+                self.shared.usage = usage;
+                self.needs_draw |= self.shows_system()
+                    || self.stats_tab != usage::DATA && self.popover() == Some(Popover::Stats);
             }
             Event::Git(status) => {
                 self.git_running = false;
@@ -1457,18 +1335,23 @@ impl App {
                 self.git = status;
             }
             Event::SkillsUsed(session, used) => {
-                let active = self.terms.programs().into_iter().find(|tab| tab.active);
+                let active = self
+                    .shared
+                    .terms
+                    .programs()
+                    .into_iter()
+                    .find(|tab| tab.active);
                 if active.and_then(|tab| tab.session).as_deref() == Some(session.as_str()) {
                     self.skills.used = used;
                     self.refresh_skills();
                 }
             }
             Event::Attached(run, conn) => {
-                self.monitor.on_attached(run, conn);
+                self.shared.live.attach(run, conn);
                 self.needs_draw = true;
             }
             Event::Live(update) => {
-                if let Some(ended) = self.monitor.on_live(update) {
+                if let Some(ended) = self.shared.live.on_update(update) {
                     self.message = Some(ended);
                     self.reload();
                 }
@@ -1476,12 +1359,12 @@ impl App {
             }
         }
         if input {
-            self.tend_monitor();
+            self.tend();
         }
         if self.modal.is_none() {
             self.anchor = None;
         }
-        let agents = self.terms.statuses();
+        let agents = self.shared.terms.statuses();
         if self.in_window && self.agents_sent != agents {
             self.agents_sent = agents;
             let [blocked, working, done, failed] = agents;
@@ -1490,11 +1373,18 @@ impl App {
         }
     }
 
-    /// Fetches the Monitor's chart when it needs it, unless the pane is hidden.
-    fn tend_monitor(&mut self) {
-        if !self.hide_monitor && (!self.zoom || self.focus == Focus::Monitor) {
-            self.needs_draw |= self.monitor.tend(&self.catalog, &self.tx);
+    /// Has the panes on screen get what they show, if it's due.
+    fn tend(&mut self) {
+        for id in self.on_screen() {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                self.needs_draw |= pane.view.tend(&mut self.shared);
+            }
         }
+    }
+
+    /// Whether a pane on screen shows what the system uses.
+    fn shows_system(&self) -> bool {
+        (self.on_screen().iter()).any(|id| self.panes[id].view.key() == "system")
     }
 
     /// Handles a key. A popup it opens goes by the button that runs the same key.
@@ -1506,8 +1396,7 @@ impl App {
         }
     }
 
-    /// Where the button that runs `key` is: one of the footer's, or of the Explorer's when it has
-    /// the focus.
+    /// Where the button that runs `key` is: one of the footer's, or of the focused pane's.
     fn button_for(&self, key: KeyEvent) -> Option<Rect> {
         let pressed = (key.code, key.modifiers);
         let footer = (self.footer.iter()).find(|(command, _)| {
@@ -1516,56 +1405,366 @@ impl App {
         if let Some(&(_, rect)) = footer {
             return Some(rect);
         }
-        let hits = match self.focus {
-            Focus::Explorer => &self.explorer.actions,
-            Focus::Monitor => &self.monitor.actions,
-            Focus::Terminal => return None,
-        };
-        let (actions, ..) = self.pane_actions();
-        let index = (actions.iter()).position(|&(_, code)| code == key.code)?;
-        hits.rect(index)
+        (self.pane().action_rect(key.code)).filter(|_| key.modifiers.is_empty())
     }
 
-    /// The focused pane's actions, how many its row shows, and the name of where they are, for
-    /// the popover of those that didn't fit. The Explorer's when the Terminal has the focus.
-    fn pane_actions(&self) -> (&'static [(&'static str, KeyCode)], usize, &'static str) {
-        match self.focus {
-            Focus::Monitor => (
-                self.monitor.actions(),
-                self.monitor.actions_shown(),
-                "Monitor",
-            ),
-            Focus::Explorer | Focus::Terminal => (
-                self.explorer.actions(),
-                self.explorer.actions_shown(),
-                explorer::TABS[self.explorer.tab],
-            ),
+    // --- The panes ---
+
+    /// The focused pane.
+    fn pane(&self) -> &Pane {
+        &self.panes[&self.focus]
+    }
+
+    /// The number of the program the focused pane runs, if it runs one.
+    fn program(&self) -> Option<u64> {
+        self.pane().is::<Program>().map(|program| program.number)
+    }
+
+    /// The panes on screen: all of them, or the one zoomed in.
+    fn on_screen(&self) -> Vec<PaneId> {
+        match self.zoom {
+            true => vec![self.focus],
+            false => self.layout.panes(),
         }
     }
 
-    fn set_focus(&mut self, pane: Focus) {
-        self.focus = pane;
-        // Going to a hidden pane brings it back.
-        self.hide_explorer &= pane != Focus::Explorer;
-        self.hide_monitor &= pane != Focus::Monitor;
+    fn pane_at(&self, column: u16, row: u16) -> Option<PaneId> {
+        let at = Position::new(column, row);
+        (self.areas.iter())
+            .find(|(_, rect)| rect.contains(at))
+            .map(|&(id, _)| id)
     }
 
-    /// The Explorer and Monitor panes' shares of the width, 0 when hidden.
-    fn shown_widths(&self) -> (f32, f32) {
-        let shown = |hidden, width| if hidden { 0.0 } else { width };
-        (
-            shown(self.hide_explorer, self.explorer_width),
-            shown(self.hide_monitor, self.monitor_width),
-        )
+    fn area_of(&self, id: PaneId) -> Rect {
+        (self.areas.iter())
+            .find(|(pane, _)| *pane == id)
+            .map_or(Rect::default(), |&(_, rect)| rect)
     }
 
-    /// Shows or hides the Explorer and Monitor panes, moving the focus off one that hides.
-    fn show_panes(&mut self, explorer: bool, monitor: bool) {
-        (self.hide_explorer, self.hide_monitor) = (!explorer, !monitor);
-        if (self.focus == Focus::Explorer && !explorer)
-            || (self.focus == Focus::Monitor && !monitor)
+    fn set_focus(&mut self, id: PaneId) {
+        self.focus = id;
+        self.recent.retain(|&pane| pane != id);
+        self.recent.push(id);
+        if let Some(number) = self.program() {
+            self.shared.terms.active = number;
+        }
+    }
+
+    /// Goes to the pane that runs program `number`.
+    fn focus_program(&mut self, number: u64) {
+        if let Some(id) = self.pane_of(number) {
+            self.set_focus(id);
+        }
+    }
+
+    fn pane_of(&self, number: u64) -> Option<PaneId> {
+        let runs = |pane: &Pane| pane.is::<Program>().is_some_and(|p| p.number == number);
+        (self.panes.iter())
+            .find(|(_, pane)| runs(pane))
+            .map(|(&id, _)| id)
+    }
+
+    /// The programs, each titled as its pane is.
+    fn programs(&self) -> Vec<term::Running> {
+        let mut programs = self.shared.terms.programs();
+        for program in &mut programs {
+            if let Some(id) = self.pane_of(program.number) {
+                program.title = self.title_of(id).trim().to_owned();
+            }
+        }
+        programs
+    }
+
+    /// The pane of `kind` that had the focus last.
+    fn last_of(&self, kind: &str) -> Option<PaneId> {
+        (self.recent.iter().rev().copied()).find(|id| self.panes[id].view.key() == kind)
+    }
+
+    /// Alt+Shift+an arrow: a new pane on `side` of the focused one, and the grid to pick what it
+    /// shows.
+    fn split(&mut self, side: Side) {
+        if self
+            .split_off(self.focus, side, Pane::empty(), true)
+            .is_some()
         {
-            self.focus = Focus::Terminal;
+            self.ask_kind(true);
+        }
+    }
+
+    /// Puts `pane` on `side` of pane `at`, taking half its room. Says so when it's too small.
+    fn split_off(&mut self, at: PaneId, side: Side, pane: Pane, go: bool) -> Option<PaneId> {
+        let id = self.next_pane;
+        if !self.layout.split(self.main, at, side, id) {
+            let (columns, rows) = LEAST;
+            self.message = Some(format!(
+                "No room to split this pane: each keeps {columns} columns and {rows} rows"
+            ));
+            return None;
+        }
+        self.next_pane += 1;
+        self.panes.insert(id, pane);
+        if go {
+            self.zoom = false;
+            self.set_focus(id);
+        } else {
+            self.recent.insert(0, id);
+        }
+        Some(id)
+    }
+
+    /// Asks what the focused pane shows. Esc closes it if it's `fresh`.
+    fn ask_kind(&mut self, fresh: bool) {
+        self.modal = Some(Modal::Grid(Box::new(Grid::new(self.focus, fresh))));
+    }
+
+    /// What was picked in the grid, or `None` for nothing.
+    fn answer_grid(&mut self, picked: Option<&'static panes::Kind>) {
+        let Some(Modal::Grid(grid)) = self.modal.take() else {
+            return;
+        };
+        match picked {
+            // The program it ran may have ended meanwhile, and its pane with it.
+            Some(kind) if !self.panes.contains_key(&grid.pane) => self.open_kind(kind.key),
+            Some(kind) => self.fill(grid.pane, &json!({"pane": kind.key}), true),
+            None if grid.fresh => self.remove(grid.pane),
+            None => {}
+        }
+    }
+
+    /// Has pane `id` show what `saved` says, in place of what it shows, which `keep` puts with
+    /// the closed panes.
+    fn fill(&mut self, id: PaneId, saved: &Value, keep: bool) {
+        let opened = match Pane::open(&mut self.shared, saved) {
+            Ok(pane) => pane,
+            Err(err) => return self.message = Some(err),
+        };
+        if let Some(mut old) = self.panes.insert(id, opened) {
+            let old = old.close(&mut self.shared);
+            if keep {
+                self.keep_closed(old);
+            }
+        }
+        if id == self.focus {
+            self.set_focus(id); // For the program it may run.
+            let cmd = self.pane().view.opened();
+            self.run(cmd);
+        }
+    }
+
+    fn keep_closed(&mut self, saved: Value) {
+        if saved["pane"] != "" {
+            self.closed.push(saved);
+            let extra = self.closed.len().saturating_sub(CLOSED);
+            self.closed.drain(..extra);
+        }
+    }
+
+    /// Takes pane `id` out of the layout. The last one stays, empty.
+    fn remove(&mut self, id: PaneId) {
+        let Some(mut pane) = self.panes.remove(&id) else {
+            return;
+        };
+        let saved = pane.close(&mut self.shared);
+        self.keep_closed(saved);
+        self.selection = None;
+        match self.layout.close(id) {
+            Some(nearest) => {
+                self.recent.retain(|&pane| pane != id);
+                if self.focus == id {
+                    self.set_focus(nearest);
+                }
+            }
+            None => drop(self.panes.insert(id, Pane::empty())),
+        }
+    }
+
+    /// Closes the pane of a program that ended.
+    fn close_program(&mut self, number: u64) {
+        match self.pane_of(number) {
+            Some(id) => self.remove(id),
+            None => self.shared.terms.close(number),
+        }
+    }
+
+    /// Shows `saved`, a pane as a session saves it, in the pane that shows it already, or else
+    /// the last used of its kind, or else a new one; and goes there, if `go`.
+    fn show(&mut self, saved: Value, go: bool) -> Option<PaneId> {
+        let kind = saved["pane"].as_str().unwrap_or_default().to_owned();
+        let showing = (self.recent.iter().rev().copied()).find(|id| {
+            let view = &self.panes[id].view;
+            view.key() == kind && view.shows(&saved)
+        });
+        let id = match showing.or_else(|| self.last_of(&kind)) {
+            Some(id) => id,
+            None => return self.open_new(&saved, go),
+        };
+        if showing.is_none() {
+            // Another symbol keeps the chart's timeframe and the rest.
+            let mut now = self.panes[&id].view.saved(&self.shared);
+            if let (Some(now), Some(new)) = (now.as_object_mut(), saved.as_object()) {
+                now.extend(new.clone());
+            }
+            match Pane::open(&mut self.shared, &now) {
+                Ok(pane) => drop(self.panes.insert(id, pane)),
+                Err(err) => self.message = Some(err),
+            }
+        }
+        if go {
+            self.set_focus(id);
+        }
+        Some(id)
+    }
+
+    /// Opens `saved` in a pane of its own: the focused one if it's empty, or else half of it, its
+    /// longer one. Returns it, unless it couldn't, which it says.
+    fn open_new(&mut self, saved: &Value, go: bool) -> Option<PaneId> {
+        if self.pane().view.key().is_empty() {
+            self.fill(self.focus, saved, false);
+            return (!self.pane().view.key().is_empty()).then_some(self.focus);
+        }
+        let at = (self.layout.areas(self.main).into_iter())
+            .find(|&(id, _)| id == self.focus)
+            .map_or(Rect::default(), |(_, rect)| rect);
+        // A cell is about twice as tall as it's wide.
+        let sides = match at.width >= at.height * 2 {
+            true => [Side::Right, Side::Down],
+            false => [Side::Down, Side::Right],
+        };
+        let fits = |side: &Side| self.layout.clone().split(self.main, self.focus, *side, 0);
+        let side = sides.into_iter().find(fits).unwrap_or(sides[0]);
+        // Only once there's room, as it may start a program.
+        let id = self.split_off(self.focus, side, Pane::empty(), go)?;
+        match Pane::open(&mut self.shared, saved) {
+            Ok(pane) => {
+                self.panes.insert(id, pane);
+                if go {
+                    self.set_focus(id);
+                }
+                Some(id)
+            }
+            Err(err) => {
+                self.remove(id);
+                self.message = Some(err);
+                None
+            }
+        }
+    }
+
+    /// Goes to the pane of `kind` used last, or opens one. A program is always a new one.
+    fn open_kind(&mut self, kind: &str) {
+        let program = ["terminal", "claude", "agent"].contains(&kind);
+        match self.last_of(kind).filter(|_| !program) {
+            Some(id) => self.set_focus(id),
+            None => {
+                let was_empty = self.pane().view.key().is_empty();
+                if self.open_new(&json!({"pane": kind}), true).is_some() && !was_empty {
+                    let cmd = self.pane().view.opened();
+                    self.run(cmd);
+                }
+            }
+        }
+    }
+
+    /// Alt+Shift+T: opens again the pane that closed last: a Claude with its conversation, a
+    /// terminal in its folder.
+    fn reopen(&mut self) {
+        let Some(saved) = self.closed.pop() else {
+            self.message = Some("No closed pane to reopen".to_owned());
+            return;
+        };
+        if self.open_new(&saved, true).is_none() {
+            self.closed.push(saved);
+        }
+    }
+
+    /// Alt+Shift+D: a pane like the focused one: the same chart, to see it at another timeframe,
+    /// or the same program, a terminal in the same folder, Claude with a new conversation.
+    fn duplicate(&mut self) {
+        let copy = self.pane().copied(&self.shared);
+        if copy["pane"] != "" {
+            self.open_new(&copy, true);
+        }
+    }
+
+    /// Asks the new name of pane `id`.
+    fn ask_pane_name(&mut self, id: PaneId) {
+        let title = "Rename the pane to (empty for what it shows)";
+        let name = self.panes[&id].title(&self.shared);
+        self.modal = Some(Modal::input(title, &name, Then::RenamePane(id)));
+    }
+
+    /// The panes in three columns, as they were before panes could be split: lists, programs and
+    /// the rest, each column's one over the other. Closes none.
+    fn classic(&mut self) {
+        let mut columns = [Vec::new(), Vec::new(), Vec::new()];
+        for id in self.layout.panes() {
+            let pane = &self.panes[&id];
+            let column = match pane.view.key() {
+                "watchlist" | "data" | "strategies" => 0,
+                "terminal" | "claude" | "agent" => 1,
+                _ => 2,
+            };
+            columns[column].push(id);
+        }
+        let shares = [0.2, 0.4, 0.4];
+        let mut layout: Option<(f32, Tree)> = None;
+        for (ids, share) in columns.into_iter().zip(shares).rev() {
+            let stack = (ids.into_iter().rev().map(Tree::Pane))
+                .reduce(|below, above| Tree::split_of(false, 0.5, above, below));
+            let Some(mut stack) = stack else { continue };
+            stack.even();
+            layout = Some(match layout {
+                Some((rest, right)) => {
+                    let total = share + rest;
+                    (total, Tree::split_of(true, share / total, stack, right))
+                }
+                None => (share, stack),
+            });
+        }
+        if let Some((_, layout)) = layout {
+            (self.layout, self.zoom) = (layout, false);
+        }
+    }
+
+    /// Goes to the pane on `side` of the focused one, if there's one.
+    fn go(&mut self, side: Side) {
+        if let Some(id) = self.layout.beside(self.main, self.focus, side) {
+            self.set_focus(id);
+        }
+    }
+
+    /// Goes to the pane `by` on from the focused one, in reading order, and round.
+    fn cycle(&mut self, by: isize) {
+        let order = self.layout.panes();
+        let at = order.iter().position(|&id| id == self.focus).unwrap_or(0);
+        let next = (at as isize + by).rem_euclid(order.len() as isize) as usize;
+        self.set_focus(order[next]);
+    }
+
+    /// Goes to the `index`th pane, in reading order, if there are as many.
+    fn go_to(&mut self, index: usize) {
+        if let Some(&id) = self.layout.panes().get(index) {
+            self.set_focus(id);
+        }
+    }
+
+    /// Types `text` into the focused pane's program, as if pasted.
+    fn paste_in_program(&mut self, text: &str) {
+        if let Some(term) = self.program_term() {
+            term.paste(text);
+        }
+    }
+
+    fn program_term(&mut self) -> Option<&mut Term> {
+        let number = self.program()?;
+        self.shared.terms.get_mut(number)
+    }
+
+    /// Hands the focused pane a key, and does what it asks.
+    fn key_in_pane(&mut self, key: KeyEvent) {
+        if let Some(pane) = self.panes.get_mut(&self.focus) {
+            let cmd = pane.view.on_key(key, &mut self.shared);
+            self.run(cmd);
         }
     }
 
@@ -1587,42 +1786,34 @@ impl App {
         if self.modal.is_some() {
             self.on_modal_key(key);
         } else if !self.on_global_key(key) {
-            match self.focus {
-                Focus::Explorer => {
-                    let cmd = self.explorer.on_key(key);
-                    self.explorer_cmd(cmd);
-                }
-                Focus::Terminal => {
-                    if let Err(err) = self.terms.on_key(key) {
-                        self.message = Some(err);
-                    }
-                }
-                Focus::Monitor => {
-                    let cmd = self.monitor.on_key(key);
-                    self.monitor_cmd(cmd);
-                }
-            }
+            self.key_in_pane(key);
         }
     }
 
-    /// Does what a key or click in the Explorer asked for.
-    fn explorer_cmd(&mut self, cmd: explorer::Cmd) {
-        use explorer::Cmd;
+    /// Does what a key or click in a pane asked for.
+    fn run(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::None => {}
             Cmd::Chart(symbol, timeframe, go) => {
-                self.monitor.open_chart(&symbol, timeframe);
-                if go {
-                    self.set_focus(Focus::Monitor);
+                let mut chart = json!({"pane": "chart", "symbol": symbol});
+                if let Some(timeframe) = timeframe {
+                    chart["timeframe"] = json!(panes::TIMEFRAMES[timeframe].0);
                 }
-                self.hide_monitor = false;
+                let shown = self.show(chart, go);
+                // One that showed it already may be at another.
+                if let (Some(timeframe), Some(id)) = (timeframe, shown)
+                    && let Some(chart) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>)
+                    && chart.timeframe != timeframe
+                {
+                    chart.set_timeframe(timeframe);
+                }
             }
             Cmd::AskWatch => {
                 let title = "Watch a Yahoo symbol: SPY, BTC-USD, EURUSD=X, ^GSPC";
                 self.modal = Some(Modal::input(title, "", Then::Watch));
             }
             Cmd::Unwatch(symbol) => {
-                match self.catalog.remove_watch(&symbol) {
+                match self.shared.catalog.remove_watch(&symbol) {
                     Ok(()) => self.message = Some(format!("{symbol} is off the watchlist")),
                     Err(err) => self.message = Some(err.to_string()),
                 }
@@ -1638,22 +1829,40 @@ impl App {
                 self.message = Some("Refreshing the quotes".into());
             }
             Cmd::Timeframe(by) => self.step_timeframe(by),
-            Cmd::AskBacktest(spec) => self.backtest_form(&spec),
-            Cmd::More => self.open_popover(Popover::Actions),
-            Cmd::Account(env) => {
-                self.monitor.open_oanda(env);
-                self.set_focus(Focus::Monitor);
-                self.hide_monitor = false;
+            Cmd::AskBacktest(spec) => {
+                let spec = spec.unwrap_or_else(|| self.spec.clone());
+                self.backtest_form(&spec);
             }
-        }
-    }
-
-    /// Does what a key in the Monitor asked for.
-    fn monitor_cmd(&mut self, cmd: monitor::Cmd) {
-        use monitor::Cmd;
-        match cmd {
-            Cmd::None => {}
-            Cmd::NewChart => {
+            Cmd::AskStrategy(name) => {
+                // Over what the last backtest was, without its strategy's parameters.
+                let rest = (self.spec.split_whitespace().skip(1))
+                    .filter(|word| !word.contains('=') || word.starts_with("--"));
+                let words: Vec<&str> = [name].into_iter().chain(rest).collect();
+                self.backtest_form(&words.join(" "));
+            }
+            Cmd::BuildStrategies => {
+                self.shared.build_strategies();
+                self.message = Some(match project::names(&self.shared.root).is_empty() {
+                    true => "This project has no strategies of its own yet".into(),
+                    false => "Building the project's strategies".into(),
+                });
+            }
+            Cmd::OpenRun(id) => {
+                self.show(json!({"pane": "backtest", "run": id}), true);
+            }
+            Cmd::Account(env) => {
+                self.show(json!({"pane": "account", "env": env.name()}), true);
+            }
+            Cmd::Run(kind) => {
+                let program = kind.name();
+                self.fill(
+                    self.focus,
+                    &json!({"pane": "agent", "program": program}),
+                    false,
+                );
+            }
+            Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::AskChart => {
                 let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
                 self.modal = Some(Modal::input(title, "", Then::Chart));
             }
@@ -1663,7 +1872,7 @@ impl App {
                 self.modal = Some(Modal::input(title, &period, Then::LowPass));
             }
             Cmd::EditRun(id) => {
-                let spec = (self.runs.iter()).find(|run| run.id == id);
+                let spec = (self.shared.runs.iter()).find(|run| run.id == id);
                 let spec = spec.map_or_else(|| self.spec.clone(), |run| run.spec.clone());
                 self.backtest_form(&spec);
             }
@@ -1674,12 +1883,11 @@ impl App {
                 });
             }
             Cmd::EditLive => {
-                let spec = self.monitor.live_spec.clone();
+                let spec = self.shared.live.spec.clone();
                 self.open_form(form::Kind::Live, &spec);
             }
             Cmd::StartLive => self.go_live(false),
-            Cmd::StopLive => self.message = Some(self.monitor.stop_live()),
-            Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::StopLive => self.message = Some(self.shared.live.stop()),
             Cmd::OandaAct(env, act) => {
                 self.modal = Some(match env {
                     Env::Practice => Modal::Confirm {
@@ -1698,22 +1906,21 @@ impl App {
         }
     }
 
-    /// Starts the live run `monitor.live_spec` describes as a process of its own, which goes on
-    /// when Quantika quits, and follows it in the Live tab; or follows the run going, if one
-    /// is. A mainnet run starts once `confirmed`.
+    /// Starts the live run `shared.live.spec` describes as a process of its own, which goes on
+    /// when Quantika quits, and follows it in its pane; or follows the run going, if one is. A
+    /// mainnet run starts once `confirmed`.
     fn go_live(&mut self, confirmed: bool) {
-        self.monitor.open_live();
-        self.set_focus(Focus::Monitor);
-        if self.monitor.live_running() {
+        self.show(json!({"pane": "live"}), true);
+        if self.shared.live.is_running() {
             self.message = Some("A live run is going: s stops it".into());
             return;
         }
-        let home = self.catalog.home().to_owned();
+        let home = self.shared.catalog.home().to_owned();
         let path = live::socket(&home);
         if let Ok(stream) = UnixStream::connect(&path) {
-            return attach(self.tx.clone(), stream);
+            return attach(self.shared.tx.clone(), stream);
         }
-        let spec = self.monitor.live_spec.clone();
+        let spec = self.shared.live.spec.clone();
         let words: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
         // Said now, rather than in its log once it has started: before any question.
         if let Err(why) = commands::live_spec(&words) {
@@ -1746,9 +1953,9 @@ impl App {
             }
         };
         // Running from now, so a second Enter doesn't start another before this one serves.
-        self.monitor.live = Some(Run::new(spec));
+        self.shared.live.run = Some(Run::new(spec));
         self.message = Some("Starting the live run".into());
-        let tx = self.tx.clone();
+        let tx = self.shared.tx.clone();
         thread::spawn(move || {
             loop {
                 if let Ok(stream) = UnixStream::connect(&path) {
@@ -1768,18 +1975,10 @@ impl App {
         });
     }
 
-    /// Keys handled before the focused pane sees them, including the Terminal pane.
+    /// Keys handled before the focused pane sees them, a program's too.
     fn on_global_key(&mut self, key: KeyEvent) -> bool {
         if key.code == KeyCode::F(1) && key.modifiers.is_empty() {
             self.command_menu();
-            return true;
-        }
-        // Not in the Terminal pane, where Ctrl+B runs a command in the background.
-        if key.modifiers == KeyModifiers::CONTROL
-            && key.code == KeyCode::Char('b')
-            && self.focus != Focus::Terminal
-        {
-            self.show_panes(self.hide_explorer, !self.hide_monitor);
             return true;
         }
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('q') {
@@ -1794,55 +1993,55 @@ impl App {
             self.leave(Then::Quit);
             return true;
         }
-        if key.modifiers == KeyModifiers::ALT | KeyModifiers::SHIFT {
-            let step = match key.code {
-                KeyCode::Left => -2,
-                KeyCode::Right => 2,
-                KeyCode::Char('t' | 'T') => return self.reopen_tab(),
-                KeyCode::Char('d' | 'D') => return self.duplicate_tab(),
-                KeyCode::Char('r' | 'R') => return self.rename_tab(),
+        let side = match key.code {
+            KeyCode::Left => Some(Side::Left),
+            KeyCode::Right => Some(Side::Right),
+            KeyCode::Up => Some(Side::Up),
+            KeyCode::Down => Some(Side::Down),
+            _ => None,
+        };
+        const ALT_SHIFT: KeyModifiers = KeyModifiers::ALT.union(KeyModifiers::SHIFT);
+        const CTRL_SHIFT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::SHIFT);
+        match (key.modifiers, side) {
+            (KeyModifiers::ALT, Some(side)) => self.go(side),
+            (ALT_SHIFT, Some(side)) => self.split(side),
+            (CTRL_SHIFT, Some(side)) => {
+                let step = match side {
+                    Side::Left | Side::Right => COLUMNS_STEP,
+                    Side::Up | Side::Down => ROWS_STEP,
+                };
+                self.layout.resize(self.main, self.focus, side, step);
+            }
+            (ALT_SHIFT, None) => match key.code {
+                KeyCode::Char('t' | 'T') => self.reopen(),
+                KeyCode::Char('d' | 'D') => self.duplicate(),
+                KeyCode::Char('r' | 'R') => self.ask_pane_name(self.focus),
                 _ => return false,
-            };
-            // Alt+Shift+←/→ moves the focused pane's border, or the Terminal's on that side.
-            let border = match (self.focus, step < 0) {
-                (Focus::Terminal, true) => Focus::Explorer,
-                (Focus::Terminal, false) => Focus::Monitor,
-                (pane, _) => pane,
-            };
-            if let Some(edge) = self.areas.edge(border) {
-                self.resize(border, edge.saturating_add_signed(step));
-            }
-            return true;
-        }
-        if key.modifiers != KeyModifiers::ALT {
-            return false;
-        }
-        match key.code {
-            KeyCode::Left => self.walk_tabs(-1),
-            KeyCode::Right => self.walk_tabs(1),
-            // The panes sit in one row: nothing above or below.
-            KeyCode::Up | KeyCode::Down => {}
-            KeyCode::Char(digit @ '1'..='9') => self.show_tab(digit as usize - '1' as usize),
-            KeyCode::Char('z') => self.zoom = !self.zoom,
-            KeyCode::Char('t') => self.new_tab(),
-            KeyCode::Char('w') => self.close_tab(),
-            KeyCode::Char('o') => self.leave(Then::Switch(None)),
-            KeyCode::Char('r') if self.in_window => {
-                self.window_command("rename", self.window_pane);
-            }
-            KeyCode::Home => self.walk_end(true),
-            KeyCode::End => self.walk_end(false),
-            KeyCode::PageUp => self.cycle_tab(-1),
-            KeyCode::PageDown => self.cycle_tab(1),
+            },
+            (KeyModifiers::ALT, None) => match key.code {
+                KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
+                KeyCode::Char('z') => self.zoom = !self.zoom,
+                KeyCode::Char('t') => self.ask_kind(false),
+                KeyCode::Char('w') => self.remove(self.focus),
+                KeyCode::Char('o') => self.leave(Then::Switch(None)),
+                KeyCode::Char('r') if self.in_window => {
+                    self.window_command("rename", self.window_pane);
+                }
+                KeyCode::Home => self.go_to(0),
+                KeyCode::End => self.go_to(self.panes.len() - 1),
+                KeyCode::PageUp => self.cycle(-1),
+                KeyCode::PageDown => self.cycle(1),
+                _ => return false,
+            },
             _ => return false,
         }
         true
     }
 
-    /// Quits, for good or to the welcome, asking first when that would close the Terminal's
-    /// tabs. Quantika can't tell whether a tab is mid-task, so an open one always asks.
+    /// Quits, for good or to the welcome, asking first when that would close programs.
+    /// Quantika can't tell whether one is mid-task, so an open one always asks.
     fn leave(&mut self, then: Then) {
-        if self.terms.tabs.is_empty() {
+        if self.shared.terms.is_empty() {
             return self.finish(then, String::new());
         }
         let what = match &then {
@@ -1850,7 +2049,7 @@ impl App {
             Then::Switch(Some(dir)) => format!("Open {}?", welcome::tilde(dir, &home())),
             _ => "Quit?".to_owned(),
         };
-        let title = format!("Terminal will be closed. {what}");
+        let title = format!("The terminals and agents will be closed. {what}");
         self.modal = Some(Modal::Confirm { title, then });
     }
 
@@ -1868,114 +2067,6 @@ impl App {
             format!("{QUIT_ALL}{} tabs, to reopen them next time", others + 1),
         ];
         self.modal = Some(Modal::pick("Quit", items, Then::QuitTabs));
-    }
-
-    fn new_tab(&mut self) {
-        match self.focus {
-            Focus::Terminal => self.terms.new_menu(),
-            Focus::Monitor => self.monitor_cmd(monitor::Cmd::NewChart),
-            Focus::Explorer => {}
-        }
-    }
-
-    /// Alt+Shift+T: opens again the focused pane's tab that closed last. Returns that it took
-    /// the key, as the next two do.
-    fn reopen_tab(&mut self) -> bool {
-        let reopened = match self.focus {
-            Focus::Terminal => self.terms.reopen(),
-            Focus::Monitor => Ok(self.monitor.reopen()),
-            Focus::Explorer => return true,
-        };
-        match reopened {
-            Ok(true) => {}
-            Ok(false) => self.message = Some("No closed tab to reopen".to_owned()),
-            Err(err) => self.message = Some(err),
-        }
-        true
-    }
-
-    /// Alt+Shift+D: a new tab like the focused one: the same program, or the same chart.
-    fn duplicate_tab(&mut self) -> bool {
-        match self.focus {
-            Focus::Terminal => {
-                if let Err(err) = self.terms.duplicate() {
-                    self.message = Some(err);
-                }
-            }
-            Focus::Monitor if !self.monitor.duplicate() => {
-                self.message = Some("Only a chart's tab can be duplicated".to_owned());
-            }
-            Focus::Monitor | Focus::Explorer => {}
-        }
-        true
-    }
-
-    /// Alt+Shift+R: names the focused Terminal tab, in place of its program's title.
-    fn rename_tab(&mut self) -> bool {
-        match self.focus {
-            Focus::Terminal => {
-                let active = self.terms.programs().into_iter().find(|tab| tab.active);
-                match active {
-                    Some(tab) => self.ask_tab_name(tab.number),
-                    None => self.message = Some("Pick what the tab runs first".to_owned()),
-                }
-            }
-            Focus::Monitor => {
-                self.message = Some("Monitor tabs are named by what they show".to_owned());
-            }
-            Focus::Explorer => {}
-        }
-        true
-    }
-
-    /// Asks the new name of the Terminal tab with this number, which is the active one.
-    fn ask_tab_name(&mut self, number: u64) {
-        let name = self.terms.name(number).unwrap_or_default();
-        // By its place, as its title shows it.
-        let place = self.terms.active + 1;
-        let title = format!("Rename tab {place} to (empty for its program's title)");
-        self.modal = Some(Modal::input(title, &name, Then::RenameTab(number)));
-    }
-
-    fn close_tab(&mut self) {
-        match self.focus {
-            Focus::Terminal => self.terms.close_tab(),
-            Focus::Monitor => self.monitor.close_tab(),
-            Focus::Explorer => {}
-        }
-    }
-
-    /// Alt+←/→: the previous or next tab, on into the next pane past the last. See [`walk`].
-    fn walk_tabs(&mut self, delta: isize) {
-        let (tabs, at) = self.stop();
-        let (pane, tab) = walk(tabs, self.focus, at, delta);
-        self.set_focus(pane);
-        self.show_tab(tab);
-    }
-
-    /// Each pane's count of tabs, and which the focused pane shows: where Alt+←/→ walks from.
-    fn stop(&self) -> ([usize; 3], usize) {
-        let tabs = [
-            explorer::TABS.len(),
-            self.terms.tabs.len(),
-            self.monitor.tabs.len(),
-        ];
-        let at = match self.focus {
-            Focus::Explorer => self.explorer.tab,
-            Focus::Terminal => self.terms.active,
-            Focus::Monitor => self.monitor.active,
-        };
-        (tabs, at)
-    }
-
-    /// Alt+Home and Alt+End: Alt+←/→'s first stop or its last.
-    fn walk_end(&mut self, first: bool) {
-        let (pane, tab) = match first {
-            true => (Focus::Explorer, 0),
-            false => (Focus::Monitor, self.monitor.tabs.len().saturating_sub(1)),
-        };
-        self.set_focus(pane);
-        self.show_tab(tab);
     }
 
     /// A click on the Quantika window's tab `index`, drawn at `at`, or on the + after them: the
@@ -2045,7 +2136,7 @@ impl App {
             .collect();
         let marks: Vec<Span<'static>> = (tabs.iter())
             .map(|tab| match Some(tab.pane) == self.window_pane {
-                true => agents_mark(self.terms.statuses()),
+                true => agents_mark(self.shared.terms.statuses()),
                 false => agents_mark(tab.agents),
             })
             .collect();
@@ -2097,26 +2188,6 @@ impl App {
         self.in_window || !matches!(command.action, Action::Window(_))
     }
 
-    /// Shows the focused pane's tab `index`, if it has one.
-    fn show_tab(&mut self, index: usize) {
-        match self.focus {
-            Focus::Explorer if index < explorer::TABS.len() => self.explorer.tab = index,
-            Focus::Terminal if index < self.terms.tabs.len() => self
-                .terms
-                .cycle(index as isize - self.terms.active as isize),
-            Focus::Monitor => self.monitor.show(index),
-            _ => {}
-        }
-    }
-
-    fn cycle_tab(&mut self, delta: isize) {
-        match self.focus {
-            Focus::Explorer => self.explorer.cycle(delta),
-            Focus::Terminal => self.terms.cycle(delta),
-            Focus::Monitor => self.monitor.cycle(delta),
-        }
-    }
-
     /// Copies through the terminal to the system clipboard.
     fn copy(&mut self, text: String) {
         #[cfg(not(test))] // Running the tests shouldn't overwrite the clipboard.
@@ -2139,7 +2210,7 @@ impl App {
                     let dir = term.cwd().unwrap_or_else(|| cwd.clone());
                     self.open_project(dir);
                 }
-                _ => term.on_key(key, &mut false),
+                _ => term.on_key(key),
             },
             Modal::Confirm { .. } => match key.code {
                 KeyCode::Char('y' | 'Y') => {
@@ -2160,6 +2231,11 @@ impl App {
                     self.modal = None;
                 }
                 form::Outcome::Submit => self.submit_form(),
+            },
+            Modal::Grid(grid) => match grid.on_key(key) {
+                grid::Outcome::None => {}
+                grid::Outcome::Cancel => self.answer_grid(None),
+                grid::Outcome::Pick(kind) => self.answer_grid(Some(kind)),
             },
             Modal::Input { input, .. } => match key.code {
                 KeyCode::Esc => self.modal = None,
@@ -2224,23 +2300,14 @@ impl App {
         };
         // The actions that didn't fit the focused pane's row, after those that did.
         if matches!(then, Then::Popover(Popover::Actions)) {
-            let (actions, shown_actions, _) = self.pane_actions();
-            let picked = shown.get(*selected).map(|&row| shown_actions + row);
+            let hidden = self.pane().actions_shown();
+            let picked = shown.get(*selected).map(|&row| hidden + row);
+            let code = picked.and_then(|at| Some(self.pane().view.actions().get(at)?.1));
             if let Some(Modal::Pick { anchor, .. }) = self.modal.take() {
                 self.anchor = self.anchor.or(anchor);
             }
-            if let Some(&(_, code)) = picked.and_then(|index| actions.get(index)) {
-                let key = KeyEvent::new(code, KeyModifiers::NONE);
-                match self.focus {
-                    Focus::Monitor => {
-                        let cmd = self.monitor.on_key(key);
-                        self.monitor_cmd(cmd);
-                    }
-                    _ => {
-                        let cmd = self.explorer.on_key(key);
-                        self.explorer_cmd(cmd);
-                    }
-                }
+            if let Some(code) = code {
+                self.key_in_pane(code.into());
             }
             return;
         }
@@ -2313,6 +2380,14 @@ impl App {
             if let (MouseEventKind::Down(MouseButton::Left), Some(row)) = (mouse.kind, row) {
                 self.needs_draw = true;
                 form.click(row);
+            }
+            return;
+        }
+        if let Some(Modal::Grid(grid)) = &mut self.modal {
+            self.needs_draw = true;
+            match grid.on_mouse(mouse) {
+                grid::Outcome::Pick(kind) => self.answer_grid(Some(kind)),
+                grid::Outcome::None | grid::Outcome::Cancel => {}
             }
             return;
         }
@@ -2419,7 +2494,14 @@ impl App {
                 self.switch = Some(folder);
                 self.should_quit = true;
             }
-            Then::RenameTab(number) => self.terms.rename(number, value),
+            Then::RenamePane(id) => {
+                if let Some(pane) = self.panes.get_mut(&id) {
+                    // Left as it was, it goes on saying what the pane shows.
+                    let shows = pane.view.title(&self.shared);
+                    pane.name = Some(value.trim().to_owned())
+                        .filter(|name| !name.is_empty() && *name != shows);
+                }
+            }
             Then::RenameProject(pane) => {
                 self.ask_window(&format!("rename {pane} {}", value.trim()));
             }
@@ -2430,7 +2512,7 @@ impl App {
                 }
                 if symbol.contains(':') {
                     return Err(format!(
-                        "The watchlist takes Yahoo's symbols: chart {symbol} with Alt+T in the Monitor"
+                        "The watchlist takes Yahoo's symbols: open a chart of {symbol} instead"
                     ));
                 }
                 let watch = Watch {
@@ -2438,7 +2520,7 @@ impl App {
                     name: symbol.clone(),
                     symbol,
                 };
-                self.catalog.add_watch(&watch).map_err(text)?;
+                self.shared.catalog.add_watch(&watch).map_err(text)?;
                 self.message = Some(format!("Watching {}", watch.symbol));
                 self.watchlist_changed();
             }
@@ -2463,8 +2545,11 @@ impl App {
                 let symbol = symbol_text(value);
                 if !symbol.is_empty() {
                     commands::split_symbol(&symbol)?;
-                    self.monitor.open_chart(&symbol, None);
-                    self.set_focus(Focus::Monitor);
+                    let id = self.focus;
+                    match self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
+                        Some(chart) => chart.set_symbol(symbol),
+                        None => self.run(Cmd::Chart(symbol, None, true)),
+                    }
                 }
             }
             Then::LowPass => {
@@ -2475,7 +2560,10 @@ impl App {
                             .ok_or(format!("{text} isn't a number of bars"))?,
                     ),
                 };
-                self.monitor.set_lowpass(period);
+                let id = self.focus;
+                if let Some(chart) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
+                    chart.set_lowpass(period);
+                }
             }
             Then::Mainnet if value.trim() == "yes" => self.go_live(true),
             Then::Mainnet => self.message = Some("Not started".into()),
@@ -2483,8 +2571,13 @@ impl App {
             Then::OandaLive(env, act) if value.trim() == "yes" => self.oanda_act(env, act),
             Then::OandaLive(..) => self.message = Some("Not done".into()),
             Then::DeleteRun(id) => {
-                self.catalog.delete_run(id).map_err(text)?;
-                self.monitor.forget_run(id);
+                self.shared.catalog.delete_run(id).map_err(text)?;
+                for pane in self.panes.values_mut() {
+                    if let Some(run) = pane.is_mut::<RunPane>().filter(|run| run.id == Some(id)) {
+                        *run = RunPane::default();
+                    }
+                }
+                self.closed.retain(|pane| pane["run"] != id);
                 self.reload();
                 self.message = Some(format!("Run #{id} deleted"));
             }
@@ -2508,7 +2601,7 @@ impl App {
     /// Closes or cancels something on `env`'s OANDA account, on a thread of its own.
     fn oanda_act(&mut self, env: Env, act: oanda::Act) {
         self.message = Some(format!("{}…", act.describe()));
-        let tx = self.tx.clone();
+        let tx = self.shared.tx.clone();
         thread::spawn(move || drop(tx.send(Event::Acted(env, oanda::act(env, &act)))));
     }
 
@@ -2523,7 +2616,10 @@ impl App {
             return;
         }
         self.busy = Some(label);
-        let (home, tx) = (self.catalog.home().to_owned(), self.tx.clone());
+        let (home, tx) = (
+            self.shared.catalog.home().to_owned(),
+            self.shared.tx.clone(),
+        );
         thread::spawn(move || {
             let result = Catalog::open(&home)
                 .map_err(|err| err.to_string())
@@ -2544,9 +2640,12 @@ impl App {
         let words: Vec<String> = self.spec.split_whitespace().map(str::to_owned).collect();
         let name = words.first().map_or("", String::as_str);
         let label = format!("running {name}");
-        if project::names(&self.root).iter().any(|own| own == name) {
+        if project::names(&self.shared.root)
+            .iter()
+            .any(|own| own == name)
+        {
             // Built into a program of their own, which keeps the run in the catalog.
-            let root = self.root.clone();
+            let root = self.shared.root.clone();
             self.start(label, move |catalog| {
                 let quantika = std::env::current_exe().map_err(|err| err.to_string())?;
                 let id = project::backtest(&quantika, &root, &words)?;
@@ -2597,8 +2696,8 @@ impl App {
             }
             Some(Modal::Shell { term, .. }) => term.paste(text),
             Some(Modal::Confirm { .. }) => {}
-            None if self.focus == Focus::Terminal => self.terms.paste(text),
-            None => {}
+            Some(Modal::Grid(grid)) => grid.paste(text),
+            None => self.paste_in_program(text),
         }
     }
 
@@ -2638,69 +2737,66 @@ impl App {
         if self.drag_border(mouse) {
             return;
         }
-        let under = self.areas.pane_at(mouse.column, mouse.row);
-        // A right-click on a Terminal or Monitor tab shows it, and opens its menu.
-        if mouse.kind == MouseEventKind::Down(MouseButton::Right)
-            && let Some(pane) = under
-            && let Some(index) = match pane {
-                Focus::Terminal => self.terms.tab_at(mouse.column, mouse.row),
-                Focus::Monitor => self.monitor.tab_at(mouse.column, mouse.row),
-                Focus::Explorer => None,
-            }
+        let under = self.pane_at(mouse.column, mouse.row);
+        if let MouseEventKind::Down(button) = mouse.kind
+            && let Some(id) = under
         {
-            self.set_focus(pane);
-            self.show_tab(index);
-            self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
-            return self.open_popover(Popover::Tab);
+            self.set_focus(id);
+            let on_title = mouse.row == self.area_of(id).y;
+            // A right-click on its title opens its menu, and a double click renames it.
+            if on_title && button == MouseButton::Right {
+                self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
+                return self.open_popover(Popover::Pane);
+            }
+            if on_title && button == MouseButton::Left && self.clicks.double(id) {
+                return self.ask_pane_name(id);
+            }
+            if let Some(action) = self.pane().action_at(mouse) {
+                return match action {
+                    Some(code) => self.press(code.into()),
+                    None => self.run(Cmd::More),
+                };
+            }
         }
         self.track_selection(mouse, under);
         let target = match mouse.kind {
-            MouseEventKind::Down(_) => {
-                if let Some(pane) = under {
-                    self.set_focus(pane);
-                }
-                under
-            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => under,
             _ => Some(self.focus),
         };
-        match target {
-            Some(Focus::Explorer) => {
-                let cmd = self.explorer.on_mouse(mouse);
-                self.explorer_cmd(cmd);
-            }
-            Some(Focus::Terminal) => {
-                match self.terms.on_mouse(mouse) {
-                    // The double click made it active.
-                    Ok(Some(number)) => self.ask_tab_name(number),
-                    Ok(None) => {}
-                    Err(err) => self.message = Some(err),
-                }
-                // Dragging a tab doesn't select the text it passes over.
-                if self.terms.dragging.is_some() {
-                    self.selection = None;
-                }
-            }
-            Some(Focus::Monitor) => {
-                let cmd = self.monitor.on_mouse(mouse);
-                self.monitor_cmd(cmd);
-            }
-            None => {}
+        if let Some(pane) = target.and_then(|id| self.panes.get_mut(&id)) {
+            let cmd = pane.view.on_mouse(mouse, &mut self.shared);
+            self.run(cmd);
         }
     }
 
     /// Dragging the border between two panes resizes them. Returns whether it used the mouse.
     fn drag_border(&mut self, mouse: MouseEvent) -> bool {
-        match (mouse.kind, self.resizing) {
+        match (mouse.kind, &self.resizing) {
             (MouseEventKind::Down(MouseButton::Left), _) => {
-                self.resizing = self.areas.border_at(mouse.column, mouse.row);
-                if self.resizing.is_none() {
+                self.resizing = None;
+                if self.zoom {
                     return false;
                 }
+                let Some(border) = (self.layout).border_at(self.main, mouse.column, mouse.row)
+                else {
+                    return false;
+                };
+                // Between panes one over the other, the lower one's title is on the border.
+                let across = self.layout.is_across(&border);
+                let edge = self.layout.edge(self.main, &border).unwrap_or(0);
+                if !across && mouse.row == edge && self.on_title(mouse) {
+                    return false;
+                }
+                let at = if across { mouse.column } else { mouse.row };
+                self.resizing = Some((border, edge.saturating_sub(at)));
                 self.selection = None;
             }
-            (MouseEventKind::Drag(MouseButton::Left), Some((pane, offset))) => {
-                self.resize(pane, mouse.column + offset)
+            (MouseEventKind::Drag(MouseButton::Left), Some((border, offset))) => {
+                let at = match self.layout.is_across(border) {
+                    true => mouse.column,
+                    false => mouse.row,
+                };
+                (self.layout).drag(self.main, border, at + offset);
             }
             (MouseEventKind::Up(MouseButton::Left), Some(_)) => self.resizing = None,
             _ => return false,
@@ -2708,46 +2804,29 @@ impl App {
         true
     }
 
-    /// Moves the left edge of the pane right of `border` to `edge`, leaving every pane at least
-    /// [`MIN_PANE_WIDTH`] wide when there's room.
-    fn resize(&mut self, border: Focus, edge: u16) {
-        let Areas {
-            explorer,
-            terminal,
-            monitor,
-            ..
-        } = self.areas;
-        let total = explorer.width + terminal.width + monitor.width;
-        let room = |other: u16| total.saturating_sub(other + MIN_PANE_WIDTH);
-        let share = |width: u16, other: u16| {
-            width.min(room(other)).max(MIN_PANE_WIDTH) as f32 / total as f32
+    /// Whether the mouse is on the words of a pane's title, not the line beside them.
+    fn on_title(&self, mouse: MouseEvent) -> bool {
+        let Some(id) = self.pane_at(mouse.column, mouse.row) else {
+            return false;
         };
-        match border {
-            Focus::Explorer => {
-                self.explorer_width = share(edge.saturating_sub(explorer.x), monitor.width)
-            }
-            Focus::Monitor => {
-                self.monitor_width = share(monitor.right().saturating_sub(edge), explorer.width)
-            }
-            Focus::Terminal => return,
-        }
-        self.resized = true;
+        let area = self.area_of(id);
+        let title = self.title_of(id).width() as u16;
+        mouse.row == area.y && (area.x + 1..=area.x + title).contains(&mouse.column)
     }
 
-    fn save_widths(&mut self) {
-        let panes = json!({
-            "explorer": self.explorer_width,
-            "monitor": self.monitor_width,
-        });
-        self.save_setting("panes", panes);
+    /// Pane `id`'s title, after its number: `2 SPY 1d`.
+    fn title_of(&self, id: PaneId) -> String {
+        let order = self.layout.panes();
+        let number = order.iter().position(|&pane| pane == id).unwrap_or(0) + 1;
+        format!(" {number} {} ", self.panes[&id].title(&self.shared))
     }
 
-    /// Dragging in the Terminal pane selects text.
-    fn track_selection(&mut self, mouse: MouseEvent, under: Option<Focus>) {
+    /// Dragging in a program's pane selects text.
+    fn track_selection(&mut self, mouse: MouseEvent, under: Option<PaneId>) {
         let position = (mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                let pane = under.filter(|&pane| pane == Focus::Terminal);
+                let pane = under.filter(|_| self.program().is_some());
                 self.selection = pane.map(|pane| TextSelection {
                     pane,
                     start: position,
@@ -2774,9 +2853,12 @@ impl App {
         }
     }
 
-    /// A click on a URL in the Terminal pane opens it, as the window can't see the click.
+    /// A click on a URL in a program's pane opens it, as the window can't see the click.
     fn open_url_at(&mut self, (column, row): (u16, u16)) {
-        if let Some(url) = self.terms.url_at(column, row) {
+        if let Some(url) = self
+            .program_term()
+            .and_then(|term| term.url_at(column, row))
+        {
             self.message = Some(match term::open_url(&url) {
                 Ok(()) => format!("Opening {url}"),
                 Err(err) => format!("Can't open {url}: {err}"),
@@ -2802,7 +2884,9 @@ impl App {
         let Some(selection) = &mut self.selection else {
             return;
         };
-        let rect = self.areas.get(selection.pane).inner(Margin::new(1, 1));
+        let rect = (self.areas.iter())
+            .find(|(id, _)| *id == selection.pane)
+            .map_or(Rect::default(), |(_, rect)| rect.inner(Margin::new(1, 1)));
         if rect.is_empty() {
             return;
         }
@@ -2816,12 +2900,12 @@ impl App {
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
-        // The machine is measured only while the Stats popover is open.
+        // The machine is measured only while the Stats popover or a System pane shows it.
         usage::show(match self.popover() {
+            _ if self.shows_system() => usage::MACHINE,
             Some(Popover::Stats) => self.stats_tab,
             _ => usage::CLOSED,
         });
-        let (explorer, monitor) = self.shown_widths();
         let mut area = frame.area();
         self.window_hits = TabHits::default();
         if self.draws_window_tabs() && area.height > 2 {
@@ -2829,42 +2913,47 @@ impl App {
             area.y += 1;
             area.height -= 1;
         }
-        self.areas = Areas::compute(area, self.zoom.then_some(self.focus), explorer, monitor);
-        let timeframe = self.timeframe.load(Ordering::Relaxed);
-        for pane in Focus::ALL {
-            let area = self.areas.get(pane);
-            if area.is_empty() {
-                continue;
-            }
-            let focused = self.focus == pane && self.modal.is_none();
-            let mut block = pane_block(pane, self.focus == pane);
-            // The project's name, on the middle pane or the one zoomed in.
-            if pane
-                == (if self.zoom {
-                    self.focus
-                } else {
-                    Focus::Terminal
-                })
-            {
-                block = with_name(block, pane, area.width, &self.project_name());
+        let [main, status] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+        self.main = main;
+        self.areas = match self.zoom {
+            true => vec![(self.focus, main)],
+            false => self.layout.areas(main),
+        };
+        // The project's name, on the widest pane of the top row.
+        let named = (self.areas.iter().rev())
+            .filter(|(_, rect)| rect.y == main.y)
+            .max_by_key(|(_, rect)| rect.width)
+            .map(|&(id, _)| id);
+        let project = self.project_name();
+        for (id, area) in self.areas.clone() {
+            let focused = self.focus == id;
+            let title = self.title_of(id);
+            let status = (self.panes[&id].is::<Program>())
+                .and_then(|program| self.shared.terms.get(program.number))
+                .map_or(Span::raw(""), |term| term::mark(term.status()));
+            let mut block = pane_block(&title, status, focused);
+            if named == Some(id) {
+                block = with_name(block, title.width() as u16 + 2, area.width, &project);
             }
             let inner = block.inner(area);
             frame.render_widget(block, area);
-            match pane {
-                Focus::Explorer => self.explorer.draw(frame, inner, focused, timeframe),
-                Focus::Terminal => {
-                    if let Some(err) = self.terms.draw(frame, inner, focused) {
-                        self.message = Some(err);
-                    }
-                }
-                Focus::Monitor => self.monitor.draw(frame, inner, &self.catalog, &self.runs),
+            if let Some(pane) = self.panes.get_mut(&id) {
+                pane.draw(
+                    frame,
+                    inner,
+                    focused && self.modal.is_none(),
+                    &mut self.shared,
+                );
             }
         }
         self.draw_selection(frame);
-        self.draw_footer(frame, self.areas.status);
+        self.draw_footer(frame, status);
         if let Some(Modal::Shell { term, cwd }) = &mut self.modal {
             let shown = welcome::tilde(cwd, &home());
             (self.modal_area, self.modal_hits) = draw_shell(frame, term, &shown, self.anchor);
+        } else if let Some(Modal::Grid(grid)) = &mut self.modal {
+            self.modal_area = grid.draw(frame);
         } else if let Some(modal) = &self.modal {
             let is_set = |index, item: &str| match modal {
                 Modal::Pick {
@@ -2877,8 +2966,8 @@ impl App {
             let (tabs, tiles) = match self.popover() {
                 Some(Popover::Stats) => {
                     let tiles = match self.stats_tab {
-                        usage::MACHINE => Some(&self.usage.machine[..]),
-                        usage::QUANTIKA => Some(&self.usage.quantika[..]),
+                        usage::MACHINE => Some(&self.shared.usage.machine[..]),
+                        usage::QUANTIKA => Some(&self.shared.usage.quantika[..]),
                         _ => None,
                     };
                     (Some((&stats_tabs[..], self.stats_tab)), tiles)
@@ -2927,7 +3016,7 @@ impl App {
             let command = keymap::named(name).expect("a footer button's command");
             let kind = match command.action {
                 Action::Popover(kind) => Some(kind),
-                Action::Keys(_) | Action::Window(_) => None,
+                _ => None,
             };
             let mark = if kind.is_some() { " ▴ " } else { " " };
             let width = (label.width() + 1 + mark.width()) as u16;
@@ -2959,7 +3048,7 @@ impl App {
                 let line = self.quotes_line(middle.width as usize);
                 let rect = Rect::new(x, area.y, line.width() as u16, 1);
                 if !rect.is_empty()
-                    && let Some(watchlist) = keymap::named("Show the watchlist")
+                    && let Some(watchlist) = keymap::named("Open the watchlist")
                 {
                     self.footer.push((watchlist, rect));
                 }
@@ -2991,17 +3080,13 @@ impl App {
     }
 
     /// A right-click menu's rows, each with the command it runs. Empty for other popovers.
-    /// Monitor tabs are named by what they show, so their menu has no Rename.
     fn menu(&self, kind: Popover) -> Vec<(String, &'static Command)> {
         let rows = match kind {
-            Popover::Tab => &TAB_MENU,
-            Popover::ProjectTab => &PROJECT_TAB_MENU,
+            Popover::Pane => &PANE_MENU[..],
+            Popover::ProjectTab => &PROJECT_TAB_MENU[..],
             _ => return Vec::new(),
         };
         (rows.iter())
-            .filter(|(label, _)| {
-                !(kind == Popover::Tab && self.focus == Focus::Monitor && *label == "Rename")
-            })
             .filter_map(|&(label, name)| Some((label, keymap::named(name)?)))
             .map(|(label, command)| (keymap::row(label, command.keys), command))
             .collect()
@@ -3009,7 +3094,10 @@ impl App {
 
     /// Sizes what the data home holds in the background, for the Stats popover.
     fn count_stats(&self) {
-        let (tx, home) = (self.tx.clone(), self.catalog.home().to_owned());
+        let (tx, home) = (
+            self.shared.tx.clone(),
+            self.shared.catalog.home().to_owned(),
+        );
         thread::spawn(move || {
             let _ = tx.send(Event::Stats(usage::collect(&home)));
         });
@@ -3020,19 +3108,19 @@ impl App {
         if self.stats_tab != usage::DATA {
             return Vec::new();
         }
-        let bars: i64 = self.explorer.series.iter().map(|series| series.count).sum();
+        let bars: i64 = self.shared.series.iter().map(|series| series.count).sum();
         let bars = yahoo::format_price(bars as f64, 0);
         let mut rows = vec![
             usage::row(
                 "Series",
-                format!("{}, {bars} bars", self.explorer.series.len()),
+                format!("{}, {bars} bars", self.shared.series.len()),
             ),
-            usage::row("Runs", self.runs.len()),
+            usage::row("Runs", self.shared.runs.len()),
         ];
-        if self.stats.is_empty() {
+        if self.shared.stats.is_empty() {
             rows.push("Counting...".to_owned());
         }
-        rows.extend(self.stats.iter().cloned());
+        rows.extend(self.shared.stats.iter().cloned());
         rows
     }
 
@@ -3094,15 +3182,15 @@ impl App {
         if std::mem::replace(&mut self.git_running, true) {
             return;
         }
-        let (tx, root) = (self.tx.clone(), self.root.clone());
+        let (tx, root) = (self.shared.tx.clone(), self.shared.root.clone());
         thread::spawn(move || {
             let _ = tx.send(Event::Git(git::status(&root)));
         });
     }
 
     fn project_name(&self) -> String {
-        (self.root.file_name()).map_or_else(
-            || self.root.display().to_string(),
+        (self.shared.root.file_name()).map_or_else(
+            || self.shared.root.display().to_string(),
             |name| name.to_string_lossy().into(),
         )
     }
@@ -3137,7 +3225,7 @@ impl App {
                 ),
             });
         }
-        if let Some(run) = self.monitor.live.as_ref().filter(|run| run.running) {
+        if let Some(run) = self.shared.live.run.as_ref().filter(|run| run.running) {
             let name = run.spec.split_whitespace().next().unwrap_or_default();
             let style = Style::new().fg(theme::RISE);
             spans.push((
@@ -3157,16 +3245,13 @@ impl App {
         spans
     }
 
-    /// A message, or the keys of a mode the Terminal is in, for the footer to show instead of
+    /// A message, or the keys of a mode the focused pane is in, for the footer to show instead of
     /// the quotes. A pane's usual keys are in the Keys popover.
     fn notice(&self) -> Option<Line<'static>> {
         if let Some(message) = &self.message {
             return Some(Line::styled(message.clone(), Style::new().fg(theme::NOTE)));
         }
-        let hints = match self.focus {
-            Focus::Terminal => self.terms.hints(),
-            Focus::Explorer | Focus::Monitor => None,
-        }?;
+        let hints = self.pane().view.hints(&self.shared)?;
         Some(Line::styled(hints, Style::new().fg(theme::MUTED)))
     }
 
@@ -3176,12 +3261,12 @@ impl App {
     /// seconds.
     fn quotes_line(&self, width: usize) -> Line<'static> {
         let muted = Style::new().fg(theme::MUTED);
-        let quotes = &self.explorer.quotes;
+        let quotes = &self.shared.quotes;
         if !self.show_quotes {
             return Line::default();
         }
         if quotes.is_empty() {
-            return match self.explorer.offline {
+            return match self.shared.offline {
                 true if width >= 16 => Line::styled(" markets offline", muted),
                 _ => Line::default(),
             };
@@ -3239,21 +3324,10 @@ fn opacity_in(item: &str) -> Option<u8> {
     percent.parse().ok()
 }
 
-/// The Explorer and Monitor panes' shares of the width from the settings, or the defaults.
-fn saved_widths(config: &Value) -> (f32, f32) {
-    let share = |key: &str, default: f32| {
-        (config["panes"][key].as_f64())
-            .map(|share| share as f32)
-            .filter(|share| (0.0..0.9).contains(share))
-            .unwrap_or(default)
-    };
-    let (_, explorer, monitor) = LAYOUTS[0];
-    (share("explorer", explorer), share("monitor", monitor))
-}
-
-/// The bordered frame around a pane, highlighted when focused.
-pub fn pane_block(pane: Focus, focused: bool) -> Block<'static> {
-    let (border, title) = if focused {
+/// The bordered frame around a pane, highlighted when focused, with its title and what its
+/// program is doing.
+fn pane_block(title: &str, status: Span<'static>, focused: bool) -> Block<'static> {
+    let (border, style) = if focused {
         (
             Style::new().fg(theme::accent()),
             Style::new()
@@ -3269,15 +3343,18 @@ pub fn pane_block(pane: Focus, focused: bool) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(border)
-        .title(Span::styled(pane.title(), title))
+        .title(Line::from(vec![
+            Span::styled(title.to_owned(), style),
+            status,
+        ]))
 }
 
-/// `block` with the project's name in the middle of its top border, if it fits beside the pane's
-/// own title, `width` columns wide.
-fn with_name(block: Block<'static>, pane: Focus, width: u16, name: &str) -> Block<'static> {
+/// `block` with the project's name in the middle of its top border, `width` columns wide, if it
+/// fits beside a title that takes `used` of them.
+fn with_name(block: Block<'static>, used: u16, width: u16, name: &str) -> Block<'static> {
     let name = format!(" {name} ");
     let room = width.saturating_sub(name.width() as u16 + 2) / 2;
-    if room < pane.title().width() as u16 + 2 {
+    if room < used {
         return block;
     }
     block.title(Line::styled(name, Style::new().fg(Color::DarkGray)).centered())
@@ -3303,81 +3380,373 @@ fn agents_mark([blocked, working, done, failed]: [usize; 4]) -> Span<'static> {
 mod tests {
     use super::*;
 
+    /// An app in a home of its own, removed with it, on a screen of 160 by 40.
+    struct Rig {
+        app: App,
+        home: PathBuf,
+        screen: ratatui::Terminal<ratatui::backend::TestBackend>,
+        _rx: std::sync::mpsc::Receiver<Event>,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.home);
+        }
+    }
+
+    impl Rig {
+        fn new(name: &str) -> Rig {
+            let dir = format!("quantika-app-{name}-{}", std::process::id());
+            let home = std::env::temp_dir().join(dir);
+            let catalog = Catalog::open(&home).unwrap();
+            let (tx, rx) = std::sync::mpsc::sync_channel(64);
+            let screen = ratatui::backend::TestBackend::new(160, 40);
+            let mut rig = Rig {
+                app: App::new(home.clone(), catalog, tx),
+                home,
+                screen: ratatui::Terminal::new(screen).unwrap(),
+                _rx: rx,
+            };
+            rig.draw();
+            rig
+        }
+
+        fn draw(&mut self) -> String {
+            self.screen.draw(|frame| self.app.draw(frame)).unwrap();
+            let buffer = self.screen.backend().buffer();
+            (0..buffer.area.height)
+                .map(|y| {
+                    let row = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol());
+                    row.collect::<String>() + "\n"
+                })
+                .collect()
+        }
+
+        fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+            (self.app).handle(Event::Input(TermEvent::Key(KeyEvent::new(code, modifiers))));
+            self.draw();
+        }
+
+        fn mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) {
+            self.app.handle(Event::Input(TermEvent::Mouse(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })));
+            self.draw();
+        }
+
+        fn show(&mut self, pane: Value) -> Option<PaneId> {
+            let id = self.app.show(pane, true);
+            self.draw();
+            id
+        }
+
+        /// What each pane shows, in reading order.
+        fn kinds(&self) -> Vec<&'static str> {
+            let order = self.app.layout.panes();
+            order
+                .iter()
+                .map(|id| self.app.panes[id].view.key())
+                .collect()
+        }
+
+        fn titles(&self) -> Vec<String> {
+            let order = self.app.layout.panes();
+            (order.iter())
+                .map(|id| self.app.panes[id].title(&self.app.shared))
+                .collect()
+        }
+
+        /// Its panes, their order of focus and the layout agree.
+        fn check(&self) {
+            let mut order = self.app.layout.panes();
+            let mut recent = self.app.recent.clone();
+            assert_eq!(recent.last(), Some(&self.app.focus));
+            order.sort_unstable();
+            recent.sort_unstable();
+            assert_eq!(order, recent);
+            assert!(order.iter().eq(self.app.panes.keys()));
+        }
+    }
+
+    const ALT: KeyModifiers = KeyModifiers::ALT;
+    const ALT_SHIFT: KeyModifiers = KeyModifiers::ALT.union(KeyModifiers::SHIFT);
+    const NONE: KeyModifiers = KeyModifiers::NONE;
+
     #[test]
-    fn alt_arrows_walk_every_pane() {
-        // Explorer's 3 tabs, no Terminal tab yet, 2 Monitor tabs.
-        let tabs = [3, 0, 2];
-        assert_eq!(walk(tabs, Focus::Explorer, 2, 1), (Focus::Terminal, 0));
-        assert_eq!(walk(tabs, Focus::Terminal, 0, 1), (Focus::Monitor, 0));
+    fn a_split_asks_what_to_show_and_esc_takes_it_back() {
+        let mut rig = Rig::new("split");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.key(KeyCode::Right, ALT_SHIFT);
+        assert_eq!(rig.kinds(), ["watchlist", ""]);
+        assert!(matches!(rig.app.modal, Some(Modal::Grid(_))));
+        rig.key(KeyCode::Esc, NONE);
+        assert_eq!(rig.kinds(), ["watchlist"]);
+        rig.check();
+
+        rig.key(KeyCode::Left, ALT_SHIFT);
+        for c in "runs".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.kinds(), ["runs", "watchlist"], "on the side asked for");
+        assert_eq!(rig.app.pane().view.key(), "runs");
+        assert!(rig.app.modal.is_none());
+
+        // Alt+T changes what a pane shows; Esc there leaves it as it was.
+        rig.key(KeyCode::Char('t'), ALT);
+        rig.key(KeyCode::Esc, NONE);
+        assert_eq!(rig.kinds(), ["runs", "watchlist"]);
+        rig.key(KeyCode::Char('t'), ALT);
+        for c in "data".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.kinds(), ["data", "watchlist"]);
+        rig.key(KeyCode::Char('T'), ALT_SHIFT);
         assert_eq!(
-            walk(tabs, Focus::Monitor, 1, 1),
-            (Focus::Explorer, 0),
-            "round"
+            rig.app.pane().view.key(),
+            "runs",
+            "what it showed comes back"
         );
-        assert_eq!(walk(tabs, Focus::Explorer, 0, -1), (Focus::Monitor, 1));
+        rig.check();
     }
 
     #[test]
-    fn a_right_click_on_a_monitor_tab_opens_its_menu_which_runs_its_commands() {
-        let home = std::env::temp_dir().join(format!("quantika-app-menu-{}", std::process::id()));
-        let catalog = Catalog::open(&home).unwrap();
-        let (tx, _rx) = std::sync::mpsc::sync_channel(64);
-        let mut app = App::new(home.clone(), catalog, tx);
-        app.monitor.open_chart("SPY", None);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 30)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        // The first tab, inside the Monitor's border.
-        let pane = app.areas.get(Focus::Monitor);
-        let tab = Rect::new(pane.x + 1, pane.y + 1, 1, 1);
-        assert_eq!(app.monitor.tab_at(tab.x + 1, tab.y), Some(0));
-        let click = |kind| {
-            Event::Input(TermEvent::Mouse(MouseEvent {
-                kind,
-                column: tab.x + 1,
-                row: tab.y,
-                modifiers: KeyModifiers::NONE,
-            }))
+    fn what_a_pane_opens_goes_where_it_shows_or_to_the_last_of_its_kind_or_beside() {
+        let mut rig = Rig::new("show");
+        let chart = |symbol: &str| json!({"pane": "chart", "symbol": symbol});
+        rig.show(json!({"pane": "watchlist"}));
+        assert_eq!(
+            rig.kinds(),
+            ["watchlist"],
+            "an empty pane is filled, not split"
+        );
+        let spy = rig.show(chart("SPY")).unwrap();
+        assert_eq!(
+            rig.titles(),
+            ["Watchlist", "SPY 1d"],
+            "beside, as it's wide"
+        );
+        rig.key(KeyCode::Char(']'), NONE);
+        assert_eq!(rig.titles()[1], "SPY 1wk");
+        // Another symbol goes in the chart there is, at its timeframe.
+        assert_eq!(rig.show(chart("QQQ")), Some(spy));
+        assert_eq!(rig.titles(), ["Watchlist", "QQQ 1wk"]);
+        // Of two charts, the one that shows it, else the last used.
+        rig.key(KeyCode::Char('D'), ALT_SHIFT);
+        rig.key(KeyCode::Char('['), NONE);
+        let copy = rig.app.focus;
+        assert_eq!(rig.titles()[1..], ["QQQ 1wk", "QQQ 1d"]);
+        rig.show(chart("DIA"));
+        assert_eq!(rig.titles()[1..], ["QQQ 1wk", "DIA 1d"]);
+        assert_eq!(rig.show(chart("QQQ")), Some(spy));
+        assert_eq!(rig.show(chart("GLD")), Some(spy), "it was used last");
+        assert_eq!(rig.titles()[1..], ["GLD 1wk", "DIA 1d"]);
+        assert_ne!(copy, spy);
+        // Without the focus, it stays where it is.
+        rig.app.set_focus(0);
+        rig.app.show(json!({"pane": "backtest", "run": 3}), false);
+        assert_eq!(rig.app.focus, 0);
+        assert!(rig.kinds().contains(&"backtest"));
+        rig.check();
+    }
+
+    #[test]
+    fn a_layout_reopens_and_the_last_pane_closes_to_an_empty_one() {
+        let mut rig = Rig::new("layout");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        rig.show(json!({"pane": "runs"}));
+        rig.app.go_to(1);
+        let (titles, layout) = (rig.titles(), rig.app.layout.clone());
+        rig.app.save_session();
+
+        let mut again = Rig::new("layout-again");
+        again.app.config_path = rig.app.config_path.clone();
+        again.app.shared.root = rig.app.shared.root.clone();
+        again.app.restore_session();
+        again.draw();
+        assert_eq!(again.titles(), titles);
+        assert_eq!(again.app.layout.areas(again.app.main).len(), 3);
+        let areas = |rig: &Rig, layout: &Tree| -> Vec<Rect> {
+            let areas = layout.areas(rig.app.main);
+            areas.into_iter().map(|(_, rect)| rect).collect()
         };
-        app.handle(click(MouseEventKind::Down(MouseButton::Right)));
-        assert_eq!(app.focus, Focus::Monitor);
-        let Some(Modal::Pick { items, .. }) = &app.modal else {
-            panic!("the tab's menu opens");
+        assert_eq!(areas(&again, &again.app.layout), areas(&rig, &layout));
+        assert_eq!(
+            again.app.pane().title(&again.app.shared),
+            "SPY 1d",
+            "the focus too"
+        );
+        assert!(again.app.modal.is_none());
+        again.check();
+
+        for left in [2, 1, 1] {
+            again.key(KeyCode::Char('w'), ALT);
+            assert_eq!(again.app.panes.len(), left);
+            again.check();
+        }
+        assert_eq!(again.kinds(), [""]);
+        for _ in 0..4 {
+            again.key(KeyCode::Char('T'), ALT_SHIFT);
+        }
+        assert_eq!(again.app.panes.len(), 3, "all come back, and no more");
+        again.check();
+    }
+
+    #[test]
+    fn classic_puts_lists_programs_and_the_rest_in_columns_and_closes_none() {
+        let mut rig = Rig::new("classic");
+        for kind in ["runs", "watchlist", "terminal", "data", "system"] {
+            rig.show(json!({"pane": kind}));
+        }
+        assert_eq!(rig.app.panes.len(), 5, "{:?}", rig.app.message);
+        rig.app.classic();
+        rig.draw();
+        rig.check();
+        let areas = rig.app.areas.clone();
+        let column = |kind| {
+            let id = rig.app.last_of(kind).unwrap();
+            areas.iter().find(|(pane, _)| *pane == id).unwrap().1
         };
-        let rows: Vec<&str> = items
-            .iter()
+        let [lists, programs, rest] = [["watchlist", "data"], ["terminal"; 2], ["runs", "system"]]
+            .map(|[a, b]| {
+                assert_eq!(column(a).x, column(b).x, "{a} and {b}");
+                column(a)
+            });
+        assert_eq!((lists.x, programs.x, rest.x), (0, 32, 96));
+        assert_eq!((lists.width, programs.width, rest.width), (32, 64, 64));
+        assert_eq!(programs.height, 39);
+    }
+
+    #[test]
+    fn a_pane_s_title_has_a_menu_and_a_double_click_renames_it() {
+        use MouseButton::{Left, Right};
+        let mut rig = Rig::new("menu");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let at = rig.app.area_of(rig.app.focus);
+        rig.app.go_to(0);
+        rig.mouse(MouseEventKind::Down(Right), at.x + 3, at.y);
+        let Some(Modal::Pick { items, title, .. }) = &rig.app.modal else {
+            panic!("the pane's menu opens");
+        };
+        assert_eq!(
+            title, "SPY 1d",
+            "the pane clicked, not the one with the focus"
+        );
+        let rows: Vec<&str> = (items.iter())
             .map(|item| item.split("  ").next().unwrap())
             .collect();
+        assert_eq!(rows, PANE_MENU.map(|(label, _)| label));
+        // Duplicate, then close the copy.
+        for _ in 0..4 {
+            rig.key(KeyCode::Down, NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.titles(), ["Watchlist", "SPY 1d", "SPY 1d"]);
+        rig.key(KeyCode::Char('w'), ALT);
+        assert_eq!(rig.titles(), ["Watchlist", "SPY 1d"]);
+
+        let rename = |rig: &mut Rig, name: &str| {
+            for _ in 0..2 {
+                rig.mouse(MouseEventKind::Down(Left), at.x + 3, at.y);
+                rig.mouse(MouseEventKind::Up(Left), at.x + 3, at.y);
+            }
+            assert!(matches!(rig.app.modal, Some(Modal::Input { .. })));
+            for _ in 0..20 {
+                rig.key(KeyCode::Backspace, NONE);
+            }
+            rig.app.handle(Event::Input(TermEvent::Paste(name.into())));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        rename(&mut rig, "the index");
+        assert_eq!(rig.titles()[1], "the index");
+        rig.app.clicks = Clicks::default(); // Else the next one is a third click.
+        rename(&mut rig, "");
         assert_eq!(
-            rows,
-            [
-                "New tab",
-                "Reopen the tab closed last",
-                "Duplicate",
-                "Close"
-            ],
-            "no Rename for a Monitor tab"
+            rig.titles()[1],
+            "SPY 1d",
+            "an empty name gives it back its own"
         );
-        // Duplicate, then close the copy and bring it back.
-        let key = |code| Event::Input(TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Enter));
-        assert_eq!((app.monitor.tabs.len(), app.monitor.active), (2, 1));
-        // The copy at a shorter timeframe, as a copy is for. One just like an open tab
-        // reopens as that tab.
-        app.handle(key(KeyCode::Char('[')));
-        app.handle(Event::Input(TermEvent::Key(KeyEvent::new(
-            KeyCode::Char('w'),
-            KeyModifiers::ALT,
-        ))));
-        assert_eq!(app.monitor.tabs.len(), 1);
-        app.handle(Event::Input(TermEvent::Key(KeyEvent::new(
-            KeyCode::Char('T'),
-            KeyModifiers::ALT | KeyModifiers::SHIFT,
-        ))));
-        assert_eq!(app.monitor.tabs.len(), 2, "Alt+Shift+T reopens it");
-        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_border_between_two_panes_drags_both_ways() {
+        use MouseButton::Left;
+        let mut rig = Rig::new("drag");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.show(json!({"pane": "runs"}));
+        let runs = rig.app.focus;
+        let across = rig.app.area_of(runs);
+        assert_eq!((across.x, across.width), (80, 80));
+        rig.mouse(MouseEventKind::Down(Left), 80, 10);
+        rig.mouse(MouseEventKind::Drag(Left), 50, 12);
+        rig.mouse(MouseEventKind::Up(Left), 50, 12);
+        assert_eq!(rig.app.area_of(runs).x, 50);
+
+        // One over the other, the border is the lower one's top, beside its title.
+        rig.app.split_off(runs, Side::Down, Pane::empty(), true);
+        rig.draw();
+        let below = rig.app.area_of(rig.app.focus);
+        rig.mouse(MouseEventKind::Down(Left), below.right() - 5, below.y);
+        rig.mouse(MouseEventKind::Drag(Left), below.right() - 5, below.y + 6);
+        rig.mouse(MouseEventKind::Up(Left), below.right() - 5, below.y + 6);
+        assert_eq!(rig.app.area_of(rig.app.focus).y, below.y + 6);
+        // On its title, a press is a click.
+        rig.mouse(MouseEventKind::Down(Left), below.x + 3, below.y + 6);
+        assert!(rig.app.resizing.is_none());
+        rig.check();
+    }
+
+    #[test]
+    fn a_program_that_ends_while_the_grid_asks_about_its_pane_takes_nothing_with_it() {
+        let mut rig = Rig::new("ends");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.show(json!({"pane": "terminal"}));
+        let number = rig.app.program().unwrap();
+        rig.key(KeyCode::Char('t'), ALT);
+        rig.app.close_program(number);
+        rig.draw();
+        rig.check();
+        for c in "runs".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.kinds(), ["watchlist", "runs"]);
+        rig.check();
+    }
+
+    #[test]
+    fn a_backtest_with_no_room_for_its_pane_still_says_how_it_did() {
+        let mut rig = Rig::new("room");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.app.main = Rect::new(0, 0, 30, 10);
+        let done = Event::Done(Ok(("Run #3: +1.00%".into(), Some(3))));
+        rig.app.handle(done);
+        assert_eq!(rig.kinds(), ["watchlist"]);
+        let said = rig.app.message.clone().unwrap();
+        assert!(said.starts_with("Run #3: +1.00%. No room"), "{said}");
+        rig.draw();
+        rig.app.handle(Event::Done(Ok(("Run #4".into(), Some(4)))));
+        assert_eq!(rig.titles(), ["Watchlist", "run #4"]);
+        assert_eq!(rig.app.focus, 0, "without taking the focus");
+    }
+
+    #[test]
+    fn deleting_a_run_leaves_no_pane_showing_it() {
+        let mut rig = Rig::new("delete");
+        rig.show(json!({"pane": "backtest", "run": 7}));
+        rig.app.closed = vec![
+            json!({"pane": "backtest", "run": 7}),
+            json!({"pane": "runs"}),
+        ];
+        rig.app.finish(Then::DeleteRun(7), String::new());
+        assert_eq!(rig.titles(), ["Backtest"]);
+        assert_eq!(rig.app.closed, [json!({"pane": "runs"})]);
     }
 
     #[test]
@@ -3513,20 +3882,6 @@ mod tests {
         app.handle(Event::Tick);
         assert!(!top(&mut app).contains("1: harbor"));
         std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn panes_share_the_width_and_borders_can_be_grabbed() {
-        let areas = Areas::compute(Rect::new(0, 0, 100, 30), None, 0.2, 0.4);
-        assert_eq!((areas.explorer.width, areas.monitor.width), (20, 40));
-        assert_eq!(areas.terminal.x, 20);
-        assert_eq!(areas.status, Rect::new(0, 29, 100, 1));
-        assert_eq!(areas.border_at(19, 5), Some((Focus::Explorer, 1)));
-        assert_eq!(areas.border_at(60, 5), Some((Focus::Monitor, 0)));
-        assert_eq!(areas.pane_at(70, 5), Some(Focus::Monitor));
-        let zoomed = Areas::compute(Rect::new(0, 0, 100, 30), Some(Focus::Monitor), 0.2, 0.4);
-        assert!(zoomed.explorer.is_empty() && zoomed.terminal.is_empty());
-        assert_eq!(zoomed.border_at(19, 5), None);
     }
 
     #[test]

@@ -14,7 +14,9 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use quantika_data::oanda::Env;
 
+use crate::grid::Grid;
 use crate::keymap::{Popover, split_row};
+use crate::layout::PaneId;
 use crate::oanda::Act;
 use crate::term::{Term, button_style};
 use crate::theme;
@@ -34,8 +36,8 @@ const SHELL_HEIGHT: u16 = 18;
 
 /// What to do when a popup is answered.
 pub enum Then {
-    /// The Terminal pane's tab with this number, by name.
-    RenameTab(u64),
+    /// The pane with this id, by name.
+    RenamePane(PaneId),
     /// The project tab with this pane in the Quantika window, by name.
     RenameProject(u64),
     Quit,
@@ -47,9 +49,9 @@ pub enum Then {
     Watch,
     /// `SYMBOL [interval] [from]` to fetch into the catalog.
     Fetch,
-    /// A symbol to chart in a new Monitor tab.
+    /// A symbol for the focused chart, or for a chart to open.
     Chart,
-    /// The period of the low-pass filter over the Monitor's chart, or nothing for none.
+    /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
     /// `yes`, to start a live run that trades real money.
     Mainnet,
@@ -209,6 +211,8 @@ pub enum Modal {
     },
     /// A backtest's or a live run's form.
     Form(Box<crate::form::Form>),
+    /// What a pane is to show.
+    Grid(Box<Grid>),
     /// The Project popover's shell, and the folder it is in, which Ctrl+O opens as the project.
     Shell {
         term: Box<Term>,
@@ -446,7 +450,7 @@ pub(crate) fn beside(at: Rect, width: u16, height: u16, screen: Rect) -> Rect {
 }
 
 /// The Stats popover's small square charts, as many a row as fit in `area`.
-fn draw_tiles(frame: &mut Frame, tiles: &[Tile], area: Rect) {
+pub fn draw_tiles(frame: &mut Frame, tiles: &[Tile], area: Rect) {
     if tiles.is_empty() {
         let wait = Paragraph::new(" Measuring...").style(Style::new().fg(theme::MUTED));
         frame.render_widget(wait, area);
@@ -600,7 +604,7 @@ pub fn draw_shell(
     if inner.is_empty() {
         return (area, TabHits::default());
     }
-    term.draw(frame, inner, true, false);
+    term.draw(frame, inner, true);
     // A folder too long for the border keeps its end, the part `cd` changed.
     let room = usize::from(area.width).saturating_sub(4 + " Open  ^O ".width());
     let mut shown = shown.to_owned();
@@ -633,8 +637,10 @@ pub fn draw_modal(
             then: Then::Popover(_),
             ..
         } => return draw_popover(frame, modal, is_set, tabs, tiles),
-        // Drawn by `draw_shell`, which changes its size.
-        Modal::Shell { .. } => return (Rect::default(), TabHits::default(), TabHits::default()),
+        // Drawn by `draw_shell` and `Grid::draw`, which change them.
+        Modal::Shell { .. } | Modal::Grid(_) => {
+            return (Rect::default(), TabHits::default(), TabHits::default());
+        }
         Modal::Form(form) => {
             let (area, rows) = crate::form::draw(frame, form);
             return (area, rows, TabHits::default());
@@ -651,7 +657,9 @@ pub fn draw_modal(
     let (title, list_rows) = match modal {
         Modal::Input { title, .. } | Modal::Confirm { title, .. } => (title, 0),
         Modal::Pick { title, shown, .. } => (title, shown.len().clamp(1, 14) as u16 + 1),
-        Modal::Shell { .. } | Modal::Form(_) => unreachable!("returned above"),
+        Modal::Shell { .. } | Modal::Form(_) | Modal::Grid(_) => {
+            unreachable!("returned above")
+        }
     };
     // F1's list draws its commands' keys as keycaps.
     let keycaps = matches!(
@@ -708,7 +716,7 @@ pub fn draw_modal(
         return (area, TabHits(hits), TabHits::default()); // Too small to show anything inside the border.
     }
     match modal {
-        Modal::Shell { .. } | Modal::Form(_) => {}
+        Modal::Shell { .. } | Modal::Form(_) | Modal::Grid(_) => {}
         Modal::Confirm { .. } => {
             frame.render_widget(Paragraph::new("y yes    n no"), inner);
         }

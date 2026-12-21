@@ -1,5 +1,5 @@
 //! OANDA from the command line and the TUI: `quantika-cli oanda`, which reaches every v20
-//! endpoint, and the Monitor's account tab, which lists the account's positions, trades and
+//! endpoint, and what an Account pane shows, which lists the account's positions, trades and
 //! pending orders, and closes or cancels them.
 
 use std::io::{BufRead, BufReader, Read};
@@ -11,7 +11,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
 use serde_json::{Value, json};
 
 use crate::theme::{self, FALL, MUTED, RISE};
@@ -111,9 +111,9 @@ fn stream(client: &Client, path: &str, query: &[(&str, String)], unix: bool) -> 
     }
 }
 
-// --- The account tab ---
+// --- The account's pane ---
 
-/// What `x` does to a row of the account tab.
+/// What `x` does to a row of the account.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     /// Closes an instrument's position: its long side, its short side, or both.
@@ -175,7 +175,7 @@ pub fn act(env: Env, act: &Act) -> Result<String, String> {
 /// How often the shown account is read again.
 const REFRESH: Duration = Duration::from_secs(3);
 
-/// One row of the account tab: what it is, its cells, and what `x` does to it.
+/// One row of the account: what it is, its cells, and what `x` does to it.
 #[derive(Debug, PartialEq)]
 struct Item {
     cells: [String; 5],
@@ -184,7 +184,7 @@ struct Item {
     act: Act,
 }
 
-/// The account tab of one environment.
+/// The account of one environment, as a pane shows it.
 #[derive(Default)]
 pub struct View {
     /// The account's id and figures, a line.
@@ -260,7 +260,7 @@ impl View {
         if self.items.is_empty() {
             if self.at.is_some() && self.error.is_none() {
                 let hint = "No positions, trades or pending orders. quantika-cli oanda \
-                            create-order --body '{\"order\":{…}}' in the Terminal places one.";
+                            create-order --body '{\"order\":{…}}' in a terminal places one.";
                 let hint = Paragraph::new(hint).wrap(Wrap { trim: true });
                 frame.render_widget(hint.style(Style::new().fg(MUTED)), body);
             }
@@ -273,30 +273,27 @@ impl View {
                 _ => Style::new().fg(MUTED),
             };
             let [kind, what, units, price, profit] = item.cells.clone();
-            Row::new([
+            vec![
                 Cell::from(Span::styled(kind, Style::new().fg(MUTED))),
                 Cell::from(what),
                 Cell::from(Line::from(units).right_aligned()),
                 Cell::from(Line::from(price).right_aligned()),
                 Cell::from(Line::styled(profit, pl).right_aligned()),
-            ])
+            ]
         });
-        let header = ["", "what", "units", "price", "P&L"]
-            .map(|h| Cell::from(Line::from(h).right_aligned()));
-        let widths = [
-            Constraint::Length(5),
-            Constraint::Min(12),
-            Constraint::Length(10),
-            Constraint::Length(10),
-            Constraint::Length(10),
+        let head = |name| Cell::from(Line::from(name).right_aligned());
+        let columns = vec![
+            (head(""), Constraint::Length(5), 3),
+            (head("what"), Constraint::Min(12), 0),
+            (head("units"), Constraint::Length(10), 2),
+            (head("price"), Constraint::Length(10), 4),
+            (head("P&L"), Constraint::Length(10), 1),
         ];
         let highlight = Style::new()
             .fg(ratatui::style::Color::Black)
             .bg(theme::accent())
             .add_modifier(Modifier::BOLD);
-        let table = Table::new(rows, widths)
-            .header(Row::new(header).style(Style::new().fg(MUTED)))
-            .row_highlight_style(highlight);
+        let table = ui::table(body.width, columns, rows.collect()).row_highlight_style(highlight);
         frame.render_stateful_widget(table, body, &mut self.table);
     }
 }

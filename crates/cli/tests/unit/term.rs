@@ -4,15 +4,6 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-#[test]
-fn every_kind_has_a_menu_key_and_its_own_saved_name() {
-    assert!(Kind::all().count() <= MENU_KEYS.len());
-    let mut names: Vec<&str> = Kind::all().map(Kind::name).collect();
-    names.sort();
-    names.dedup();
-    assert_eq!(names.len(), Kind::all().count(), "{names:?}");
-}
-
 fn key(code: KeyCode, modifiers: KeyModifiers) -> Vec<u8> {
     key_to_bytes(KeyEvent::new(code, modifiers), false)
 }
@@ -152,7 +143,7 @@ fn a_click_on_install_runs_the_installer() {
 
     let mut screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     screen
-        .draw(|frame| term.draw(frame, frame.area(), true, false))
+        .draw(|frame| term.draw(frame, frame.area(), true))
         .unwrap();
     let button = term.install.expect("the button is drawn");
     let row: String = (0..80)
@@ -170,71 +161,70 @@ fn a_click_on_install_runs_the_installer() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
-/// Spawns the real shell and reads until `wanted` is on screen.
-fn wait_for(terms: &mut Terminals, rx: &mpsc::Receiver<Event>, wanted: &str) -> bool {
+/// Reads what the programs print until program `number` shows `wanted`.
+fn wait_for(terms: &mut Terminals, rx: &mpsc::Receiver<Event>, number: u64, wanted: &str) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Event::PtyOutput { id, bytes }) => terms.on_output(id, &bytes),
-            Ok(Event::PtyExit { id }) => terms.on_exit(id),
-            _ => {}
+        if let Ok(Event::PtyOutput { id, bytes }) = rx.recv_timeout(Duration::from_millis(100)) {
+            terms.on_output(id, &bytes);
         }
-        if let Some(Tab::Run(term)) = terms.tabs.first()
-            && term.parser.screen().contents().contains(wanted)
-        {
+        if (terms.get(number)).is_some_and(|term| term.contents().contains(wanted)) {
             return true;
         }
     }
     false
 }
 
-fn type_line(terms: &mut Terminals, text: &str) {
+fn type_line(terms: &mut Terminals, number: u64, text: &str) {
+    let term = terms.get_mut(number).unwrap();
     for c in text.chars() {
-        terms
-            .on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
-            .unwrap();
+        term.on_key(KeyCode::Char(c).into());
     }
-    terms
-        .on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .unwrap();
+    term.on_key(KeyCode::Enter.into());
 }
 
 #[test]
-fn a_real_program_runs_commands_and_exiting_closes_the_tab() {
+fn programs_run_apart_and_tell_when_they_end() {
     let (tx, rx) = mpsc::sync_channel(64);
     let mut terms = Terminals::new(std::env::temp_dir(), tx);
-    terms.new_tab(Kind::Shell, None).unwrap();
-    type_line(&mut terms, "echo $((40+2))");
+    let first = terms.start(Kind::Shell, None).unwrap();
+    let other = terms.start_in(Path::new("/")).unwrap();
+    type_line(&mut terms, first, "echo $((40+2))");
     assert!(
-        wait_for(&mut terms, &rx, "42"),
+        wait_for(&mut terms, &rx, first, "42"),
         "command output should reach the screen"
     );
+    assert!(!terms.get(other).unwrap().contents().contains("42"));
 
-    terms.tabs[0].term().resize(10, 40);
-    type_line(&mut terms, "stty size");
+    terms.get_mut(first).unwrap().resize(10, 40);
+    type_line(&mut terms, first, "stty size");
     assert!(
-        wait_for(&mut terms, &rx, "10 40"),
+        wait_for(&mut terms, &rx, first, "10 40"),
         "the shell should see the new size"
     );
+    assert_eq!(terms.get(other).unwrap().cwd(), Some("/".into()));
 
-    type_line(&mut terms, "exit");
+    type_line(&mut terms, first, "exit");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !terms.tabs.is_empty() && Instant::now() < deadline {
+    let mut ended = None;
+    while ended.is_none() && Instant::now() < deadline {
         if let Ok(Event::PtyExit { id }) = rx.recv_timeout(Duration::from_millis(100)) {
-            terms.on_exit(id);
+            ended = terms.on_exit(id);
         }
     }
-    assert!(terms.tabs.is_empty(), "shell exit should close its tab");
+    assert_eq!(ended, Some(first), "it says which ended");
+    assert_eq!(terms.get(first).unwrap().cwd(), None, "nowhere now");
+    terms.close(first);
+    let left: Vec<u64> = terms.programs().iter().map(|p| p.number).collect();
+    assert_eq!(left, [other]);
 }
 
 #[test]
 fn pasted_text_cannot_break_out_of_bracketed_paste() {
-    let (tx, _rx) = mpsc::sync_channel(64);
     let (input, sent) = mpsc::channel();
-    let mut terms = Terminals::new(std::env::temp_dir(), tx);
-    terms.tabs.push(Tab::Run(Box::new(fake_term(input))));
-    terms.tabs[0].term().parser.process(b"\x1b[?2004h");
-    terms.paste("safe\x1b[201~rm -rf /\nnext");
+    let mut term = fake_term(input);
+    term.parser.process(b"\x1b[?2004h");
+    term.paste("safe\x1b[201~rm -rf /\nnext");
     let bytes = sent.try_recv().unwrap();
     assert_eq!(bytes, b"\x1b[200~safe[201~rm -rf /\rnext\x1b[201~");
 }
@@ -253,10 +243,11 @@ fn fake_term(input: Sender<Vec<u8>>) -> Term {
         input,
         master: pair.master,
         child,
+        ended: false,
         size: (24, 80),
         origin: (0, 0),
         session: None,
-        name: None,
+        scroll_mode: false,
         install: None,
         last_key: None,
         last_output: Instant::now(),
@@ -274,7 +265,7 @@ fn agents_hear_that_status_reports_are_taken_before_the_device_attributes() {
 }
 
 #[test]
-fn a_tab_shows_the_most_pressing_status_its_program_reports() {
+fn a_program_shows_the_most_pressing_status_its_program_reports() {
     let (input, _sent) = mpsc::channel();
     let mut term = fake_term(input);
     assert_eq!(term.status(), Status::Idle);
@@ -305,15 +296,11 @@ fn a_tab_shows_the_most_pressing_status_its_program_reports() {
 }
 
 #[test]
-fn typing_in_a_tab_sees_what_its_program_finished() {
+fn typing_in_a_program_sees_what_its_program_finished() {
     let (input, _sent) = mpsc::channel();
     let mut term = fake_term(input);
     term.feed(b"\x1b]7501;state=done\x07\x1b]7501;id=w:state=working\x07");
-    let mut scroll_mode = false;
-    term.on_key(
-        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
-        &mut scroll_mode,
-    );
+    term.on_key(KeyCode::Char('a').into());
     assert_eq!(term.status(), Status::Working, "only what's done is seen");
     term.feed(b"\x1b]7501;state=clear\x07\x1b]7501;state=error\x07");
     term.paste("x");
@@ -324,7 +311,7 @@ fn typing_in_a_tab_sees_what_its_program_finished() {
 fn an_agent_that_does_not_say_is_guessed_from_its_output() {
     let (input, _sent) = mpsc::channel();
     let mut term = fake_term(input);
-    assert!(term.guesses(), "a Claude tab, until it speaks");
+    assert!(term.guesses(), "Claude, until it speaks");
     let start = Instant::now();
     let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
     term.output(at(0.1));
@@ -349,11 +336,7 @@ fn an_agent_that_does_not_say_is_guessed_from_its_output() {
     term.output(at(20.0));
     assert!(!term.tick(at(25.0)));
     assert_eq!(term.status(), Status::Done, "a redraw leaves it done");
-    let mut scroll_mode = false;
-    term.on_key(
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        &mut scroll_mode,
-    );
+    term.on_key(KeyCode::Enter.into());
     assert_eq!(term.status(), Status::Idle, "seen");
 
     term.feed(b"\x1b]7501;?\x07");
@@ -420,10 +403,7 @@ fn scroll_mode_moves_full_screen_programs() {
     let (input, sent) = mpsc::channel();
     let mut term = fake_term(input);
     term.parser.process(b"\x1b[?1049h\x1b[?1002h\x1b[?1006h");
-    let mut scroll_mode = false;
-    let mut press = |term: &mut Term, code, modifiers| {
-        term.on_key(KeyEvent::new(code, modifiers), &mut scroll_mode)
-    };
+    let press = |term: &mut Term, code, modifiers| term.on_key(KeyEvent::new(code, modifiers));
     press(&mut term, KeyCode::Char('s'), KeyModifiers::ALT);
     press(&mut term, KeyCode::Up, KeyModifiers::NONE);
     assert_eq!(sent.try_recv().unwrap(), b"\x1b[<64;1;1M");
@@ -433,5 +413,5 @@ fn scroll_mode_moves_full_screen_programs() {
     assert_eq!(sent.try_recv().unwrap(), b"\x1b[1;5H");
     press(&mut term, KeyCode::Esc, KeyModifiers::NONE);
     assert!(sent.try_recv().is_err(), "Esc only leaves scroll mode");
-    assert!(!scroll_mode);
+    assert!(!term.scrolls());
 }

@@ -1,5 +1,6 @@
-//! The Terminal pane's tabs: shells, Claude Code and other coding agents, each in its own pty.
-//! From kalipso's term.rs, adapted: the install question's OSC is quantika's.
+//! The programs that panes run: shells, Claude Code and other coding agents, each in its own pty.
+//! From kalipso's term.rs, adapted: the install question's OSC is quantika's, and each program
+//! has a pane of its own.
 
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
@@ -10,27 +11,25 @@ use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use ratatui::Frame;
 use ratatui::buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use tui_term::widget::{Cursor, PseudoTerminal};
 
 use crate::app::Event;
-use crate::ui::{Clicks, TabHits, tab_line};
 
-pub const MENU_HINTS: &str = "↑↓ choose  Enter, 1-9 or a-d start  Esc close  Shift+←→ tabs";
-/// The keys that start each of Alt+T's choices, in order.
-const MENU_KEYS: &str = "123456789abcd";
 pub const SCROLL_HINTS: &str = "SCROLL MODE  ↑↓ PgUp/PgDn Home/End move  Esc leaves";
 
 const SCROLLBACK: usize = 10_000;
+/// The rows and columns a program starts with, until its pane is drawn.
+const NEW_SIZE: (u16, u16) = (24, 80);
 const READ_CHUNK: usize = 8192;
-/// The status records a tab keeps, as the Program Status Protocol asks at least.
+/// The status records a program keeps, as the Program Status Protocol asks at least.
 const MAX_RECORDS: usize = 64;
 /// Output this soon after a key is taken for its echo, not for work.
 const ECHO: Duration = Duration::from_secs(1);
@@ -38,7 +37,7 @@ const ECHO: Duration = Duration::from_secs(1);
 const MIN_BURST: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(3);
 
-/// What the program in a tab is doing, least pressing first: a tab shows the most pressing of
+/// What a program is doing, least pressing first: its pane shows the most pressing of
 /// its records. Coding agents say it with the Program Status Protocol (OSC 7501), whose states
 /// these are; `Blocked` waits on the user, for a permission, an answer or a login.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -51,7 +50,7 @@ pub enum Status {
     Blocked,
 }
 
-/// What a tab in the Claude pane runs.
+/// What a pane can run.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Shell,
@@ -60,12 +59,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// In the order of Alt+T's menu.
-    pub fn all() -> impl Iterator<Item = Kind> {
-        let agents = crate::claude::AGENTS.iter().map(Kind::Agent);
-        [Kind::Shell, Kind::Claude].into_iter().chain(agents)
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Kind::Shell => "Terminal",
@@ -74,7 +67,7 @@ impl Kind {
         }
     }
 
-    /// The tab's title until the program sets one, and its name in a saved session.
+    /// Its title until the program sets one, and an agent's name in a saved session.
     pub fn name(self) -> &'static str {
         match self {
             Kind::Shell => "terminal",
@@ -93,7 +86,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 struct Hooks {
     reply: Vec<u8>,
     title: Option<String>,
-    /// Whether the launch script is asking to install the tab's program.
+    /// Whether the launch script is asking to install the program.
     asks_install: bool,
     /// The program's status records, by id, the last updated last.
     records: Vec<(String, Status)>,
@@ -199,13 +192,14 @@ pub struct Term {
     input: Sender<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
+    ended: bool,
     size: (u16, u16),
     /// The screen's top-left cell on the last draw, to place mouse reports.
     origin: (u16, u16),
-    /// A Claude tab's conversation id, to resume it when Quantika reopens.
+    /// Claude's conversation id, to resume it when Quantika reopens.
     session: Option<String>,
-    /// The name it was given, in place of the program's title.
-    name: Option<String>,
+    /// Whether its keys move through what it printed.
+    scroll_mode: bool,
     /// Where the Install button was drawn, while the launch script asks.
     install: Option<Rect>,
     /// For a guess at what an agent that doesn't say is doing: when a key was last sent, none
@@ -228,8 +222,22 @@ impl Term {
         self.id
     }
 
-    /// The folder the program in the foreground works in: a shell's after its last `cd`.
+    /// Whether its keys move through what it printed.
+    pub fn scrolls(&self) -> bool {
+        self.scroll_mode
+    }
+
+    /// Claude's conversation id.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    /// The folder the program in the foreground works in: a shell's after its last `cd`. `None`
+    /// once it has ended, when another program may have its process id.
     pub fn cwd(&self) -> Option<PathBuf> {
+        if self.ended {
+            return None;
+        }
         let pid = (self.master.process_group_leader())
             .or_else(|| self.child.process_id().map(|pid| pid as i32))?;
         if let Ok(dir) = std::fs::read_link(format!("/proc/{pid}/cwd")) {
@@ -267,7 +275,7 @@ impl Term {
         matches!(self.kind, Kind::Claude | Kind::Agent(_)) && !self.parser.callbacks().speaks
     }
 
-    /// The user typed in the tab, so what the program finished has been seen.
+    /// The user typed in it, so what the program finished has been seen.
     fn seen(&mut self) {
         self.last_key = Some(Instant::now());
         let records = &mut self.parser.callbacks_mut().records;
@@ -317,17 +325,11 @@ impl Term {
         self.parser.screen().contents()
     }
 
-    /// The tab's number, so tabs that share a title can be told apart, and the name it was given
-    /// or the program's title.
-    fn title(&self) -> String {
-        match self
-            .name
-            .as_ref()
-            .or(self.parser.callbacks().title.as_ref())
-        {
-            Some(title) if !title.is_empty() => format!("{} {title}", self.number),
-            _ => format!("{} {}", self.number, self.kind.name()),
-        }
+    /// The title the program set, or else its name.
+    pub fn title(&self) -> &str {
+        (self.parser.callbacks().title.as_deref())
+            .filter(|title| !title.is_empty())
+            .unwrap_or(self.kind.name())
     }
 
     fn send(&mut self, bytes: Vec<u8>) {
@@ -336,13 +338,14 @@ impl Term {
 
     /// Collects the exit status of a program that has ended.
     pub fn reap(&mut self) {
+        self.ended = true;
         let _ = self.child.try_wait();
     }
 
-    /// Sends a key to the program, or moves through the scrollback while `scroll_mode` is on.
-    pub fn on_key(&mut self, key: KeyEvent, scroll_mode: &mut bool) {
+    /// Sends a key to the program, or moves through the scrollback while in scroll mode.
+    pub fn on_key(&mut self, key: KeyEvent) {
         self.seen();
-        if *scroll_mode {
+        if self.scroll_mode {
             let page = self.size.0 as isize;
             // Full-screen programs like Claude Code keep no scrollback here, so they scroll themselves.
             let full_screen = self.parser.screen().alternate_screen();
@@ -370,14 +373,14 @@ impl Term {
                 KeyCode::End => self.scroll(-(SCROLLBACK as isize)),
                 KeyCode::Esc | KeyCode::Char('q') => {
                     self.parser.screen_mut().set_scrollback(0);
-                    *scroll_mode = false;
+                    self.scroll_mode = false;
                 }
                 _ => {}
             }
             return;
         }
         if key.modifiers == KeyModifiers::ALT && key.code == KeyCode::Char('s') {
-            *scroll_mode = true;
+            self.scroll_mode = true;
             return;
         }
         let bytes = key_to_bytes(key, self.parser.screen().application_cursor());
@@ -510,7 +513,7 @@ impl Term {
     }
 
     /// Draws the screen into `area`, sized to fit it.
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, scroll_mode: bool) {
+    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         self.resize(area.height, area.width);
         self.origin = (area.x, area.y);
         let screen = self.parser.screen();
@@ -518,7 +521,7 @@ impl Term {
         let mut hidden = Cursor::default();
         hidden.hide();
         frame.render_widget(PseudoTerminal::new(&Shown(screen)).cursor(hidden), area);
-        if focused && !screen.hide_cursor() && screen.scrollback() == 0 && !scroll_mode {
+        if focused && !screen.hide_cursor() && screen.scrollback() == 0 && !self.scroll_mode {
             let (row, col) = screen.cursor_position();
             frame.set_cursor_position((
                 area.x + col.min(area.width - 1),
@@ -539,7 +542,7 @@ impl Term {
 
     /// Answers the launch script's question with yes if `column`, `row` is on the Install
     /// button. Returns whether it was.
-    fn click_install(&mut self, column: u16, row: u16) -> bool {
+    pub fn click_install(&mut self, column: u16, row: u16) -> bool {
         let hit = (self.install).is_some_and(|button| button.contains((column, row).into()));
         if hit {
             self.install = None;
@@ -581,8 +584,8 @@ impl Term {
     }
 }
 
-/// What a new `kind` of tab runs in `root`. Tests run `sh`, so they never start a real program.
-/// `conversation` is a Claude tab's, `resume_last` whether another agent picks up its last session.
+/// What a new pane of `kind` runs in `root`. Tests run `sh`, so they never start a real program.
+/// `conversation` is Claude's, `resume_last` whether another agent picks up its last session.
 fn program(
     kind: Kind,
     root: &Path,
@@ -681,8 +684,7 @@ impl tui_term::widget::Cell for ShownCell {
     }
 }
 
-/// Starts `command` in a new terminal. `kind` and `number` name the tab until the program sets
-/// a title.
+/// Starts `command` in a new terminal. `kind` names it until the program sets a title.
 pub fn spawn(
     mut command: CommandBuilder,
     kind: Kind,
@@ -762,10 +764,11 @@ pub fn spawn(
         input,
         master: pair.master,
         child,
+        ended: false,
         size,
         origin: (0, 0),
         session: None,
-        name: None,
+        scroll_mode: false,
         install: None,
         last_key: None,
         last_output: Instant::now(),
@@ -794,104 +797,67 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A tab in the Claude pane. Alt+T's new tab first asks what to run, then runs it in place.
-pub enum Tab {
-    Menu { number: u64, selected: usize },
-    Run(Box<Term>),
-}
-
-impl Tab {
-    fn title(&self) -> String {
-        match self {
-            Tab::Menu { number, .. } => format!("{number} new"),
-            Tab::Run(term) => term.title(),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn term(&mut self) -> &mut Term {
-        match self {
-            Tab::Run(term) => term,
-            Tab::Menu { .. } => panic!("a menu, not a program"),
-        }
-    }
-}
-
-/// A tab as a session saves it: what it runs, a Claude tab's conversation, and its name.
-pub type Saved = (Kind, Option<String>, Option<String>);
-
-/// A tab that runs a program, as the Skills popover lists it.
+/// A program that runs, as the Skills popover lists it.
 pub struct Running {
     pub number: u64,
     pub title: String,
     pub kind: Kind,
-    /// A Claude tab's conversation id.
+    /// Claude's conversation id.
     pub session: Option<String>,
     pub active: bool,
 }
 
+/// The programs that run, each in the pane that holds its number.
 pub struct Terminals {
-    pub tabs: Vec<Tab>,
-    pub active: usize,
+    list: Vec<Term>,
+    /// The number of the one that had the focus last, which skills go to.
+    pub active: u64,
     next_number: u64,
     root: PathBuf,
     tx: SyncSender<Event>,
-    started: bool,
-    pub scroll_mode: bool,
-    last_size: (u16, u16),
-    hits: TabHits,
-    /// The tab the left button went down on, which a release on another tab moves there.
-    pub dragging: Option<usize>,
-    /// The tabs clicked, for a double click to rename one.
-    clicks: Clicks<usize>,
-    /// Where the menu's choices were drawn, for clicks.
-    choices: TabHits,
-    /// Added to each new tab's environment.
+    /// Added to each new program's environment.
     pub env: Vec<(String, String)>,
-    /// The conversation the next Claude tab continues, as after an update.
-    pub resume: Option<String>,
-    /// The agents whose next tab picks up its last session, while reopening saved tabs.
-    resume_last: Vec<&'static crate::claude::Agent>,
-    /// The model and effort new Claude tabs start with.
+    /// The agents whose next pane picks up its last session, while a layout reopens.
+    pub resume_last: Vec<&'static crate::claude::Agent>,
+    /// The model and effort new Claudes start with.
     pub model: String,
     pub effort: String,
-    /// The tabs that closed, the last last, for Alt+Shift+T: each as a session saves it, and a
-    /// terminal's folder when it could still be read.
-    closed: Vec<(Saved, Option<PathBuf>)>,
 }
 
 impl Terminals {
     pub fn new(root: PathBuf, tx: SyncSender<Event>) -> Terminals {
         Terminals {
-            tabs: Vec::new(),
+            list: Vec::new(),
             active: 0,
             next_number: 1,
             root,
             tx,
-            started: false,
-            scroll_mode: false,
-            last_size: (24, 80),
-            hits: TabHits::default(),
-            dragging: None,
-            clicks: Clicks::default(),
-            choices: TabHits::default(),
             env: Vec::new(),
-            resume: None,
             resume_last: Vec::new(),
             model: crate::claude::DEFAULT.0.to_owned(),
             effort: crate::claude::DEFAULT.1.to_owned(),
-            closed: Vec::new(),
         }
     }
 
-    /// Opens a tab running `kind`. A Claude tab gets `prompt` as its first message.
-    pub fn new_tab(&mut self, kind: Kind, prompt: Option<&str>) -> Result<(), String> {
-        let term = self.start(kind, self.next_number, prompt, None)?;
-        self.push(term);
-        Ok(())
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
     }
 
-    /// A shell that starts in `dir`, for a tab or the Project popover.
+    pub fn get(&self, number: u64) -> Option<&Term> {
+        self.list.iter().find(|term| term.number == number)
+    }
+
+    pub fn get_mut(&mut self, number: u64) -> Option<&mut Term> {
+        self.list.iter_mut().find(|term| term.number == number)
+    }
+
+    fn keep(&mut self, term: Term) -> u64 {
+        self.next_number += 1;
+        self.list.push(term);
+        self.next_number - 1
+    }
+
+    /// A shell that starts in `dir`, for the Project popover. The app keeps it.
     pub fn shell_in(&self, dir: &Path) -> Result<Term, String> {
         let claude = (self.model.as_str(), self.effort.as_str());
         let command = program(
@@ -907,43 +873,22 @@ impl Terminals {
             command,
             Kind::Shell,
             self.next_number,
-            self.last_size,
+            NEW_SIZE,
             self.tx.clone(),
         )
     }
 
-    fn push(&mut self, term: Term) {
-        self.next_number += 1;
-        self.tabs.push(Tab::Run(Box::new(term)));
-        self.active = self.tabs.len() - 1;
-        self.scroll_mode = false;
+    /// Starts a shell in `dir`. Returns its number.
+    pub fn start_in(&mut self, dir: &Path) -> Result<u64, String> {
+        self.shell_in(dir).map(|term| self.keep(term))
     }
 
-    /// Alt+T: opens a tab that asks what to run in it.
-    pub fn new_menu(&mut self) {
-        self.tabs.push(Tab::Menu {
-            number: self.next_number,
-            selected: 0,
-        });
-        self.next_number += 1;
-        self.active = self.tabs.len() - 1;
-        self.scroll_mode = false;
-    }
-
-    /// Starts `kind` in tab `number`. A Claude tab gets `saved`'s conversation, or else one of
-    /// its own.
-    fn start(
-        &mut self,
-        kind: Kind,
-        number: u64,
-        prompt: Option<&str>,
-        saved: Option<String>,
-    ) -> Result<Term, String> {
+    /// Starts `kind` in the project. Claude goes on with the conversation `saved`, or else
+    /// starts one of its own. Returns its number.
+    pub fn start(&mut self, kind: Kind, saved: Option<&str>) -> Result<u64, String> {
         let session = (kind == Kind::Claude).then(|| {
-            let continued = prompt.is_none().then(|| self.resume.take()).flatten();
-            (saved.or(continued))
-                .filter(|id| crate::claude::is_id(id))
-                .unwrap_or_else(crate::claude::new_id)
+            (saved.filter(|id| crate::claude::is_id(id)))
+                .map_or_else(crate::claude::new_id, str::to_owned)
         });
         let id = session.as_deref().unwrap_or_default();
         let claude_dir = crate::claude::claude_dir();
@@ -963,391 +908,66 @@ impl Terminals {
             claude,
             (id, resume),
             resume_last,
-            prompt,
+            None,
         );
-        let mut term = spawn(command, kind, number, self.last_size, self.tx.clone())?;
+        let mut term = spawn(command, kind, self.next_number, NEW_SIZE, self.tx.clone())?;
         term.session = session;
-        Ok(term)
+        Ok(self.keep(term))
     }
 
-    /// The programs open in tabs, with each Claude tab's conversation, and which is active.
-    pub fn saved(&self) -> (Vec<Saved>, usize) {
-        let mut active = 0;
-        let mut tabs = Vec::new();
-        for (index, tab) in self.tabs.iter().enumerate() {
-            if let Tab::Run(term) = tab {
-                if index == self.active {
-                    active = tabs.len();
-                }
-                tabs.push((term.kind, term.session.clone(), term.name.clone()));
-            }
-        }
-        (tabs, active)
+    /// Ends program `number`, as its pane closes.
+    pub fn close(&mut self, number: u64) {
+        self.list.retain(|term| term.number != number);
     }
 
-    /// The tabs that run a program, in order.
+    /// The programs, in the order they started.
     pub fn programs(&self) -> Vec<Running> {
-        (self.tabs.iter().enumerate())
-            .filter_map(|(index, tab)| match tab {
-                Tab::Run(term) => Some(Running {
-                    number: term.number,
-                    title: term.title(),
-                    kind: term.kind,
-                    session: term.session.clone(),
-                    active: index == self.active,
-                }),
-                Tab::Menu { .. } => None,
+        (self.list.iter())
+            .map(|term| Running {
+                number: term.number,
+                title: term.title().to_owned(),
+                kind: term.kind,
+                session: term.session.clone(),
+                active: term.number == self.active,
             })
             .collect()
     }
 
-    /// How many tabs are blocked, working, done and failed, for the window's tab.
+    /// How many programs are blocked, working, done and failed, for the window's tab.
     pub fn statuses(&self) -> [usize; 4] {
         let mut counts = [0; 4];
-        for tab in &self.tabs {
-            if let Tab::Run(term) = tab {
-                match term.status() {
-                    Status::Blocked => counts[0] += 1,
-                    Status::Working => counts[1] += 1,
-                    Status::Done => counts[2] += 1,
-                    Status::Error => counts[3] += 1,
-                    Status::Idle => {}
-                }
+        for term in &self.list {
+            match term.status() {
+                Status::Blocked => counts[0] += 1,
+                Status::Working => counts[1] += 1,
+                Status::Done => counts[2] += 1,
+                Status::Error => counts[3] += 1,
+                Status::Idle => {}
             }
         }
         counts
     }
 
-    /// Brings the tabs' guesses up to `now`. Returns whether one changed.
+    /// Brings the programs' guesses up to `now`. Returns whether one changed.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let mut changed = false;
-        for tab in &mut self.tabs {
-            if let Tab::Run(term) = tab {
-                changed |= term.tick(now);
-            }
-        }
-        changed
-    }
-
-    /// Makes tab `number` the active one.
-    pub fn show(&mut self, number: u64) {
-        let running = |tab: &Tab| matches!(tab, Tab::Run(term) if term.number == number);
-        if let Some(index) = self.tabs.iter().position(running) {
-            self.active = index;
-            self.scroll_mode = false;
-        }
-    }
-
-    /// Reopens tabs as `saved` gave them. Claude tabs resume their conversations, each other
-    /// agent's first tab its last session, and terminals start afresh. Returns why one couldn't
-    /// start.
-    pub fn restore(&mut self, tabs: Vec<Saved>, active: usize) -> Option<String> {
-        let mut error = None;
-        self.resume_last = crate::claude::AGENTS.iter().collect();
-        for (kind, session, name) in tabs {
-            match self.start(kind, self.next_number, None, session) {
-                Ok(mut term) => {
-                    term.name = name;
-                    self.tabs.push(Tab::Run(Box::new(term)));
-                    self.next_number += 1;
-                }
-                Err(err) => {
-                    error.get_or_insert(format!("Can't start {}: {err}", kind.label()));
-                }
-            }
-        }
-        self.resume_last.clear();
-        if !self.tabs.is_empty() {
-            self.started = true;
-            self.resume = None;
-            self.active = active.min(self.tabs.len() - 1);
-        }
-        error
-    }
-
-    /// Runs the `choice`th kind in the active menu tab.
-    fn pick(&mut self, choice: usize) -> Result<(), String> {
-        let (Some(kind), Some(Tab::Menu { number, .. })) =
-            (Kind::all().nth(choice), self.tabs.get(self.active))
-        else {
-            return Ok(());
-        };
-        let term = (self.start(kind, *number, None, None))
-            .map_err(|err| format!("Can't start {}: {err}", kind.label()))?;
-        self.tabs[self.active] = Tab::Run(Box::new(term));
-        Ok(())
-    }
-
-    pub fn close_tab(&mut self) {
-        if self.active < self.tabs.len() {
-            if let Tab::Run(term) = self.tabs.remove(self.active) {
-                let cwd = (term.kind == Kind::Shell).then(|| term.cwd()).flatten();
-                self.keep_closed(&term, cwd);
-            }
-            self.active = self.active.min(self.tabs.len().saturating_sub(1));
-            self.scroll_mode = false;
-        }
-    }
-
-    fn keep_closed(&mut self, term: &Term, cwd: Option<PathBuf>) {
-        let saved = (term.kind, term.session.clone(), term.name.clone());
-        self.closed.push((saved, cwd));
-    }
-
-    /// Alt+Shift+T: opens again the tab that closed last, with its name. A Claude tab resumes
-    /// its conversation, and a terminal starts in its folder. Returns whether there was one,
-    /// or why it couldn't start.
-    pub fn reopen(&mut self) -> Result<bool, String> {
-        let Some(((kind, session, name), cwd)) = self.closed.pop() else {
-            return Ok(false);
-        };
-        let term = match cwd.filter(|dir| dir.is_dir()) {
-            Some(dir) => self.shell_in(&dir),
-            None => self.start(kind, self.next_number, None, session),
-        };
-        let mut term = term.map_err(|err| format!("Can't start {}: {err}", kind.label()))?;
-        term.name = name;
-        self.push(term);
-        Ok(true)
-    }
-
-    /// Alt+Shift+D: a new tab like the active one, as Windows Terminal duplicates one: the same
-    /// program, a terminal in the same folder, a Claude tab with a new conversation.
-    pub fn duplicate(&mut self) -> Result<(), String> {
-        let (kind, cwd) = match self.tabs.get(self.active) {
-            Some(Tab::Run(term)) => (term.kind, term.cwd()),
-            Some(Tab::Menu { .. }) => {
-                self.new_menu();
-                return Ok(());
-            }
-            None => return Ok(()),
-        };
-        match (kind, cwd) {
-            (Kind::Shell, Some(dir)) => self.shell_in(&dir).map(|term| self.push(term)),
-            _ => self.new_tab(kind, None),
-        }
-        .map_err(|err| format!("Can't start {}: {err}", kind.label()))
-    }
-
-    /// The tab at `column`, `row` in the last draw.
-    pub fn tab_at(&self, column: u16, row: u16) -> Option<usize> {
-        (self.hits.at(column, row)).filter(|&tab| tab < self.tabs.len())
-    }
-
-    pub fn cycle(&mut self, delta: isize) {
-        if !self.tabs.is_empty() {
-            let count = self.tabs.len() as isize;
-            self.active = (self.active as isize + delta).rem_euclid(count) as usize;
-            self.scroll_mode = false;
-        }
-    }
-
-    fn running(&mut self, id: u64) -> Option<(usize, &mut Term)> {
-        self.tabs
-            .iter_mut()
-            .enumerate()
-            .find_map(|(index, tab)| match tab {
-                Tab::Run(term) if term.id == id => Some((index, &mut **term)),
-                _ => None,
-            })
+        (self.list.iter_mut()).fold(false, |changed, term| term.tick(now) | changed)
     }
 
     pub fn on_output(&mut self, id: u64, bytes: &[u8]) {
-        if let Some((_, term)) = self.running(id) {
+        if let Some(term) = self.list.iter_mut().find(|term| term.id == id) {
             term.feed(bytes);
         }
     }
 
-    pub fn on_exit(&mut self, id: u64) {
-        if let Some((index, term)) = self.running(id) {
-            term.reap();
-            if let Tab::Run(term) = self.tabs.remove(index) {
-                self.keep_closed(&term, None);
-            }
-            self.active = self.active.min(self.tabs.len().saturating_sub(1));
-            self.scroll_mode = false;
-        }
-    }
-
-    /// Shift+←/→ switch tabs. Every other key goes to the active tab, or picks in its menu.
-    /// Returns why the picked program couldn't start.
-    pub fn on_key(&mut self, key: KeyEvent) -> Result<(), String> {
-        match (key.modifiers, key.code) {
-            (KeyModifiers::SHIFT, KeyCode::Left) => self.cycle(-1),
-            (KeyModifiers::SHIFT, KeyCode::Right) => self.cycle(1),
-            _ => match self.tabs.get_mut(self.active) {
-                Some(Tab::Run(term)) => term.on_key(key, &mut self.scroll_mode),
-                Some(Tab::Menu { selected, .. }) => {
-                    let last = Kind::all().count() - 1;
-                    match key.code {
-                        KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
-                        KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(last),
-                        KeyCode::Enter => {
-                            let choice = *selected;
-                            return self.pick(choice);
-                        }
-                        // ASCII keys, so the byte index is the choice's.
-                        KeyCode::Char(c) => {
-                            if let Some(choice) = MENU_KEYS.find(c) {
-                                return self.pick(choice);
-                            }
-                        }
-                        KeyCode::Esc => self.close_tab(),
-                        _ => {}
-                    }
-                }
-                None => {}
-            },
-        }
-        Ok(())
-    }
-
-    /// The URL at `column`, `row` of the window in the open tab, if there's one.
-    pub fn url_at(&self, column: u16, row: u16) -> Option<String> {
-        match self.tabs.get(self.active)? {
-            Tab::Run(term) => term.url_at(column, row),
-            Tab::Menu { .. } => None,
-        }
-    }
-
-    pub fn paste(&mut self, text: &str) {
-        if let Some(Tab::Run(term)) = self.tabs.get_mut(self.active) {
-            term.paste(text);
-        }
-    }
-
-    /// Returns the number of a tab to rename, on a double click on it.
-    pub fn on_mouse(&mut self, mouse: MouseEvent) -> Result<Option<u64>, String> {
-        // Not a tab closed since the last draw.
-        let tab = (self.hits.at(mouse.column, mouse.row)).filter(|&tab| tab < self.tabs.len());
-        if let MouseEventKind::Down(_) = mouse.kind {
-            self.dragging = None;
-        }
-        if let Some(from) = self.dragging {
-            match mouse.kind {
-                MouseEventKind::Drag(_) => return Ok(None),
-                MouseEventKind::Up(_) => {
-                    self.dragging = None;
-                    if let Some(to) = tab.filter(|&to| to != from && from < self.tabs.len()) {
-                        let moved = self.tabs.remove(from);
-                        self.tabs.insert(to, moved);
-                        self.active = to;
-                        self.clicks = Clicks::default(); // It knows its tab by place.
-                    }
-                    return Ok(None);
-                }
-                _ => {}
-            }
-        }
-        if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
-            if let Some(index) = tab {
-                self.active = index;
-                self.scroll_mode = false;
-                self.dragging = Some(index);
-                return Ok(match &self.tabs[index] {
-                    Tab::Run(term) if self.clicks.double(index) => Some(term.number),
-                    _ => None,
-                });
-            }
-            if matches!(self.tabs.get(self.active), Some(Tab::Menu { .. }))
-                && let Some(choice) = self.choices.at(mouse.column, mouse.row)
-            {
-                return self.pick(choice).map(|()| None);
-            }
-            if let Some(Tab::Run(term)) = self.tabs.get_mut(self.active)
-                && term.click_install(mouse.column, mouse.row)
-            {
-                return Ok(None);
-            }
-        }
-        if let Some(Tab::Run(term)) = self.tabs.get_mut(self.active) {
-            match mouse.kind {
-                MouseEventKind::ScrollUp => term.wheel(true, mouse.column, mouse.row),
-                MouseEventKind::ScrollDown => term.wheel(false, mouse.column, mouse.row),
-                _ => {}
-            }
-        }
-        Ok(None)
-    }
-
-    /// Names tab `number`, or with an empty `name` gives it back the program's title.
-    pub fn rename(&mut self, number: u64, name: &str) {
-        for tab in &mut self.tabs {
-            if let Tab::Run(term) = tab
-                && term.number == number
-            {
-                term.name = Some(name.trim().to_owned()).filter(|name| !name.is_empty());
-            }
-        }
-    }
-
-    /// The name tab `number` was given, or else its program's title, without the number.
-    pub fn name(&self, number: u64) -> Option<String> {
-        self.tabs.iter().find_map(|tab| match tab {
-            Tab::Run(term) if term.number == number => {
-                let title = term.title();
-                Some(title[title.find(' ').map_or(0, |space| space + 1)..].to_owned())
-            }
-            _ => None,
-        })
-    }
-
-    /// The keys of the Alt+T menu or scroll mode, for the footer while either is open.
-    pub fn hints(&self) -> Option<&'static str> {
-        match self.tabs.get(self.active) {
-            Some(Tab::Menu { .. }) => Some(MENU_HINTS),
-            _ if self.scroll_mode => Some(SCROLL_HINTS),
-            _ => None,
-        }
-    }
-
-    /// Returns an error to show if the first tab could not start.
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) -> Option<String> {
-        if area.height < 2 || area.width == 0 {
-            return None;
-        }
-        let body = Rect {
-            y: area.y + 1,
-            height: area.height - 1,
-            ..area
-        };
-        self.last_size = (body.height, body.width);
-        let mut error = None;
-        if !self.started {
-            self.started = true;
-            error = self
-                .new_tab(Kind::Claude, None)
-                .err()
-                .map(|err| format!("Can't start Claude Code: {err}"));
-        }
-        if self.tabs.is_empty() {
-            let hint = Paragraph::new(
-                "No tab open. Alt+T opens a terminal, Claude Code, Codex or another coding agent.",
-            )
-            .style(Style::new().fg(crate::theme::MUTED));
-            frame.render_widget(hint, area);
-            return error;
-        }
-        let titles: Vec<String> = self.tabs.iter().map(Tab::title).collect();
-        let marks: Vec<Span<'static>> = (self.tabs.iter())
-            .map(|tab| match tab {
-                Tab::Run(term) => mark(term.status()),
-                Tab::Menu { .. } => Span::raw(""),
-            })
-            .collect();
-        let (tabs, hits) = tab_line(&titles, &marks, self.active, area);
-        self.hits = hits;
-        frame.render_widget(Paragraph::new(tabs), Rect { height: 1, ..area });
-
-        match &mut self.tabs[self.active] {
-            Tab::Run(term) => term.draw(frame, body, focused, self.scroll_mode),
-            Tab::Menu { selected, .. } => self.choices = draw_menu(frame, body, *selected),
-        }
-        error
+    /// The number of the program that has just ended, for its pane to close.
+    pub fn on_exit(&mut self, id: u64) -> Option<u64> {
+        let term = self.list.iter_mut().find(|term| term.id == id)?;
+        term.reap();
+        Some(term.number)
     }
 }
 
-/// The icon at the end of a tab for what its program is doing: working, waiting on the user,
+/// The icon beside a program's title for what it's doing: working, waiting on the user,
 /// done or failed.
 pub fn mark(status: Status) -> Span<'static> {
     let (icon, style) = match status {
@@ -1366,36 +986,6 @@ pub fn mark(status: Status) -> Span<'static> {
 /// The menu's chosen row and the Install button.
 pub fn button_style() -> Style {
     (Style::new().bg(crate::theme::accent()).fg(Color::Black)).add_modifier(Modifier::BOLD)
-}
-
-/// The new tab's question, in the middle of where the program will run. Returns where each
-/// choice is, for clicks.
-fn draw_menu(frame: &mut Frame, area: Rect, selected: usize) -> TabHits {
-    let choices: Vec<String> = (MENU_KEYS.chars().zip(Kind::all()))
-        .map(|(key, kind)| format!("  {key} {}  ", kind.label()))
-        .collect();
-    let width = (choices.iter().map(String::len).max().unwrap_or(0) as u16 + 8).min(area.width);
-    let height = choices.len() as u16 + 2;
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + area.height.saturating_sub(height) / 2;
-    let title = Line::styled("What should this tab run?", Style::new().fg(Color::Gray));
-    frame.render_widget(
-        Paragraph::new(title).centered(),
-        Rect::new(area.x, y, area.width, 1).intersection(area),
-    );
-    let mut hits = Vec::new();
-    for (index, choice) in choices.iter().enumerate() {
-        let row = Rect::new(x, y + 2 + index as u16, width, 1).intersection(area);
-        let style = if index == selected {
-            button_style()
-        } else {
-            Style::new().fg(Color::White)
-        };
-        let text = format!("{choice:<width$}", width = width as usize);
-        frame.render_widget(Paragraph::new(text).style(style), row);
-        hits.push((index, row));
-    }
-    TabHits(hits)
 }
 
 /// The bytes a terminal sends for a key press.
