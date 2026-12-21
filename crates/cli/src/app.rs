@@ -44,7 +44,7 @@ use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
 use crate::modal::{Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
-use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared, Sweep};
+use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared, Sweep, Tape};
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -1878,6 +1878,10 @@ impl App {
                 );
             }
             Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::AskTape => {
+                let title = "Follow a symbol's trades: binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
+                self.modal = Some(Modal::input(title, "", Then::Tape));
+            }
             Cmd::AskChart => {
                 let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
                 self.modal = Some(Modal::input(title, "", Then::Chart));
@@ -2565,6 +2569,19 @@ impl App {
                     match self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
                         Some(chart) => chart.set_symbol(symbol),
                         None => self.run(Cmd::Chart(symbol, None, true)),
+                    }
+                }
+            }
+            Then::Tape => {
+                let symbol = symbol_text(value);
+                if !symbol.is_empty() {
+                    quantika_run::tape::check(&symbol)?;
+                    let id = self.focus;
+                    match self.panes.get_mut(&id).and_then(Pane::is_mut::<Tape>) {
+                        Some(tape) => tape.set_symbol(symbol),
+                        None => {
+                            self.show(json!({"pane": "tape", "symbol": symbol}), true);
+                        }
                     }
                 }
             }

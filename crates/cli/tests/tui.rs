@@ -602,6 +602,21 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
 }
 
 #[test]
+fn a_tape_says_which_symbols_have_one() {
+    let desk = Desk::new("tape");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Tape");
+    tui.sees("Follow a symbol's trades").send("spy").send(ENTER);
+    tui.sees("Yahoo has no live trades: name a venue's, like alpaca:SPY");
+    // One that needs keys, which this home hasn't: it says so in the pane, and the rest goes on.
+    tui.send(ENTER).sees("Follow a symbol's trades");
+    tui.send("alpaca:spy").send(ENTER).sees("2 alpaca:SPY tape");
+    tui.sees("QUANTIKA_ALPACA_KEY").sees("r tries again.");
+    tui.send(&go(LEFT)).send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.quit();
+}
+
+#[test]
 fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     let desk = Desk::new("shell");
     let tui = desk.start();
