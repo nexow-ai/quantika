@@ -647,6 +647,26 @@ fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
 }
 
 #[test]
+fn the_watchlist_s_correlation_comes_from_daily_bars() {
+    let desk = Desk::new("correlation");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Correlation");
+    // Every symbol has the same history here.
+    tui.sees("over 120 days")
+        .sees("moved closely together")
+        .sees("›1.00‹");
+    tui.send("d").sees("last 250 days").sees("over 199 days");
+    tui.send(DOWN).send(DOWN).send(ENTER).sees("· 1d · 299.00");
+    let asked = desk.asked();
+    let histories: Vec<&str> = asked.lines().filter(|url| url.contains("/v8/")).collect();
+    let mut once = histories.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), histories.len(), "each symbol's once:\n{asked}");
+    tui.quit();
+}
+
+#[test]
 fn a_tape_says_which_symbols_have_one() {
     let desk = Desk::new("tape");
     let tui = desk.start();

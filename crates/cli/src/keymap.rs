@@ -162,6 +162,7 @@ const SWEEP: Place = Kind("sweep");
 const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
 const MONTE_CARLO: Place = Kind("monte-carlo");
+const CORRELATION: Place = Kind("correlation");
 const REPLAY: Place = Kind("replay");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
@@ -207,6 +208,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
     open("Open a tape: live quotes and trades", "tape"),
+    open("Open the watchlist's correlation", "correlation"),
     open("Open the strategies", "strategies"),
     open("Open the data and venues", "data"),
     open("Open a backtest", "backtest"),
@@ -261,6 +263,9 @@ pub const COMMANDS: &[Command] = &[
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),
     keys("Tape: connect again", "r", TAPE, &[(Char('r'), NONE)]),
+    keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
+    keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
+    keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
     keys("Backtest: a Monte Carlo of the run's trades", "m", RUN, &[(Char('m'), NONE)]),
