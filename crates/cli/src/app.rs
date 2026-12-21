@@ -1326,7 +1326,7 @@ impl App {
     }
 
     /// Saves what's open, when it has changed, so closing the window loses none of it.
-    fn save_session(&mut self) {
+    pub fn save_session(&mut self) {
         let now = session::save(&self.root, &self.terms, &self.monitor);
         if now == self.session || self.fresh {
             return;

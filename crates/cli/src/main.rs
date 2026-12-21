@@ -335,6 +335,7 @@ fn event_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if app.should_quit {
+            app.save_session(); // What was opened since the last tick.
             break;
         }
         if !app.to_terminal.is_empty() {
