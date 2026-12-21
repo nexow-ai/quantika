@@ -652,6 +652,33 @@ fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
 }
 
 #[test]
+fn panes_swap_with_alt_m_and_by_dropping_a_title_on_another() {
+    let desk = Desk::new("swap");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Runs");
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 Runs", (80, 0));
+    // Runs, focused, goes left; then the two go one over the other.
+    tui.send(&alt('m')).sees("Move: ←→↑↓");
+    tui.send(&format!("\x1b[{LEFT}"));
+    tui.pane_at("1 Runs", (0, 0))
+        .pane_at("2 Watchlist", (80, 0));
+    tui.send("r").send(ENTER).loses("Move: ←→↑↓");
+    let (_, below) = tui.find(" 2 Watchlist ");
+    tui.pane_at("1 Runs", (0, 0))
+        .pane_at("2 Watchlist", (0, below));
+    // Watchlist's title dropped on Runs puts it back on top.
+    tui.drag((3, below), (40, 5));
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 Runs", (0, below));
+    tui.quit();
+    let tui = desk.open();
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 Runs", (0, below));
+    tui.quit();
+}
+
+#[test]
 fn an_alert_fires_once_and_stays_fired() {
     let desk = Desk::new("alert");
     let tui = desk.start();

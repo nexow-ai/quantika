@@ -186,6 +186,12 @@ pub const COMMANDS: &[Command] = &[
     keys("Split: a new pane above", "Alt+Shift+↑", Here, &[(Up, ALT_SHIFT)]),
     keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
+    keys(
+        "Move the focused pane: arrows swap it, R turns its split",
+        "Alt+M",
+        Here,
+        &[(Char('m'), ALT)],
+    ),
     layout("Give the panes even sizes", Action::Even),
     layout("Classic three panes: lists, programs, the rest", Action::Classic),
     keys("Close the focused pane", "Alt+W", Here, &[(Char('w'), ALT)]),
