@@ -8,6 +8,7 @@ mod chart;
 mod data;
 mod job;
 mod live;
+mod monte_carlo;
 mod pictures;
 mod program;
 mod run;
@@ -47,6 +48,7 @@ use crate::usage::Usage;
 pub use bars::TIMEFRAMES;
 pub use chart::Chart;
 pub use live::LiveRun;
+pub use monte_carlo::MonteCarlo;
 pub use program::Program;
 pub use run::RunPane;
 pub use sweep::Sweep;
@@ -125,6 +127,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/><path d="M9.2 9.2h5.6v5.6H9.2zM14.8 3.5h5.7v5.7h-5.7z" fill="currentColor"/>"#,
         glyph: "▩",
         open: |_, saved| Ok(Box::new(Sweep::open(saved))),
+    },
+    Kind {
+        key: "monte-carlo",
+        name: "Monte Carlo",
+        about: "How much of a backtest was luck",
+        icon: r#"<path d="M3 13c5-1 9-4 18-9M3 13c6-.3 11-1.500 18-3M3 13c6 .5 11 1.500 18 3M3 13c5 1.500 9 4.500 18 7"/><circle cx="3.500" cy="13" r="1.500" fill="currentColor"/>"#,
+        glyph: "∝",
+        open: |_, saved| Ok(Box::new(MonteCarlo::open(saved))),
     },
     Kind {
         key: "runs",
@@ -278,6 +288,10 @@ pub enum Cmd {
     AskSweep(Option<String>),
     /// Run this backtest.
     Backtest(String),
+    /// A Monte Carlo to edit before it runs: this one, or else of the last backtest.
+    AskMonteCarlo(Option<String>),
+    /// The Monte Carlo of this run's trades.
+    MonteCarlo(i64),
     /// Build the project's strategies again.
     BuildStrategies,
     OpenRun(i64),

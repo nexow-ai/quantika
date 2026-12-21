@@ -13,7 +13,7 @@ use ratatui::widgets::{Cell, Paragraph, Wrap};
 
 use super::pictures::{Lines, Pictures, ago, money, short};
 use super::{Action, Cmd, Shared, View, right};
-use crate::chart::Series;
+use crate::chart::{Fill, Series};
 use crate::live::{Run, Update};
 use crate::theme::{FALL, MUTED, RISE};
 use crate::ui;
@@ -250,12 +250,13 @@ impl View for Live {
         // ponytail: drawn and sent again on each new equity; draw it once a second if that's
         // too often.
         let lines = Lines {
+            along: None,
             title: None,
             key: format!("live {} {:?}", points.len(), points.last()),
             series: vec![Series {
                 points,
                 color: ui::direction_color(pnl),
-                fill: true,
+                fill: Fill::Under,
             }],
             marks: Vec::new(),
             label: &money,

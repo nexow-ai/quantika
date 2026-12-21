@@ -216,3 +216,37 @@ fn a_sweep_tries_values_around_a_backtests_and_keeps_those_of_a_sweep() {
     assert!(under.unwrap().contains("✗ slow="), "{shown}");
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn a_monte_carlo_is_a_backtest_and_how_often_its_trades_are_drawn() {
+    let spec = "sma_cross --symbols SPY --interval 1d --paths 500 fast=5 --seed 3";
+    let form = Form::new(Kind::MonteCarlo, spec, commands::infos());
+    assert!(form.more, "the seed is under More options");
+    assert_eq!(form.words(), words(spec));
+    let shown = screen(&form);
+    assert!(
+        shown.contains("New Monte Carlo") && shown.contains("Times drawn"),
+        "{shown}"
+    );
+    let (home, catalog) = catalog("monte-carlo");
+    let mut form = Form::new(
+        Kind::MonteCarlo,
+        "sma_cross --symbols SPY",
+        commands::infos(),
+    );
+    let row = (form.rows().iter())
+        .position(|row| matches!(row, Row::Field(at) if form.fields[*at].label == "Times drawn"));
+    form.click(row.unwrap());
+    retype(&mut form, "0");
+    assert_eq!(form.check(&catalog), None);
+    let shown = screen(&form);
+    let under = shown
+        .lines()
+        .skip_while(|line| !line.contains("Times drawn"))
+        .nth(1);
+    assert!(
+        under.unwrap().contains("✗ --paths is a number from 1"),
+        "{shown}"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

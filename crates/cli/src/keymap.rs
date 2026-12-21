@@ -161,6 +161,7 @@ const RUNS: Place = Kind("runs");
 const SWEEP: Place = Kind("sweep");
 const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
+const MONTE_CARLO: Place = Kind("monte-carlo");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -209,6 +210,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the data and venues", "data"),
     open("Open a backtest", "backtest"),
     open("Open a sweep map", "sweep"),
+    open("Open a Monte Carlo of a backtest", "monte-carlo"),
     open("Open the runs, to sort and compare", "runs"),
     open("Open the live run", "live"),
     open("Open an OANDA account", "account"),
@@ -258,6 +260,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Tape: connect again", "r", TAPE, &[(Char('r'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
+    keys("Backtest: a Monte Carlo of the run's trades", "m", RUN, &[(Char('m'), NONE)]),
     keys("Backtest: delete the run", "x", RUN, &[(Char('x'), NONE)]),
     keys("Sweep map: backtest the selected cell, or run the sweep", "Enter", SWEEP, &[(Enter, NONE)]),
     keys("Sweep map: the next metric", "m", SWEEP, &[(Char('m'), NONE)]),
@@ -267,9 +270,13 @@ pub const COMMANDS: &[Command] = &[
     keys("Sweep map: edit it and run it again", "e", SWEEP, &[(Char('e'), NONE)]),
     keys("Sweep map: run it again", "r", SWEEP, &[(Char('r'), NONE)]),
     keys("Sweep map: stop the sweep", "s", SWEEP, &[(Char('s'), NONE)]),
+    keys("Monte Carlo: run it, or draw others", "Enter", MONTE_CARLO, &[(Enter, NONE)]),
+    keys("Monte Carlo: edit it and run it again", "e", MONTE_CARLO, &[(Char('e'), NONE)]),
+    keys("Monte Carlo: stop it", "s", MONTE_CARLO, &[(Char('s'), NONE)]),
     keys("Runs: open the selected one", "Enter", RUNS, &[(Enter, NONE)]),
     keys("Runs: mark the selected one to compare its equity", "Space", RUNS, &[(Char(' '), NONE)]),
     keys("Runs: sort by the next column", "s", RUNS, &[(Char('s'), NONE)]),
+    keys("Runs: a Monte Carlo of the selected one", "m", RUNS, &[(Char('m'), NONE)]),
     keys("Runs: backtest a new one", "n", RUNS, &[(Char('n'), NONE)]),
     keys("Runs: delete the selected one", "x", RUNS, &[(Char('x'), NONE)]),
     keys("Live: edit the run and start it", "e", LIVE, &[(Char('e'), NONE)]),

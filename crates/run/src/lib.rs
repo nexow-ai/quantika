@@ -43,23 +43,32 @@ pub fn main(strategies: &'static [(&'static str, Entry)]) -> ExitCode {
     }
 }
 
+/// Whether `args` ask for JSON, and the rest of them.
+fn json_or_text(args: &[String]) -> (bool, Vec<String>) {
+    let rest: Vec<String> = (args.iter().filter(|arg| *arg != "--json"))
+        .cloned()
+        .collect();
+    (rest.len() < args.len(), rest)
+}
+
 fn run_here(command: &str, args: &[String]) -> Result<(), String> {
     let said = match command {
         "strategies" if args == ["--json"] => commands::strategies_json(),
         "strategies" => commands::strategies(),
         "backtest" => commands::report_text(&commands::backtest(&catalog()?, args)?),
         "sweep" => {
-            let words: Vec<String> = (args.iter().filter(|arg| *arg != "--json"))
-                .cloned()
-                .collect();
+            let (json, words) = json_or_text(args);
             let swept = commands::sweep(&catalog()?, &words)?;
-            match words.len() < args.len() {
+            match json {
                 true => swept.json(),
                 false => swept.text(),
             }
         }
         "walk" => commands::walk(&catalog()?, args)?,
-        "mc" => commands::mc(&catalog()?, args)?,
+        "mc" => match json_or_text(args) {
+            (true, words) => commands::mc_json(&catalog()?, &words)?,
+            (false, words) => commands::mc(&catalog()?, &words)?,
+        },
         "live" => {
             println!("Ctrl+C stops the run.");
             live::serve(&catalog()?, args, stop_on_signal())?

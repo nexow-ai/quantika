@@ -177,6 +177,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "backtest", "run": 1}),
         json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10 slow=50,100"}),
         json!({"pane": "tape", "symbol": "binance:BTCUSDT"}),
+        json!({"pane": "monte-carlo", "spec": "sma_cross --symbols SPY --paths 500"}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
     ]);
@@ -713,7 +714,7 @@ fn a_sweep_stops_and_says_why_it_failed() {
     rig.press(&mut pane, KeyCode::Enter);
     until("running", || runs(&rig, "started"));
     let rows = rig.rows(&mut pane, 80, 20).join("\n");
-    assert!(rows.contains("Running 2 backtests… "), "{rows}");
+    assert!(rows.contains("Running its 2 backtests… "), "{rows}");
     rig.press(&mut pane, KeyCode::Char('s'));
     until("over", || !runs(&rig, "started"));
     assert!(rig.rows(&mut pane, 80, 20).join("\n").contains("Stopped."));
@@ -902,4 +903,151 @@ fn a_tape_that_ends_says_why_and_connects_again_when_asked() {
     assert_eq!(tries(&rig), 1, "not over and over by itself");
     rig.press(&mut pane, KeyCode::Char('r'));
     until("tried again", || tries(&rig) == 2);
+}
+
+/// What quantika-cli would say of `trades` trades that mostly won.
+fn drawn(trades: u64) -> Value {
+    let moments: Vec<u64> = (0..=trades).collect();
+    let fan: Vec<Vec<f64>> = (moments.iter())
+        .map(|&at| {
+            [-0.02, -0.01, 0.01, 0.02, 0.03]
+                .map(|by| by * at as f64)
+                .to_vec()
+        })
+        .collect();
+    let last = fan[fan.len() - 1].clone();
+    let traded: Vec<f64> = moments.iter().map(|&at| at as f64 * 0.015).collect();
+    json!({
+        "backtest": "sma_cross --symbols SPY",
+        "trades": trades,
+        "paths": 500,
+        "seed": 1,
+        "shares": [0.05, 0.25, 0.5, 0.75, 0.95],
+        "moments": moments,
+        "fan": fan,
+        "traded": traded,
+        "lost": 0.2345,
+        "total_return": {"traded": traded[traded.len() - 1], "shares": last},
+        "max_drawdown": {"traded": 0.1234, "shares": [0.05, 0.1, 0.15, 0.2, 0.4]},
+        "notes": ["USD from Yahoo"],
+        "seconds": 0.5,
+    })
+}
+
+#[test]
+fn a_monte_carlo_says_the_chance_of_a_loss_and_draws_others_when_asked() {
+    let mut rig = Rig::new("monte-carlo");
+    let quantika = rig.root.join("bin/quantika-cli");
+    fs::write(rig.root.join("said"), drawn(20).to_string()).unwrap();
+    stub(&quantika, "#!/bin/sh\necho \"$@\" >> asked\ncat said\n");
+    rig.shared.quantika = quantika.clone();
+    let spec = "sma_cross --symbols SPY --paths 500";
+    let mut pane = rig.open(json!({"pane": "monte-carlo", "spec": spec}));
+    let waiting = rig.rows(&mut pane, 100, 30).join("\n");
+    assert!(
+        waiting.contains("Enter runs a backtest and draws its trades 500 times."),
+        "{waiting}"
+    );
+    assert!(
+        !rig.root.join("asked").exists(),
+        "it runs only when asked to"
+    );
+    let run = |rig: &mut Rig, pane: &mut Pane| {
+        rig.press(pane, KeyCode::Enter);
+        until("done", || {
+            pane.view.tend(&mut rig.shared);
+            pane.view
+                .actions()
+                .iter()
+                .any(|(name, _)| *name == "↵ Draw others")
+        });
+    };
+    run(&mut rig, &mut pane);
+    let shown = rig.rows(&mut pane, 110, 40).join("\n");
+    for part in [
+        "Chance of a loss 23.45%",
+        "As traded 30.00%",
+        "Middle path 20.00%",
+        "20 trades drawn 500 times in 0.50 s · drawdowns from trade to trade · USD from Yahoo",
+        "So few trades say little about the next ones",
+        "as traded        5%       25%       50%       75%       95%",
+        "return          30.00%   -40.00%   -20.00%    20.00%    40.00%    60.00%",
+        "max drawdown    12.34%     5.00%    10.00%    15.00%    20.00%    40.00%",
+        "━ as traded  ━ middle path  ▓ half of them  ░ nine in ten",
+        "0 trades",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    // Narrow, the worst and the middle stay longest, whole.
+    let narrow = rig.rows(&mut pane, 46, 40).join("\n");
+    assert!(
+        narrow.contains("-40.00%") && narrow.contains("20.00%"),
+        "{narrow}"
+    );
+    for (width, height) in [(1, 1), (18, 4), (18, 12), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+
+    // Others: the next seed, in the place of the last.
+    run(&mut rig, &mut pane);
+    run(&mut rig, &mut pane);
+    let asked = fs::read_to_string(rig.root.join("asked")).unwrap();
+    let seeds: Vec<&str> = asked.lines().collect();
+    assert_eq!(
+        seeds,
+        [
+            format!("mc {spec} --json"),
+            format!("mc {spec} --seed 2 --json"),
+            format!("mc {spec} --seed 3 --json"),
+        ]
+    );
+    assert_eq!(pane.saved(&rig.shared)["spec"], format!("{spec} --seed 3"));
+    let Cmd::AskMonteCarlo(Some(edited)) = rig.press(&mut pane, KeyCode::Char('e')) else {
+        panic!("e edits it");
+    };
+    assert_eq!(edited, format!("{spec} --seed 3"));
+
+    // Enough trades aren't called few, and what can't be read says so.
+    fs::write(rig.root.join("said"), drawn(30).to_string()).unwrap();
+    run(&mut rig, &mut pane);
+    assert!(
+        !rig.rows(&mut pane, 110, 40)
+            .concat()
+            .contains("So few trades")
+    );
+    for (script, why) in [
+        (
+            "echo 'quantika-cli: it closed no trades to draw from' >&2; exit 1",
+            "it closed no trades",
+        ),
+        ("echo '{\"trades\": 3}'", "unreadable Monte Carlo"),
+    ] {
+        stub(&quantika, &format!("#!/bin/sh\n{script}\n"));
+        rig.press(&mut pane, KeyCode::Enter);
+        until("told", || {
+            pane.view.tend(&mut rig.shared);
+            rig.rows(&mut pane, 80, 20).concat().contains(why)
+        });
+    }
+}
+
+#[test]
+fn a_run_s_monte_carlo_is_asked_from_its_pane_and_from_the_runs() {
+    let mut rig = Rig::new("ask-monte-carlo");
+    let mut run = rig.open(json!({"pane": "backtest", "run": 1}));
+    assert!(matches!(
+        rig.press(&mut run, KeyCode::Char('m')),
+        Cmd::MonteCarlo(1)
+    ));
+    let mut none = rig.open(json!({"pane": "backtest"}));
+    assert!(matches!(
+        rig.press(&mut none, KeyCode::Char('m')),
+        Cmd::None
+    ));
+    let mut runs = rig.open(json!({"pane": "runs"}));
+    rig.rows(&mut runs, 100, 20);
+    assert!(matches!(
+        rig.press(&mut runs, KeyCode::Char('m')),
+        Cmd::MonteCarlo(2)
+    ));
 }

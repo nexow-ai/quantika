@@ -602,6 +602,33 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
 }
 
 #[test]
+fn a_backtest_goes_on_to_its_monte_carlo() {
+    let desk = Desk::new("monte-carlo");
+    let tui = desk.start();
+    tui.send(&split(RIGHT))
+        .pick("Backtest")
+        .sees("New backtest");
+    tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
+    tui.send(DOWN).send(DOWN).send("\x155");
+    tui.send(DOWN).send("\x1520").send(ENTER);
+    tui.sees("2 run #1").sees("Trades 3");
+    // From the run, and it keeps no other.
+    tui.send("m").sees("sma_cross Monte Carlo");
+    tui.sees("3 trades drawn 10000 times in ");
+    tui.sees("Chance of a loss ").sees("So few trades");
+    tui.sees("0 trades").sees("return").sees("max drawdown");
+    tui.send(ENTER).sees("3 trades drawn 10000 times in ");
+    tui.send(&split(BELOW)).pick("Runs").sees("▼#").sees("#1");
+    assert!(!tui.text().contains("#2 "), "{}", tui.text());
+    // Its form, for one of its own.
+    tui.send(&alt('t'))
+        .pick("Monte Carlo")
+        .sees("New Monte Carlo");
+    tui.sees("Times drawn").send(ESC).loses("Times drawn");
+    tui.quit();
+}
+
+#[test]
 fn a_tape_says_which_symbols_have_one() {
     let desk = Desk::new("tape");
     let tui = desk.start();

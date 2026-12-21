@@ -57,7 +57,7 @@ fn a_drawdown_fills_up_to_zero_and_fills_are_marked_at_their_prices() {
     let drawdown = Series {
         points: vec![(0.0, 0.0), (1.0, -10.0), (2.0, 0.0)],
         color: FALL,
-        fill: true,
+        fill: Fill::Under,
     };
     let over = ((0.0, 2.0), (-10.0, 0.0));
     let buy = Mark {
@@ -94,4 +94,20 @@ fn an_indicator_s_line_is_drawn_at_its_values() {
     let image = render(&plot, 100, 100).unwrap();
     let row = (prices_height(100) * 0.8) as u32;
     assert_eq!(at(&image, 50, row), theme::pixel(OVERLAY));
+}
+
+#[test]
+fn a_shape_is_filled_inside_and_has_no_line() {
+    // A band across the middle: from 4 to 6 of 0 to 10.
+    let band = Series {
+        points: vec![(0.0, 6.0), (10.0, 6.0), (10.0, 4.0), (0.0, 4.0)],
+        color: RISE,
+        fill: Fill::Shape,
+    };
+    let image = lines(&[band], &[], ((0.0, 10.0), (0.0, 10.0)), 100, 100).unwrap();
+    let alpha = |y: u32| image.get_pixel(50, y).0[3];
+    assert_eq!((alpha(20), alpha(80)), (0, 0), "nothing over or under it");
+    let inside = alpha(50);
+    assert!((1..100).contains(&inside), "faint: {inside}");
+    assert!((38..=62).all(|y| alpha(y) <= inside), "no line around it");
 }
