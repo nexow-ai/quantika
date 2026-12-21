@@ -203,6 +203,24 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
             Some(adjusted) if close != 0.0 => adjusted / close,
             _ => 1.0,
         } * scale;
+        // What Yahoo calls the close of a currency's daily bar has been its price as the day
+        // starts since about 2010: 0.01% from the bar's own open, where the next one's is 0.3%
+        // away. A currency trades around the clock, so it closes where the next day opens, as
+        // Yahoo's own closes did until then. The day going on now has its last price.
+        let close = match class == AssetClass::Fx && interval == Interval::D1 {
+            false => close,
+            true => {
+                // Not a second row of the same day, as Yahoo gives now and then.
+                let mut next = (times.iter().zip(opens).skip(i + 1))
+                    .filter(|(at, _)| at.as_i64() > Some(time))
+                    .filter_map(|(_, open)| open.as_f64());
+                match next.find(|open| *open > 0.0) {
+                    Some(open) => open,
+                    None if meta["regularMarketTime"].as_i64() == Some(time) => close,
+                    None => continue, // Its close isn't known yet.
+                }
+            }
+        };
         let price = |x: f64| Price::from_f64(x * factor);
         let (open, high, low, close) = (price(open), price(high), price(low), price(close));
         bars.push(Bar {
@@ -524,6 +542,55 @@ mod tests {
         );
         let all = parse_chart(&json, "SPY", Interval::D1, 6 * DAY).unwrap();
         assert_eq!(all.bars.len(), 4, "day 4 has closed");
+    }
+
+    #[test]
+    fn a_currency_s_day_closes_where_the_next_opens() {
+        // Each closes about where it opened, as Yahoo has them, but for the last, going on now.
+        let live = 5 * 86400 + 74_100;
+        let json = json!({ "chart": { "result": [{
+            "meta": { "currency": "USD", "instrumentType": "CURRENCY", "priceHint": 4,
+                "regularMarketTime": live },
+            "timestamp": [86400, 2 * 86400, 2 * 86400, 3 * 86400, 4 * 86400, live],
+            "indicators": { "quote": [{
+                "open":   [1.10, 1.12, 1.13, null, 1.11, 1.15],
+                "high":   [1.11, 1.14, 1.14, null, 1.13, 1.17],
+                "low":    [1.09, 1.10, 1.10, null, 1.10, 1.14],
+                "close":  [1.10, 1.12, 1.13, null, 1.11, 1.16],
+            }] },
+        }], "error": null }});
+        let parse = |interval, now| {
+            let history = parse_chart(&json, "EURUSD=X", interval, now).unwrap();
+            let bar = |b: &Bar| {
+                let prices = [b.open, b.high, b.low, b.close].map(Price::to_f64);
+                (b.ts / DAY, prices)
+            };
+            history.bars.iter().map(bar).collect::<Vec<_>>()
+        };
+        let mut days = vec![
+            (1, [1.10, 1.12, 1.09, 1.12]), // Its high reaches up to its close.
+            (2, [1.13, 1.14, 1.10, 1.11]), // Of two rows the last, and past the day without one.
+            (4, [1.11, 1.15, 1.10, 1.15]),
+        ];
+        assert_eq!(parse(Interval::D1, 6 * DAY), days);
+        // Long after, with the market closed since, the last one's price is its close.
+        days.push((5, [1.15, 1.17, 1.14, 1.16]));
+        assert_eq!(parse(Interval::D1, 9 * DAY), days);
+        // A last one that isn't going on has no close to go by.
+        let mut past = json.clone();
+        past["chart"]["result"][0]["meta"]["regularMarketTime"] = json!(live + 9 * 86400);
+        let bars = parse_chart(&past, "EURUSD=X", Interval::D1, 9 * DAY)
+            .unwrap()
+            .bars;
+        assert_eq!(bars.len(), 3);
+        // Weekly bars close where they say, and so do other instruments' daily ones.
+        assert_eq!(parse(Interval::W1, 30 * DAY)[0].1[3], 1.10);
+        let mut index = json.clone();
+        index["chart"]["result"][0]["meta"]["instrumentType"] = json!("INDEX");
+        let bars = parse_chart(&index, "DX-Y.NYB", Interval::D1, 6 * DAY)
+            .unwrap()
+            .bars;
+        assert_eq!(bars[0].close.to_f64(), 1.10);
     }
 
     #[test]
