@@ -4,7 +4,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::instrument::InstrumentId;
 use crate::num::{Money, Price, Qty};
-use crate::order::{Fill, OrderId};
+use crate::order::{Fill, OrderId, Side};
 use crate::time::Ts;
 
 /// One bar, as stored on disk: 48 bytes, read zero-copy from a memory map. `ts` is when the bar
@@ -36,6 +36,8 @@ pub struct Trade {
     pub ts: Ts,
     pub price: Price,
     pub qty: Qty,
+    /// Whether whoever didn't wait bought or sold, where the venue says. Not kept with ticks.
+    pub taker: Option<Side>,
 }
 
 /// What the engine reacts to: market data, and what venues say of our orders.

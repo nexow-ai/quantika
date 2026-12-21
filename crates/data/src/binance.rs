@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use quantika_core::time::{DAY, civil_from_days, days_from_civil, fmt_date, now};
 use quantika_core::{
-    AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Trade, Ts,
+    AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Side, Trade, Ts,
 };
 use serde_json::Value;
 
@@ -387,6 +387,10 @@ fn parse_message(
                 ts: data["T"].as_i64()? * MS,
                 price: price(&data["p"])?,
                 qty: qty(&data["q"])?,
+                taker: data["m"].as_bool().map(|maker_bought| match maker_bought {
+                    true => Side::Sell,
+                    false => Side::Buy,
+                }),
             },
         }),
         "kline" if data["k"]["x"] == true => {
@@ -626,8 +630,13 @@ mod tests {
             panic!("not a trade")
         };
         assert_eq!(
-            (trade.ts, trade.qty),
-            (1_797_189_660_322 * MS, Qty::from_f64(1.016))
+            (trade.ts, trade.qty, trade.taker),
+            (
+                1_797_189_660_322 * MS,
+                Qty::from_f64(1.016),
+                Some(Side::Sell)
+            ),
+            "the buyer waited, so it was sold"
         );
 
         let kline = |closed: bool| {

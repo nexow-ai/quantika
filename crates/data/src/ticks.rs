@@ -89,6 +89,7 @@ impl Tick {
                     ts: self.ts,
                     price: self.price,
                     qty: self.qty,
+                    taker: None,
                 },
             }),
             _ => None,
@@ -343,6 +344,7 @@ mod tests {
                 ts,
                 price: Price::from_f64(price),
                 qty: Qty::from_f64(0.25),
+                taker: None,
             },
         }
     }

@@ -446,6 +446,7 @@ mod tests {
             ts: 0,
             price: p(price),
             qty: Qty::from_f64(qty),
+            taker: None,
         }
     }
 
