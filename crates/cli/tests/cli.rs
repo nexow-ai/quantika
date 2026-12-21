@@ -197,6 +197,33 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert_eq!(mine["runs"].as_array().unwrap().len(), 2);
     assert_eq!(mine["runs"], theirs["runs"]);
 
+    // Its Monte Carlo as JSON too, which keeps no run.
+    let count = || {
+        stdout(&cli_in(
+            &project,
+            &home,
+            &["backtest", "buy_hold", "--symbols", "SPY"],
+        ))
+    };
+    let last = |text: String| -> i64 { text.rsplit_once('#').unwrap().1.trim().parse().unwrap() };
+    let before = last(count());
+    let args = [
+        "mc",
+        "mine",
+        "--symbols",
+        "SPY",
+        "fast=5",
+        "slow=20",
+        "--paths",
+        "300",
+        "--json",
+    ];
+    let said: serde_json::Value =
+        serde_json::from_str(&stdout(&cli_in(&project, &home, &args))).unwrap();
+    assert_eq!((&said["paths"], &said["trades"]), (&300.into(), &3.into()));
+    assert_eq!(said["fan"].as_array().unwrap().len(), 4);
+    assert_eq!(last(count()), before + 1, "only the one that counts them");
+
     // Elsewhere it isn't there.
     let args = ["backtest", "mine", "--symbols", "SPY"];
     let err = stderr(&cli(&home, &args));
