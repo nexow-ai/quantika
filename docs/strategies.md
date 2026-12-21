@@ -141,9 +141,9 @@ past.
 ## Tuning one
 
 Three commands take `backtest`'s words and look past a single run, on every core. `sweep` and
-`walk` read bars only, not `--ticks`. In the terminal app, a Sweep map pane runs sweeps, and the
-Runs popover's walk and Monte Carlo rows type the command for the last backtest at a new
-terminal's prompt, to edit, then run with Enter.
+`walk` read bars only, not `--ticks`. In the terminal app, a Sweep map pane runs sweeps and a Monte
+Carlo pane runs `mc`, and the Runs popover's walk row types the command for the last backtest at a
+new terminal's prompt, to edit, then run with Enter.
 
 ### Sweeps
 
@@ -200,3 +200,9 @@ Each trade pays its share of the fees that opened it and of the fee that closed 
 trades only: a position still open at the end isn't drawn, drawdown is measured from one trade's
 close to the next, and trades that overlap count one after the other. With one symbol and every
 position closed by the end, its "as traded" total return is the backtest's, fees and all.
+
+`--json` prints it for programs, with how the paths spread after each trade, or at 200 of them
+where there are more, and doesn't keep the run. The app's Monte Carlo pane draws that as a fan:
+nine paths in ten are inside it, half of them in its darker middle, and the trades as they came go
+through it as a white line. `m` on a backtest, or on a row of the runs, opens it. Enter draws
+others, with the next seed: what changes much from one to the next isn't to be trusted.
