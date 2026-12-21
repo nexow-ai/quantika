@@ -4,6 +4,32 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.21.0](https://github.com/nexow-ai/quantika/compare/v0.20.0...v0.21.0) (2026-12-21)
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** panes have no tabs, so Alt+an arrow goes between panes, Alt+Shift+Left and Right split instead of resizing, and Alt+T changes what a pane shows. Shift+Left and Right and Ctrl+B now reach the program in a terminal pane. A new project asks what to show instead of starting Claude Code.
+
+### Features
+
+* **assets:** add dark and light 4k wallpapers ([8c411c4](https://github.com/nexow-ai/quantika/commit/8c411c4c5cba75252af1685ba3c9e705bae9168c))
+* **cli:** divide the screen with a tree of splits ([3367e64](https://github.com/nexow-ai/quantika/commit/3367e6406a8e51cff4dc3086104ecf1c608b12d5))
+* **cli:** give each thing a pane shows a view of its own ([8655f1b](https://github.com/nexow-ai/quantika/commit/8655f1b6370d405cd7039865a4bbcdca8d4e7f76))
+* **cli:** pick what a pane shows from a grid of options ([a9f3d86](https://github.com/nexow-ai/quantika/commit/a9f3d8659c2eb60c643c963e7c1dff6576a82b8b))
+* **cli:** replace the three fixed panes with one screen you split ([27d4d87](https://github.com/nexow-ai/quantika/commit/27d4d87d0ef43393e16e1a92c7ae3d45c10d4303))
+
+### Bug Fixes
+
+* **cli:** save the session on the way out ([0366d9c](https://github.com/nexow-ai/quantika/commit/0366d9c2e1be9c55ea0b952c44f6568297d9ad42))
+
+### Documentation
+
+* **site:** read the venues and agents from where they moved ([37c9e7c](https://github.com/nexow-ai/quantika/commit/37c9e7c87cd3ef8f059ecf031fed80b7e624bef3))
+
+### Tests
+
+* **cli:** drive the terminal app end to end in a pseudo-terminal ([1a73042](https://github.com/nexow-ai/quantika/commit/1a73042b06f9048befa86d9ab8e53e264e28a52c))
+
 ## [0.21.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.20.0...v0.21.0-dev.1) (2026-12-21)
 
 ### ⚠ BREAKING CHANGES
