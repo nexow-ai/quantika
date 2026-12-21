@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.23.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.22.0...v0.23.0-dev.1) (2026-12-21)
+
+### Features
+
+* **cli:** show how the watchlist moves together ([3f520ac](https://github.com/nexow-ai/quantika/commit/3f520ac8370d9bb27b40438c009ed10fdd2d24d8))
+
+### Code Refactoring
+
+* **cli:** draw any heat map with the sweep map's grid ([c63fe00](https://github.com/nexow-ai/quantika/commit/c63fe00edc60a55810fe94ae0efb7160aaf6ccba))
+
+### Documentation
+
+* describe the correlation pane and Yahoo's currency closes ([e43a35c](https://github.com/nexow-ai/quantika/commit/e43a35c35b3403e9abfd8f349b7bffeb2c9ca380))
+
 ## [0.22.0](https://github.com/nexow-ai/quantika/compare/v0.21.0...v0.22.0) (2026-12-21)
 
 ### Features
