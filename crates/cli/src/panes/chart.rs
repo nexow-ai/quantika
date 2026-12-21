@@ -371,52 +371,65 @@ impl View for Chart {
             overlay: filtered.get(start..start + count).unwrap_or_default(),
             cursor: cursor.map(|at| at - start),
             range,
+            marks: &[],
+            room: 0,
         };
         // ponytail: draws and sends the whole picture again on each change; keep a picture
         // of the bars and draw only the cursor over it if moving it gets slow.
         let render = |width, height| chart::render(&candles, width, height);
         let pixels = (self.pictures).picture(frame, picture, (0, drawn), render);
-        let (_, height) = media::cell_size();
         self.plot = Some((picture, start, count));
+        let last = (last.close.to_f64(), ui::direction_color(change));
+        draw_prices(frame, (picture, axis), (range, pixels.1), last, &price);
+        let at = |column: usize| start + column * count / columns.max(1);
+        draw_times(frame, (times.x, times.y, picture.width), |column| {
+            bars.get(at(column)).map(when)
+        });
+    }
+}
 
-        // Prices down the right, on every few rows of the prices' part, and the last one.
-        let rows = (chart::prices_height(pixels.1) / f32::from(height.max(1))) as u16;
-        let price_at = |row: u16| {
-            let middle =
-                (f32::from(row) + 0.5) * f32::from(height) / chart::prices_height(pixels.1);
-            range.1 - f64::from(middle) * (range.1 - range.0)
-        };
-        let gap = (rows / 5).max(2);
-        let x = picture.right();
-        for row in (0..rows).step_by(usize::from(gap)) {
-            let label = Paragraph::new(price(price_at(row)))
-                .style(muted)
-                .right_aligned();
-            frame.render_widget(label, Rect::new(x, plot.y + row, axis, 1));
-        }
-        let fraction = (range.1 - last.close.to_f64()) / (range.1 - range.0);
-        let row = (fraction * f64::from(chart::prices_height(pixels.1)) / f64::from(height)) as u16;
-        if row < plot.height {
-            let style = Style::new()
-                .fg(Color::Black)
-                .bg(ui::direction_color(change));
-            let label = Paragraph::new(price(last.close.to_f64()))
-                .style(style)
-                .right_aligned();
-            frame.render_widget(label, Rect::new(x, plot.y + row, axis, 1));
-        }
+/// Prices down the right of `picture`, `axis` columns wide, on every few rows of the prices'
+/// part of its `pixels`, and the last one in its color.
+pub(super) fn draw_prices(
+    frame: &mut Frame,
+    (picture, axis): (Rect, u16),
+    ((low, high), pixels): ((f64, f64), u32),
+    (last, color): (f64, Color),
+    price: &dyn Fn(f64) -> String,
+) {
+    let (_, cell) = media::cell_size();
+    let tall = f64::from(chart::prices_height(pixels)) / f64::from(cell.max(1));
+    let label =
+        |value: f64, style: Style| Paragraph::new(price(value)).style(style).right_aligned();
+    let x = picture.right();
+    for row in (0..tall as u16).step_by(usize::from((tall as u16 / 5).max(2))) {
+        let value = high - (f64::from(row) + 0.5) / tall * (high - low);
+        let label = label(value, Style::new().fg(MUTED));
+        frame.render_widget(label, Rect::new(x, picture.y + row, axis, 1));
+    }
+    let row = ((high - last) / (high - low) * tall) as u16;
+    if row < picture.height {
+        let label = label(last, Style::new().fg(Color::Black).bg(color));
+        frame.render_widget(label, Rect::new(x, picture.y + row, axis, 1));
+    }
+}
 
-        // Times along the bottom, as far apart as they are wide.
-        let sample = when(last);
-        let spacing = (sample.len() + 3) as u16;
-        let mut column = 0;
-        while column + spacing <= picture.width {
-            let at = start + usize::from(column) * count / columns.max(1);
-            let label = Paragraph::new(when(&bars[at])).style(muted);
-            let room = Rect::new(times.x + column, times.y, spacing, 1);
-            frame.render_widget(label, room);
-            column += spacing;
+/// What `when` says of the columns along a row, from its x, its y and its width, as far apart as
+/// they are wide.
+pub(super) fn draw_times(
+    frame: &mut Frame,
+    (x, y, width): (u16, u16, u16),
+    when: impl Fn(usize) -> Option<String>,
+) {
+    let mut column = 0;
+    while let Some(text) = when(usize::from(column)) {
+        let spacing = (text.len() + 3) as u16;
+        if column + spacing > width {
+            return;
         }
+        let text = Paragraph::new(text).style(Style::new().fg(MUTED));
+        frame.render_widget(text, Rect::new(x + column, y, spacing, 1));
+        column += spacing;
     }
 }
 

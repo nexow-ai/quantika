@@ -823,6 +823,12 @@ impl App {
         }
     }
 
+    /// Replays `what`, from its first bar unless a pane shows it already.
+    fn replay(&mut self, mut what: Value) {
+        (what["pane"], what["at"], what["nth"]) = (json!("replay"), json!(1), json!(0));
+        self.show(what, true);
+    }
+
     /// Draws the trades of the backtest `spec` at random, in the pane for it.
     fn monte_carlo(&mut self, spec: String) {
         let pane = json!({"pane": "monte-carlo", "spec": spec});
@@ -1866,6 +1872,19 @@ impl App {
                 let spec = spec.unwrap_or_else(|| self.spec.clone());
                 self.open_form(form::Kind::MonteCarlo, &spec);
             }
+            Cmd::AskReplay => {
+                let title = "Replay a run, #12, or a stored series: SPY, binance:BTCUSDT 1h";
+                let last = self
+                    .shared
+                    .runs
+                    .first()
+                    .map_or_else(String::new, |run| format!("#{}", run.id));
+                self.modal = Some(Modal::input(title, &last, Then::Replay));
+            }
+            Cmd::ReplayRun(id) => self.replay(json!({"run": id, "symbol": null, "interval": null})),
+            Cmd::ReplayBars(symbol, interval) => {
+                self.replay(json!({"run": null, "symbol": symbol, "interval": interval.name()}));
+            }
             Cmd::MonteCarlo(id) => {
                 let run = self.shared.runs.iter().find(|run| run.id == id);
                 if let Some(spec) = run.map(|run| run.spec.clone()) {
@@ -2599,6 +2618,34 @@ impl App {
                             self.show(json!({"pane": "tape", "symbol": symbol}), true);
                         }
                     }
+                }
+            }
+            Then::Replay => {
+                let mut words = value.split_whitespace();
+                let first = words.next().unwrap_or_default();
+                if let Ok(id) = first.trim_start_matches('#').parse::<i64>() {
+                    if !self.shared.runs.iter().any(|run| run.id == id) {
+                        return Err(format!("there's no run #{id}"));
+                    }
+                    self.run(Cmd::ReplayRun(id));
+                } else if !first.is_empty() {
+                    let symbol = symbol_text(first);
+                    let interval = match words.next() {
+                        Some(name) => {
+                            Interval::parse(name).ok_or_else(|| format!("no interval {name}"))?
+                        }
+                        None => Interval::D1,
+                    };
+                    let stored = (self.shared.series.iter()).any(|series| {
+                        series.interval == interval && commands::label(&series.instrument) == symbol
+                    });
+                    if !stored {
+                        let name = interval.name();
+                        return Err(format!(
+                            "no {name} bars of {symbol}: fetch them in Data (n)"
+                        ));
+                    }
+                    self.run(Cmd::ReplayBars(symbol, interval));
                 }
             }
             Then::LowPass => {

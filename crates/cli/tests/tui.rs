@@ -602,7 +602,7 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
 }
 
 #[test]
-fn a_backtest_goes_on_to_its_monte_carlo() {
+fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
     let desk = Desk::new("monte-carlo");
     let tui = desk.start();
     tui.send(&split(RIGHT))
@@ -620,6 +620,24 @@ fn a_backtest_goes_on_to_its_monte_carlo() {
     tui.send(ENTER).sees("3 trades drawn 10000 times in ");
     tui.send(&split(BELOW)).pick("Runs").sees("▼#").sees("#1");
     assert!(!tui.text().contains("#2 "), "{}", tui.text());
+    // The same run bar by bar, from the runs.
+    tui.send("p").sees("run #1 replay").sees("bar 1 of 300");
+    tui.send("\x1b[C").sees("bar 2 of 300").sees("2022-01-09");
+    tui.send("f")
+        .sees("Long ")
+        .send("\x1b[F")
+        .sees("bar 300 of 300");
+    tui.send(" ").sees("▶ ").send(" ").sees("‖ ");
+    tui.send(ENTER)
+        .sees("Replay a run")
+        .send("\x15#9")
+        .send(ENTER);
+    tui.sees("there's no run #9");
+    tui.send(ENTER)
+        .sees("Replay a run")
+        .send("\x15spy")
+        .send(ENTER);
+    tui.sees("SPY 1d replay").sees("bar 1 of 300");
     // Its form, for one of its own.
     tui.send(&alt('t'))
         .pick("Monte Carlo")

@@ -111,6 +111,7 @@ impl View for RunPane {
             Some(_) => &[
                 ("e Edit", Char('e')),
                 ("m Monte Carlo", Char('m')),
+                ("p Replay", Char('p')),
                 ("x Delete", Char('x')),
                 ("↵ New", Enter),
             ],
@@ -130,6 +131,7 @@ impl View for RunPane {
             (KeyCode::Enter, _) => Cmd::AskBacktest(None),
             (KeyCode::Char('e'), Some(id)) => Cmd::EditRun(id),
             (KeyCode::Char('m'), Some(id)) => Cmd::MonteCarlo(id),
+            (KeyCode::Char('p'), Some(id)) => Cmd::ReplayRun(id),
             (KeyCode::Char('x') | KeyCode::Delete, Some(id)) => Cmd::DeleteRun(id),
             _ => Cmd::None,
         }

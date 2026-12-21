@@ -69,6 +69,7 @@ impl View for Runs {
             ("␣ Compare", Char(' ')),
             ("s Sort", Char('s')),
             ("m Monte Carlo", Char('m')),
+            ("p Replay", Char('p')),
             ("n New", Char('n')),
             ("x Delete", Char('x')),
         ]
@@ -89,6 +90,7 @@ impl View for Runs {
             }
             (KeyCode::Enter, Some(id)) => return Cmd::OpenRun(id),
             (KeyCode::Char('m'), Some(id)) => return Cmd::MonteCarlo(id),
+            (KeyCode::Char('p'), Some(id)) => return Cmd::ReplayRun(id),
             (KeyCode::Char('x') | KeyCode::Delete, Some(id)) => return Cmd::DeleteRun(id),
             _ => {}
         }

@@ -31,6 +31,8 @@ fn candles_rise_and_fall_where_their_prices_are() {
         candles: true,
         overlay: &[],
         cursor: None,
+        marks: &[],
+        room: 0,
         range: (10.0, 20.0),
     };
     let image = render(&plot, 100, 100).unwrap();
@@ -89,6 +91,8 @@ fn an_indicator_s_line_is_drawn_at_its_values() {
         candles: true,
         overlay: &[12.0, 12.0],
         cursor: None,
+        marks: &[],
+        room: 0,
         range: (10.0, 20.0),
     };
     let image = render(&plot, 100, 100).unwrap();
@@ -110,4 +114,37 @@ fn a_shape_is_filled_inside_and_has_no_line() {
     let inside = alpha(50);
     assert!((1..100).contains(&inside), "faint: {inside}");
     assert!((38..=62).all(|y| alpha(y) <= inside), "no line around it");
+}
+
+#[test]
+fn bars_still_to_come_leave_their_room_empty_and_fills_are_marked_on_theirs() {
+    // Two bars where four fit: the right half is empty. A buy at 15 on the second.
+    let buy = Mark {
+        x: 1.0,
+        y: 15.0,
+        buy: true,
+    };
+    let plot = Plot {
+        bars: &[bar(10.0, 20.0), bar(20.0, 10.0)],
+        candles: true,
+        overlay: &[],
+        cursor: None,
+        range: (10.0, 20.0),
+        marks: &[buy],
+        room: 4,
+    };
+    let image = render(&plot, 200, 100).unwrap();
+    let middle = (prices_height(100) / 2.0) as u32;
+    assert_eq!(at(&image, 25, middle), theme::pixel(RISE), "the first bar");
+    let right = (110..200).flat_map(|x| (0..middle - 2).map(move |y| (x, y)));
+    assert!(
+        right
+            .into_iter()
+            .all(|(x, y)| image.get_pixel(x, y).0[3] == 0)
+    );
+    assert_eq!(
+        at(&image, 75, middle + 6),
+        theme::pixel(Color::White),
+        "the ▲ under 15"
+    );
 }
