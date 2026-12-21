@@ -175,6 +175,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "chart", "symbol": "SPY", "timeframe": "1d", "candles": true, "lowpass": null}),
         json!({"pane": "data", "venues": true}),
         json!({"pane": "backtest", "run": 1}),
+        json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10 slow=50,100"}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
     ]);
@@ -508,4 +509,225 @@ fn a_narrow_pane_never_cuts_a_number() {
     }
     let rows = rig.rows(&mut runs, 30, 10);
     assert!(rows[1].contains("▼trades"), "{}", rows[1]);
+}
+
+/// A sweep of three parameters: what quantika-cli would say of `fast` by `slow` by `size`, with
+/// a return of what `value` gives. It refuses a `fast` that isn't under `slow`.
+fn swept(value: impl Fn(f64, f64, f64) -> Option<f64>) -> String {
+    let (fast, slow, size) = ([10.0, 5.0], [20.0, 10.0, 30.0], [1.0, 2.0]);
+    let mut runs = Vec::new();
+    for (f, s, z) in (fast.iter())
+        .flat_map(|f| slow.iter().map(move |s| (f, s)))
+        .flat_map(|(f, s)| size.iter().map(move |z| (*f, *s, *z)))
+        .filter(|(f, s, _)| f < s)
+    {
+        let value = value(f, s, z);
+        runs.push(json!({"params": [f, s, z], "metrics": [value, 1.0 - f / 100.0]}));
+    }
+    json!({
+        "backtest": "sma_cross --symbols SPY",
+        "axes": [
+            {"name": "fast", "values": fast},
+            {"name": "slow", "values": slow},
+            {"name": "size", "values": size},
+        ],
+        "by": "total_return",
+        "metrics": [
+            {"name": "total_return", "lower_is_better": false},
+            {"name": "max_drawdown", "lower_is_better": true},
+        ],
+        "runs": runs,
+        "refused": {"count": 2, "why": "fast must be under slow"},
+        "notes": [],
+        "seconds": 0.25,
+    })
+    .to_string()
+}
+
+/// Ticks until the sweep in `pane` has ended.
+fn wait_for_sweep(rig: &mut Rig, pane: &mut Pane) {
+    for _ in 0..1000 {
+        pane.view.tend(&mut rig.shared);
+        if !pane
+            .view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "s Stop")
+        {
+            return;
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the sweep never ended");
+}
+
+#[test]
+fn a_sweep_maps_two_parameters_and_backtests_a_cell() {
+    let mut rig = Rig::new("sweep");
+    let quantika = rig.root.join("bin/quantika-cli");
+    // The best is fast 5, slow 20, size 2: 50%. A run with no number is never the best.
+    let said = swept(|f, s, z| match (f, s) {
+        (10.0, 30.0) => None,
+        _ => Some((z - 1.0) * 0.3 + if f == 5.0 { 0.2 } else { -0.4 } - (s - 20.0).abs() / 100.0),
+    });
+    fs::write(rig.root.join("said"), &said).unwrap();
+    stub(&quantika, "#!/bin/sh\necho \"$@\" > asked\ncat said\n");
+    rig.shared.quantika = quantika;
+
+    let spec = "sma_cross --symbols SPY fast=5,10 slow=10,20,30 size=1,2";
+    let mut pane = rig.open(json!({"pane": "sweep", "spec": spec}));
+    let rows = rig.rows(&mut pane, 100, 24).join("\n");
+    assert!(rows.contains("Enter runs its 12 backtests"), "{rows}");
+    assert!(
+        !rig.root.join("asked").exists(),
+        "it runs only when asked to"
+    );
+    rig.press(&mut pane, KeyCode::Enter);
+    wait_for_sweep(&mut rig, &mut pane);
+    let asked = fs::read_to_string(rig.root.join("asked")).unwrap();
+    assert_eq!(asked.trim(), format!("sweep {spec} --json"));
+
+    let rows = rig.rows(&mut pane, 100, 24);
+    let screen = rows.join("\n");
+    for shown in [
+        "10 backtests in 0.25 s · 2 refused, as: fast must be under slow",
+        "fast=5 slow=20 size=2",
+        "Return 50.00%",
+        "total return  -50.00%",
+        "the best of the rest in each cell",
+        "fast →",
+        "slow ↓",
+        "›50.00%‹",
+    ] {
+        assert!(screen.contains(shown), "no {shown:?}:\n{screen}");
+    }
+    // Values in order, whatever order they came in: fast across, slow down.
+    let row = |value: &str| -> Vec<String> {
+        let mut map = rows.iter().skip_while(|row| !row.contains("slow ↓"));
+        let row = map.find(|row| row.trim_start().starts_with(&format!("{value} ")));
+        row.unwrap().split_whitespace().map(str::to_owned).collect()
+    };
+    assert_eq!(row("10"), ["10", "40.00%", "·"], "slow 10 refused fast 10");
+    assert_eq!(row("20"), ["20", "›50.00%‹", "-10.00%"]);
+    assert_eq!(row("30"), ["30", "40.00%", "—"]);
+
+    let backtest = |rig: &mut Rig, pane: &mut Pane| match rig.press(pane, KeyCode::Enter) {
+        Cmd::Backtest(spec) => Some(spec),
+        _ => None,
+    };
+    let best = "sma_cross --symbols SPY fast=5 slow=20 size=2";
+    assert_eq!(backtest(&mut rig, &mut pane).as_deref(), Some(best));
+    rig.press(&mut pane, KeyCode::Right);
+    let beside = "sma_cross --symbols SPY fast=10 slow=20 size=2";
+    assert_eq!(backtest(&mut rig, &mut pane).as_deref(), Some(beside));
+    rig.press(&mut pane, KeyCode::Up);
+    assert_eq!(backtest(&mut rig, &mut pane), None, "it was refused");
+    let rows = rig.rows(&mut pane, 100, 24).join("\n");
+    assert!(
+        rows.contains("fast=10 slow=10  fast must be under slow"),
+        "{rows}"
+    );
+    rig.press(&mut pane, KeyCode::Char('b'));
+    assert_eq!(backtest(&mut rig, &mut pane).as_deref(), Some(best));
+
+    // x goes on to slow, which was down, so they swap; again, to size. The run stays selected.
+    rig.press(&mut pane, KeyCode::Char('x'));
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["across"], &saved["down"]),
+        (&json!("slow"), &json!("fast"))
+    );
+    rig.press(&mut pane, KeyCode::Char('x'));
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["across"], &saved["down"]),
+        (&json!("size"), &json!("fast"))
+    );
+    assert_eq!(backtest(&mut rig, &mut pane).as_deref(), Some(best));
+    // Another metric: the least drawdown is the best, which is fast 10's.
+    rig.press(&mut pane, KeyCode::Char('m'));
+    rig.press(&mut pane, KeyCode::Char('b'));
+    assert_eq!(pane.saved(&rig.shared)["by"], "max_drawdown");
+    let least = backtest(&mut rig, &mut pane).unwrap();
+    assert!(least.contains("fast=10"), "{least}");
+
+    // It draws at any size, and a click selects a cell, then backtests it.
+    for (width, height) in [(1, 1), (18, 4), (18, 8), (30, 9), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    let rows = rig.rows(&mut pane, 100, 24);
+    let y = rows
+        .iter()
+        .position(|row| row.trim_start().starts_with("5 "))
+        .unwrap();
+    let x = rows[y].chars().position(|c| c == '9').unwrap();
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x as u16,
+        row: y as u16,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    assert!(matches!(
+        pane.view.on_mouse(click, &mut rig.shared),
+        Cmd::None
+    ));
+    let Cmd::Backtest(clicked) = pane.view.on_mouse(click, &mut rig.shared) else {
+        panic!("a click on the selected cell backtests it");
+    };
+    assert!(clicked.contains("fast=5"), "{clicked}");
+}
+
+#[test]
+fn a_sweep_stops_and_says_why_it_failed() {
+    let mut rig = Rig::new("sweep-stops");
+    let quantika = rig.root.join("bin/quantika-cli");
+    stub(&quantika, "#!/bin/sh\necho $$ > started\nsleep 60\n");
+    rig.shared.quantika = quantika.clone();
+    let mut pane = rig.open(json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10"}));
+    let running = |rig: &Rig| -> bool {
+        let id = fs::read_to_string(rig.root.join("started")).unwrap_or_default();
+        !id.trim().is_empty() && Path::new("/proc").join(id.trim()).exists()
+    };
+    let until = |rig: &Rig, on: bool| {
+        for _ in 0..1000 {
+            if running(rig) == on {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!(
+            "the sweep should be {}",
+            if on { "running" } else { "over" }
+        );
+    };
+    rig.press(&mut pane, KeyCode::Enter);
+    until(&rig, true);
+    let rows = rig.rows(&mut pane, 80, 20).join("\n");
+    assert!(rows.contains("Running 2 backtests… "), "{rows}");
+    rig.press(&mut pane, KeyCode::Char('s'));
+    until(&rig, false);
+    assert!(rig.rows(&mut pane, 80, 20).join("\n").contains("Stopped."));
+
+    // Closing the pane stops it too.
+    fs::remove_file(rig.root.join("started")).unwrap();
+    rig.press(&mut pane, KeyCode::Enter);
+    until(&rig, true);
+    pane.close(&mut rig.shared);
+    drop(pane);
+    until(&rig, false);
+
+    let mut pane = rig.open(json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5"}));
+    for (script, why) in [
+        (
+            "echo 'quantika-cli: no 1d bars of SPY' >&2; exit 1",
+            "no 1d bars of SPY",
+        ),
+        ("echo '{}'", "unreadable sweep"),
+    ] {
+        stub(&quantika, &format!("#!/bin/sh\n{script}\n"));
+        rig.press(&mut pane, KeyCode::Enter);
+        wait_for_sweep(&mut rig, &mut pane);
+        let rows = rig.rows(&mut pane, 80, 20).join("\n");
+        assert!(rows.contains(why), "{rows}");
+    }
 }

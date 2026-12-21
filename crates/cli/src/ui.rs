@@ -53,6 +53,22 @@ impl<T: PartialEq> Clicks<T> {
     }
 }
 
+/// `items` on as few lines of `width` as they need, each unbroken, for a label to keep its number.
+pub fn pack<'a>(items: impl IntoIterator<Item = Line<'a>>, width: u16) -> Vec<Line<'a>> {
+    const GAP: &str = "    ";
+    let mut lines: Vec<Line> = Vec::new();
+    for item in items {
+        match lines.last_mut() {
+            Some(line) if line.width() + GAP.len() + item.width() <= usize::from(width) => {
+                line.push_span(GAP);
+                line.extend(item);
+            }
+            _ => lines.push(item),
+        }
+    }
+    lines
+}
+
 /// A table's column: its header, its width, and its rank, 0 for one that always shows.
 pub type Column<'a> = (Cell<'a>, Constraint, u8);
 

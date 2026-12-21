@@ -20,6 +20,28 @@ use crate::commands;
 use crate::theme::{FALL, MUTED, RISE};
 use crate::ui;
 
+/// The four numbers that tell most of a run: each one's label and metric.
+pub const KEY: [(&str, &str); 4] = [
+    ("Return", "total_return"),
+    ("Sharpe", "sharpe"),
+    ("Max drawdown", "max_drawdown"),
+    ("Trades", "trades"),
+];
+
+/// Metric `name` after its label, in the color of what it says.
+pub fn key_number(label: &str, name: &str, value: f64) -> Line<'static> {
+    let color = match name {
+        "total_return" | "sharpe" => ui::direction_color(value),
+        "max_drawdown" if value > 0.0 => FALL,
+        _ => Color::Reset,
+    };
+    let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
+    Line::from(vec![
+        Span::styled(format!("{label} "), Style::new().fg(MUTED)),
+        Span::styled(stats::format(name, value), bold),
+    ])
+}
+
 /// The fewest rows its three charts take before its other numbers and its fills show.
 const CHART_ROWS: u16 = 12;
 
@@ -148,36 +170,11 @@ impl View for RunPane {
                 .map_or(f64::NAN, |m| m.1)
         };
 
-        // The four numbers that tell most, then the rest in as many columns as fit.
-        const KEY: [(&str, &str); 4] = [
-            ("Return", "total_return"),
-            ("Sharpe", "sharpe"),
-            ("Max drawdown", "max_drawdown"),
-            ("Trades", "trades"),
-        ];
-        // On as many rows as they need, each number beside its label.
-        let mut key_lines = vec![Line::default()];
-        for (label, name) in KEY {
-            let value = metric(name);
-            let color = match name {
-                "total_return" | "sharpe" => ui::direction_color(value),
-                "max_drawdown" if value > 0.0 => FALL,
-                _ => Color::Reset,
-            };
-            let number = stats::format(name, value);
-            let width = key_lines[key_lines.len() - 1].width();
-            let gap = if width == 0 { "" } else { "    " };
-            let more = gap.len() + label.len() + 1 + number.len();
-            let breaks = width > 0 && width + more > usize::from(area.width);
-            if breaks {
-                key_lines.push(Line::default());
-            }
-            let gap = if breaks { "" } else { gap };
-            let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
-            let last = key_lines.len() - 1;
-            key_lines[last].push_span(Span::styled(format!("{gap}{label} "), muted));
-            key_lines[last].push_span(Span::styled(number, bold));
-        }
+        // The numbers that tell most, then the rest in as many columns as fit.
+        let key_lines = ui::pack(
+            KEY.map(|(label, name)| key_number(label, name, metric(name))),
+            area.width,
+        );
         let rest: Vec<_> = (run.metrics.iter())
             .filter(|(name, _)| KEY.iter().all(|(_, key)| key != name))
             .collect();

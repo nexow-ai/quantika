@@ -44,7 +44,7 @@ use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
 use crate::modal::{Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
-use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared};
+use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared, Sweep};
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -102,10 +102,11 @@ const PROJECT_TAB_MENU: [(&str, &str); 5] = [
 const QUIT_ALL: &str = "Quit Quantika: all ";
 /// The Layout popover's row for Alt+Enter in the Quantika window.
 const FULL_SCREEN: &str = "Full screen, and back to the small window";
-/// The Runs popover's first row. After these, each starts with its run's `#id`.
+/// The Runs popover's first rows, which open a form. After these, each starts with its run's
+/// `#id`.
 const NEW_BACKTEST: &str = "New backtest…";
+const SWEEP: &str = "Sweep the last backtest's parameters…";
 /// Its rows that type a research command at a new terminal's prompt.
-const SWEEP: &str = "Sweep the last backtest…";
 const WALK: &str = "Walk the last backtest forward…";
 const MONTE_CARLO: &str = "Monte Carlo of the last backtest…";
 /// Its rows that open the live run's pane, and every run's.
@@ -128,6 +129,8 @@ const BRANCH_CHARS: usize = 24;
 pub enum Event {
     Input(TermEvent),
     Tick,
+    /// What a pane ran in the background is done.
+    Wake,
     PtyOutput {
         id: u64,
         bytes: Vec<u8>,
@@ -182,11 +185,6 @@ fn research(item: &str, exe: &str, spec: &str) -> (String, &'static str) {
         false => exe.to_owned(),
     };
     let (command, more, hint) = match item {
-        SWEEP => (
-            "sweep",
-            "",
-            "Give parameters values to try, 5,10,20 or 10..50:10, then Enter",
-        ),
         WALK => (
             "walk",
             " --train 3y --test 1y",
@@ -198,7 +196,7 @@ fn research(item: &str, exe: &str, spec: &str) -> (String, &'static str) {
             "Enter draws its trades 10,000 times",
         ),
     };
-    // Sweeps and walks replay bars, not ticks.
+    // Walks replay bars, not ticks.
     let mut words = spec.split_whitespace();
     let mut kept = Vec::new();
     while let Some(word) = words.next() {
@@ -756,7 +754,8 @@ impl App {
                 self.copy(path);
             }
             NEW_BACKTEST => self.backtest_form(&self.spec.clone()),
-            SWEEP | WALK | MONTE_CARLO => {
+            SWEEP => self.open_form(form::Kind::Sweep, &self.spec.clone()),
+            WALK | MONTE_CARLO => {
                 self.modal = None;
                 let exe = std::env::current_exe().map(|path| path.display().to_string());
                 let (line, hint) =
@@ -818,6 +817,14 @@ impl App {
             form::Kind::Live => {
                 self.shared.live.spec = words.join(" ");
                 self.go_live(false);
+            }
+            form::Kind::Sweep => {
+                let sweep = json!({"pane": "sweep", "spec": words.join(" ")});
+                if let Some(id) = self.show(sweep, true)
+                    && let Some(pane) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Sweep>)
+                {
+                    pane.start(&self.shared);
+                }
             }
         }
     }
@@ -1266,6 +1273,7 @@ impl App {
                 }
                 self.needs_draw = true;
             }
+            Event::Wake => self.tend(),
             Event::Bars {
                 symbol,
                 interval,
@@ -1839,6 +1847,14 @@ impl App {
                     .filter(|word| !word.contains('=') || word.starts_with("--"));
                 let words: Vec<&str> = [name].into_iter().chain(rest).collect();
                 self.backtest_form(&words.join(" "));
+            }
+            Cmd::AskSweep(spec) => {
+                let spec = spec.unwrap_or_else(|| self.spec.clone());
+                self.open_form(form::Kind::Sweep, &spec);
+            }
+            Cmd::Backtest(spec) => {
+                self.spec = spec;
+                self.backtest();
             }
             Cmd::BuildStrategies => {
                 self.shared.build_strategies();
@@ -2645,9 +2661,8 @@ impl App {
             .any(|own| own == name)
         {
             // Built into a program of their own, which keeps the run in the catalog.
-            let root = self.shared.root.clone();
+            let (quantika, root) = (self.shared.quantika.clone(), self.shared.root.clone());
             self.start(label, move |catalog| {
-                let quantika = std::env::current_exe().map_err(|err| err.to_string())?;
                 let id = project::backtest(&quantika, &root, &words)?;
                 let runs = catalog.runs().map_err(|err| err.to_string())?;
                 let run = runs.iter().find(|run| run.id == id);
@@ -3889,10 +3904,6 @@ mod tests {
         let spec = "sma_cross --symbols SPY fast=20 slow=100";
         let line = |item, exe| research(item, exe, spec).0;
         assert_eq!(
-            line(SWEEP, "/usr/bin/quantika-cli"),
-            "/usr/bin/quantika-cli sweep sma_cross --symbols SPY fast=20 slow=100"
-        );
-        assert_eq!(
             line(WALK, "quantika-cli"),
             "quantika-cli walk sma_cross --symbols SPY fast=20 slow=100 --train 3y --test 1y"
         );
@@ -3901,7 +3912,10 @@ mod tests {
             r"'/my bin/it'\''s' mc x --ticks --paths 10000"
         );
         let ticked = "x --ticks --latency-ms 5 fast=5";
-        assert_eq!(research(SWEEP, "q", ticked).0, "q sweep x fast=5");
+        assert_eq!(
+            research(WALK, "q", ticked).0,
+            "q walk x fast=5 --train 3y --test 1y"
+        );
     }
 
     #[test]

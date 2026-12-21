@@ -570,6 +570,38 @@ fn a_strategy_is_picked_from_its_pane_to_backtest() {
 }
 
 #[test]
+fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
+    let desk = Desk::new("sweep");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Sweep map");
+    // Its form tries values around the strategy's own.
+    tui.sees("New sweep · 25 backtests").sees("10,15,20,30,40");
+    tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
+    tui.send(DOWN).send(DOWN).send("\x155,10");
+    tui.send(DOWN).send("\x1520..40:10");
+    tui.sees("New sweep · 6 backtests").send(ENTER);
+    tui.sees("6 backtests in ").sees("2 sma_cross sweep");
+    tui.sees("fast →").sees("slow ↓").sees("sharpe");
+    // The best is the first; the one on its right opens as a run beside the map, with the same
+    // numbers in both.
+    tui.sees("fast=5 slow=20").sees("Sharpe 11.76");
+    tui.send("\x1b[C")
+        .sees("fast=10 slow=20")
+        .sees("Sharpe 10.96");
+    tui.send(ENTER).sees("3 run #1");
+    tui.until("the run with the cell's numbers", |text| {
+        text.matches("Sharpe 10.96").count() == 2
+    });
+    tui.quit();
+
+    // Reopened, it says what it would sweep, and runs it only when asked to.
+    let tui = desk.open();
+    tui.sees("Enter runs its 6 backtests.").sees("3 run #1");
+    tui.send(&alt('2')).send(ENTER).sees("6 backtests in ");
+    tui.quit();
+}
+
+#[test]
 fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     let desk = Desk::new("shell");
     let tui = desk.start();
@@ -603,20 +635,35 @@ fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
 }
 
 #[test]
+fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
+    let desk = Desk::new("typed");
+    let tui = desk.start();
+    tui.send(&alt('t')).pick("Terminal").sees("$ ");
+    for turn in 0..60 {
+        // Not at the next key, which never comes.
+        tui.resize(if turn % 2 == 0 { 120 } else { 100 }, 30);
+        let word = format!("k{turn},");
+        tui.send(&word).sees(&word);
+        tui.send("\x15").loses(&word); // Ctrl+U, for the line not to wrap.
+    }
+    tui.quit();
+}
+
+#[test]
 fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let desk = Desk::new("reopen");
     let tui = desk.start();
     tui.send(ENTER).sees("^GSPC · 1d · 299.00");
     tui.send(&split(BELOW)).pick("Claude Code");
-    tui.sees("claude--session-id ");
+    // Its conversation's id, whole, before anything moves it.
+    let said = |text: &str| -> Option<String> {
+        let (_, id) = text.split_once("claude--session-id ")?;
+        let id: String = id.chars().take(36).collect();
+        (id.len() == 36 && id.matches('-').count() == 4 && !id.contains(' ')).then_some(id)
+    };
+    tui.until("Claude's conversation", |text| said(text).is_some());
+    let id = said(&tui.text()).unwrap();
     tui.send(&resize(LEFT)).pane_at("2 ^GSPC 1d", (78, 0));
-    let (col, row) = tui.find("claude--session-id ");
-    let line = tui.text().lines().nth(row.into()).unwrap().to_owned();
-    let id: String = (line
-        .chars()
-        .skip(usize::from(col) + "claude--session-id ".len()))
-    .take(8)
-    .collect();
     // At once: what was opened since the last save must be saved too.
     tui.quit();
 
