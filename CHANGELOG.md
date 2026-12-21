@@ -4,6 +4,25 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.22.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.21.0...v0.22.0-dev.1) (2026-12-21)
+
+### Features
+
+* **cli:** map a sweep of a strategy's parameters ([b37641b](https://github.com/nexow-ai/quantika/commit/b37641ba8e0921525c4486b5ac5a58cc0784d53a))
+* **run:** print a whole sweep as JSON ([707debc](https://github.com/nexow-ai/quantika/commit/707debc8a5982a09e8683daadd6a152aca88e243))
+
+### Bug Fixes
+
+* **cli:** show what is typed as the window changes size ([8b4e99b](https://github.com/nexow-ai/quantika/commit/8b4e99bf73472f6069fca56ed151d9773de992e9))
+
+### Documentation
+
+* describe the sweep map and sweep --json ([0077d3e](https://github.com/nexow-ai/quantika/commit/0077d3e1182f93d868cb04a01045e1ce1035d3de))
+
+### Tests
+
+* **cli:** read Claude's conversation id before its pane moves ([2cd4267](https://github.com/nexow-ai/quantika/commit/2cd4267c33b237ee8c977cd157bfe50ac950339c))
+
 ## [0.21.0](https://github.com/nexow-ai/quantika/compare/v0.20.0...v0.21.0) (2026-12-21)
 
 ### ⚠ BREAKING CHANGES
