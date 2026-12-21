@@ -6,13 +6,18 @@ mod account;
 mod bars;
 mod chart;
 mod data;
+mod job;
 mod live;
+mod monte_carlo;
 mod pictures;
 mod program;
+mod replay;
 mod run;
 mod runs;
 mod strategies;
+mod sweep;
 mod system;
+mod tape;
 mod watchlist;
 
 use std::any::Any;
@@ -44,8 +49,11 @@ use crate::usage::Usage;
 pub use bars::TIMEFRAMES;
 pub use chart::Chart;
 pub use live::LiveRun;
+pub use monte_carlo::MonteCarlo;
 pub use program::Program;
 pub use run::RunPane;
+pub use sweep::Sweep;
+pub use tape::Tape;
 
 /// Something a pane can show.
 pub struct Kind {
@@ -82,6 +90,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, _| Ok(Box::new(watchlist::Watchlist::default())),
     },
     Kind {
+        key: "tape",
+        name: "Tape",
+        about: "A symbol's live quotes and trades",
+        icon: r#"<path d="M3 6h9M3 12h13M3 18h7"/><path d="M18 9V3.5M15.8 5.7L18 3.5l2.2 2.2M18 15v5.5M15.8 18.3l2.2 2.2 2.2-2.2"/>"#,
+        glyph: "⇅",
+        open: |_, saved| Ok(Box::new(Tape::open(saved))),
+    },
+    Kind {
         key: "strategies",
         name: "Strategies",
         about: "Quantika's and yours, ready to backtest",
@@ -104,6 +120,30 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4.5h4.5M12 7.5V12l3.5 2"/>"#,
         glyph: "↺",
         open: |_, saved| Ok(Box::new(RunPane::open(saved))),
+    },
+    Kind {
+        key: "replay",
+        name: "Replay",
+        about: "Watch a run or a chart unfold, bar by bar",
+        icon: r#"<path d="M9 8.5v7l6-3.500z" fill="currentColor"/><circle cx="12" cy="12" r="9"/>"#,
+        glyph: "▸",
+        open: |_, saved| Ok(Box::new(replay::Replay::open(saved))),
+    },
+    Kind {
+        key: "sweep",
+        name: "Sweep map",
+        about: "Try every mix of a strategy's parameters",
+        icon: r#"<rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/><path d="M9.2 9.2h5.6v5.6H9.2zM14.8 3.5h5.7v5.7h-5.7z" fill="currentColor"/>"#,
+        glyph: "▩",
+        open: |_, saved| Ok(Box::new(Sweep::open(saved))),
+    },
+    Kind {
+        key: "monte-carlo",
+        name: "Monte Carlo",
+        about: "How much of a backtest was luck",
+        icon: r#"<path d="M3 13c5-1 9-4 18-9M3 13c6-.3 11-1.500 18-3M3 13c6 .5 11 1.500 18 3M3 13c5 1.500 9 4.500 18 7"/><circle cx="3.500" cy="13" r="1.500" fill="currentColor"/>"#,
+        glyph: "∝",
+        open: |_, saved| Ok(Box::new(MonteCarlo::open(saved))),
     },
     Kind {
         key: "runs",
@@ -235,6 +275,8 @@ pub enum Cmd {
     None,
     /// Chart this symbol, at this timeframe if given, and whether to go there.
     Chart(String, Option<usize>, bool),
+    /// Ask for a symbol whose trades to follow.
+    AskTape,
     /// Ask for a symbol to chart.
     AskChart,
     /// Ask for the period of the chart's low-pass filter, which is this one's.
@@ -251,6 +293,19 @@ pub enum Cmd {
     AskBacktest(Option<String>),
     /// A backtest of this strategy, over what the last one was, to edit before it runs.
     AskStrategy(&'static str),
+    /// A sweep to edit before it runs: this one, or else around the last backtest.
+    AskSweep(Option<String>),
+    /// Run this backtest.
+    Backtest(String),
+    /// A Monte Carlo to edit before it runs: this one, or else of the last backtest.
+    AskMonteCarlo(Option<String>),
+    /// Ask for a run or a stored series to replay.
+    AskReplay,
+    /// Replay a run, or a stored series by its symbol and its interval.
+    ReplayRun(i64),
+    ReplayBars(String, Interval),
+    /// The Monte Carlo of this run's trades.
+    MonteCarlo(i64),
     /// Build the project's strategies again.
     BuildStrategies,
     OpenRun(i64),
@@ -275,6 +330,8 @@ pub enum Cmd {
 /// What more than one pane needs.
 pub struct Shared {
     pub root: PathBuf,
+    /// The quantika-cli that runs what needs a process of its own.
+    pub quantika: PathBuf,
     pub tx: SyncSender<Event>,
     pub catalog: Catalog,
     /// The catalog's series, and its backtest runs, newest first.
@@ -304,6 +361,11 @@ impl Shared {
         Shared {
             terms: Terminals::new(root.clone(), tx.clone()),
             root,
+            quantika: match cfg!(test) {
+                // Never the tests' own program.
+                true => "/bin/false".into(),
+                false => std::env::current_exe().unwrap_or_else(|_| "quantika-cli".into()),
+            },
             tx,
             catalog,
             series: Vec::new(),
@@ -338,11 +400,10 @@ impl Shared {
         if project::names(&self.root).is_empty() {
             return;
         }
-        let (root, tx) = (self.root.clone(), self.tx.clone());
+        let (quantika, root) = (self.quantika.clone(), self.root.clone());
+        let tx = self.tx.clone();
         thread::spawn(move || {
-            let built = (std::env::current_exe().map_err(|err| err.to_string()))
-                .and_then(|quantika| project::built(&quantika, &root));
-            let _ = tx.send(Event::Strategies(built));
+            let _ = tx.send(Event::Strategies(project::built(&quantika, &root)));
         });
     }
 }

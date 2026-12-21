@@ -381,6 +381,17 @@ fn numbered(found: Vec<(i64, Instrument)>) -> Vec<Instrument> {
 
 /// Runs the backtest `words` describe over the catalog's bars, and keeps it.
 pub fn backtest(catalog: &Catalog, words: &[String]) -> Result<Ran, String> {
+    let (id, ran) = simulated(catalog, words, true)?;
+    let id = id.ok_or("the run wasn't kept")?;
+    Ok(Ran { id, ..ran })
+}
+
+/// Backtests `words`, and keeps the run if it `keeps`: then its id is some.
+fn simulated(
+    catalog: &Catalog,
+    words: &[String],
+    keeps: bool,
+) -> Result<(Option<i64>, Ran), String> {
     let mut spec = parse_spec(words)?;
     let entry = strategy(&spec.strategy)?;
     let interval = spec.interval;
@@ -468,42 +479,65 @@ pub fn backtest(catalog: &Catalog, words: &[String]) -> Result<Ran, String> {
         true => format!("{} ticks", entry.name),
         false => entry.name.to_owned(),
     };
-    let id =
-        keep(catalog, &name, &words.join(" "), &report, &setup)?.ok_or("no bars in that range")?;
-    Ok(Ran {
-        id,
+    if report.equity.is_empty() {
+        return Err("no bars in that range".into());
+    }
+    let id = match keeps {
+        true => Some(keep(catalog, &name, &words.join(" "), &report, &setup)?),
+        false => None,
+    };
+    let ran = Ran {
+        id: 0,
         report,
         elapsed,
         notes,
-    })
+    };
+    Ok((id.flatten(), ran))
 }
 
 pub const SWEEP_USAGE: &str =
     "sweep NAME --symbols A,B [backtest's options…] param=5,10,20 param=50..200:50 …
-         [--by sharpe] [--top 20]
+         [--by sharpe] [--top 20] [--json]
          Backtests every combination of the parameters' values over the same bars, on every
          core, and lists the best by --by, any metric backtest gives. Bars only, not --ticks,
-         and the runs aren't kept: the best's backtest line keeps one.";
+         and the runs aren't kept: the best's backtest line keeps one. --json prints every
+         combination with all its metrics, for programs.";
 
 /// The most combinations one sweep runs.
 const MOST_COMBINATIONS: usize = 100_000;
 
-/// Backtests the strategy `words` describe with every combination of their parameters' values,
-/// in parallel over the same bars, and lists the best.
-pub fn sweep(catalog: &Catalog, words: &[String]) -> Result<String, String> {
-    let (words, axes, by, top) = sweep_words(words)?;
-    let mut spec = parse_spec(&words)?;
+/// A sweep's backtests.
+pub struct Swept {
+    /// The backtest's words, without the parameters swept.
+    words: Vec<String>,
+    axes: Vec<Axis>,
+    by: String,
+    top: usize,
+    notes: Vec<String>,
+    /// Best first by `by`.
+    rows: Vec<Row>,
+    /// How many combinations the strategy refused, and why it did the first.
+    refused: Option<(usize, String)>,
+    elapsed: Duration,
+}
+
+/// The backtest `words` sweep the parameters of, and how many combinations of them that is, or
+/// what's wrong with them.
+pub fn sweep_spec(words: &[String]) -> Result<(Spec, usize), String> {
+    let (rest, axes, _, _) = sweep_words(words)?;
+    let spec = parse_spec(&rest)?;
     if spec.config.tick_latency.is_some() {
         return Err("sweep replays bars, not --ticks".into());
     }
+    Ok((spec, axes.iter().map(|(_, values)| values.len()).product()))
+}
+
+/// Backtests the strategy `words` describe with every combination of their parameters' values,
+/// in parallel over the same bars.
+pub fn sweep(catalog: &Catalog, words: &[String]) -> Result<Swept, String> {
+    let (mut spec, _) = sweep_spec(words)?;
+    let (words, axes, by, top) = sweep_words(words)?;
     let entry = strategy(&spec.strategy)?;
-    let combinations = combinations(&axes);
-    if combinations.len() > MOST_COMBINATIONS {
-        return Err(format!(
-            "{} combinations: at most {MOST_COMBINATIONS}",
-            combinations.len()
-        ));
-    }
     let mut notes = Vec::new();
     let traded = spec.symbols.len();
     let (found, fx) = priced(catalog, &mut spec, &mut notes)?;
@@ -521,51 +555,99 @@ pub fn sweep(catalog: &Catalog, words: &[String]) -> Result<String, String> {
         config: spec.config,
     };
     let started = Instant::now();
-    let (rows, refused) = ranked(&combinations, &by, |params| entry.backtest(&setup, params))?;
-    let elapsed = started.elapsed();
+    let (rows, refused) = ranked(&combinations(&axes), &by, |params| {
+        entry.backtest(&setup, params)
+    })?;
+    Ok(Swept {
+        words,
+        axes,
+        by,
+        top,
+        notes,
+        rows,
+        refused,
+        elapsed: started.elapsed(),
+    })
+}
 
-    let mut out = String::new();
-    for note in &notes {
-        out += &format!("{note}\n");
-    }
-    let shown = ["total_return", "sharpe", "max_drawdown", "trades"];
-    let columns: Vec<&str> = std::iter::once(by.as_str())
-        .chain(shown.into_iter().filter(|name| *name != by))
-        .collect();
-    let names: Vec<&str> = axes.iter().map(|(name, _)| name.as_str()).collect();
-    for name in names.iter().chain(&columns) {
-        out += &format!("{name:>14}");
-    }
-    out += "\n";
-    for (params, metrics) in rows.iter().take(top) {
-        for (_, value) in params {
-            out += &format!("{value:>14}");
+impl Swept {
+    /// The best, as a table.
+    pub fn text(&self) -> String {
+        let by = self.by.as_str();
+        let mut out = String::new();
+        for note in &self.notes {
+            out += &format!("{note}\n");
         }
-        for name in &columns {
-            out += &format!("{:>14}", stats::format(name, metric(metrics, name)));
+        let shown = ["total_return", "sharpe", "max_drawdown", "trades"];
+        let columns: Vec<&str> = std::iter::once(by)
+            .chain(shown.into_iter().filter(|name| *name != by))
+            .collect();
+        let names: Vec<&str> = self.axes.iter().map(|(name, _)| name.as_str()).collect();
+        for name in names.iter().chain(&columns) {
+            out += &format!("{name:>14}");
         }
         out += "\n";
+        for (params, metrics) in self.rows.iter().take(self.top) {
+            for (_, value) in params {
+                out += &format!("{value:>14}");
+            }
+            for name in &columns {
+                out += &format!("{:>14}", stats::format(name, metric(metrics, name)));
+            }
+            out += "\n";
+        }
+        out += &format!(
+            "{} runs in {:.2} s on {} thread(s)",
+            self.rows.len(),
+            self.elapsed.as_secs_f64(),
+            rayon::current_num_threads()
+        );
+        if let Some((count, why)) = &self.refused {
+            out += &format!(", {count} refused, as: {why}");
+        }
+        let (params, _) = &self.rows[0];
+        let given: Vec<String> = params
+            .iter()
+            .map(|(name, v)| format!("{name}={v}"))
+            .collect();
+        out += &format!(
+            "\nto keep the best: quantika-cli backtest {} {}\n",
+            self.words.join(" "),
+            given.join(" ")
+        );
+        out
     }
-    out += &format!(
-        "{} runs in {:.2} s on {} thread(s)",
-        rows.len(),
-        elapsed.as_secs_f64(),
-        rayon::current_num_threads()
-    );
-    if let Some((count, why)) = refused {
-        out += &format!(", {count} refused, as: {why}");
+
+    /// All of it, as JSON for programs. A metric with no value is null.
+    pub fn json(&self) -> String {
+        let axes: Vec<_> = (self.axes.iter())
+            .map(|(name, values)| json!({"name": name, "values": values}))
+            .collect();
+        let names: Vec<&str> = self.rows[0].1.iter().map(|(name, _)| *name).collect();
+        let metrics: Vec<_> = (names.iter())
+            .map(|name| json!({"name": name, "lower_is_better": lower_is_better(name)}))
+            .collect();
+        let runs: Vec<_> = (self.rows.iter())
+            .map(|(params, metrics)| {
+                let params: Vec<f64> = params.iter().map(|(_, value)| *value).collect();
+                let metrics: Vec<f64> = metrics.iter().map(|(_, value)| *value).collect();
+                json!({"params": params, "metrics": metrics})
+            })
+            .collect();
+        let refused =
+            (self.refused.as_ref()).map(|(count, why)| json!({"count": count, "why": why}));
+        let all = json!({
+            "backtest": self.words.join(" "),
+            "axes": axes,
+            "by": self.by,
+            "metrics": metrics,
+            "runs": runs,
+            "refused": refused,
+            "notes": self.notes,
+            "seconds": self.elapsed.as_secs_f64(),
+        });
+        format!("{all}\n")
     }
-    let (params, _) = &rows[0];
-    let given: Vec<String> = params
-        .iter()
-        .map(|(name, v)| format!("{name}={v}"))
-        .collect();
-    out += &format!(
-        "\nto keep the best: quantika-cli backtest {} {}\n",
-        words.join(" "),
-        given.join(" ")
-    );
-    Ok(out)
 }
 
 pub const WALK_USAGE: &str =
@@ -746,16 +828,58 @@ pub fn walk(catalog: &Catalog, words: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
-pub const MC_USAGE: &str = "mc NAME --symbols A,B [backtest's options…] [--paths 10000] [--seed 1]
+pub const MC_USAGE: &str =
+    "mc NAME --symbols A,B [backtest's options…] [--paths 10000] [--seed 1] [--json]
          Monte Carlo: backtests the strategy and keeps the run, as backtest does, then draws
          its closed trades at random, with replacement, as many as it made, --paths times,
          each trade's PnL, after its fees, a share of the equity when it opened. Lists how
          total return and max drawdown spread over the paths, beside the trades as they came,
          and how many of the paths lost. Trades only: a position still open at the end, and
-         moves within a trade, don't count, and trades that overlap count one after the other.";
+         moves within a trade, don't count, and trades that overlap count one after the other.
+         --json prints how the paths spread trade by trade too, for programs, and doesn't keep
+         the run.";
 
 /// The most paths one Monte Carlo draws.
 const MOST_PATHS: u64 = 1_000_000;
+/// The shares of the paths under each of the lines that show how they spread.
+const SHARES: [f64; 5] = [0.05, 0.25, 0.5, 0.75, 0.95];
+/// The most moments at which JSON says how the paths spread.
+const MOMENTS: usize = 200;
+/// How many of the paths' returns are held at once to see how they spread: 64 MB of them.
+const ROOM: usize = 8_000_000;
+
+/// The backtest whose trades `words` draw, and how many times, or what's wrong with them.
+pub fn mc_spec(words: &[String]) -> Result<(Spec, u64), String> {
+    let (rest, paths, _) = mc_words(words)?;
+    Ok((parse_spec(&rest)?, paths))
+}
+
+/// How a metric spread over the paths: with the trades as they came, and at each of [`SHARES`].
+struct Spread {
+    name: &'static str,
+    traded: f64,
+    shares: [f64; 5],
+}
+
+/// How the ends of the paths `drawn`, their total returns and max drawdowns, spread, and what
+/// share of them lost.
+fn spreads(trades: &[f64], drawn: Vec<(f64, f64)>) -> ([Spread; 2], f64) {
+    let lost = drawn.iter().filter(|(total, _)| *total < 0.0).count() as f64 / drawn.len() as f64;
+    let (mut totals, mut drawdowns): (Vec<f64>, Vec<f64>) = drawn.into_iter().unzip();
+    totals.sort_by(f64::total_cmp);
+    drawdowns.sort_by(f64::total_cmp);
+    let traded = compounded(trades.iter().copied());
+    let spread = |name, traded, sorted: &[f64]| Spread {
+        name,
+        traded,
+        shares: SHARES.map(|share| percentile(sorted, share)),
+    };
+    let spreads = [
+        spread("total_return", traded.0, &totals),
+        spread("max_drawdown", traded.1, &drawdowns),
+    ];
+    (spreads, lost)
+}
 
 /// Backtests the strategy `words` describe, keeping the run, then draws its trades at random
 /// into many paths, and lists how they spread.
@@ -770,32 +894,69 @@ pub fn mc(catalog: &Catalog, words: &[String]) -> Result<String, String> {
     let started = Instant::now();
     let drawn = draw(trades, paths, seed);
     let elapsed = started.elapsed();
-    let (mut totals, mut drawdowns): (Vec<f64>, Vec<f64>) = drawn.into_iter().unzip();
-    totals.sort_by(f64::total_cmp);
-    drawdowns.sort_by(f64::total_cmp);
-    let (total, drawdown) = compounded(trades.iter().copied());
-    let shares = [0.05, 0.25, 0.5, 0.75, 0.95];
+    let (spreads, lost) = spreads(trades, drawn);
     out += &format!("\n{:>14}{:>11}", "", "as traded");
-    for share in shares {
+    for share in SHARES {
         out += &format!("{:>10}%", share * 100.0);
     }
-    for (name, done, sorted) in [
-        ("total_return", total, &totals),
-        ("max_drawdown", drawdown, &drawdowns),
-    ] {
-        out += &format!("\n{name:>14}{:>11}", stats::format(name, done));
-        for share in shares {
-            out += &format!("{:>11}", stats::format(name, percentile(sorted, share)));
+    for Spread {
+        name,
+        traded,
+        shares,
+    } in spreads
+    {
+        out += &format!("\n{name:>14}{:>11}", stats::format(name, traded));
+        for value in shares {
+            out += &format!("{:>11}", stats::format(name, value));
         }
     }
-    let lost = totals.iter().filter(|total| **total < 0.0).count();
     out += &format!(
         "\n{} trades drawn {paths} times (seed {seed}): {} of the paths lost, in {:.2} s\n",
         trades.len(),
-        stats::format("total_return", lost as f64 / paths as f64),
+        stats::format("total_return", lost),
         elapsed.as_secs_f64()
     );
     Ok(out)
+}
+
+/// The same as JSON for programs, with how the paths spread after each trade, or at some 200 of
+/// them where there are more. The run isn't kept.
+pub fn mc_json(catalog: &Catalog, words: &[String]) -> Result<String, String> {
+    let (words, paths, seed) = mc_words(words)?;
+    let (_, ran) = simulated(catalog, &words, false)?;
+    let trades = &ran.report.trade_returns;
+    if trades.is_empty() {
+        return Err("it closed no trades to draw from".into());
+    }
+    let started = Instant::now();
+    let moments = moments(trades.len(), MOMENTS);
+    let (fan, drawn) = fan(trades, paths, seed, &moments, ROOM);
+    let elapsed = started.elapsed();
+    let mut equity = Equity::default();
+    let mut traded = vec![equity.total()];
+    traded.extend(trades.iter().map(|share| {
+        equity.take(*share);
+        equity.total()
+    }));
+    let traded: Vec<f64> = moments.iter().map(|&at| traded[at]).collect();
+    let (spreads, lost) = spreads(trades, drawn);
+    let mut said = json!({
+        "backtest": words.join(" "),
+        "trades": trades.len(),
+        "paths": paths,
+        "seed": seed,
+        "shares": SHARES,
+        "moments": moments,
+        "fan": fan,
+        "traded": traded,
+        "lost": lost,
+        "notes": ran.notes,
+        "seconds": elapsed.as_secs_f64(),
+    });
+    for spread in spreads {
+        said[spread.name] = json!({"traded": spread.traded, "shares": spread.shares});
+    }
+    Ok(format!("{said}\n"))
 }
 
 /// `words` without mc's own: `--paths` and `--seed`.
@@ -816,33 +977,131 @@ fn mc_words(words: &[String]) -> Result<(Vec<String>, u64, u64), String> {
     Ok((rest, paths, seed))
 }
 
-/// The total return and max drawdown of `paths` draws of `trades`, as many as there are, with
-/// replacement. Each path has its own stream of random numbers, from `seed`, so they're the
-/// same on any number of threads.
+/// The equity trading shares of it in turn, from 1. It stops at nothing.
+#[derive(Clone, Copy)]
+struct Equity {
+    now: f64,
+    peak: f64,
+    drawdown: f64,
+}
+
+impl Default for Equity {
+    fn default() -> Equity {
+        Equity {
+            now: 1.0,
+            peak: 1.0,
+            drawdown: 0.0,
+        }
+    }
+}
+
+impl Equity {
+    fn take(&mut self, share: f64) {
+        self.now = (self.now * (1.0 + share)).max(0.0);
+        self.peak = self.peak.max(self.now);
+        self.drawdown = self.drawdown.max(1.0 - self.now / self.peak);
+    }
+
+    fn total(&self) -> f64 {
+        self.now - 1.0
+    }
+}
+
+/// One path of trades drawn at random, with replacement. Each has its own stream of random
+/// numbers, so they're the same on any number of threads.
+#[derive(Clone, Copy)]
+struct Path {
+    random: u64,
+    equity: Equity,
+}
+
+impl Path {
+    fn new(path: u64, seed: u64) -> Path {
+        Path {
+            random: splitmix(&mut (seed ^ path.rotate_left(32))),
+            equity: Equity::default(),
+        }
+    }
+
+    /// Draws `count` more of `trades`.
+    fn draw(&mut self, trades: &[f64], count: usize) {
+        for _ in 0..count {
+            let random = u128::from(splitmix(&mut self.random));
+            let pick = ((random * trades.len() as u128) >> 64) as usize;
+            self.equity.take(trades[pick]);
+        }
+    }
+
+    /// Its total return and max drawdown.
+    fn end(&self) -> (f64, f64) {
+        (self.equity.total(), self.equity.drawdown)
+    }
+}
+
+/// The total return and max drawdown of `paths` draws of `trades`, as many as there are.
 fn draw(trades: &[f64], paths: u64, seed: u64) -> Vec<(f64, f64)> {
     (0..paths)
         .into_par_iter()
         .map(|path| {
-            let mut state = splitmix(&mut (seed ^ path.rotate_left(32)));
-            let mut pick = || {
-                let random = splitmix(&mut state) as u128;
-                trades[((random * trades.len() as u128) >> 64) as usize]
-            };
-            compounded((0..trades.len()).map(|_| pick()))
+            let mut path = Path::new(path, seed);
+            path.draw(trades, trades.len());
+            path.end()
         })
         .collect()
 }
 
-/// The total return and max drawdown of trading `returns` in turn, each a share of the equity
-/// before it. Equity stops at nothing.
-fn compounded(returns: impl Iterator<Item = f64>) -> (f64, f64) {
-    let (mut equity, mut peak, mut drawdown) = (1.0_f64, 1.0_f64, 0.0_f64);
-    for share in returns {
-        equity = (equity * (1.0 + share)).max(0.0);
-        peak = peak.max(equity);
-        drawdown = drawdown.max(1.0 - equity / peak);
+/// The same, with how the paths' total returns spread, at [`SHARES`], after each of `moments`
+/// trades, which are in order from 0 to all of them. Holds `room` returns at once, or one a path.
+fn fan(
+    trades: &[f64],
+    paths: u64,
+    seed: u64,
+    moments: &[usize],
+    room: usize,
+) -> (Vec<[f64; 5]>, Vec<(f64, f64)>) {
+    let mut walked: Vec<Path> = (0..paths).map(|path| Path::new(path, seed)).collect();
+    let mut spread = Vec::with_capacity(moments.len());
+    let mut done = 0;
+    // As many moments at once as fit: a million whole paths wouldn't, and the threads wait for
+    // each other after each lot.
+    for moments in moments.chunks((room / walked.len().max(1)).max(1)) {
+        let mut totals = vec![0.0; walked.len() * moments.len()];
+        (walked.par_iter_mut())
+            .zip(totals.par_chunks_mut(moments.len()))
+            .for_each(|(path, totals)| {
+                let mut done = done;
+                for (&moment, total) in moments.iter().zip(totals) {
+                    path.draw(trades, moment - done);
+                    *total = path.equity.total();
+                    done = moment;
+                }
+            });
+        done = moments[moments.len() - 1];
+        let at = |moment: usize| {
+            let totals = totals.iter().skip(moment).step_by(moments.len());
+            let mut totals: Vec<f64> = totals.copied().collect();
+            totals.sort_unstable_by(f64::total_cmp);
+            SHARES.map(|share| percentile(&totals, share))
+        };
+        spread.par_extend((0..moments.len()).into_par_iter().map(at));
     }
-    (equity - 1.0, drawdown)
+    (spread, walked.iter().map(Path::end).collect())
+}
+
+/// The moments from 0 to `count`, both among them: all, or at most about `most`, evenly apart.
+fn moments(count: usize, most: usize) -> Vec<usize> {
+    let gap = count.div_ceil(most).max(1);
+    let mut moments: Vec<usize> = (0..count).step_by(gap).collect();
+    moments.push(count);
+    moments
+}
+
+/// The total return and max drawdown of trading `returns` in turn, each a share of the equity
+/// before it.
+fn compounded(returns: impl Iterator<Item = f64>) -> (f64, f64) {
+    let mut equity = Equity::default();
+    returns.for_each(|share| equity.take(share));
+    (equity.total(), equity.drawdown)
 }
 
 /// splitmix64: the next of the stream of random numbers `state` is at.
@@ -942,6 +1201,9 @@ fn joined<'c>(curves: impl IntoIterator<Item = &'c [(Ts, f64)]>) -> Vec<(Ts, f64
     curve
 }
 
+/// A parameter and its values to sweep.
+type Axis = (String, Vec<f64>);
+
 /// A run's parameters and metrics.
 type Row = (Vec<(String, f64)>, Vec<(&'static str, f64)>);
 
@@ -1007,9 +1269,7 @@ fn between(bars: &[Bar], from: Ts, to: Ts) -> &[Bar] {
 
 /// `words` without the sweep's own: the parameters' values to sweep, `--by` and `--top`.
 #[allow(clippy::type_complexity)]
-fn sweep_words(
-    words: &[String],
-) -> Result<(Vec<String>, Vec<(String, Vec<f64>)>, String, usize), String> {
+fn sweep_words(words: &[String]) -> Result<(Vec<String>, Vec<Axis>, String, usize), String> {
     let (mut rest, mut axes, mut by, mut top) = (Vec::new(), Vec::new(), "sharpe".into(), 20);
     let mut words = words.iter();
     while let Some(word) = words.next() {
@@ -1024,12 +1284,22 @@ fn sweep_words(
             }
             _ if !word.starts_with("--") && word.contains('=') => {
                 let (name, list) = word.split_once('=').expect("has =");
-                axes.push((name.to_owned(), values(list)?));
+                let values = values(list).map_err(|err| format!("{name}={err}"))?;
+                axes.push((name.to_owned(), values));
             }
             _ => rest.push(word.clone()),
         }
     }
-    Ok((rest, axes, by, top))
+    let count = (axes.iter()).try_fold(1_usize, |count, (_, values): &Axis| {
+        count.checked_mul(values.len())
+    });
+    match count {
+        Some(count) if count <= MOST_COMBINATIONS => Ok((rest, axes, by, top)),
+        Some(count) => Err(format!("{count} combinations: at most {MOST_COMBINATIONS}")),
+        None => Err(format!(
+            "too many combinations: at most {MOST_COMBINATIONS}"
+        )),
+    }
 }
 
 /// A parameter's values to sweep: `5,10,20`, `50..200:50` from 50 to 200 in steps of 50, or a
@@ -1059,7 +1329,7 @@ fn values(list: &str) -> Result<Vec<f64>, String> {
 }
 
 /// Every combination of `axes`' values, the last axis's changing first.
-fn combinations(axes: &[(String, Vec<f64>)]) -> Vec<Vec<(String, f64)>> {
+fn combinations(axes: &[Axis]) -> Vec<Vec<(String, f64)>> {
     axes.iter()
         .fold(vec![Vec::new()], |combinations, (name, values)| {
             (combinations.iter())
@@ -1829,6 +2099,8 @@ mod tests {
             &words("sma_cross --symbols TEST fast=5,10 slow=20..40:20 --by sharpe --top 4"),
         )
         .unwrap();
+        let read: serde_json::Value = serde_json::from_str(&swept.json()).unwrap();
+        let swept = swept.text();
         let lines: Vec<&str> = swept.lines().collect();
         assert_eq!(lines.len(), 1 + 4 + 2, "{swept}");
         assert!(lines[5].starts_with("4 runs in "), "{swept}");
@@ -1849,18 +2121,60 @@ mod tests {
             .find(|(name, _)| *name == "sharpe");
         let cells: Vec<&str> = lines[1].split_whitespace().collect();
         assert_eq!(cells[2], stats::format("sharpe", sharpe.unwrap().1));
+
+        // The JSON says the same: every run in the table's order, and each as a backtest gives.
+        assert_eq!(read["backtest"], "sma_cross --symbols TEST");
+        assert_eq!(
+            read["axes"],
+            json!([
+                {"name": "fast", "values": [5.0, 10.0]},
+                {"name": "slow", "values": [20.0, 40.0]},
+            ])
+        );
+        assert_eq!(
+            (&read["by"], &read["refused"]),
+            (&json!("sharpe"), &json!(null))
+        );
+        let names = read["metrics"].as_array().unwrap();
+        let at = |name: &str| names.iter().position(|m| m["name"] == name).unwrap();
+        assert_eq!(names[at("max_drawdown")]["lower_is_better"], true);
+        assert_eq!(names[at("sharpe")]["lower_is_better"], false);
+        let runs = read["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), 4);
+        for (run, line) in runs.iter().zip(&lines[1..5]) {
+            let cells: Vec<&str> = line.split_whitespace().collect();
+            let param = |at: usize| run["params"][at].as_f64().unwrap();
+            assert_eq!([param(0), param(1)].map(|p| p.to_string()), cells[..2]);
+            let spec = format!(
+                "sma_cross --symbols TEST fast={} slow={}",
+                param(0),
+                param(1)
+            );
+            let alone = backtest(&catalog, &words(&spec)).unwrap();
+            for (at, (name, value)) in alone.report.metrics.iter().enumerate() {
+                assert_eq!(names[at]["name"], *name);
+                // Reading a number back may change its last digit.
+                let near = |a: f64, b: f64| (a - b).abs() <= b.abs() * 1e-12;
+                let swept = run["metrics"][at].as_f64();
+                let same = match swept {
+                    Some(swept) => near(swept, *value),
+                    None => !value.is_finite(),
+                };
+                assert!(same, "{name}, {spec}: {swept:?} {value}");
+            }
+        }
         let err = sweep(
             &catalog,
             &words("sma_cross --symbols TEST fast=1..100001:1"),
         );
-        assert_eq!(err.unwrap_err(), "100001 combinations: at most 100000");
+        assert_eq!(err.err().unwrap(), "100001 combinations: at most 100000");
         let err = sweep(&catalog, &words("sma_cross --symbols TEST nope=1,2"));
-        assert!(err.unwrap_err().contains("no parameter nope"));
+        assert!(err.err().unwrap().contains("no parameter nope"));
         let err = sweep(
             &catalog,
             &words("sma_cross --symbols TEST fast=5 --by luck"),
         );
-        assert!(err.unwrap_err().starts_with("--by luck?"));
+        assert!(err.err().unwrap().starts_with("--by luck?"));
 
         // A walk picks on bars before each test span only: changing later bars doesn't
         // change earlier steps.
@@ -1912,7 +2226,8 @@ mod tests {
             &catalog,
             &words("sma_cross --symbols TEST --to 1970-04-01 fast=3,5,10 slow=20,40"),
         )
-        .unwrap();
+        .unwrap()
+        .text();
         let best: Vec<&str> = swept.lines().nth(1).unwrap().split_whitespace().collect();
         let first: Vec<&str> = lines[1].split_whitespace().collect();
         assert_eq!(first[3..6], best[..3], "{walked}{swept}");
@@ -1953,6 +2268,41 @@ mod tests {
             table[0][..2],
             ["max_drawdown", &stats::format("max_drawdown", drawdown)]
         );
+        // As JSON it says the same and doesn't keep the run, and its fan ends where it does.
+        let before = catalog.runs().unwrap().len();
+        let spec = "sma_cross --symbols TEST fast=5 slow=20 --paths 500";
+        let said = mc_json(&catalog, &words(spec)).unwrap();
+        assert_eq!(catalog.runs().unwrap().len(), before);
+        let read = |said: &str| {
+            let mut said: serde_json::Value = serde_json::from_str(said).unwrap();
+            said["seconds"] = json!(0);
+            said
+        };
+        let again = mc_json(&catalog, &words(spec)).unwrap();
+        assert_eq!(read(&said), read(&again), "the same seed, the same fan");
+        let said = read(&said);
+        for (row, name) in [(1, "total_return"), (0, "max_drawdown")] {
+            let numbers = [&said[name]["traded"]]
+                .into_iter()
+                .chain(said[name]["shares"].as_array().unwrap());
+            let shown: Vec<String> = numbers
+                .map(|value| stats::format(name, value.as_f64().unwrap()))
+                .collect();
+            assert_eq!(table[row][1..], shown);
+        }
+        let near = |a: &serde_json::Value, b: &serde_json::Value| {
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-12
+        };
+        let (fan, traded) = (&said["fan"], &said["traded"]);
+        let end = trades.len();
+        assert_eq!(said["moments"].as_array().unwrap().len(), end + 1);
+        for share in 0..5 {
+            assert!(near(
+                &fan[end][share],
+                &said["total_return"]["shares"][share]
+            ));
+        }
+        assert!(near(&traded[0], &json!(0.0)) && near(&traded[end], &json!(total)));
         let last = drawn.lines().last().unwrap();
         assert!(
             last.starts_with(&format!(
@@ -2074,6 +2424,32 @@ mod tests {
             .build()
             .unwrap();
         assert_eq!(drawn, one_thread.install(|| draw(&[0.1, -0.1], 4_000, 7)));
+
+        // The fan's paths are the same ones, so it ends where they do, however many moments of
+        // them it stops at.
+        let trades = [0.1, -0.05, 0.02, -0.12, 0.07, 0.01, -0.03];
+        let drawn = draw(&trades, 3_000, 5);
+        let ([totals, _], lost) = spreads(&trades, drawn.clone());
+        for most in [200, 3, 1] {
+            let moments = moments(trades.len(), most);
+            assert_eq!((moments[0], moments.last()), (0, Some(&trades.len())));
+            let (spread, ends) = fan(&trades, 3_000, 5, &moments, ROOM);
+            // One moment at a time, or three, come to the same.
+            for room in [1, 10_000] {
+                let lots = fan(&trades, 3_000, 5, &moments, room);
+                assert_eq!(lots, (spread.clone(), ends.clone()), "{room}");
+            }
+            assert_eq!(ends, drawn, "{moments:?}");
+            assert_eq!(spread.len(), moments.len());
+            assert_eq!(spread[0], [0.0; 5], "all start with nothing won or lost");
+            assert_eq!(spread[spread.len() - 1], totals.shares);
+            assert!(spread.iter().all(|shares| shares.is_sorted()));
+        }
+        assert_eq!(totals.traded, compounded(trades.into_iter()).0);
+        let losing = drawn.iter().filter(|(total, _)| *total < 0.0).count();
+        assert_eq!(lost, losing as f64 / 3_000.0);
+        assert_eq!(moments(1000, 200).len(), 201);
+        assert_eq!(moments(3, 200), [0, 1, 2, 3]);
         let (rest, paths, seed) = mc_words(&words("x --paths 50 a=1 --seed 9")).unwrap();
         assert_eq!((rest, paths, seed), (words("x a=1"), 50, 9));
         assert_eq!(mc_words(&words("x")).unwrap().1, 10_000);
@@ -2110,6 +2486,19 @@ mod tests {
         let named = |fast, slow| vec![("fast".to_owned(), fast), ("slow".to_owned(), slow)];
         assert_eq!(combinations, [named(5.0, 50.0), named(10.0, 50.0)]);
         assert_eq!(super::combinations(&[]), [Vec::new()]);
+
+        let err = sweep_words(&words("sma_cross --symbols SPY fast=5,x")).unwrap_err();
+        assert_eq!(err, "fast=5,x: x isn't a number", "it names the parameter");
+        let sweeps = |line: &str| sweep_spec(&words(line)).map(|(_, count)| count);
+        assert_eq!(
+            sweeps("sma_cross --symbols SPY fast=5..50:5 slow=50,100"),
+            Ok(20)
+        );
+        assert_eq!(sweeps("sma_cross --symbols SPY"), Ok(1));
+        // Counted before they're made, as this many wouldn't fit in memory.
+        let many = "sma_cross --symbols SPY fast=1..90000:1 slow=1..90000:1 cash=1..90000:1";
+        assert!(sweeps(many).unwrap_err().contains("at most 100000"));
+        assert!(sweeps("sma_cross --symbols SPY --ticks fast=5").is_err());
     }
 
     #[test]

@@ -107,7 +107,11 @@ pub fn run(terminal: &mut DefaultTerminal, config: &Path) -> io::Result<Option<P
     let mut welcome = Welcome::new(home(), config.to_owned(), folder);
     loop {
         terminal.draw(|frame| welcome.draw(frame))?;
-        if let Break(choice) = welcome.handle(event::read()?) {
+        let event = event::read()?;
+        if matches!(event, Event::Resize(..)) {
+            crate::forget(terminal)?;
+        }
+        if let Break(choice) = welcome.handle(event) {
             return Ok(choice);
         }
     }

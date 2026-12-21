@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use quantika_core::time::now;
 use quantika_core::{
-    AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Trade, Ts,
+    AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Side, Trade, Ts,
 };
 use serde_json::{Value, json};
 
@@ -237,6 +237,11 @@ fn parse_message(text: &str, symbols: &[(String, InstrumentId)], bars: &mut Bars
                         ts: trade["time"].as_i64()? * MS,
                         price: price(&trade["px"])?,
                         qty: qty(&trade["sz"])?,
+                        taker: match trade["side"].as_str() {
+                            Some("B") => Some(Side::Buy),
+                            Some("A") => Some(Side::Sell),
+                            _ => None,
+                        },
                     },
                 })
             })
@@ -462,11 +467,12 @@ mod tests {
             panic!("{events:?}")
         };
         assert_eq!(
-            (first.qty, last.price, last.ts),
+            (first.qty, last.price, last.ts, first.taker),
             (
                 Qty::from_f64(0.08536),
                 Price::from_f64(46_857.0),
-                1_797_267_519_945 * MS
+                1_797_267_519_945 * MS,
+                Some(Side::Buy)
             )
         );
     }

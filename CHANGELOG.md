@@ -4,6 +4,67 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.22.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.22.0-dev.3...v0.22.0-dev.4) (2026-12-21)
+
+### Features
+
+* **cli:** replay a run or a series bar by bar ([af00943](https://github.com/nexow-ai/quantika/commit/af00943ccb7f2e54f988996bd4df7ef3c4cd5037))
+
+### Bug Fixes
+
+* **cli:** draw it all again when the terminal shrinks and grows back ([3560535](https://github.com/nexow-ai/quantika/commit/35605358aa7983eddf891e9d532a56f63057adaf))
+* **cli:** set a run beside holding its symbol on the same days ([8494298](https://github.com/nexow-ai/quantika/commit/8494298912b46966a4d0278a8c36cc488153d030))
+
+### Documentation
+
+* describe replays ([e80ee9b](https://github.com/nexow-ai/quantika/commit/e80ee9b7e5999a2bf74666a5443dc1f0ce2e52dd))
+
+## [0.22.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.22.0-dev.2...v0.22.0-dev.3) (2026-12-21)
+
+### Features
+
+* **cli:** show how much of a backtest was luck ([c7469d9](https://github.com/nexow-ai/quantika/commit/c7469d92bb6360be2212b7963658a3a5b6d8eb4f))
+* **run:** print a Monte Carlo as JSON, trade by trade ([06d276e](https://github.com/nexow-ai/quantika/commit/06d276e51d724b63478b23298b6586106c2e4ff2))
+
+### Documentation
+
+* describe the Monte Carlo pane and mc --json ([59f4f1f](https://github.com/nexow-ai/quantika/commit/59f4f1f0b796b914ac183cc644d7d524b04dc4fe))
+
+## [0.22.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.22.0-dev.1...v0.22.0-dev.2) (2026-12-21)
+
+### Features
+
+* **cli:** follow a symbol's trades in a tape ([21f5901](https://github.com/nexow-ai/quantika/commit/21f59012c369d905a6bf188ddcc5d1b2511c41cc))
+* **data:** say whether a live trade was bought or sold ([186af8f](https://github.com/nexow-ai/quantika/commit/186af8f420ed6cac6cb8df206e3e0c9d9ed25cc4))
+* **run:** print a symbol's live trades with quantika-cli tape ([6454741](https://github.com/nexow-ai/quantika/commit/6454741c8e17b789465cb72330fd71236d62213e))
+
+### Documentation
+
+* describe watching a symbol's trades live ([0f06099](https://github.com/nexow-ai/quantika/commit/0f060990ad11ee5facb0364cb7bebe99469a1ff9))
+
+### Tests
+
+* **cli:** wait for what a pane's action starts ([99a2142](https://github.com/nexow-ai/quantika/commit/99a21426a0e735f600529dddca825fef186b3cd1))
+
+## [0.22.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.21.0...v0.22.0-dev.1) (2026-12-21)
+
+### Features
+
+* **cli:** map a sweep of a strategy's parameters ([b37641b](https://github.com/nexow-ai/quantika/commit/b37641ba8e0921525c4486b5ac5a58cc0784d53a))
+* **run:** print a whole sweep as JSON ([707debc](https://github.com/nexow-ai/quantika/commit/707debc8a5982a09e8683daadd6a152aca88e243))
+
+### Bug Fixes
+
+* **cli:** show what is typed as the window changes size ([8b4e99b](https://github.com/nexow-ai/quantika/commit/8b4e99bf73472f6069fca56ed151d9773de992e9))
+
+### Documentation
+
+* describe the sweep map and sweep --json ([0077d3e](https://github.com/nexow-ai/quantika/commit/0077d3e1182f93d868cb04a01045e1ce1035d3de))
+
+### Tests
+
+* **cli:** read Claude's conversation id before its pane moves ([2cd4267](https://github.com/nexow-ai/quantika/commit/2cd4267c33b237ee8c977cd157bfe50ac950339c))
+
 ## [0.21.0](https://github.com/nexow-ai/quantika/compare/v0.20.0...v0.21.0) (2026-12-21)
 
 ### ⚠ BREAKING CHANGES

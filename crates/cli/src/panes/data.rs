@@ -120,6 +120,9 @@ impl Data {
                 Cmd::Chart(commands::label(&s.instrument), timeframe, go)
             }
             (KeyCode::Char('f'), Some(s)) => Cmd::Fetch(commands::label(&s.instrument), s.interval),
+            (KeyCode::Char('p'), Some(s)) => {
+                Cmd::ReplayBars(commands::label(&s.instrument), s.interval)
+            }
             (KeyCode::Char('b'), Some(s)) => Cmd::AskBacktest(Some(format!(
                 "sma_cross --symbols {} --interval {} fast=20 slow=100",
                 commands::label(&s.instrument),
@@ -203,6 +206,7 @@ impl View for Data {
                 ("n New", Char('n')),
                 ("f Update", Char('f')),
                 ("b Backtest", Char('b')),
+                ("p Replay", Char('p')),
                 ("v Venues", Char('v')),
             ],
             true => &[("↵ Account", Enter), ("v Series", Char('v'))],

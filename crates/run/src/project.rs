@@ -6,9 +6,12 @@
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use quantika_data::default_home;
 
@@ -286,21 +289,125 @@ pub fn backtest(quantika: &Path, root: &Path, words: &[String]) -> Result<i64, S
 
 /// What `quantika` prints with `args` in `root`, or the last line of why it failed.
 fn ask(quantika: &Path, root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(quantika)
+    start(quantika, root, args)?.answer()
+}
+
+/// A quantika-cli that runs.
+pub struct Asked {
+    child: Child,
+    /// Its process, until it has ended.
+    running: Running,
+}
+
+/// Ends a quantika-cli and all it started, such as the compiler. Shared with whoever waits for
+/// its answer.
+#[derive(Clone)]
+pub struct Running(Arc<Mutex<Option<u32>>>);
+
+impl Running {
+    pub fn cancel(&self) {
+        if let Ok(process) = self.0.lock()
+            && let Some(id) = *process
+        {
+            // Its group, by the shell's kill, as std has none. Debian's sh takes no -- here.
+            let kill = format!("kill -TERM -{id}");
+            let _ = Command::new("/bin/sh").args(["-c", &kill]).status();
+        }
+    }
+}
+
+/// Starts `quantika` with `args` in `root`, in a process group of its own.
+pub fn start(quantika: &Path, root: &Path, args: &[&str]) -> Result<Asked, String> {
+    let child = Command::new(quantika)
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
         .map_err(|err| format!("{}: {err}", quantika.display()))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    let running = Running(Arc::new(Mutex::new(Some(child.id()))));
+    Ok(Asked { child, running })
+}
+
+impl Asked {
+    pub fn running(&self) -> Running {
+        self.running.clone()
     }
-    let said = String::from_utf8_lossy(&out.stderr);
+
+    /// Hands `each` what it prints, line by line, and whether it said it as an error, until it
+    /// ends. Fails with the last line of why it did.
+    pub fn follow(mut self, each: impl Fn(&str, bool) + Sync) -> Result<(), String> {
+        let (out, errors) = (self.child.stdout.take(), self.child.stderr.take());
+        let last = Mutex::new(String::new());
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let lines = errors
+                    .into_iter()
+                    .flat_map(|said| BufReader::new(said).lines());
+                for line in lines.map_while(Result::ok) {
+                    each(&line, true);
+                    if let Ok(mut last) = last.lock() {
+                        *last = line;
+                    }
+                }
+            });
+            let lines = out
+                .into_iter()
+                .flat_map(|said| BufReader::new(said).lines());
+            for line in lines.map_while(Result::ok) {
+                each(&line, false);
+            }
+        });
+        match self.wait()? {
+            true => Ok(()),
+            false => Err(why(last.into_inner().unwrap_or_default().as_bytes())),
+        }
+    }
+
+    /// Waits for it to end, once it says no more. Returns whether it did well.
+    fn wait(&mut self) -> Result<bool, String> {
+        // Its id may be another process's once it's waited for, so none cancels it from here on.
+        let mut process = self.running.0.lock().map_err(|err| err.to_string())?;
+        let status = self.child.wait();
+        *process = None;
+        Ok(status.map_err(|err| err.to_string())?.success())
+    }
+
+    /// Waits for what it prints, or the last line of why it failed.
+    pub fn answer(mut self) -> Result<String, String> {
+        // Both at once, as a full pipe would hold it up.
+        let mut errors = self.child.stderr.take();
+        let errors = thread::spawn(move || {
+            let mut said = Vec::new();
+            if let Some(errors) = &mut errors {
+                let _ = errors.read_to_end(&mut said);
+            }
+            said
+        });
+        let mut out = Vec::new();
+        let read = (self.child.stdout.take()).map(|mut stdout| stdout.read_to_end(&mut out));
+        let errors = errors.join().unwrap_or_default();
+        let well = self.wait()?;
+        if let Some(Err(err)) = read {
+            return Err(err.to_string());
+        }
+        if well {
+            return Ok(String::from_utf8_lossy(&out).into_owned());
+        }
+        Err(why(&errors))
+    }
+}
+
+/// The last line a quantika-cli that failed said.
+fn why(errors: &[u8]) -> String {
+    let said = String::from_utf8_lossy(errors);
     let why = said
         .lines()
         .last()
         .unwrap_or("it failed, without saying why");
-    Err(why.strip_prefix("quantika-cli: ").unwrap_or(why).to_owned())
+    why.strip_prefix("quantika-cli: ").unwrap_or(why).to_owned()
 }
 
 // ponytail: never freed, a few words per strategy each time a form lists them. Give Info Strings
@@ -325,6 +432,43 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn canceling_ends_what_the_command_started_too() {
+        let dir = std::env::temp_dir();
+        let shell = Path::new("/bin/sh");
+        // Its child holds the pipe open, as a compiler does.
+        let asked = start(shell, &dir, &["-c", "sleep 60 & echo started; wait"]).unwrap();
+        let running = asked.running();
+        let waits = thread::spawn(move || asked.answer());
+        thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waits.is_finished());
+        let at = std::time::Instant::now();
+        running.cancel();
+        assert!(waits.join().unwrap().is_err());
+        assert!(at.elapsed().as_secs() < 30, "the sleep ended with it");
+        running.cancel(); // Nothing left to end.
+
+        assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
+        let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
+        assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
+        // Line by line, as it comes, on both.
+        let heard = Mutex::new(Vec::new());
+        let says = "echo one; echo oops >&2; sleep 0.1; echo two; exit 3";
+        let ended = (start(shell, &dir, &["-c", says]).unwrap())
+            .follow(|line, error| heard.lock().unwrap().push((line.to_owned(), error)));
+        assert_eq!(ended, Err("oops".into()));
+        let mut heard = heard.into_inner().unwrap();
+        heard.sort();
+        let said = |line: &str, error| (line.to_owned(), error);
+        assert_eq!(
+            heard,
+            [said("one", false), said("oops", true), said("two", false)]
+        );
+        // More than a pipe holds, on both.
+        let much = "yes | head -c 300000 >&2; yes | head -c 300000";
+        assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);
     }
 
     #[test]

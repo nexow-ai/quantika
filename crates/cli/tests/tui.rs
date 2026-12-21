@@ -570,6 +570,98 @@ fn a_strategy_is_picked_from_its_pane_to_backtest() {
 }
 
 #[test]
+fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
+    let desk = Desk::new("sweep");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Sweep map");
+    // Its form tries values around the strategy's own.
+    tui.sees("New sweep · 25 backtests").sees("10,15,20,30,40");
+    tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
+    tui.send(DOWN).send(DOWN).send("\x155,10");
+    tui.send(DOWN).send("\x1520..40:10");
+    tui.sees("New sweep · 6 backtests").send(ENTER);
+    tui.sees("6 backtests in ").sees("2 sma_cross sweep");
+    tui.sees("fast →").sees("slow ↓").sees("sharpe");
+    // The best is the first; the one on its right opens as a run beside the map, with the same
+    // numbers in both.
+    tui.sees("fast=5 slow=20").sees("Sharpe 11.76");
+    tui.send("\x1b[C")
+        .sees("fast=10 slow=20")
+        .sees("Sharpe 10.96");
+    tui.send(ENTER).sees("3 run #1");
+    tui.until("the run with the cell's numbers", |text| {
+        text.matches("Sharpe 10.96").count() == 2
+    });
+    tui.quit();
+
+    // Reopened, it says what it would sweep, and runs it only when asked to.
+    let tui = desk.open();
+    tui.sees("Enter runs its 6 backtests.").sees("3 run #1");
+    tui.send(&alt('2')).send(ENTER).sees("6 backtests in ");
+    tui.quit();
+}
+
+#[test]
+fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
+    let desk = Desk::new("monte-carlo");
+    let tui = desk.start();
+    tui.send(&split(RIGHT))
+        .pick("Backtest")
+        .sees("New backtest");
+    tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
+    tui.send(DOWN).send(DOWN).send("\x155");
+    tui.send(DOWN).send("\x1520").send(ENTER);
+    tui.sees("2 run #1").sees("Trades 3");
+    // From the run, and it keeps no other.
+    tui.send("m").sees("sma_cross Monte Carlo");
+    tui.sees("3 trades drawn 10000 times in ");
+    tui.sees("Chance of a loss ").sees("So few trades");
+    tui.sees("0 trades").sees("return").sees("max drawdown");
+    tui.send(ENTER).sees("3 trades drawn 10000 times in ");
+    tui.send(&split(BELOW)).pick("Runs").sees("▼#").sees("#1");
+    assert!(!tui.text().contains("#2 "), "{}", tui.text());
+    // The same run bar by bar, from the runs.
+    tui.send("p").sees("run #1 replay").sees("bar 1 of 300");
+    tui.send("\x1b[C").sees("bar 2 of 300").sees("2022-01-09");
+    tui.send("f")
+        .sees("Long ")
+        .send("\x1b[F")
+        .sees("bar 300 of 300");
+    tui.send(" ").sees("▶ ").send(" ").sees("‖ ");
+    tui.send(ENTER)
+        .sees("Replay a run")
+        .send("\x15#9")
+        .send(ENTER);
+    tui.sees("there's no run #9");
+    tui.send(ENTER)
+        .sees("Replay a run")
+        .send("\x15spy")
+        .send(ENTER);
+    tui.sees("SPY 1d replay").sees("bar 1 of 300");
+    // Its form, for one of its own.
+    tui.send(&alt('t'))
+        .pick("Monte Carlo")
+        .sees("New Monte Carlo");
+    tui.sees("Times drawn").send(ESC).loses("Times drawn");
+    tui.quit();
+}
+
+#[test]
+fn a_tape_says_which_symbols_have_one() {
+    let desk = Desk::new("tape");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Tape");
+    tui.sees("Follow a symbol's trades").send("spy").send(ENTER);
+    tui.sees("Yahoo has no live trades: name a venue's, like alpaca:SPY");
+    // One that needs keys, which this home hasn't: it says so in the pane, and the rest goes on.
+    tui.send(ENTER).sees("Follow a symbol's trades");
+    tui.send("alpaca:spy").send(ENTER).sees("2 alpaca:SPY tape");
+    tui.sees("QUANTIKA_ALPACA_KEY").sees("r tries again.");
+    tui.send(&go(LEFT)).send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.quit();
+}
+
+#[test]
 fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     let desk = Desk::new("shell");
     let tui = desk.start();
@@ -603,20 +695,52 @@ fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
 }
 
 #[test]
+fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
+    let desk = Desk::new("typed");
+    let tui = desk.start();
+    tui.send(&alt('t')).pick("Terminal").sees("$ ");
+    for turn in 0..60 {
+        // Not at the next key, which never comes.
+        tui.resize(if turn % 2 == 0 { 120 } else { 100 }, 30);
+        let word = format!("k{turn},");
+        tui.send(&word).sees(&word);
+        tui.send("\x15").loses(&word); // Ctrl+U, for the line not to wrap.
+    }
+    tui.quit();
+}
+
+#[test]
+fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
+    let desk = Desk::new("back");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Runs").sees("No runs yet");
+    for _ in 0..20 {
+        // A terminal forgets what was in the columns it loses.
+        tui.resize(90, 40).resize(160, 40);
+        tui.until("both panes to their right borders", |text| {
+            let first = text.lines().next().unwrap_or_default();
+            first.starts_with('╭') && first.trim_end().chars().count() == 160
+        });
+        tui.sees("No runs yet").sees("6,912.40");
+    }
+    tui.quit();
+}
+
+#[test]
 fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let desk = Desk::new("reopen");
     let tui = desk.start();
     tui.send(ENTER).sees("^GSPC · 1d · 299.00");
     tui.send(&split(BELOW)).pick("Claude Code");
-    tui.sees("claude--session-id ");
+    // Its conversation's id, whole, before anything moves it.
+    let said = |text: &str| -> Option<String> {
+        let (_, id) = text.split_once("claude--session-id ")?;
+        let id: String = id.chars().take(36).collect();
+        (id.len() == 36 && id.matches('-').count() == 4 && !id.contains(' ')).then_some(id)
+    };
+    tui.until("Claude's conversation", |text| said(text).is_some());
+    let id = said(&tui.text()).unwrap();
     tui.send(&resize(LEFT)).pane_at("2 ^GSPC 1d", (78, 0));
-    let (col, row) = tui.find("claude--session-id ");
-    let line = tui.text().lines().nth(row.into()).unwrap().to_owned();
-    let id: String = (line
-        .chars()
-        .skip(usize::from(col) + "claude--session-id ".len()))
-    .take(8)
-    .collect();
     // At once: what was opened since the last save must be saved too.
     tui.quit();
 

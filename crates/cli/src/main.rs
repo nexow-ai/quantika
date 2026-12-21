@@ -6,6 +6,7 @@ mod claude;
 mod form;
 mod git;
 mod grid;
+mod heat;
 mod keymap;
 mod layout;
 mod media;
@@ -67,7 +68,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "fetch",
     "ls",
     "strategies",
@@ -76,6 +77,7 @@ const COMMANDS: [&str; 10] = [
     "walk",
     "mc",
     "live",
+    "tape",
     "oanda",
     "bench",
 ];
@@ -86,12 +88,13 @@ fn main() -> ExitCode {
         Some(command) if COMMANDS.contains(&command) => run(command, &args[1..]),
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
                 commands::MC_USAGE,
                 commands::LIVE_USAGE,
+                quantika_run::tape::USAGE,
                 oanda::USAGE
             );
             Ok(())
@@ -177,6 +180,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             print!("{}", commands::ls(&catalog()?)?);
             Ok(())
         }
+        "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {
             let number = |name: &str, default: usize| -> Result<usize, String> {
@@ -264,6 +268,14 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     }
 }
 
+/// Has the next frame draw everything again, on a clear screen, as a terminal that changes size may
+/// lose some of what it showed, and ratatui does so only if the size isn't the same afterwards.
+pub fn forget(terminal: &mut ratatui::DefaultTerminal) -> io::Result<()> {
+    // Not clear(), which asks where the cursor is: the input thread takes the answer.
+    let size = terminal.size()?;
+    terminal.resize(size.into())
+}
+
 fn release_terminal() -> io::Result<()> {
     if theme::THEMED.load(Ordering::Relaxed) {
         execute!(stdout(), Print(theme::RESET))?;
@@ -344,6 +356,9 @@ fn event_loop(
             theme::THEMED.store(app.themed, Ordering::Relaxed);
         }
         if app.needs_draw && Instant::now() >= next_frame {
+            if std::mem::take(&mut app.needs_clear) {
+                forget(terminal)?;
+            }
             terminal.draw(|frame| app.draw(frame))?;
             app.needs_draw = false;
             next_frame = Instant::now() + FRAME;

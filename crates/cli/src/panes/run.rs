@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use quantika_core::time::fmt_date;
-use quantika_core::{Bar, Ts};
+use quantika_core::{Bar, Interval, Ts};
 use quantika_data::yahoo::format_price;
 use quantika_data::{Catalog, FillRow, RunInfo};
 use quantika_engine::stats;
@@ -15,10 +15,32 @@ use serde_json::{Value, json};
 
 use super::pictures::{Lines, Pictures, short};
 use super::{Action, Cmd, Shared, View, hint, right};
-use crate::chart::{Mark, Series};
+use crate::chart::{Fill, Mark, Series};
 use crate::commands;
 use crate::theme::{FALL, MUTED, RISE};
 use crate::ui;
+
+/// The four numbers that tell most of a run: each one's label and metric.
+pub const KEY: [(&str, &str); 4] = [
+    ("Return", "total_return"),
+    ("Sharpe", "sharpe"),
+    ("Max drawdown", "max_drawdown"),
+    ("Trades", "trades"),
+];
+
+/// Metric `name` after its label, in the color of what it says.
+pub fn key_number(label: &str, name: &str, value: f64) -> Line<'static> {
+    let color = match name {
+        "total_return" | "sharpe" => ui::direction_color(value),
+        "max_drawdown" if value > 0.0 => FALL,
+        _ => Color::Reset,
+    };
+    let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
+    Line::from(vec![
+        Span::styled(format!("{label} "), Style::new().fg(MUTED)),
+        Span::styled(stats::format(name, value), bold),
+    ])
+}
 
 /// The fewest rows its three charts take before its other numbers and its fills show.
 const CHART_ROWS: u16 = 12;
@@ -28,8 +50,8 @@ struct Record {
     id: i64,
     equity: Vec<(Ts, f64)>,
     fills: Vec<FillRow>,
-    /// Its first symbol, as the command line names it, and its bars over the run, if the
-    /// catalog has them.
+    /// Its first symbol, as the command line names it, and its bars over the run, each at the
+    /// time it closed as the equity and the fills are, if the catalog has them.
     symbol: String,
     bars: Vec<Bar>,
 }
@@ -45,10 +67,7 @@ impl Record {
             let (venue, name) = commands::split_symbol(&symbol).ok()?;
             let (id, _) = catalog.instrument(name, venue).ok()??;
             let series = catalog.open_series(id, spec.interval).ok()?;
-            let bars = series.bars();
-            let from = bars.partition_point(|bar| bar.ts < run.from);
-            let to = bars.partition_point(|bar| bar.ts <= run.to);
-            Some(bars[from..to].to_vec())
+            Some(closed(series.bars(), spec.interval, (run.from, run.to)))
         });
         Record {
             id: run.id,
@@ -91,6 +110,8 @@ impl View for RunPane {
         match self.id {
             Some(_) => &[
                 ("e Edit", Char('e')),
+                ("m Monte Carlo", Char('m')),
+                ("p Replay", Char('p')),
                 ("x Delete", Char('x')),
                 ("↵ New", Enter),
             ],
@@ -109,6 +130,8 @@ impl View for RunPane {
         match (key.code, self.id) {
             (KeyCode::Enter, _) => Cmd::AskBacktest(None),
             (KeyCode::Char('e'), Some(id)) => Cmd::EditRun(id),
+            (KeyCode::Char('m'), Some(id)) => Cmd::MonteCarlo(id),
+            (KeyCode::Char('p'), Some(id)) => Cmd::ReplayRun(id),
             (KeyCode::Char('x') | KeyCode::Delete, Some(id)) => Cmd::DeleteRun(id),
             _ => Cmd::None,
         }
@@ -148,36 +171,11 @@ impl View for RunPane {
                 .map_or(f64::NAN, |m| m.1)
         };
 
-        // The four numbers that tell most, then the rest in as many columns as fit.
-        const KEY: [(&str, &str); 4] = [
-            ("Return", "total_return"),
-            ("Sharpe", "sharpe"),
-            ("Max drawdown", "max_drawdown"),
-            ("Trades", "trades"),
-        ];
-        // On as many rows as they need, each number beside its label.
-        let mut key_lines = vec![Line::default()];
-        for (label, name) in KEY {
-            let value = metric(name);
-            let color = match name {
-                "total_return" | "sharpe" => ui::direction_color(value),
-                "max_drawdown" if value > 0.0 => FALL,
-                _ => Color::Reset,
-            };
-            let number = stats::format(name, value);
-            let width = key_lines[key_lines.len() - 1].width();
-            let gap = if width == 0 { "" } else { "    " };
-            let more = gap.len() + label.len() + 1 + number.len();
-            let breaks = width > 0 && width + more > usize::from(area.width);
-            if breaks {
-                key_lines.push(Line::default());
-            }
-            let gap = if breaks { "" } else { gap };
-            let bold = Style::new().fg(color).add_modifier(Modifier::BOLD);
-            let last = key_lines.len() - 1;
-            key_lines[last].push_span(Span::styled(format!("{gap}{label} "), muted));
-            key_lines[last].push_span(Span::styled(number, bold));
-        }
+        // The numbers that tell most, then the rest in as many columns as fit.
+        let key_lines = ui::pack(
+            KEY.map(|(label, name)| key_number(label, name, metric(name))),
+            area.width,
+        );
         let rest: Vec<_> = (run.metrics.iter())
             .filter(|(name, _)| KEY.iter().all(|(_, key)| key != name))
             .collect();
@@ -297,11 +295,12 @@ impl View for RunPane {
                 Span::styled(" sells", muted),
             ]);
             let lines = Lines {
+                along: None,
                 title: Some(title),
                 series: vec![Series {
                     points: closes,
                     color: Color::Gray,
-                    fill: false,
+                    fill: Fill::None,
                 }],
                 marks,
                 label: &short,
@@ -318,7 +317,7 @@ impl View for RunPane {
         let mut series = vec![Series {
             points: points.clone(),
             color,
-            fill: true,
+            fill: Fill::Under,
         }];
         let mut title = vec![
             Span::raw("Equity "),
@@ -329,11 +328,12 @@ impl View for RunPane {
             series.push(Series {
                 points: held,
                 color: MUTED,
-                fill: false,
+                fill: Fill::None,
             });
             title.push(Span::styled(format!("  ━ {} held", view.symbol), muted));
         }
         let lines = Lines {
+            along: None,
             title: Some(Line::from(title)),
             series,
             marks: Vec::new(),
@@ -356,11 +356,12 @@ impl View for RunPane {
             })
             .collect();
         let lines = Lines {
+            along: None,
             title: Some(Line::from("Drawdown")),
             series: vec![Series {
                 points: under,
                 color: FALL,
-                fill: true,
+                fill: Fill::Under,
             }],
             marks: Vec::new(),
             label: &|value| format!("{value:.1}%"),
@@ -369,6 +370,19 @@ impl View for RunPane {
         };
         self.pictures.lines(frame, drawdown, lines);
     }
+}
+
+/// The `bars` of `interval` that closed from a run's first moment to its last, at that time
+/// rather than when they opened.
+fn closed(bars: &[Bar], interval: Interval, (first, last): (Ts, Ts)) -> Vec<Bar> {
+    (bars.iter())
+        .map(|bar| Bar {
+            ts: bar.ts + interval.nanos(),
+            ..*bar
+        })
+        .skip_while(|bar| bar.ts < first)
+        .take_while(|bar| bar.ts <= last)
+        .collect()
 }
 
 /// What the equity's first value would be worth at each of its times held in the asset whose
@@ -426,5 +440,25 @@ mod tests {
         let x = |hour: i64| (hour * HOUR) as f64;
         assert_eq!(held, [(x(1), 1000.0), (x(2), 2000.0), (x(3), 500.0)]);
         assert!(benchmark(&equity, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_run_s_bars_are_those_that_closed_in_it_when_they_did() {
+        // Opened at hours 0 to 4; the run started as the second closed and ended with the fourth.
+        let opened: Vec<Bar> = [9.0, 10.0, 20.0, 5.0, 7.0]
+            .into_iter()
+            .zip(0..)
+            .map(|(price, hour)| bar(hour, price, price, price, price))
+            .collect();
+        let bars = closed(&opened, Interval::H1, (2 * HOUR, 4 * HOUR));
+        let hours: Vec<Ts> = bars.iter().map(|bar| bar.ts / HOUR).collect();
+        assert_eq!(hours, [2, 3, 4]);
+        // Held from the run's first close, and each hour at that hour's, not at the next one's.
+        let equity = [(2 * HOUR, 1000.0), (3 * HOUR, 1100.0), (4 * HOUR, 900.0)];
+        let held: Vec<f64> = benchmark(&equity, &bars)
+            .iter()
+            .map(|point| point.1)
+            .collect();
+        assert_eq!(held, [1000.0, 2000.0, 500.0]);
     }
 }

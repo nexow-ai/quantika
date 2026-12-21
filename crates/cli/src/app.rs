@@ -44,7 +44,7 @@ use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
 use crate::modal::{Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
-use crate::panes::{self, Chart, Cmd, Pane, Program, RunPane, Shared};
+use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -102,12 +102,13 @@ const PROJECT_TAB_MENU: [(&str, &str); 5] = [
 const QUIT_ALL: &str = "Quit Quantika: all ";
 /// The Layout popover's row for Alt+Enter in the Quantika window.
 const FULL_SCREEN: &str = "Full screen, and back to the small window";
-/// The Runs popover's first row. After these, each starts with its run's `#id`.
+/// The Runs popover's first rows, which open a form. After these, each starts with its run's
+/// `#id`.
 const NEW_BACKTEST: &str = "New backtest…";
-/// Its rows that type a research command at a new terminal's prompt.
-const SWEEP: &str = "Sweep the last backtest…";
-const WALK: &str = "Walk the last backtest forward…";
+const SWEEP: &str = "Sweep the last backtest's parameters…";
 const MONTE_CARLO: &str = "Monte Carlo of the last backtest…";
+/// Its row that types a command at a new terminal's prompt.
+const WALK: &str = "Walk the last backtest forward…";
 /// Its rows that open the live run's pane, and every run's.
 const LIVE_RUN: &str = "Live run…";
 const ALL_RUNS: &str = "All runs, to sort and compare…";
@@ -128,6 +129,8 @@ const BRANCH_CHARS: usize = 24;
 pub enum Event {
     Input(TermEvent),
     Tick,
+    /// What a pane ran in the background is done.
+    Wake,
     PtyOutput {
         id: u64,
         bytes: Vec<u8>,
@@ -174,41 +177,24 @@ fn project_in(item: &str) -> Option<PathBuf> {
     }
 }
 
-/// The command line a Runs popover's research row types for the backtest `spec`, run by `exe`,
-/// and what to edit in it.
-fn research(item: &str, exe: &str, spec: &str) -> (String, &'static str) {
+/// The command line the Runs popover's walk-forward row types for the backtest `spec`, run by
+/// `exe`.
+fn walk(exe: &str, spec: &str) -> String {
     let exe = match exe.contains(|c: char| !c.is_ascii_alphanumeric() && !"/._-".contains(c)) {
         true => format!("'{}'", exe.replace('\'', r"'\''")),
         false => exe.to_owned(),
     };
-    let (command, more, hint) = match item {
-        SWEEP => (
-            "sweep",
-            "",
-            "Give parameters values to try, 5,10,20 or 10..50:10, then Enter",
-        ),
-        WALK => (
-            "walk",
-            " --train 3y --test 1y",
-            "Give parameters values to try, and the spans, then Enter",
-        ),
-        _ => (
-            "mc",
-            " --paths 10000",
-            "Enter draws its trades 10,000 times",
-        ),
-    };
-    // Sweeps and walks replay bars, not ticks.
+    // Walks replay bars, not ticks.
     let mut words = spec.split_whitespace();
     let mut kept = Vec::new();
     while let Some(word) = words.next() {
         match word {
-            "--ticks" if item != MONTE_CARLO => {}
-            "--latency-ms" if item != MONTE_CARLO => drop(words.next()),
+            "--ticks" => {}
+            "--latency-ms" => drop(words.next()),
             word => kept.push(word),
         }
     }
-    (format!("{exe} {command} {}{more}", kept.join(" ")), hint)
+    format!("{exe} walk {} --train 3y --test 1y", kept.join(" "))
 }
 
 /// The run a Runs popover row opens.
@@ -319,6 +305,9 @@ pub struct App {
     /// The panes' titles clicked, for a double click to rename one.
     clicks: Clicks<PaneId>,
     pub needs_draw: bool,
+    /// The terminal changed size: draw it all again, as it may have lost some of what it showed,
+    /// even if it's back to the size it had.
+    pub needs_clear: bool,
     pub should_quit: bool,
     /// Set on quitting to reopen in another folder, or on the welcome with `Some(None)` (Alt+O).
     pub switch: Option<Option<PathBuf>>,
@@ -418,6 +407,7 @@ impl App {
             areas: Vec::new(),
             clicks: Clicks::default(),
             needs_draw: true,
+            needs_clear: false,
             should_quit: false,
             switch: None,
             modal: None,
@@ -756,14 +746,16 @@ impl App {
                 self.copy(path);
             }
             NEW_BACKTEST => self.backtest_form(&self.spec.clone()),
-            SWEEP | WALK | MONTE_CARLO => {
+            SWEEP => self.open_form(form::Kind::Sweep, &self.spec.clone()),
+            MONTE_CARLO => self.open_form(form::Kind::MonteCarlo, &self.spec.clone()),
+            WALK => {
                 self.modal = None;
-                let exe = std::env::current_exe().map(|path| path.display().to_string());
-                let (line, hint) =
-                    research(item, &exe.unwrap_or("quantika-cli".into()), &self.spec);
+                let exe = self.shared.quantika.display().to_string();
+                let line = walk(&exe, &self.spec);
                 if self.open_new(&json!({"pane": "terminal"}), true).is_some() {
                     // Typed ahead of the shell's prompt, to edit before Enter runs it.
                     self.paste_in_program(&line);
+                    let hint = "Give parameters values to try, and the spans, then Enter";
                     self.message = Some(hint.into());
                 }
             }
@@ -819,6 +811,31 @@ impl App {
                 self.shared.live.spec = words.join(" ");
                 self.go_live(false);
             }
+            form::Kind::MonteCarlo => self.monte_carlo(words.join(" ")),
+            form::Kind::Sweep => {
+                let sweep = json!({"pane": "sweep", "spec": words.join(" ")});
+                if let Some(id) = self.show(sweep, true)
+                    && let Some(pane) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Sweep>)
+                {
+                    pane.start(&self.shared);
+                }
+            }
+        }
+    }
+
+    /// Replays `what`, from its first bar unless a pane shows it already.
+    fn replay(&mut self, mut what: Value) {
+        (what["pane"], what["at"], what["nth"]) = (json!("replay"), json!(1), json!(0));
+        self.show(what, true);
+    }
+
+    /// Draws the trades of the backtest `spec` at random, in the pane for it.
+    fn monte_carlo(&mut self, spec: String) {
+        let pane = json!({"pane": "monte-carlo", "spec": spec});
+        if let Some(id) = self.show(pane, true)
+            && let Some(pane) = self.panes.get_mut(&id).and_then(Pane::is_mut::<MonteCarlo>)
+        {
+            pane.start(&self.shared);
         }
     }
 
@@ -1221,7 +1238,9 @@ impl App {
             }
             Event::Input(TermEvent::Mouse(mouse)) => self.on_mouse(mouse),
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
-            Event::Input(TermEvent::Resize(..)) => self.needs_draw = true,
+            Event::Input(TermEvent::Resize(..)) => {
+                (self.needs_draw, self.needs_clear) = (true, true);
+            }
             Event::Input(_) => {}
             Event::Tick => {
                 self.save_session();
@@ -1266,6 +1285,7 @@ impl App {
                 }
                 self.needs_draw = true;
             }
+            Event::Wake => self.tend(),
             Event::Bars {
                 symbol,
                 interval,
@@ -1840,6 +1860,37 @@ impl App {
                 let words: Vec<&str> = [name].into_iter().chain(rest).collect();
                 self.backtest_form(&words.join(" "));
             }
+            Cmd::AskSweep(spec) => {
+                let spec = spec.unwrap_or_else(|| self.spec.clone());
+                self.open_form(form::Kind::Sweep, &spec);
+            }
+            Cmd::Backtest(spec) => {
+                self.spec = spec;
+                self.backtest();
+            }
+            Cmd::AskMonteCarlo(spec) => {
+                let spec = spec.unwrap_or_else(|| self.spec.clone());
+                self.open_form(form::Kind::MonteCarlo, &spec);
+            }
+            Cmd::AskReplay => {
+                let title = "Replay a run, #12, or a stored series: SPY, binance:BTCUSDT 1h";
+                let last = self
+                    .shared
+                    .runs
+                    .first()
+                    .map_or_else(String::new, |run| format!("#{}", run.id));
+                self.modal = Some(Modal::input(title, &last, Then::Replay));
+            }
+            Cmd::ReplayRun(id) => self.replay(json!({"run": id, "symbol": null, "interval": null})),
+            Cmd::ReplayBars(symbol, interval) => {
+                self.replay(json!({"run": null, "symbol": symbol, "interval": interval.name()}));
+            }
+            Cmd::MonteCarlo(id) => {
+                let run = self.shared.runs.iter().find(|run| run.id == id);
+                if let Some(spec) = run.map(|run| run.spec.clone()) {
+                    self.monte_carlo(spec);
+                }
+            }
             Cmd::BuildStrategies => {
                 self.shared.build_strategies();
                 self.message = Some(match project::names(&self.shared.root).is_empty() {
@@ -1862,6 +1913,10 @@ impl App {
                 );
             }
             Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::AskTape => {
+                let title = "Follow a symbol's trades: binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
+                self.modal = Some(Modal::input(title, "", Then::Tape));
+            }
             Cmd::AskChart => {
                 let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
                 self.modal = Some(Modal::input(title, "", Then::Chart));
@@ -2552,6 +2607,47 @@ impl App {
                     }
                 }
             }
+            Then::Tape => {
+                let symbol = symbol_text(value);
+                if !symbol.is_empty() {
+                    quantika_run::tape::check(&symbol)?;
+                    let id = self.focus;
+                    match self.panes.get_mut(&id).and_then(Pane::is_mut::<Tape>) {
+                        Some(tape) => tape.set_symbol(symbol),
+                        None => {
+                            self.show(json!({"pane": "tape", "symbol": symbol}), true);
+                        }
+                    }
+                }
+            }
+            Then::Replay => {
+                let mut words = value.split_whitespace();
+                let first = words.next().unwrap_or_default();
+                if let Ok(id) = first.trim_start_matches('#').parse::<i64>() {
+                    if !self.shared.runs.iter().any(|run| run.id == id) {
+                        return Err(format!("there's no run #{id}"));
+                    }
+                    self.run(Cmd::ReplayRun(id));
+                } else if !first.is_empty() {
+                    let symbol = symbol_text(first);
+                    let interval = match words.next() {
+                        Some(name) => {
+                            Interval::parse(name).ok_or_else(|| format!("no interval {name}"))?
+                        }
+                        None => Interval::D1,
+                    };
+                    let stored = (self.shared.series.iter()).any(|series| {
+                        series.interval == interval && commands::label(&series.instrument) == symbol
+                    });
+                    if !stored {
+                        let name = interval.name();
+                        return Err(format!(
+                            "no {name} bars of {symbol}: fetch them in Data (n)"
+                        ));
+                    }
+                    self.run(Cmd::ReplayBars(symbol, interval));
+                }
+            }
             Then::LowPass => {
                 let period = match value.trim() {
                     "" => None,
@@ -2645,9 +2741,8 @@ impl App {
             .any(|own| own == name)
         {
             // Built into a program of their own, which keeps the run in the catalog.
-            let root = self.shared.root.clone();
+            let (quantika, root) = (self.shared.quantika.clone(), self.shared.root.clone());
             self.start(label, move |catalog| {
-                let quantika = std::env::current_exe().map_err(|err| err.to_string())?;
                 let id = project::backtest(&quantika, &root, &words)?;
                 let runs = catalog.runs().map_err(|err| err.to_string())?;
                 let run = runs.iter().find(|run| run.id == id);
@@ -3885,23 +3980,15 @@ mod tests {
     }
 
     #[test]
-    fn research_rows_type_the_last_backtest_s_command() {
-        let spec = "sma_cross --symbols SPY fast=20 slow=100";
-        let line = |item, exe| research(item, exe, spec).0;
+    fn the_walk_row_types_the_last_backtest_s_command() {
         assert_eq!(
-            line(SWEEP, "/usr/bin/quantika-cli"),
-            "/usr/bin/quantika-cli sweep sma_cross --symbols SPY fast=20 slow=100"
+            walk("/usr/bin/quantika-cli", "sma_cross --symbols SPY fast=20"),
+            "/usr/bin/quantika-cli walk sma_cross --symbols SPY fast=20 --train 3y --test 1y"
         );
         assert_eq!(
-            line(WALK, "quantika-cli"),
-            "quantika-cli walk sma_cross --symbols SPY fast=20 slow=100 --train 3y --test 1y"
+            walk("/my bin/it's", "x --ticks --latency-ms 5 fast=5"),
+            r"'/my bin/it'\''s' walk x fast=5 --train 3y --test 1y"
         );
-        assert_eq!(
-            research(MONTE_CARLO, "/my bin/it's", "x --ticks").0,
-            r"'/my bin/it'\''s' mc x --ticks --paths 10000"
-        );
-        let ticked = "x --ticks --latency-ms 5 fast=5";
-        assert_eq!(research(SWEEP, "q", ticked).0, "q sweep x fast=5");
     }
 
     #[test]

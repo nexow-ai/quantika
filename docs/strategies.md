@@ -141,9 +141,9 @@ past.
 ## Tuning one
 
 Three commands take `backtest`'s words and look past a single run, on every core. `sweep` and
-`walk` read bars only, not `--ticks`. In the terminal app, the Runs popover's sweep, walk and
-Monte Carlo rows type the command for the last backtest at a new Terminal tab's prompt, to edit,
-then run with Enter.
+`walk` read bars only, not `--ticks`. In the terminal app, a Sweep map pane runs sweeps and a Monte
+Carlo pane runs `mc`, and the Runs popover's walk row types the command for the last backtest at a
+new terminal's prompt, to edit, then run with Enter.
 
 ### Sweeps
 
@@ -156,7 +156,13 @@ by `--by` (`sharpe` unless you say), which can be any of the metrics `backtest` 
 drawdown, volatility, fees and turnover, less is better. A parameter's values are a list
 (`5,10,20`), a range with its step (`50..300:10`), or both. Up to 100,000 combinations run at once:
 the 260 above, over sixteen years of daily bars, take 0.06 s on 12 cores. Sweep runs aren't kept; the
-last line is the `backtest` command that keeps the best.
+last line is the `backtest` command that keeps the best. `--json` prints every combination with
+all its metrics instead, for programs.
+
+The app's Sweep map shows two of the parameters, one across and one down, each cell the color of a
+metric. With more than two, a cell is the best of the rest. `m` colors another metric, `x` and `y`
+change the parameters, and Enter backtests the selected cell and keeps that run. A sweep it's
+running stops with `s`, or when its pane closes.
 
 The best of many is flattered by the search itself: with enough combinations, one does well by
 chance. Walk-forward and Monte Carlo are how to find out how much.
@@ -177,6 +183,14 @@ spans into one out-of-sample curve. On the command above, Sharpe averages 1.18 i
 in testing: the gap is what fitting the parameters to the past is worth, and the out-of-sample
 line is the number to expect.
 
+### Replays
+
+The app's Replay pane plays a run's bars one after another as they came: `p` on a backtest, or on a
+row of the runs, opens it. It shows the bars up to a moment with the fills, the position and the
+equity by then, and nothing from later on, so a trade can be judged by what the strategy knew when
+it made it. Space plays and pauses, ←/→ step a bar, `f` goes on to the next fill and `+`/`-` change
+the speed. `p` on a series in the Data pane plays its bars alone.
+
 ### Monte Carlo
 
 ```sh
@@ -194,3 +208,9 @@ Each trade pays its share of the fees that opened it and of the fee that closed 
 trades only: a position still open at the end isn't drawn, drawdown is measured from one trade's
 close to the next, and trades that overlap count one after the other. With one symbol and every
 position closed by the end, its "as traded" total return is the backtest's, fees and all.
+
+`--json` prints it for programs, with how the paths spread after each trade, or at 200 of them
+where there are more, and doesn't keep the run. The app's Monte Carlo pane draws that as a fan:
+nine paths in ten are inside it, half of them in its darker middle, and the trades as they came go
+through it as a white line. `m` on a backtest, or on a row of the runs, opens it. Enter draws
+others, with the next seed: what changes much from one to the next isn't to be trusted.

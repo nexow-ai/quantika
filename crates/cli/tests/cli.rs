@@ -57,6 +57,7 @@ fn help_names_every_command() {
         "bench",
         "backtest NAME",
         "live NAME",
+        "tape SYMBOL",
     ] {
         assert!(text.contains(command), "--help lacks {command}:\n{text}");
     }
@@ -178,6 +179,51 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert!(mine.iter().any(|line| line.contains("sharpe")), "{mine:?}");
     assert_eq!(mine, metrics("sma_cross"));
 
+    // Swept as JSON, for the app's map: nothing else on stdout, and the same numbers too.
+    let sweep = |name: &str| -> serde_json::Value {
+        let args = [
+            "sweep",
+            name,
+            "--symbols",
+            "SPY",
+            "fast=5,10",
+            "slow=30",
+            "--json",
+        ];
+        serde_json::from_str(&stdout(&cli_in(&project, &home, &args))).unwrap()
+    };
+    let (mine, theirs) = (sweep("mine"), sweep("sma_cross"));
+    assert_eq!(mine["backtest"], "mine --symbols SPY");
+    assert_eq!(mine["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(mine["runs"], theirs["runs"]);
+
+    // Its Monte Carlo as JSON too, which keeps no run.
+    let count = || {
+        stdout(&cli_in(
+            &project,
+            &home,
+            &["backtest", "buy_hold", "--symbols", "SPY"],
+        ))
+    };
+    let last = |text: String| -> i64 { text.rsplit_once('#').unwrap().1.trim().parse().unwrap() };
+    let before = last(count());
+    let args = [
+        "mc",
+        "mine",
+        "--symbols",
+        "SPY",
+        "fast=5",
+        "slow=20",
+        "--paths",
+        "300",
+        "--json",
+    ];
+    let said: serde_json::Value =
+        serde_json::from_str(&stdout(&cli_in(&project, &home, &args))).unwrap();
+    assert_eq!((&said["paths"], &said["trades"]), (&300.into(), &3.into()));
+    assert_eq!(said["fan"].as_array().unwrap().len(), 4);
+    assert_eq!(last(count()), before + 1, "only the one that counts them");
+
     // Elsewhere it isn't there.
     let args = ["backtest", "mine", "--symbols", "SPY"];
     let err = stderr(&cli(&home, &args));
@@ -192,6 +238,20 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert!(err.contains("strategies/mine.rs:1"), "{err}");
     let last = err.lines().last().unwrap();
     assert!(last.contains("strategies/ doesn't compile"), "{err}");
+}
+
+#[test]
+fn a_tape_needs_a_venue_with_live_trades() {
+    let home = home("tape");
+    for (args, why) in [
+        (&["tape"][..], "usage: quantika-cli tape SYMBOL"),
+        (&["tape", "SPY"], "Yahoo has no live trades"),
+        (&["tape", "ibkr:SPY", "--json"], "bars here, not trades"),
+        (&["tape", "kraken:XBT"], "no venue kraken"),
+    ] {
+        let err = stderr(&cli(&home, args));
+        assert!(err.contains(why), "{args:?}: {err}");
+    }
 }
 
 #[test]
