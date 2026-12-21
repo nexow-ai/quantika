@@ -237,26 +237,26 @@ const footer = facts.footer.join('|');
 
 <section class="block" id="agents">
   <b class="ptitle"><span>06</span>agents</b>
-  <header class="head"><h2>Your quants<br><em>never sleep.</em></h2><p>The Terminal pane runs coding agents in real terminals, side by side with your charts and runs: as many tabs as you like, each with its own agent and model. <code>Alt+T</code> opens one; press a key here to look one up.</p></header>
+  <header class="head"><h2>Your quants<br><em>never sleep.</em></h2><p>Panes run coding agents in real terminals, side by side with your charts and runs: as many as you like, each with its own agent and model. <code>Alt+Shift+→</code> splits one off; press a key here to look one up.</p></header>
   <div class="agents">
-    <div class="menu" role="group" aria-label="New tab: pick a program">
-      <b class="ptitle">New tab</b>
+    <div class="menu" role="group" aria-label="New pane: pick a program">
+      <b class="ptitle">New pane</b>
       <ol>{facts.agents.map((a, i) => <li><button data-agent={i} class={i === 1 ? 'on' : undefined}><b>{a.key}</b>{a.label}</button></li>)}</ol>
     </div>
     <div class="agent" aria-live="polite">
       {facts.agents.map((a, i) => (
         <article data-panel={i} hidden={i !== 1}>
           <h3><span>{a.key}</span>{a.label}</h3>
-          <dl><dt>runs</dt><dd><code>{a.program}</code></dd><dt>keys</dt><dd>Alt+T, then {a.key}</dd></dl>
-          <p>{i === 0 ? 'A plain shell in your project, next to your agents: cargo, make, quantika-cli.' : i === 1 ? 'The first tab of every project. The Claude popover sets the model and effort each new tab starts with. Quantika never sees your credentials.' : `If ${a.program} is missing, its tab offers its installer and runs it only if you say yes.`}</p>
+          <dl><dt>runs</dt><dd><code>{a.program}</code></dd><dt>keys</dt><dd>{a.menu ? `Alt+T, Other agent, then ${a.menu}` : `Alt+T, then ${a.label}`}</dd></dl>
+          <p>{i === 0 ? 'A plain shell in your project, next to your agents: cargo, make, quantika-cli.' : i === 1 ? 'The Claude popover sets the model and effort each new one starts with. Quantika never sees your credentials.' : `If ${a.program} is missing, its pane offers its installer and runs it only if you say yes.`}</p>
         </article>
       ))}
     </div>
   </div>
   <ul class="pillars">
     <li data-reveal><b><Fragment set:html={icon('terminal')} />in your project</b>Strategies are Rust files in its <code>strategies/</code> folder, compiled as they run, so agents write and test them without touching Quantika.</li>
-    <li data-reveal><b><Fragment set:html={icon('chart')} />beside the charts</b>The Monitor shows the chart, the run and the live account while the agent works; nothing to copy between windows.</li>
-    <li data-reveal><b><Fragment set:html={icon('users')} />many sessions</b>Claude on one tab, Codex on another, a shell on a third, each in its own pty, resumed when you reopen the project.</li>
+    <li data-reveal><b><Fragment set:html={icon('chart')} />beside the charts</b>The chart, the run and the live account show while the agent works; nothing to copy between windows.</li>
+    <li data-reveal><b><Fragment set:html={icon('users')} />many sessions</b>Claude in one pane, Codex in another, a shell in a third, each in its own pty, resumed when you reopen the project.</li>
     <li data-reveal><b><Fragment set:html={icon('sparkle')} />quant skills</b>The repo ships skills that teach agents the traps: overfitting, look-ahead, survivorship, costs.</li>
   </ul>
   <ul class="skills">{facts.skills.map((s) => <li title={s}>{SKILL_NAMES[s] ?? s}</li>)}</ul>
