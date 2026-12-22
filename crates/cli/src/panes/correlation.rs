@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::time::{DAY, HOUR};
-use quantika_core::{Bar, Interval, Price, Ts};
+use quantika_core::{Bar, Interval, Ts};
 use quantika_data::Watch;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -43,22 +43,10 @@ fn day(ts: Ts) -> i64 {
     (ts + 3 * HOUR).div_euclid(DAY)
 }
 
-/// Whether `symbol` is one of Yahoo's currencies. What it calls the close of their daily bars is
-/// their price as the day starts, 0.005% from the open where the next day's is 0.2% away, so by it
-/// they'd be a day behind everything else: the euro 0.15 with the dollar index, not -0.93.
-fn is_currency(symbol: &str) -> bool {
-    symbol.ends_with("=X")
-}
-
-/// The closes of `symbol`'s `bars`: of a currency's, the next bar's open, so not the last one's.
-fn closes(symbol: &str, bars: &[Bar]) -> Closes {
-    let prices: Vec<Price> = match is_currency(symbol) {
-        true => bars.iter().skip(1).map(|bar| bar.open).collect(),
-        false => bars.iter().map(|bar| bar.close).collect(),
-    };
+fn closes(bars: &[Bar]) -> Closes {
     let mut closes: Closes = Vec::with_capacity(bars.len());
-    for (bar, price) in bars.iter().zip(prices).filter(|(_, price)| price.0 > 0) {
-        let close = (day(bar.ts), price.to_f64());
+    for bar in bars.iter().filter(|bar| bar.close.0 > 0) {
+        let close = (day(bar.ts), bar.close.to_f64());
         match closes.last_mut() {
             Some(last) if last.0 == close.0 => *last = close,
             _ => closes.push(close),
@@ -162,7 +150,7 @@ impl Correlation {
             return;
         }
         let closes: Vec<Closes> = (self.watch.iter())
-            .map(|watch| closes(&watch.symbol, bars(watch).unwrap_or_default()))
+            .map(|watch| closes(bars(watch).unwrap_or_default()))
             .collect();
         self.pairs = (closes.iter())
             .flat_map(|down| closes.iter().map(move |across| (across, down)))
@@ -390,7 +378,7 @@ fn tell(correlation: f64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quantika_core::Qty;
+    use quantika_core::{Price, Qty};
 
     /// Closes on the days from `from`, one after another but for those `closed`.
     fn series(from: i64, closed: &[i64], prices: &[f64]) -> Closes {
@@ -485,46 +473,11 @@ mod tests {
         };
         // New York's stocks, Tokyo's and bitcoin; then summer's currencies and Auckland's stocks.
         for (hour, expected) in [(14, 10), (0, 10), (20, 10), (21, 11), (23, 11), (-1, 10)] {
-            assert_eq!(
-                closes("^GSPC", &[bar(hour, 1.0)]),
-                [(expected, 1.0)],
-                "{hour}:00"
-            );
+            assert_eq!(closes(&[bar(hour, 1.0)]), [(expected, 1.0)], "{hour}:00");
         }
         // Two of a day are its last, and a price of nothing isn't one.
         let bars = [bar(1, 1.0), bar(9, 2.0), bar(30, 0.0)];
-        assert_eq!(closes("^GSPC", &bars), [(10, 2.0)]);
-    }
-
-    #[test]
-    fn a_currency_closes_where_its_next_day_opens() {
-        // As Yahoo has them: each closes about where it opened.
-        let bars: Vec<Bar> = (walk(moves(60)).into_iter().zip(0..))
-            .map(|(price, day)| {
-                let price = Price::from_f64(price);
-                Bar {
-                    ts: day * DAY + 23 * HOUR,
-                    open: price,
-                    high: price,
-                    low: price,
-                    close: price,
-                    volume: Qty::from_f64(0.0),
-                }
-            })
-            .collect();
-        // The same rate, from a source that closes at the day's end.
-        let other: Vec<Bar> = (bars.windows(2))
-            .map(|pair| Bar {
-                close: pair[1].open,
-                ts: pair[0].ts - 9 * HOUR + DAY,
-                ..pair[0]
-            })
-            .collect();
-        let rate = closes("EURUSD=X", &bars);
-        assert_eq!(rate.len(), 60, "the last hasn't closed");
-        let pair = together(&rate, &closes("DX-Y.NYB", &other), 250);
-        assert!((pair.correlation.unwrap() - 1.0).abs() < 1e-12, "{pair:?}");
-        assert!(!is_currency("GC=F") && !is_currency("BTC-USD") && is_currency("JPY=X"));
+        assert_eq!(closes(&bars), [(10, 2.0)]);
     }
 
     #[test]
