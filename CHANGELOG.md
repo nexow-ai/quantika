@@ -4,6 +4,12 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.27.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.27.0...v0.27.1-dev.1) (2026-12-22)
+
+### Build System
+
+* **deps:** override svgo's css-what, css-select and domutils in the site ([bde9e24](https://github.com/nexow-ai/quantika/commit/bde9e244fe6a23d9a24acca9b8e9ab0b10d49b83))
+
 ## [0.27.0](https://github.com/nexow-ai/quantika/compare/v0.26.0...v0.27.0) (2026-12-22)
 
 ### Features
