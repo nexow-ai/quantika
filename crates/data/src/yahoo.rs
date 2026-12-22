@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::History;
 use crate::catalog::Watch;
+use crate::library::{self, Category};
 
 /// The watchlist's groups, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -31,7 +32,7 @@ impl Group {
         match self {
             Group::Indices => ("∑", "Indices"),
             Group::Volatility => ("≋", "Volatility"),
-            Group::Rates => ("%", "Rates"),
+            Group::Rates => ("%", "Bonds & rates"),
             Group::Fx => ("↔", "Currencies"),
             Group::Metals => ("◆", "Metals"),
             Group::Energy => ("ϟ", "Energy"),
@@ -186,14 +187,29 @@ pub fn defaults() -> impl Iterator<Item = &'static Market> {
     DEFAULTS.iter().flat_map(|(_, markets)| markets.iter())
 }
 
-/// `symbol`'s group: a default's own, or else what Yahoo's symbol says. `EURUSD=X` is a currency,
-/// `BTC-USD` a crypto (but `BRK-B` a stock), `GC=F` a future and `^GSPC` an index.
+/// `symbol`'s group: a default's own, or its category's in the library, or else what Yahoo's symbol
+/// says. `EURUSD=X` is a currency, `BTC-USD` a crypto (but `BRK-B` a stock), `GC=F` a future and
+/// `^GSPC` an index.
 pub fn group(symbol: &str) -> Group {
     let default = DEFAULTS
         .iter()
         .find(|(_, markets)| markets.iter().any(|m| m.1 == symbol));
     if let Some((group, _)) = default {
         return *group;
+    }
+    if let Some(market) = library::find(symbol) {
+        return match (market.category, market.region) {
+            (Category::Indices, _) => Group::Indices,
+            (Category::Volatility, _) => Group::Volatility,
+            (Category::Bonds, _) => Group::Rates,
+            (Category::Forex, _) => Group::Fx,
+            (Category::Commodities, "metals") => Group::Metals,
+            (Category::Commodities, "energy") => Group::Energy,
+            (Category::Commodities, _) => Group::Agriculture,
+            (Category::Futures, _) => Group::Futures,
+            (Category::Crypto | Category::CryptoFutures | Category::Memes, _) => Group::Crypto,
+            (Category::Stocks | Category::Etfs, _) => Group::Stocks,
+        };
     }
     let quoted_in = symbol.rsplit_once('-').map_or(0, |(_, quote)| quote.len());
     if symbol.ends_with("=X") {
@@ -652,6 +668,9 @@ mod tests {
         );
         let groups = ["PEPE-USD", "ETH-EUR", "RDS-A", "SAN.MC", "SPY"].map(group);
         assert_eq!(groups, [Crypto, Crypto, Stocks, Stocks, Stocks]);
+        // Those the library has are where it has them.
+        let groups = ["399001.SZ", "TLT", "ZN=F", "HE=F", "binance:BTCUSDT"].map(group);
+        assert_eq!(groups, [Indices, Rates, Futures, Agriculture, Crypto]);
         let mut seen = std::collections::HashSet::new();
         for (expected, markets) in DEFAULTS {
             for &(label, symbol, _) in markets {
