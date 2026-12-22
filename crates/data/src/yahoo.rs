@@ -225,8 +225,16 @@ fn get(url: &str) -> Result<Value, String> {
     crate::get(url, "Yahoo")
 }
 
+/// `symbol` as a URL takes it: `^GSPC`, `GC=F` and `M&M.NS` have characters that mean something there.
 fn escape(symbol: &str) -> String {
-    symbol.replace('^', "%5E").replace('=', "%3D")
+    (symbol.bytes())
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 // --- History ---
@@ -623,6 +631,12 @@ mod tests {
                 name: name.into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_symbol_goes_into_a_url_whole() {
+        let escaped = ["^GSPC", "GC=F", "M&M.NS", "BRK-B"].map(escape);
+        assert_eq!(escaped, ["%5EGSPC", "GC%3DF", "M%26M.NS", "BRK-B"]);
     }
 
     #[test]
