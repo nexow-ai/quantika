@@ -28,3 +28,11 @@ Quantika: `app state` lists its panes by number, `app screen` shows their text, 
 
 Anything that trades real money, such as `live --mainnet`, waits for the user to type yes in the
 app. Never try to get around that.
+
+## Widgets
+
+Asked for a chart or a dashboard, write a widget: `widgets/NAME.json` names a program of the
+project's that prints what to draw, a JSON frame a line, and a pane shows it live. Line, area,
+candles, bars, heat map, table, stat, text, SVG and PNG charts are drawn. `quantika-cli widget
+--help` has the format, `quantika-cli bars SYMBOL --json` gives data from any venue, `quantika-cli
+widget check NAME` tries it, and `quantika-cli app open widget '{"widget":"NAME"}'` shows it.
