@@ -4,6 +4,19 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.23.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.1...v0.23.0-dev.2) (2026-12-22)
+
+### Features
+
+* **cli:** an Alerts pane that tells when a price gets there ([f061d5a](https://github.com/nexow-ai/quantika/commit/f061d5a6e8503bc752dcb4c24bc4dad1966bd850))
+* **data:** keep price alerts in the catalog, at schema version 2 ([3ae14c2](https://github.com/nexow-ai/quantika/commit/3ae14c2c86863174ecf2da54b3559a8991811a6d))
+* **desktop:** open the window filling the screen ([9498ee6](https://github.com/nexow-ai/quantika/commit/9498ee66873892ab4a3601ec2c4ea47b1e285e8c))
+
+### Bug Fixes
+
+* **data:** close a currency's day where the next one opens ([3b77354](https://github.com/nexow-ai/quantika/commit/3b77354126c381822a37ef9c18dcf704d9c29d77))
+* **data:** open a new catalog from two Quantikas at once ([a437abb](https://github.com/nexow-ai/quantika/commit/a437abb5596da5b0408c9fed593265dafb2e54fa))
+
 ## [0.23.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.22.0...v0.23.0-dev.1) (2026-12-21)
 
 ### Features
