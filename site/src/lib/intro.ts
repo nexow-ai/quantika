@@ -8,13 +8,39 @@ export const FLASH = 0.98;
 export const WRITE = [1.05, 1.6];
 export const GLITCHES = [[1.62, 1.68], [1.74, 1.77], [1.83, 1.87]];
 export const SCAN = [1.7, 2.1];
+/** When the status line is typed, in seconds. */
+export const TYPE = [1.65, 2.0];
 /** The sound's samples a second. */
 export const RATE = 44100;
 
+/** From 0 to 1 as `t` does, slowing at the end. */
+export const ease = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
+/** A number from 0 to 1 that looks random, the same for the same seed: the app's `noise`. */
+export function noise(seed: number) {
+  let x = (Math.imul(seed, 0x9e3779b9) ^ 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0;
+  x = Math.imul(x ^ (x >>> 12), 0x297a2d39) >>> 0;
+  return ((x ^ (x >>> 15)) >>> 0) / 0xffffffff;
+}
+
+/** A resonant state-variable filter: one step gives its low-pass and its band-pass. */
+function filter() {
+  let low = 0;
+  let band = 0;
+  return (input: number, cutoff: number, damping: number) => {
+    const tune = 2 * Math.sin((Math.PI * cutoff) / RATE);
+    low += tune * band;
+    band += tune * (input - low - damping * band);
+    return [low, band];
+  };
+}
+
 /**
- * The sound, timed to the picture: a charge rising as the line comes on, air rushing, a click as
- * each facet locks, a deep hit and a bright chord when the edge flashes, a blip a letter, crackles
- * as it glitches, a glide as it's scanned, and an echo. One channel at `RATE`, peaking at 0.85.
+ * The sound, timed to the picture, of a ship's computer waking: a hum swelling as its filter
+ * opens and a warp rising, data chattering as the facets lock and the wordmark is written, a deep
+ * pulse, a choir sliding from "oo" to "ah" and a crystal bell when the edge flashes, a sonar ping
+ * for the scan and two notes up for "systems online", all in a wide space. One channel at `RATE`,
+ * peaking at 0.85.
  */
 export function sound() {
   const TAU = 2 * Math.PI;
@@ -23,73 +49,97 @@ export function sound() {
     const last = Math.min(Math.floor(to * RATE), out.length);
     for (let at = Math.floor(from * RATE); at < last; at++) out[at] += voice(at / RATE - from);
   };
-  /** Noise from -1 to 1, the app's xorshift. */
-  const noise = (seed: number) => () => {
-    seed = (seed ^ (seed << 13)) >>> 0;
-    seed = (seed ^ (seed >>> 17)) >>> 0;
-    seed = (seed ^ (seed << 5)) >>> 0;
-    return (seed / 0xffffffff) * 2 - 1;
+  /** Detuned saws, summed: the raw stuff of the hum and the choir. */
+  const saws = (freqs: number[]) => {
+    const phases = freqs.map(() => 0);
+    return () => {
+      let sum = 0;
+      freqs.forEach((freq, i) => {
+        phases[i] = (phases[i] + freq / RATE) % 1;
+        sum += 2 * phases[i] - 1;
+      });
+      return sum;
+    };
   };
-  // The charge: two voices a fifth apart, sweeping up, louder as they go, cut as the facets come.
-  for (const [ratio, gain] of [[1, 0.16], [1.5, 0.08]]) {
-    let phase = 0;
-    add(0, 0.62, (t) => {
-      phase = (phase + (ratio * 110 * 8 ** (t / 0.6)) / RATE) % 1;
-      const wave = Math.sin(TAU * phase) + 0.3 * Math.sin(2 * TAU * phase);
-      return gain * wave * (t / 0.6) ** 2 * Math.min(1, Math.max(0, (0.62 - t) / 0.06));
-    });
-  }
-  // Air rushing: noise, brighter as it rises, gone by the flash.
-  const air = noise(0x9e3779b9);
-  let low = 0;
-  add(0, 0.95, (t) => {
-    low += (0.03 + 0.25 * (t / 0.95)) * (air() - low);
-    return 0.22 * low * Math.sin((Math.PI * t) / 0.95) ** 2;
+  // The hum: saws a fifth apart under a resonant filter opening up to the flash and closing
+  // behind it, over a sub.
+  const hum = saws([110, 110.6, 164.8, 165.3]);
+  const humFilter = filter();
+  add(0, LENGTH, (t) => {
+    const swell = t < FLASH ? t / FLASH : Math.exp(-(t - FLASH) / 1.2);
+    const [low] = humFilter(hum(), 140 + 2200 * swell * swell, 0.3);
+    return (0.05 * low + 0.12 * Math.sin(TAU * 55 * t)) * Math.max(swell, 0.25) * Math.min(1, t / 0.3);
   });
-  // Each facet locking in: a short metallic click, a little higher each time.
-  for (let i = 0; i < 5; i++) {
-    const at = 0.56 + 0.08 * i;
-    const freq = 2600 + 180 * i;
-    add(at, at + 0.08, (t) => 0.09 * (Math.sin(TAU * freq * t) + 0.5 * Math.sin(TAU * freq * 1.47 * t)) * Math.exp(-t / 0.018));
+  // The warp: noise through a narrow band sweeping up, cut at the flash.
+  const warp = filter();
+  add(0, FLASH, (t) => {
+    const [, band] = warp(2 * noise(Math.floor(t * RATE)) - 1, 250 * 24 ** (t / FLASH), 0.1);
+    return 0.03 * band * (t / FLASH) ** 3 * Math.min(1, (FLASH - t) / 0.02);
+  });
+  // The computer thinking: quick blips at random notes of a pentatonic scale.
+  const scale = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
+  for (let at = 0.3, blip = 1_000_003; at < WRITE[1]; blip += 3) {
+    const note = 1046.5 * 2 ** (scale[Math.floor(noise(blip) * 9.99)] / 12);
+    const length = 0.03 + 0.03 * noise(blip + 1);
+    add(at, at + length, (t) => {
+      const gate = Math.min(1, t / 0.003) * Math.min(1, Math.max(0, (length - t) / 0.005));
+      return 0.03 * gate * (Math.sin(TAU * note * t) + 0.25 * Math.sin(3 * TAU * note * t));
+    });
+    at += length + 0.01 + 0.05 * noise(blip + 2);
   }
-  // The flash: a hit that falls in pitch, and a bright chord, each note beating with a twin.
-  let hit = 0;
+  // The flash: a pulse falling deep.
+  let pulse = 0;
   add(FLASH, LENGTH, (t) => {
-    hit = (hit + (36 + 40 * Math.exp(-t / 0.12)) / RATE) % 1;
-    return 0.55 * Math.sin(TAU * hit) * Math.exp(-t / 0.45) * Math.min(1, t / 0.004);
+    pulse = (pulse + (32 + 60 * Math.exp(-t / 0.15)) / RATE) % 1;
+    return 0.45 * Math.sin(TAU * pulse) * Math.exp(-t / 0.6) * Math.min(1, t / 0.005);
   });
-  for (const [note, gain] of [[880, 0.07], [1318.5, 0.06], [1760, 0.05], [2217.5, 0.04], [2637, 0.03]]) {
-    add(FLASH, LENGTH, (t) => {
-      const pair = Math.sin(TAU * note * t) + Math.sin(TAU * (note + 2.5) * t);
-      return gain * pair * (1 + 0.25 * Math.sin(TAU * 7 * t)) * Math.exp(-t / 0.6) * Math.min(1, t / 0.006);
-    });
+  // The choir: an A chord of saws through three formants gliding from "oo" to "ah".
+  const chord = saws([220, 220.8, 329.6, 330.5, 440, 441.1]);
+  const formants = ([[300, 800, 1], [870, 1150, 0.6], [2240, 2900, 0.3]] as const).map(
+    ([from, to, gain]) => [from, to, gain, filter()] as const,
+  );
+  add(FLASH, LENGTH, (t) => {
+    const raw = chord();
+    const open = ease(t / 0.5);
+    let voice = 0;
+    for (const [from, to, gain, run] of formants) voice += gain * run(raw, from + (to - from) * open, 0.15)[1];
+    return 0.012 * voice * Math.min(1, t / 0.15) * Math.exp(-t / 1.0);
+  });
+  // The bell: frequency modulation at an odd ratio, its brightness dying first.
+  add(FLASH, LENGTH, (t) => {
+    const bend = 4 * Math.exp(-t / 0.25) * Math.sin(TAU * 1760 * 1.4 * t);
+    return 0.07 * Math.sin(TAU * 1760 * t + bend) * Math.exp(-t / 0.8) * Math.min(1, t / 0.002);
+  });
+  // The scan: a sonar ping.
+  add(SCAN[0], LENGTH, (t) => 0.08 * Math.sin(TAU * 1975.5 * t) * Math.exp(-t / 0.3) * Math.min(1, t / 0.002));
+  // Systems online: two notes up, a fourth apart.
+  for (const [at, note] of [[TYPE[1] + 0.02, 1318.5], [TYPE[1] + 0.14, 1760]]) {
+    add(at, LENGTH, (t) => 0.06 * Math.sin(TAU * note * t) * Math.exp(-t / 0.35) * Math.min(1, t / 0.004));
   }
-  // A blip a letter, up a pentatonic scale, as the wordmark is written.
-  const letters = [1046.5, 1174.7, 1318.5, 1568, 1760, 2093, 2349.3, 2637];
-  letters.forEach((note, i) => {
-    const at = WRITE[0] + ((WRITE[1] - WRITE[0]) * i) / letters.length;
-    add(at, at + 0.07, (t) => 0.05 * Math.sin(TAU * note * t) * Math.exp(-t / 0.02));
-  });
-  // The wordmark torn: crackles of crushed noise, held for a few samples at a time.
-  const crackle = noise(0x12345678);
-  for (const [from, to] of GLITCHES) {
-    let held = 0;
-    add(from, to + 0.02, (t) => {
-      const n = crackle();
-      if (Math.floor(t * RATE) % 9 === 0) held = Math.sign(n);
-      return 0.08 * held * (1 - t / (to + 0.02 - from));
-    });
+  // Space: a reverb of four damped combs and two all-passes, then an echo.
+  let wet = new Float32Array(out.length);
+  for (const seconds of [0.0297, 0.0371, 0.0411, 0.0437]) {
+    const delay = Math.floor(seconds * RATE);
+    const comb = new Float32Array(out.length);
+    let damped = 0;
+    for (let at = delay; at < out.length; at++) {
+      damped += 0.4 * (comb[at - delay] - damped);
+      comb[at] = out[at] + 0.84 * damped;
+      wet[at] += 0.25 * comb[at];
+    }
   }
-  // The scan: a soft tone gliding up.
-  let glide = 0;
-  add(SCAN[0], SCAN[1], (t) => {
-    const p = t / (SCAN[1] - SCAN[0]);
-    glide = (glide + (520 + 700 * p) / RATE) % 1;
-    return 0.04 * Math.sin(TAU * glide) * Math.sin(Math.PI * p);
-  });
-  // Space: an echo, then nothing over full scale, and a quiet end.
-  const delay = Math.floor(0.17 * RATE);
-  for (let at = delay; at < out.length; at++) out[at] += 0.3 * out[at - delay];
+  for (const seconds of [0.005, 0.0017]) {
+    const delay = Math.floor(seconds * RATE);
+    const input = wet;
+    wet = Float32Array.from(input);
+    for (let at = delay; at < wet.length; at++) wet[at] = -0.7 * input[at] + input[at - delay] + 0.7 * wet[at - delay];
+  }
+  const delay = Math.floor(0.23 * RATE);
+  for (let at = 0; at < out.length; at++) {
+    out[at] += 0.5 * wet[at];
+    if (at >= delay) out[at] += 0.3 * out[at - delay];
+  }
+  // Nothing over full scale, and a quiet end.
   let peak = 1e-6;
   for (const s of out) peak = Math.max(peak, Math.abs(s));
   const fade = 0.08 * RATE;
