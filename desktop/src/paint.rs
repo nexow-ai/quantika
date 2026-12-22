@@ -29,6 +29,8 @@ pub struct Canvas {
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<[u8; 4]>,
+    /// What's behind the cells: see `backdrop.rs`.
+    pub backdrop: Vec<[u8; 4]>,
 }
 
 impl Canvas {
@@ -37,6 +39,7 @@ impl Canvas {
             width,
             height,
             pixels: vec![[0; 4]; width * height],
+            backdrop: vec![[0; 4]; width * height],
         }
     }
 
@@ -61,23 +64,14 @@ impl Canvas {
         }
     }
 
-    /// The window's own background, over rows of pixels: `look`'s, or its gradient, at `opacity`.
-    pub fn background(&mut self, rows: Range<usize>, look: &Look, opacity: f32) {
-        for y in rows.start..rows.end.min(self.height) {
-            let color = match look.gradient {
-                None => look.background,
-                Some([top, middle, bottom]) => {
-                    let at = 2.0 * y as f32 / self.height.max(2) as f32;
-                    match at < 1.0 {
-                        true => mix(top, middle, at),
-                        false => mix(middle, bottom, at - 1.0),
-                    }
-                }
-            };
-            let part = |channel: u8| (f32::from(channel) * opacity).round() as u8;
-            let [r, g, b] = color.map(part);
-            let row = y * self.width;
-            self.pixels[row..row + self.width].fill([r, g, b, part(255)]);
+    /// The window's own background, its backdrop, over rows of pixels.
+    pub fn background(&mut self, rows: Range<usize>) {
+        let (from, to) = (
+            rows.start * self.width,
+            rows.end.min(self.height) * self.width,
+        );
+        if from < to {
+            self.pixels[from..to].copy_from_slice(&self.backdrop[from..to]);
         }
     }
 }
@@ -567,9 +561,11 @@ mod tests {
         let mut canvas = Canvas::new(w as usize, h as usize);
         let look = Look {
             gradient: None,
+            glows: Vec::new(),
             ..Look::default()
         };
-        canvas.background(0..h as usize, &look, 1.0);
+        canvas.backdrop = crate::backdrop::base((w as usize, h as usize), &look, 1.0, None);
+        canvas.background(0..h as usize);
         for row in 0..rows {
             let cells: Vec<_> = (0..columns)
                 .map(|column| parser.screen().cell(row, column).unwrap().clone())
@@ -625,7 +621,8 @@ mod tests {
     #[test]
     fn the_background_lets_the_desktop_through() {
         let mut canvas = Canvas::new(1, 3);
-        canvas.background(0..3, &Look::default(), 0.5);
+        canvas.backdrop = crate::backdrop::base((1, 3), &Look::default(), 0.5, None);
+        canvas.background(0..3);
         assert_eq!(canvas.pixels[0], [0x0B, 0x0D, 0x11, 128], "half of #151A21");
         canvas.blend(0, 0, [255; 3], 255);
         assert_eq!(canvas.pixels[0], [255; 4], "text is solid");

@@ -8,6 +8,10 @@
 //! | `QUANTIKA_AGENTS` | how many of its agents wait on an answer, work, are done and failed |
 //! | `QUANTIKA_OPACITY` | the window's opacity, in percent |
 //! | `QUANTIKA_GRADIENT` | its theme's gradient, as colors from the top, or nothing |
+//! | `QUANTIKA_GLOW` | its theme's glows, by commas: each one's color, across, down and reach |
+//! | `QUANTIKA_FROST` | how milky its popups' glass is, from 0 to 1 |
+//! | `QUANTIKA_WALLPAPER` | a PNG's path, or the name of ours (see `backdrop.rs`), or nothing |
+//! | `QUANTIKA_GLASS` | its popups this frame: the accent, then each one's column, row, width and height |
 //! | `QUANTIKA_DO` | something to do, see `App::ask`, then a count, so the same again is a change |
 //!
 //! Its theme's other colors come as any terminal's do, with OSC 4, 10, 11, 12 and 104, and its
@@ -37,6 +41,29 @@ pub struct Look {
     pub cursor: Rgb,
     /// Drawn down the window in place of the background: its top, middle and bottom.
     pub gradient: Option<[Rgb; 3]>,
+    /// Soft lights over it.
+    pub glows: Vec<Glow>,
+    /// How milky popups' glass is, from 0 to 1.
+    pub frost: f32,
+    /// What's behind it all, as `QUANTIKA_WALLPAPER` names it: nothing lets the desktop through.
+    pub wallpaper: String,
+}
+
+/// A soft light: its color at its middle, where that is across and down the window (0 to 1), and
+/// how far it reaches, in window heights.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glow {
+    pub color: Rgb,
+    pub at: (f32, f32),
+    pub reach: f32,
+}
+
+/// A tab's popups, which the window draws glass behind: the accent their edges glow in, and each
+/// one's column, row, width and height.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Glass {
+    pub glow: Rgb,
+    pub panels: Vec<[u16; 4]>,
 }
 
 impl Default for Look {
@@ -53,6 +80,13 @@ impl Default for Look {
             background: hex(0x0E1116),
             cursor: hex(0x5BE9F5),
             gradient: Some([0x151A21, 0x0E1116, 0x07090C].map(hex)),
+            glows: vec![Glow {
+                color: hex(0x0A2A33),
+                at: (0.5, 1.0),
+                reach: 0.9,
+            }],
+            frost: 0.07,
+            wallpaper: "Quantika Glow Dark".to_owned(),
         }
     }
 }
@@ -89,6 +123,7 @@ pub struct Said {
     pub agents: String,
     /// From 0 to 1.
     pub opacity: Option<f32>,
+    pub glass: Glass,
     pub pictures: HashMap<char, Picture>,
     drawn: u32,
     /// What to write on the screen for the picture that just came.
@@ -117,6 +152,35 @@ impl Said {
             "QUANTIKA_GRADIENT" => {
                 let colors: Vec<Rgb> = value.split(' ').filter_map(color).collect();
                 self.look.gradient = colors.try_into().ok();
+            }
+            "QUANTIKA_GLOW" => {
+                let glow = |text: &str| {
+                    let mut words = text.split_whitespace();
+                    let color = color(words.next()?)?;
+                    let mut number = || words.next()?.parse::<f32>().ok();
+                    let (x, y, reach) = (number()?, number()?, number()?);
+                    Some(Glow {
+                        color,
+                        at: (x, y),
+                        reach: reach.max(0.01),
+                    })
+                };
+                self.look.glows = value.split(',').filter_map(glow).collect();
+            }
+            "QUANTIKA_FROST" => {
+                if let Ok(frost) = value.parse::<f32>() {
+                    self.look.frost = frost.clamp(0.0, 1.0);
+                }
+            }
+            "QUANTIKA_WALLPAPER" => self.look.wallpaper = value,
+            "QUANTIKA_GLASS" => {
+                let mut words = value.split(' ');
+                let glow = words.next().and_then(color);
+                let numbers: Vec<u16> = words.filter_map(|word| word.parse().ok()).collect();
+                self.glass = Glass {
+                    glow: glow.unwrap_or_default(),
+                    panels: numbers.as_chunks::<4>().0.to_vec(),
+                };
             }
             "QUANTIKA_DO" => {
                 // Without its count.
@@ -465,6 +529,12 @@ mod tests {
         say(variable("QUANTIKA_OPACITY", "55"));
         say("\x1b]4;1;rgb:01/02/03\x07\x1b]11;rgb:0a/14/30\x07".into());
         say(variable("QUANTIKA_GRADIENT", "#04211F #0A1430 #1E0B33"));
+        say(variable(
+            "QUANTIKA_GLOW",
+            "#052D22 0.25 0 0.8,#2A0F45 0.85 0.9 0.7,nope",
+        ));
+        say(variable("QUANTIKA_FROST", "0.16") + &variable("QUANTIKA_WALLPAPER", "/a b.png"));
+        say(variable("QUANTIKA_GLASS", "#5BE9F5 3 4 30 10 1 1 5 5 9"));
         say("\x1b[?u\x1b[c\x1b]52;c;aG9sYQ==\x07".into());
         let said = parser.callbacks();
         assert_eq!(
@@ -477,6 +547,18 @@ mod tests {
         assert_eq!(said.look.palette[1], [1, 2, 3]);
         assert_eq!(said.look.background, [0x0A, 0x14, 0x30]);
         assert_eq!(said.look.gradient.unwrap()[2], [0x1E, 0x0B, 0x33]);
+        let glow = &said.look.glows[1];
+        assert_eq!(said.look.glows.len(), 2, "what isn't a glow is left out");
+        assert_eq!(
+            (glow.color, glow.at, glow.reach),
+            ([0x2A, 0x0F, 0x45], (0.85, 0.9), 0.7)
+        );
+        assert_eq!(
+            (said.look.frost, said.look.wallpaper.as_str()),
+            (0.16, "/a b.png")
+        );
+        assert_eq!(said.glass.glow, [0x5B, 0xE9, 0xF5]);
+        assert_eq!(said.glass.panels, [[3, 4, 30, 10], [1, 1, 5, 5]]);
         assert_eq!(said.copied.as_deref(), Some("hola"));
         assert_eq!(said.reply, b"\x1b[?0u\x1b[?62;22c");
 

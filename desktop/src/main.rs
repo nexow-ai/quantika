@@ -3,6 +3,7 @@
 //! quantika-cli is the same program as in a terminal. It draws everything, the window's tabs
 //! included, and asks the window for what only a window does: see `tab.rs`.
 
+mod backdrop;
 mod gl;
 mod keys;
 mod paint;
@@ -41,6 +42,8 @@ pub enum Event {
     Exit(u64),
     /// Another `quantika` was started, in a folder or nowhere.
     Open(Option<PathBuf>),
+    /// A wallpaper has been read.
+    Wallpaper,
 }
 
 struct App {
@@ -115,7 +118,8 @@ impl App {
 
     /// A new window with `start` in it. Without one it's still there, for more tabs.
     fn open_window(&mut self, event_loop: &ActiveEventLoop, start: &Start) -> Result<(), String> {
-        let win = Win::new(event_loop).map_err(|err| format!("couldn't open a window: {err}"))?;
+        let win = Win::new(event_loop, self.proxy.clone())
+            .map_err(|err| format!("couldn't open a window: {err}"))?;
         self.windows.push(win);
         self.open_tab(self.windows.len() - 1, start)
     }
@@ -456,6 +460,7 @@ impl ApplicationHandler<Event> for App {
                 self.remember();
             }
             Event::Exit(pane) => self.exited(event_loop, pane),
+            Event::Wallpaper => self.windows.iter_mut().for_each(Win::redraw),
             Event::Open(folder) => {
                 let start = folder.map_or(Start::Welcome, |folder| {
                     let mut tabs = self.windows.iter().flat_map(|win| &win.tabs);
