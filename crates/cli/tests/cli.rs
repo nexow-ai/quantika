@@ -58,6 +58,7 @@ fn help_names_every_command() {
         "backtest NAME",
         "live NAME",
         "tape SYMBOL",
+        "library [CATEGORY]",
     ] {
         assert!(text.contains(command), "--help lacks {command}:\n{text}");
     }
@@ -238,6 +239,29 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert!(err.contains("strategies/mine.rs:1"), "{err}");
     let last = err.lines().last().unwrap();
     assert!(last.contains("strategies/ doesn't compile"), "{err}");
+}
+
+#[test]
+fn the_library_lists_markets_by_category_region_and_words() {
+    let home = home("library");
+    let text = stdout(&cli(&home, &["library"]));
+    for said in ["Stocks (stocks)", "🇯🇵 JP", "Meme coins (memes)"] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    let json = stdout(&cli(
+        &home,
+        &["library", "indices", "--region", "TW", "--json"],
+    ));
+    let markets: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(markets[0]["symbol"], "^TWII");
+    assert_eq!(markets.as_array().unwrap().len(), 1);
+    let text = stdout(&cli(&home, &["library", "--find", "toyota motor"]));
+    assert!(text.contains("🇯🇵 Japan, stocks\n  7203.T "), "{text}");
+    let said = stderr(&cli(&home, &["library", "nfts"]));
+    assert!(
+        said.contains("no category nfts: there are indices"),
+        "{said}"
+    );
 }
 
 #[test]

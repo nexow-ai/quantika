@@ -183,9 +183,11 @@ impl Painter {
                 return glyphs;
             }
         }
-        match text {
-            "?" => Vec::new(),
-            _ => self.shape("?", bold, italic), // No font has it.
+        // No font has it.
+        match (text, letters(text)) {
+            ("?", _) => Vec::new(),
+            (_, Some(country)) => self.shape(&country, bold, italic),
+            _ => self.shape("?", bold, italic),
         }
     }
 
@@ -319,7 +321,8 @@ impl Painter {
                     }
                 }
             }
-            let text = cell.contents();
+            let flag = flag(cells, column);
+            let text = flag.as_deref().unwrap_or(cell.contents());
             if cell.underline() {
                 let under = top + self.baseline() + 2 * line;
                 canvas.fill(at..at + wide, under..under + line, color);
@@ -341,6 +344,35 @@ impl Painter {
             }
         }
     }
+}
+
+/// The letters flags are spelled with.
+const FLAG: std::ops::RangeInclusive<char> = '\u{1F1E6}'..='\u{1F1FF}';
+
+/// The flag drawn at `column`. It's spelled with two letters, and the terminal gives each a cell
+/// of its own: the first draws both, and the second an empty one.
+fn flag(cells: &[vt100::Cell], column: usize) -> Option<String> {
+    let letter = |cell: &vt100::Cell| cell.contents().starts_with(|c| FLAG.contains(&c));
+    if !letter(&cells[column]) {
+        return None;
+    }
+    let before = (cells[..column].iter().rev())
+        .take_while(|cell| letter(cell))
+        .count();
+    if before % 2 == 1 {
+        return Some(String::new());
+    }
+    let second = cells.get(column + 1).filter(|next| letter(next))?;
+    Some(format!("{}{}", cells[column].contents(), second.contents()))
+}
+
+/// A flag's letters as plain ones, `US`, for want of a font with flags.
+fn letters(text: &str) -> Option<String> {
+    let plain = |c: char| {
+        let at = u32::from(c).checked_sub(u32::from(*FLAG.start()))?;
+        char::from_digit(at + 10, 36).map(|letter| letter.to_ascii_uppercase())
+    };
+    text.chars().map(plain).collect()
 }
 
 /// Leans a glyph to the right, as our font has no italics.
@@ -602,6 +634,32 @@ mod tests {
                 "{text}: empty inside"
             );
         }
+    }
+
+    #[test]
+    fn a_flag_s_two_letters_are_drawn_as_one() {
+        let size = |n| std::num::NonZeroU16::new(n).unwrap();
+        let mut parser = vt100::Parser::new(size(1), size(9), 0);
+        parser.process("🇯🇵🇺🇸 🇩x".as_bytes());
+        let cells: Vec<_> = (0..9)
+            .map(|column| parser.screen().cell(0, column).unwrap().clone())
+            .collect();
+        let flags: Vec<_> = (0..9).map(|column| flag(&cells, column)).collect();
+        let (japan, us, second) = (Some("🇯🇵".into()), Some("🇺🇸".into()), Some(String::new()));
+        assert_eq!(flags[..4], [japan, second.clone(), us, second]);
+        assert_eq!(flags[4..], [const { None }; 5], "a lone letter is itself");
+        // Where no font has flags, its letters say as much.
+        assert_eq!(letters("🇯🇵").as_deref(), Some("JP"));
+        assert_eq!(letters("é"), None);
+        let (canvas, painter) = draw("🇯🇵", (1, 2));
+        let inked = |column: usize| {
+            let width = painter.cell.0 as usize;
+            (0..canvas.height).any(|y| {
+                (column * width..(column + 1) * width)
+                    .any(|x| canvas.pixels[y * canvas.width + x][..3] != [0x0E, 0x11, 0x16])
+            })
+        };
+        assert!(inked(0) && inked(1), "it takes both cells");
     }
 
     #[test]

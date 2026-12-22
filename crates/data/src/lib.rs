@@ -5,6 +5,7 @@ pub mod binance;
 pub mod catalog;
 pub mod hyperliquid;
 pub mod ibkr;
+pub mod library;
 pub mod oanda;
 pub mod store;
 pub mod ticks;
@@ -45,6 +46,18 @@ pub fn send_notes(to: impl Fn(String) + Send + Sync + 'static) {
 pub struct History {
     pub instrument: Instrument,
     pub bars: Vec<Bar>,
+}
+
+/// A market's last 24 hours, as its venue sums up all it has in one answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ticker {
+    /// With the venue's prefix, as the commands take it.
+    pub symbol: String,
+    pub price: f64,
+    /// In percent.
+    pub change: f64,
+    /// What changed hands, in the quote currency.
+    pub turnover: f64,
 }
 
 /// `url`'s JSON, fetched with curl, as kalipso does, so plain requests need no TLS stack here.

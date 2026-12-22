@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::ticks::{Recorder, TRADE, Tick};
 use crate::ws::{self, Message};
-use crate::{History, caught_up, download, note, unzip};
+use crate::{History, Ticker, caught_up, download, note, unzip};
 
 /// Nanoseconds in a millisecond, Binance's unit of time.
 pub const MS: Ts = 1_000_000;
@@ -144,6 +144,28 @@ fn parse_instrument(market: Market, info: &Value, symbol: &str) -> Result<Instru
         multiplier: 1,
         name,
     })
+}
+
+/// Every symbol of `market` that traded in the last 24 hours.
+pub fn tickers(market: Market) -> Result<Vec<Ticker>, String> {
+    // The futures have no smaller kind of answer, and don't mind being asked for one.
+    let url = format!("{}/ticker/24hr?type=MINI", market.rest(false));
+    Ok(parse_tickers(market, &get(&url)?))
+}
+
+fn parse_tickers(market: Market, json: &Value) -> Vec<Ticker> {
+    (json.as_array().into_iter().flatten())
+        .filter(|ticker| ticker["count"].as_u64() > Some(0))
+        .filter_map(|ticker| {
+            let (price, open) = (number(&ticker["lastPrice"])?, number(&ticker["openPrice"])?);
+            Some(Ticker {
+                symbol: format!("{}:{}", market.venue(), ticker["symbol"].as_str()?),
+                price,
+                change: Some((price / open - 1.0) * 100.0).filter(|c| c.is_finite())?,
+                turnover: number(&ticker["quoteVolume"])?,
+            })
+        })
+        .collect()
 }
 
 /// How many klines one request brings.
@@ -575,6 +597,26 @@ mod tests {
             parse_archive(b"1,2\nnot,a,row\n", bar).is_err(),
             "only a first row is a header"
         );
+    }
+
+    #[test]
+    fn tickers_are_of_what_traded() {
+        let ticker = |symbol: &str, open: &str, count: u64| {
+            json!({"symbol": symbol, "openPrice": open, "lastPrice": "11.0",
+                "quoteVolume": "1234.5", "count": count})
+        };
+        let json = json!([
+            ticker("BTCUSDT", "10.0", 7),
+            ticker("OLDUSDT", "10.0", 0),
+            ticker("NEWUSDT", "0.0", 1)
+        ]);
+        let ticker = Ticker {
+            symbol: "binance-usdm:BTCUSDT".into(),
+            price: 11.0,
+            change: (11.0 / 10.0 - 1.0) * 100.0,
+            turnover: 1234.5,
+        };
+        assert_eq!(parse_tickers(Market::UsdM, &json), [ticker]);
     }
 
     #[test]

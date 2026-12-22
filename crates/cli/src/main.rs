@@ -86,7 +86,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "app",
     "bars",
     "fetch",
@@ -101,6 +101,7 @@ const COMMANDS: [&str; 16] = [
     "oanda",
     "bench",
     "keys",
+    "library",
     "portfolio",
     "widget",
 ];
@@ -131,12 +132,13 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
                 commands::MC_USAGE,
                 commands::LIVE_USAGE,
+                quantika_run::library::USAGE,
                 quantika_run::tape::USAGE,
                 oanda::USAGE,
                 control::USAGE,
@@ -236,6 +238,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "widget" => widget::command(args),
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
+        "library" => quantika_run::library::run(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {

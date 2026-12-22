@@ -2,12 +2,14 @@
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 use quantika_core::Interval;
+use quantika_data::library;
 use quantika_data::yahoo::{self, Group, Quote};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Cell;
+use unicode_width::UnicodeWidthStr;
 
 use super::{Action, Cmd, List, Shared, View, hint, right};
 use crate::theme::{self, MUTED, RISE};
@@ -26,6 +28,16 @@ fn lines(quotes: &[Quote]) -> Lines {
         lines.push((group, Some(at)));
     }
     lines
+}
+
+/// The least width with room for flags.
+const WITH_FLAGS: u16 = 34;
+
+/// The flag of `symbol`'s country, or as much space for one of none.
+fn flag(symbol: &str) -> String {
+    let icon = library::find(symbol).map(|market| library::region(market.region).0);
+    icon.filter(|icon| icon.width() == 2)
+        .unwrap_or_else(|| "  ".to_owned())
 }
 
 #[derive(Default)]
@@ -112,6 +124,7 @@ impl View for Watchlist {
         let muted = Style::new().fg(MUTED);
         let lines = lines(&shared.quotes);
         self.off_title(&lines, false);
+        let flags = area.width >= WITH_FLAGS;
         let rows = (lines.iter())
             .map(|&(group, at)| {
                 let Some(at) = at else {
@@ -129,8 +142,12 @@ impl View for Watchlist {
                     true => Span::styled("●", Style::new().fg(RISE)),
                     false => Span::styled("○", muted),
                 };
+                let label = match flags {
+                    true => format!("{} {}", flag(&q.symbol), q.label),
+                    false => q.label.clone(),
+                };
                 vec![
-                    Cell::from(q.label.clone()),
+                    Cell::from(label),
                     right(q.price_text()),
                     right(Line::styled(q.change_text(), color)),
                     Cell::from(dot),
