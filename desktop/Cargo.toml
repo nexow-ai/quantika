@@ -16,9 +16,11 @@ cosmic-text = "0.19"
 glow = "0.18"
 glutin = { version = "0.32", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
 glutin-winit = { version = "0.5", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
-# quantika-cli sends its pictures as PNG.
-image = { workspace = true, features = ["png"] }
+# quantika-cli sends its pictures as PNG; backgrounds may be JPEGs too.
+image = { workspace = true, features = ["png", "jpeg"] }
 portable-pty.workspace = true
+# The logo, for the welcome when the app opens.
+resvg.workspace = true
 serde_json.workspace = true
 # Lines and blocks that meet from cell to cell, which fonts' don't.
 tiny-skia = "0.12"

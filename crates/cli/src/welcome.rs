@@ -12,6 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -22,7 +23,9 @@ use quantika_run::project;
 use ratatui::layout::{Constraint, Layout, Position, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, HighlightSpacing, List, ListItem, ListState, Padding, Paragraph, Wrap,
+};
 use ratatui::{DefaultTerminal, Frame};
 use serde_json::json;
 use unicode_width::UnicodeWidthStr;
@@ -100,6 +103,7 @@ pub fn run(terminal: &mut DefaultTerminal, config: &Path) -> io::Result<Option<P
     if let Some(percent) = theme::saved_opacity(&settings) {
         look += &theme::opacity(percent);
     }
+    look += &theme::wallpaper(&theme::saved_background(&settings));
     // No project, so the Quantika window draws its tabs itself.
     look += &theme::user_var("QUANTIKA_ROOT", "");
     execute!(io::stdout(), Print(look))?;
@@ -107,6 +111,13 @@ pub fn run(terminal: &mut DefaultTerminal, config: &Path) -> io::Result<Option<P
     let mut welcome = Welcome::new(home(), config.to_owned(), folder);
     loop {
         terminal.draw(|frame| welcome.draw(frame))?;
+        if let Some(glass) = theme::panels() {
+            execute!(io::stdout(), Print(glass))?;
+        }
+        // Drawn again each second for the clock.
+        if !event::poll(Duration::from_secs(1))? {
+            continue;
+        }
         let event = event::read()?;
         if matches!(event, Event::Resize(..)) {
             crate::forget(terminal)?;
@@ -115,6 +126,18 @@ pub fn run(terminal: &mut DefaultTerminal, config: &Path) -> io::Result<Option<P
             return Ok(choice);
         }
     }
+}
+
+/// The time of day in UTC, as `13:52:07`.
+fn clock() -> String {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let seconds = now.map_or(0, |since| since.as_secs()) % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
 }
 
 /// Starts quantika-cli again in this terminal, in `folder`, or else on the welcome. Returns only
@@ -465,29 +488,52 @@ impl Welcome {
 
     fn draw(&mut self, frame: &mut Frame) {
         let screen = frame.area();
-        let width = screen.width.min(100);
-        let area = Rect {
-            x: screen.x + (screen.width - width) / 2,
-            width,
-            ..screen
-        };
         // The logo in pixels where the terminal draws them and there's room, else a line of text.
         let logo = media::pixels() && screen.height >= 20;
+        let heading = if logo { LOGO_ROWS + 3 } else { 3 };
+        // A card in the middle, glass in the Quantika window: the heading, the field, the most rows
+        // the list has and the footer, in a border with two columns of room on each side.
+        let tall = heading + 2 + FOLDER_ROWS as u16 + 1 + 1 + 2;
+        let (width, height) = (screen.width.min(100), screen.height.min(tall));
+        let card = Rect::new(
+            screen.x + (screen.width - width) / 2,
+            screen.y + (screen.height - height) / 2,
+            width,
+            height,
+        );
+        let accent = Style::new().fg(theme::accent());
+        let muted = Style::new().fg(theme::MUTED);
+        let bold = accent.add_modifier(Modifier::BOLD);
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(accent)
+            .title(Span::styled(" ◢ QUANTIKA // LAUNCHPAD ", bold))
+            .title(Line::styled(format!(" {version} "), muted).right_aligned())
+            .title_bottom(Line::styled(format!(" UTC {} ", clock()), muted).right_aligned())
+            .padding(Padding::horizontal(2));
+        let area = block.inner(card);
+        frame.render_widget(block, card);
+        theme::panel(card);
         let [title, field, list, footer] = Layout::vertical([
-            Constraint::Length(if logo { LOGO_ROWS + 3 } else { 3 }),
+            Constraint::Length(heading),
             Constraint::Length(2),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .areas(area);
-        let accent = Style::new().fg(theme::accent());
-        let muted = Style::new().fg(theme::MUTED);
-        let bold = Style::new().add_modifier(Modifier::BOLD);
 
-        let version = concat!("v", env!("CARGO_PKG_VERSION"));
-        let tagline = "  Algorithmic and agentic trading in the terminal";
+        // The logo, or its name, with a readout beside it, the tagline and a rule.
+        let [top, tagline, rule] = Layout::vertical([
+            Constraint::Length(heading - 2),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(title);
+        let [mark, readout] =
+            Layout::horizontal([Constraint::Min(1), Constraint::Length(30)]).areas(top);
         if logo {
-            let room = Rect::new(title.x, title.y + 1, title.width, LOGO_ROWS);
+            let room = Rect::new(mark.x, mark.y + 1, mark.width, LOGO_ROWS);
             let size = room.as_size();
             if self.logo.as_ref().is_none_or(|(drawn, _)| *drawn != size) {
                 self.logo = media::svg(LOGO, size).ok().map(|shown| (size, shown));
@@ -495,21 +541,42 @@ impl Welcome {
             if let Some((_, shown)) = &mut self.logo {
                 media::draw(frame, room, shown);
             }
-            let line = Line::from(vec![Span::styled(version, muted), Span::raw(tagline)]);
-            let below = Rect::new(title.x, room.bottom(), title.width, 1);
-            frame.render_widget(Paragraph::new(line), below);
         } else {
-            let heading = Line::from(vec![
-                Span::styled("◆ Quantika ", accent.add_modifier(Modifier::BOLD)),
-                Span::styled(version, muted),
-                Span::raw(tagline),
-            ]);
-            frame.render_widget(Paragraph::new(vec![Line::default(), heading]), title);
+            let name = Span::styled("◆ QUANTIKA", bold);
+            frame.render_widget(Paragraph::new(vec![Line::default(), name.into()]), mark);
         }
+        let count = |tag: &str| self.projects.iter().filter(|(_, of)| *of == tag).count();
+        let reading = |label: &'static str, value: String, style: Style| {
+            Line::from(vec![
+                Span::styled(format!("{label:<6}"), muted),
+                Span::styled(value, style),
+            ])
+            .right_aligned()
+        };
+        let lines = vec![
+            Line::default(),
+            reading("SYS", "● ONLINE".to_owned(), Style::new().fg(theme::RISE)),
+            reading(
+                "LINK",
+                format!("{} recent · {} projects", count("recent"), count("project")),
+                accent,
+            ),
+            reading("SCAN", format!("{} git repositories", count("git")), accent),
+        ];
+        frame.render_widget(Paragraph::new(lines), readout);
+        let spaced = "A L G O R I T H M I C   ·   A G E N T I C   ·   T R A D I N G";
+        frame.render_widget(Paragraph::new(Span::styled(spaced, muted)), tagline);
+        let long = usize::from(rule.width).saturating_sub(13);
+        let line = Line::from(vec![
+            Span::styled("━━━━━━━━━━━━", accent),
+            Span::styled("─".repeat(long), Style::new().fg(Color::DarkGray)),
+            Span::styled("◆", accent),
+        ]);
+        frame.render_widget(Paragraph::new(line), rule);
 
         let label = match self.asking {
-            true => "Where do you want to save your projects? › ",
-            false => "Open a project › ",
+            true => "❱ PROJECTS FOLDER  ",
+            false => "❱ OPEN  ",
         };
         let [label_area, input_area] =
             Layout::horizontal([Constraint::Length(label.width() as u16), Constraint::Min(1)])
@@ -522,21 +589,20 @@ impl Welcome {
         }
 
         if self.asking {
-            let what =
-                "Each new project gets a folder of its own in it. It's created if it isn't there.";
+            let what = "Where your projects are saved: each new one gets a folder of its own in it. It's created if it isn't there.";
             let what = Paragraph::new(Span::styled(what, muted)).wrap(Wrap { trim: true });
             frame.render_widget(what, list);
         }
-        let width = list.width as usize;
+        let width = list.width.saturating_sub(2) as usize;
         let items: Vec<ListItem> = (self.rows.iter())
             .map(|row| ListItem::new(self.row_line(row, width)))
             .collect();
         let highlight = Style::new().fg(Color::Black).bg(theme::accent());
-        frame.render_stateful_widget(
-            List::new(items).highlight_style(highlight),
-            list,
-            &mut self.list,
-        );
+        let rows = List::new(items)
+            .highlight_style(highlight)
+            .highlight_symbol("▶ ")
+            .highlight_spacing(HighlightSpacing::Always);
+        frame.render_stateful_widget(rows, list, &mut self.list);
         self.list_area = list;
 
         if let Some(message) = &self.message {
@@ -555,14 +621,14 @@ impl Welcome {
                 ("Esc", "quit"),
             ],
         };
+        let cap = Style::new().fg(Color::White).bg(Color::DarkGray);
         for &(key, what) in keys {
-            spans.push(Span::styled(key, accent.add_modifier(Modifier::BOLD)));
-            spans.push(Span::raw(format!(" {what}  ")));
+            spans.push(Span::styled(format!(" {key} "), cap));
+            spans.push(Span::styled(format!(" {what}   "), muted));
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), footer);
     }
 
-    /// A row as shown: what it opens on the left, what it is on the right.
     fn row_line(&self, row: &Row, width: usize) -> Line<'static> {
         let muted = Style::new().fg(theme::MUTED);
         let (left, right) = match row {
@@ -584,13 +650,19 @@ impl Welcome {
                 (Span::styled(text, muted), "")
             }
         };
-        let used = 2 + left.width();
-        let gap = width.saturating_sub(used + right.width() + 2).max(2);
+        // Its kind as a tag on the right, in capitals, colored by what it is.
+        let color = match right {
+            "recent" => theme::accent(),
+            "git" => theme::BRANCH,
+            "new" => theme::RISE,
+            _ => theme::MUTED,
+        };
+        let tag = right.to_uppercase();
+        let gap = width.saturating_sub(left.width() + tag.width() + 1).max(2);
         Line::from(vec![
-            Span::raw("  "),
             left,
             Span::raw(" ".repeat(gap)),
-            Span::styled(right, muted),
+            Span::styled(tag, Style::new().fg(color).add_modifier(Modifier::BOLD)),
         ])
     }
 }

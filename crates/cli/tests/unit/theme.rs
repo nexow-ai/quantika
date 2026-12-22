@@ -6,8 +6,10 @@ use super::*;
 #[test]
 fn themes_become_terminal_colors_and_accents_switch() {
     let netrunner = sequence("Netrunner").unwrap();
-    let none = "\x1b]1337;SetUserVar=QUANTIKA_GRADIENT=\x07";
-    let netrunner = netrunner.strip_prefix(none).unwrap();
+    let none = user_var("QUANTIKA_GRADIENT", "")
+        + &user_var("QUANTIKA_GLOW", "")
+        + &user_var("QUANTIKA_FROST", "0.07");
+    let netrunner = netrunner.strip_prefix(&none).unwrap();
     assert!(netrunner.starts_with("\x1b]4;0;rgb:1b/1d/27\x07"));
     assert!(netrunner.contains("\x1b]4;15;rgb:ff/ff/ff\x07"));
     assert!(
@@ -23,13 +25,20 @@ fn themes_become_terminal_colors_and_accents_switch() {
             .contains("\x1b]11;rgb:0e/11/16\x07"),
         "Quantika Steel is a gradient theme of its own"
     );
-    // The window gets a gradient's colors from the top.
+    // The window gets a gradient's colors from the top, its glows and its frost.
     let lights = sequence("Northern Lights").unwrap();
     let colors = "#04211F #0A1430 #1E0B33";
     assert!(lights.starts_with(&user_var("QUANTIKA_GRADIENT", colors)));
+    let glows = "#052D22 0.25 0 0.8,#2A0F45 0.85 0.9 0.7";
+    assert!(lights.contains(&user_var("QUANTIKA_GLOW", glows)));
     assert!(
         lights.contains("\x1b]11;rgb:0a/14/30\x07"),
         "a terminal gets the middle"
+    );
+    let ice = sequence("Ice Glass").unwrap();
+    assert!(
+        ice.contains(&user_var("QUANTIKA_FROST", "0.16")),
+        "glass is milkier"
     );
 
     assert!(!set_accent("Purple"));
@@ -39,24 +48,105 @@ fn themes_become_terminal_colors_and_accents_switch() {
 }
 
 #[test]
-fn themes_have_their_own_names_and_gradients_are_themes() {
-    let mut names: Vec<&str> = THEMES.iter().map(|theme| theme.0).chain([OWN]).collect();
+fn themes_have_their_own_names_and_colors() {
+    let mut names: Vec<&str> = THEMES.iter().map(|theme| theme.name).chain([OWN]).collect();
     names.sort();
     names.dedup();
     assert_eq!(names.len(), THEMES.len() + 1);
-    for (name, top, bottom) in GRADIENTS {
-        let theme = THEMES.iter().find(|theme| theme.0 == name).unwrap();
-        assert_eq!(gradient(name), Some([top, theme.1, bottom]));
-    }
-    assert_eq!(gradient("Netrunner"), None);
-    for (name, background, foreground, cursor) in THEMES {
-        for color in [background, foreground, cursor] {
+    assert_eq!(THEMES[0].name, DEFAULT, "the default leads the list");
+    for theme in THEMES {
+        let glows = theme.glows.iter().map(|glow| glow.0);
+        let colors = [theme.background, theme.foreground, theme.cursor].into_iter();
+        let gradient = theme.colors().into_iter().flatten();
+        for color in colors.chain(gradient).chain(glows) {
             assert!(
                 color.len() == 7 && u32::from_str_radix(&color[1..], 16).is_ok(),
-                "{name}: {color}"
+                "{}: {color}",
+                theme.name
+            );
+        }
+        if theme.gradient.is_none() {
+            assert!(
+                theme.glows.is_empty(),
+                "{}: glows need a gradient",
+                theme.name
             );
         }
     }
+    let family = |name| find(name).unwrap().family();
+    assert_eq!(
+        [
+            family("Ice Glass"),
+            family("Neon Tokyo"),
+            family("Vapor Dusk"),
+            family("Netrunner")
+        ],
+        ["glass", "glow", "gradient", "solid"]
+    );
+}
+
+#[test]
+fn rows_of_the_theme_popover_get_a_swatch_and_a_tag() {
+    let (swatch, name, tag) = decor("Theme: Neon Tokyo").unwrap();
+    assert_eq!((name, tag), ("Neon Tokyo", "glow"));
+    assert_eq!(
+        swatch[1].style.fg,
+        Some(Color::Rgb(0xF2, 0xE9, 0xFF)),
+        "its text color"
+    );
+    assert_eq!(
+        swatch[1].style.bg,
+        Some(Color::Rgb(0x0B, 0x07, 0x16)),
+        "on its background"
+    );
+    assert_eq!(decor("Accent: Cyan").unwrap().1, "Cyan");
+    assert_eq!(
+        decor(&format!("Background: {BUILT_IN}")).unwrap().2,
+        "built in"
+    );
+    assert!(decor("Window opacity: 70%").is_none());
+}
+
+#[test]
+fn backgrounds_are_none_the_built_in_one_and_the_wallpapers_folder() {
+    let home = std::env::temp_dir().join(format!("quantika-walls-{}", std::process::id()));
+    let deeper = home.join(WALLPAPERS).join("more");
+    fs::create_dir_all(&deeper).unwrap();
+    for file in ["kali-dark-4k.png", "quantika-glow-dark-4k.png", "notes.txt"] {
+        fs::write(home.join(WALLPAPERS).join(file), b"").unwrap();
+    }
+    fs::write(deeper.join("Neon_City.PNG"), b"").unwrap();
+    let mine = home.join("beach day.jpg");
+    fs::write(&mine, b"").unwrap();
+    let pictures = [mine.to_string_lossy().into_owned(), "/gone.png".to_owned()];
+    let found = backgrounds(&home, &pictures);
+    let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            NO_BACKGROUND,
+            BUILT_IN,
+            "Beach Day",
+            "Kali Dark",
+            "Neon City"
+        ]
+    );
+    assert_eq!(found[0].1, "", "none tells the window nothing");
+    assert_eq!(found[1].1, BUILT_IN, "the window has the built-in one");
+    assert_eq!(found[2].1, pictures[0], "the user's own, while it's there");
+    assert!(found[4].1.ends_with("wallpapers/more/Neon_City.PNG"));
+    fs::remove_dir_all(&home).unwrap();
+    assert!(is_picture(Path::new("a.JPEG")) && !is_picture(Path::new("a.gif")));
+
+    assert_eq!(saved_background(&serde_json::json!({})), BUILT_IN);
+    assert_eq!(saved_background(&serde_json::json!({"background": ""})), "");
+}
+
+#[test]
+fn the_window_hears_of_popups_once_they_change() {
+    // Outside the window there's no glass: only the first frame says so.
+    assert_eq!(panels(), Some(user_var("QUANTIKA_GLASS", "")));
+    assert_eq!(panels(), None);
 }
 
 /// `color` as the themes' palette has it.
@@ -86,11 +176,16 @@ fn contrast(a: &str, b: &str) -> f64 {
 fn footer_colors_read_on_every_themes_background() {
     // 4.5 is WCAG's minimum for text. Popovers are on the palette's black, and a gradient
     // theme's text can be anywhere on its gradient.
-    let gradients =
-        (GRADIENTS.iter()).flat_map(|&(name, top, bottom)| [(name, top), (name, bottom)]);
-    let backgrounds = (THEMES.iter().map(|theme| (theme.0, theme.1)))
-        .chain(gradients)
-        .chain([("popover", PALETTE[0])]);
+    // Glows too, at their middles, where they're brightest.
+    let lights = THEMES.iter().flat_map(|theme| {
+        let colors = theme.colors().unwrap_or([theme.background; 3]);
+        let glows = theme.glows.iter().map(|glow| glow.0);
+        colors
+            .into_iter()
+            .chain(glows)
+            .map(|color| (theme.name, color))
+    });
+    let backgrounds = lights.chain([("popover", PALETTE[0])]);
     let text = [MUTED, RISE, FALL, BRANCH, NOTE].into_iter();
     let accents = ACCENTS.iter().map(|&(_, accent)| accent);
     for (theme, background) in backgrounds {
@@ -99,12 +194,17 @@ fn footer_colors_read_on_every_themes_background() {
             assert!(ratio >= 4.5, "{color:?} on {theme}: {ratio:.2}");
         }
     }
-    for (name, background, foreground, _) in THEMES {
-        for background in gradient(name).unwrap_or([background; 3]) {
-            let ratio = contrast(foreground, background);
+    for theme in THEMES {
+        let colors = theme.colors().unwrap_or([theme.background; 3]);
+        for background in colors
+            .into_iter()
+            .chain(theme.glows.iter().map(|glow| glow.0))
+        {
+            let ratio = contrast(theme.foreground, background);
             assert!(
                 ratio >= 4.5,
-                "{name}'s own text on {background}: {ratio:.2}"
+                "{}'s own text on {background}: {ratio:.2}",
+                theme.name
             );
         }
     }
@@ -118,7 +218,7 @@ fn footer_colors_read_on_every_themes_background() {
         "muted reads on a light terminal"
     );
     assert!(
-        contrast(&hex(Color::DarkGray), THEMES[0].1) < 2.0,
+        contrast(&hex(Color::DarkGray), THEMES[0].background) < 2.0,
         "why MUTED exists"
     );
 }
