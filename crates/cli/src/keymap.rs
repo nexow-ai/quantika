@@ -276,6 +276,8 @@ pub const COMMANDS: &[Command] = &[
     keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
     keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
     keys("Widget: run its program again", "r", WIDGET, &[(Char('r'), NONE)]),
+    keys("Live: pick one of the project's bots to run", "b", LIVE, &[(Char('b'), NONE)]),
+    keys("Live: keep the run as a bot of the project's", "w", LIVE, &[(Char('w'), NONE)]),
     keys("Widget: ask to run the project's widgets", "Enter", WIDGET, &[(Enter, NONE)]),
     keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),

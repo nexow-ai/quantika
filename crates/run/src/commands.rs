@@ -1389,7 +1389,8 @@ pub const LIVE_USAGE: &str =
          won't trade an account already holding more in its symbols than --budget and
          --leverage allow, and ends once --max-drawdown has closed it out; --mainnet needs
          both. One run at a time a project, which the app's Live pane attaches to, and starts
-         as a process of its own that outlives the app, logging to .quantika/live.log.";
+         as a process of its own that outlives the app, logging to .quantika/live.log.
+         live NAME … runs the project's bot NAME, the words in bots/NAME.json, with any after.";
 
 /// The spec of the live run `words` describe, with 1m bars unless they say otherwise; the words
 /// it was parsed from, which leave out --paper and --mainnet; and whether they ask for those.

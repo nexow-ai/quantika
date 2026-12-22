@@ -715,6 +715,10 @@ pub fn spawn(
     for name in ["QUANTIKA_APP", "QUANTIKA_PANE", "QUANTIKA_FRESH"] {
         command.env_remove(name);
     }
+    // Nor the keys from the project's connections: an agent's shell never sees a secret.
+    for var in crate::keys::applied() {
+        command.env_remove(var);
+    }
     // And `quantika-cli app` drives this Quantika.
     if let Some(path) = crate::control::PATH.get() {
         command.env(crate::control::VAR, path);
