@@ -1,6 +1,7 @@
 //! A live run as a process of its own: `quantika-cli live` trades and serves its run on a Unix
-//! socket, `$QUANTIKA_HOME/live.sock`, and the TUI's Live tab attaches to it. The TUI starts
-//! runs as such processes, so closing it never stops trading. One run at a time.
+//! socket, `live.sock` in the project's data, and the app's Live pane attaches to it. The app
+//! starts runs as such processes, so closing it never stops trading. One run at a time a
+//! project.
 //!
 //! The socket speaks JSON lines: the run sends a client the whole [`Run`] when it connects,
 //! then an [`Update`] for each change. A client may send `stop`, and nothing else.
