@@ -70,6 +70,11 @@ case "$url" in
 esac
 "#;
 
+/// Notes what it's told to show, in place of the desktop.
+const NOTIFY: &str = r#"#!/bin/sh
+echo "$*" >> "$(dirname "$0")/notified"
+"#;
+
 /// Says what it was started with, keeps the conversation where Claude Code does, and stays open.
 const CLAUDE: &str = r#"#!/bin/sh
 while [ $# -gt 0 ]; do
@@ -102,7 +107,7 @@ impl Desk {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
         let desk = Desk(dir.canonicalize().unwrap());
-        for (program, script) in [("curl", CURL), ("claude", CLAUDE)] {
+        for (program, script) in [("curl", CURL), ("claude", CLAUDE), ("notify-send", NOTIFY)] {
             let path = desk.bin().join(program);
             fs::write(&path, script).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -644,6 +649,45 @@ fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
         .sees("New Monte Carlo");
     tui.sees("Times drawn").send(ESC).loses("Times drawn");
     tui.quit();
+}
+
+#[test]
+fn an_alert_fires_once_and_stays_fired() {
+    let desk = Desk::new("alert");
+    let tui = desk.start();
+    let notified = || fs::read_to_string(desk.bin().join("notified")).unwrap_or_default();
+    // Of the watchlist's selected symbol, which is at 6,912.40.
+    tui.send("!")
+        .sees("Alert when a price gets to")
+        .send("< 6,000")
+        .send(ENTER);
+    tui.sees("Alert set: ^GSPC under 6,000.00")
+        .send(&split(RIGHT))
+        .pick("Alerts");
+    tui.sees("● ^GSPC").sees("-13.20% away");
+    tui.send("a")
+        .sees("Alert when a price")
+        .send("^gspc > 6000")
+        .send(ENTER);
+    tui.sees("^GSPC is there already, at 6,912.40");
+    // It gets there: Yahoo's next prices say so.
+    let spark = desk.bin().join("spark.json");
+    let lower = fs::read_to_string(&spark)
+        .unwrap()
+        .replace("6912.4", "5999.5");
+    fs::write(&spark, lower).unwrap();
+    tui.send(&go(LEFT))
+        .send("r")
+        .sees("! ^GSPC under 6,000.00: 5,999.50 now");
+    tui.sees("✓ ^GSPC").send("r").sees("5,999.50");
+    tui.quit();
+    let tui = desk.open();
+    tui.sees("✓ ^GSPC").sees(" at 5,999.50").sees("BTC");
+    tui.quit();
+    assert_eq!(
+        notified(),
+        "--app-name=Quantika -- Quantika alert ^GSPC under 6,000.00: 5,999.50 now\n"
+    );
 }
 
 #[test]

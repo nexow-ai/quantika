@@ -47,6 +47,8 @@ pub enum Then {
     Switch(Option<PathBuf>),
     /// A symbol for the watchlist.
     Watch,
+    /// `SYMBOL price` to be told of.
+    Alert,
     /// `SYMBOL [interval] [from]` to fetch into the catalog.
     Fetch,
     /// A symbol for the focused chart, or for a chart to open.

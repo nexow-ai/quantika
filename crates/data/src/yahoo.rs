@@ -310,11 +310,21 @@ pub fn format_price(price: f64, decimals: usize) -> String {
     }
 }
 
-/// The last prices of `watch` and their change over `timeframe`, an index into [`TIMEFRAMES`].
-/// `None` when no request worked.
-pub fn quotes(watch: &[Watch], timeframe: usize) -> Option<Vec<Quote>> {
+/// A symbol's last price, and the decimals Yahoo shows it with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastPrice {
+    pub symbol: String,
+    pub price: f64,
+    pub decimals: usize,
+}
+
+/// The last prices of `watch` and their change over `timeframe`, an index into [`TIMEFRAMES`], and
+/// the last price of each it has one for, even if it lacks one that far back. `None` when no
+/// request worked.
+pub fn quotes(watch: &[Watch], timeframe: usize) -> Option<(Vec<Quote>, Vec<LastPrice>)> {
     let now = (quantika_core::time::now() / SECOND) as u64;
     let mut all = Vec::with_capacity(watch.len());
+    let mut prices = Vec::with_capacity(watch.len());
     let mut any = false;
     // Yahoo's spark takes 20 symbols a request.
     for chunk in watch.chunks(20) {
@@ -327,9 +337,26 @@ pub fn quotes(watch: &[Watch], timeframe: usize) -> Option<Vec<Quote>> {
         if let Ok(json) = get(&url) {
             any = true;
             all.extend(parse_spark(&json, chunk, now, timeframe));
+            prices.extend(parse_prices(&json));
         }
     }
-    any.then_some(all)
+    any.then_some((all, prices))
+}
+
+/// The last prices in Yahoo's answer.
+fn parse_prices(json: &Value) -> Vec<LastPrice> {
+    let results = json["spark"]["result"].as_array().map_or(&[][..], |r| r);
+    (results.iter())
+        .filter_map(|result| {
+            let meta = &result["response"][0]["meta"];
+            let price = meta["regularMarketPrice"].as_f64();
+            Some(LastPrice {
+                symbol: result["symbol"].as_str()?.to_owned(),
+                price: price.filter(|price| price.is_finite())?,
+                decimals: meta["priceHint"].as_u64().unwrap_or(2).min(6) as usize,
+            })
+        })
+        .collect()
 }
 
 /// The quotes in Yahoo's answer, in `watch`'s order, open or not at unix time `now`, with their
@@ -443,6 +470,7 @@ mod tests {
             json!({ "spark": { "result": "no" } }),
         ] {
             assert!(parse_spark(&garbage, &watch, 0, D1).is_empty());
+            assert!(parse_prices(&garbage).is_empty());
         }
     }
 
@@ -453,6 +481,21 @@ mod tests {
             "timestamp": [0, 1000, 2000, 3000],
             "indicators": { "quote": [{ "close": [90.0, 100.0, null, 105.0] }] },
         }]}]}});
+        // Its last price is known however short its history is.
+        let young = json!({ "spark": { "result": [{ "symbol": "^GSPC", "response": [{
+            "meta": { "regularMarketPrice": 110.0 },
+            "timestamp": [DAY_SECS, 2 * DAY_SECS],
+            "indicators": { "quote": [{ "close": [100.0, 105.0] }] },
+        }]}]}});
+        let far = TIMEFRAMES.len() - 1;
+        assert!(parse_spark(&young, &defaults(), 3 * DAY_SECS, far).is_empty());
+        assert_eq!(parse_prices(&young), parse_prices(&json));
+        let last = LastPrice {
+            symbol: "^GSPC".into(),
+            price: 110.0,
+            decimals: 2,
+        };
+        assert_eq!(parse_prices(&json), [last]);
         let week = TIMEFRAMES.iter().position(|t| t.0 == "H1").unwrap();
         let quotes = parse_spark(&json, &defaults(), 1000 + HOUR, week);
         assert_eq!(quotes[0].change_text(), "▲10.00%");

@@ -1,5 +1,6 @@
 //! quantika-cli: the terminal app with no arguments, and commands with them.
 
+mod alerts;
 mod app;
 mod chart;
 mod claude;

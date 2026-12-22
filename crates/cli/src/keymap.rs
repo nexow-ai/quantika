@@ -164,6 +164,7 @@ const ACCOUNT: Place = Kind("account");
 const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
 const REPLAY: Place = Kind("replay");
+const ALERTS: Place = Kind("alerts");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -208,6 +209,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
     open("Open a tape: live quotes and trades", "tape"),
+    open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
     open("Open the strategies", "strategies"),
     open("Open the data and venues", "data"),
@@ -240,6 +242,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Watchlist: add a symbol", "a", WATCHLIST, &[(Char('a'), NONE)]),
     keys("Watchlist: remove the selected symbol", "d", WATCHLIST, &[(Char('d'), NONE)]),
     keys("Watchlist: fetch the selected's daily bars into Data", "f", WATCHLIST, &[(Char('f'), NONE)]),
+    keys("Watchlist: an alert for the selected's price", "!", WATCHLIST, &[(Char('!'), NONE)]),
     keys("Watchlist: refresh the quotes", "r", WATCHLIST, &[(Char('r'), NONE)]),
     keys("Watchlist: change over a longer timeframe", "→", WATCHLIST, &[(Right, NONE)]),
     keys("Watchlist: change over a shorter timeframe", "←", WATCHLIST, &[(Left, NONE)]),
@@ -254,11 +257,16 @@ pub const COMMANDS: &[Command] = &[
     keys("Chart: another symbol", "Enter", CHART, &[(Enter, NONE)]),
     keys("Chart: the next timeframe", "]", CHART, &[(Char(']'), NONE)]),
     keys("Chart: the previous timeframe", "[", CHART, &[(Char('['), NONE)]),
+    keys("Chart: an alert for its price", "!", CHART, &[(Char('!'), NONE)]),
     keys("Chart: zoom in", "+", CHART, &[(Char('+'), NONE)]),
     keys("Chart: zoom out", "-", CHART, &[(Char('-'), NONE)]),
     keys("Chart: line or candles", "c", CHART, &[(Char('c'), NONE)]),
     keys("Chart: a low-pass filter over it", "l", CHART, &[(Char('l'), NONE)]),
     keys("Chart: refresh it", "r", CHART, &[(Char('r'), NONE)]),
+    keys("Alerts: add one", "a", ALERTS, &[(Char('a'), NONE)]),
+    keys("Alerts: remove the selected one", "d", ALERTS, &[(Char('d'), NONE)]),
+    keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
+    keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
     keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),
