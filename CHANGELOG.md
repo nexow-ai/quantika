@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.27.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.26.0...v0.27.0-dev.1) (2026-12-22)
+
+### Features
+
+* **cli:** the watchlist titles each group with its icon ([18e7755](https://github.com/nexow-ai/quantika/commit/18e77554a414145b3deb93430e591287d1a7544b))
+* **data:** 85 default markets in groups, merged into existing watchlists once ([e591158](https://github.com/nexow-ai/quantika/commit/e5911585003311bcaace4bf3878579de824430fa))
+* **desktop:** the intro sounds like a ship's computer waking ([53342cf](https://github.com/nexow-ai/quantika/commit/53342cf1516903427a0bd6449e0f0a45cf9e4058))
+* **site:** the intro plays the app's new sound ([2c15215](https://github.com/nexow-ai/quantika/commit/2c15215f47efbe6a58da9357890fd1812d81c51b))
+* **site:** the tour's watchlist in the app's groups, with their icons ([871d608](https://github.com/nexow-ai/quantika/commit/871d6081feb0ac32d6a1929d25a8be14c1649396))
+
+### Documentation
+
+* **data:** the watchlist's default markets and their groups ([f169718](https://github.com/nexow-ai/quantika/commit/f169718afd919ea895163c1cac32de3430049c9e))
+
 ## [0.26.0](https://github.com/nexow-ai/quantika/compare/v0.25.0...v0.26.0) (2026-12-22)
 
 ### Features
