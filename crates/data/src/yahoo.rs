@@ -39,7 +39,7 @@ impl Group {
             Group::Agriculture => ("♣", "Agriculture"),
             Group::Futures => ("◎", "Futures"),
             Group::Crypto => ("₿", "Crypto"),
-            Group::Stocks => ("▦", "Stocks & ETFs"),
+            Group::Stocks => ("⌂", "Stocks & ETFs"),
         }
     }
 }

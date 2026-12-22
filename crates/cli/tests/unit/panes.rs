@@ -321,7 +321,7 @@ fn the_watchlist_titles_its_groups_and_never_selects_a_title() {
     // Before it's drawn, the first title stands for its first quote.
     assert_eq!(charted(&mut rig, &mut pane), "SPY");
     let rows = rig.rows(&mut pane, 60, 10);
-    assert!(rows[2].contains("▦ Stocks & ETFs"), "{rows:#?}");
+    assert!(rows[2].contains("⌂ Stocks & ETFs"), "{rows:#?}");
     assert!(
         rows[3].contains("SPY") && rows[5].contains("BTC-USD"),
         "{rows:#?}"
