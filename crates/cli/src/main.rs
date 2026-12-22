@@ -519,6 +519,9 @@ fn event_loop(
             }
             let frame = terminal.draw(|frame| app.draw(frame))?;
             app.answer(frame.buffer);
+            if let Some(glass) = theme::panels() {
+                execute!(stdout(), Print(glass))?;
+            }
             app.needs_draw = false;
             next_frame = Instant::now() + FRAME;
         }

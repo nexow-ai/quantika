@@ -3,58 +3,151 @@
 //!
 //! A theme changes the terminal's own colors with escape sequences most terminals understand
 //! (OSC 4, 10, 11 and 12), so everything on screen follows it, Claude Code and shells included.
-//! The Quantika window also draws a gradient theme's gradient behind the text. Quantika Steel, the brand's steel and cyan, is the one worn until another is picked.
+//! The Quantika window also draws a theme's gradient and glows behind the text, a wallpaper behind
+//! those, and glass behind popups. Quantika Steel, the brand's steel and cyan, is the one worn
+//! until another is picked.
 
+use std::env;
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
 
-use ratatui::style::Color;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+use ratatui::text::Span;
 use serde_json::Value;
 
-/// Each theme's name, background, foreground and cursor. A gradient theme's background is its
-/// gradient's middle, which terminals that can't draw a gradient get.
-pub const THEMES: [(&str, &str, &str, &str); 21] = [
-    ("Cyberpunk Base", "#090B10", "#AEE2FF", "#F70A8D"),
-    ("Mainframe Matrix", "#050A05", "#00FF41", "#00FF41"),
-    ("Miami Synthwave", "#262335", "#36F9F6", "#FF7EDB"),
-    ("Old School CRT", "#1A0B00", "#FFB000", "#FFB000"),
-    ("Blood Ice", "#0A0000", "#FF2A2A", "#00FFFF"),
-    ("Corpo Gold", "#111111", "#D4AF37", "#FFFFFF"),
-    ("Netrunner", "#001A22", "#00FFCC", "#FF0055"),
-    ("Toxic Waste", "#0D0D0D", "#BFFF00", "#8A2BE2"),
-    ("Ghost Ops", "#1E2127", "#ABB2BF", "#56B6C2"),
-    ("Neon Pastel", "#1E1E2E", "#D9E0EE", "#F5C2E7"),
-    ("Quantika Steel", "#0E1116", "#C0C3C8", "#5BE9F5"),
-    ("Blacklight", "#0F0019", "#D7B4FF", "#00F0FF"),
-    ("Sakura Circuit", "#1C1117", "#FFC8DD", "#FF5D8F"),
-    ("Carbon Fiber", "#161616", "#D4D4D4", "#FFCC00"),
-    ("Deep Reef", "#001219", "#94D2BD", "#EE9B00"),
-    ("Arctic Signal", "#0B1622", "#DFF6FF", "#7FFFD4"),
-    ("Northern Lights", "#0A1430", "#C8FFF0", "#5CFFB0"),
-    ("Sunset Drive", "#3A0C2C", "#FFD6A5", "#FF6AD5"),
-    ("Deep Space", "#080B22", "#E2E8FF", "#9D7BFF"),
-    ("Ocean Abyss", "#00131F", "#7FE7FF", "#FFB347"),
-    ("Jungle Canopy", "#06180D", "#C9F2C7", "#FFD23F"),
+/// A theme: the terminal's colors, and what the Quantika window draws behind them.
+pub struct Theme {
+    pub name: &'static str,
+    /// What terminals that can't draw a gradient get: a gradient's middle.
+    pub background: &'static str,
+    pub foreground: &'static str,
+    pub cursor: &'static str,
+    /// The window's gradient: its top and bottom, around `background`.
+    gradient: Option<(&'static str, &'static str)>,
+    /// Soft lights the window draws over the gradient: each one's color at its middle, where that
+    /// is across and down the window (0 to 1), and how far it reaches, in window heights.
+    glows: &'static [(&'static str, f32, f32, f32)],
+    /// How milky popups' glass is in the window, from 0 to 1.
+    frost: f32,
+}
+
+/// Glass themes' frost, and the others'.
+const GLASS: f32 = 0.16;
+const FROST: f32 = 0.07;
+
+const fn plain(
+    name: &'static str,
+    background: &'static str,
+    fg: &'static str,
+    cursor: &'static str,
+) -> Theme {
+    Theme {
+        name,
+        background,
+        foreground: fg,
+        cursor,
+        gradient: None,
+        glows: &[],
+        frost: FROST,
+    }
+}
+
+/// A theme with a gradient, from the top, and glows.
+const fn lit(
+    name: &'static str,
+    [top, background, bottom]: [&'static str; 3],
+    fg: &'static str,
+    cursor: &'static str,
+    glows: &'static [(&'static str, f32, f32, f32)],
+) -> Theme {
+    Theme {
+        gradient: Some((top, bottom)),
+        glows,
+        ..plain(name, background, fg, cursor)
+    }
+}
+
+/// A theme whose popups are milkier glass.
+const fn glass(
+    name: &'static str,
+    colors: [&'static str; 3],
+    fg: &'static str,
+    cursor: &'static str,
+    glows: &'static [(&'static str, f32, f32, f32)],
+) -> Theme {
+    Theme {
+        frost: GLASS,
+        ..lit(name, colors, fg, cursor, glows)
+    }
+}
+
+/// Every theme, as the Theme popover lists them: the default, glass, glow, gradient, then plain.
+#[rustfmt::skip]
+pub const THEMES: &[Theme] = &[
+    lit("Quantika Steel", ["#151A21", "#0E1116", "#07090C"], "#C0C3C8", "#5BE9F5", &[("#0A2A33", 0.5, 1.0, 0.9)]),
+    glass("Frosted Aurora", ["#0B1E28", "#08131C", "#0E0A22"], "#E8FFFA", "#5CFFC8", &[("#072D26", 0.2, 0.12, 0.9), ("#27124F", 0.85, 0.88, 0.9)]),
+    glass("Ice Glass", ["#101C30", "#0A1220", "#060A14"], "#EAF4FF", "#8FD3FF", &[("#112845", 0.75, 0.08, 1.0), ("#0D2A35", 0.1, 0.9, 0.8)]),
+    glass("Rose Glass", ["#1E0F1B", "#140A12", "#0A0509"], "#FFE6F0", "#FF8FB8", &[("#43122C", 0.15, 0.08, 0.9), ("#271443", 0.9, 0.9, 0.8)]),
+    glass("Lagoon Glass", ["#052126", "#031417", "#020A0E"], "#DDFBF6", "#2FE6C8", &[("#062C2A", 0.85, 0.12, 0.9), ("#092844", 0.1, 0.95, 0.8)]),
+    glass("Amethyst Glass", ["#18112E", "#0E0A1C", "#07050F"], "#EFE6FF", "#C69BFF", &[("#30195A", 0.5, -0.05, 1.0), ("#1D0E37", 0.9, 1.0, 0.8)]),
+    glass("Smoked Glass", ["#17181C", "#101114", "#08090B"], "#E6E8EC", "#C8CCD4", &[("#24272E", 0.5, 0.0, 1.0)]),
+    lit("Neon Tokyo", ["#120A24", "#0B0716", "#05030C"], "#F2E9FF", "#FF3EA5", &[("#3E0C42", 0.1, 0.05, 0.85), ("#042B37", 0.92, 0.98, 0.8)]),
+    lit("Ultraviolet", ["#150A2A", "#0C0518", "#05020B"], "#EADBFF", "#B26BFF", &[("#34115E", 0.82, 0.12, 0.85), ("#0E1C55", 0.12, 0.92, 0.7)]),
+    lit("Cyan Reactor", ["#04191E", "#031216", "#010709"], "#D4FBFF", "#3FF2FF", &[("#042B34", 0.5, 1.05, 0.95), ("#0A2238", 0.1, 0.0, 0.6)]),
+    lit("Ember Glow", ["#1A0B07", "#120806", "#070302"], "#FFE3D1", "#FF7A3D", &[("#451405", 0.85, 0.05, 0.85), ("#2C0A18", 0.08, 0.95, 0.7)]),
+    lit("Solar Flare", ["#1A1104", "#100A02", "#050301"], "#FFF1CC", "#FFC53D", &[("#372304", 0.9, 0.04, 0.8), ("#360D0D", 0.05, 0.95, 0.7)]),
+    lit("Toxic Glow", ["#0A1408", "#060C05", "#020401"], "#E6FFD9", "#A6FF3D", &[("#132D06", 0.18, 0.08, 0.8), ("#082D22", 0.9, 0.92, 0.7)]),
+    lit("Northern Lights", ["#04211F", "#0A1430", "#1E0B33"], "#C8FFF0", "#5CFFB0", &[("#052D22", 0.25, 0.0, 0.8), ("#2A0F45", 0.85, 0.9, 0.7)]),
+    lit("Deep Space", ["#000000", "#080B22", "#170A2C"], "#E2E8FF", "#9D7BFF", &[("#24124A", 0.8, 0.2, 0.6), ("#0A1A40", 0.15, 0.85, 0.7)]),
+    lit("Sunset Drive", ["#2A0B3D", "#3A0C2C", "#3B1808"], "#FFD6A5", "#FF6AD5", &[("#490F39", 0.85, 0.1, 0.7)]),
+    lit("Ocean Abyss", ["#00283A", "#00131F", "#00050A"], "#7FE7FF", "#FFB347", &[("#002B3C", 0.2, 0.0, 0.8)]),
+    lit("Jungle Canopy", ["#0E2A10", "#06180D", "#020A06"], "#C9F2C7", "#FFD23F", &[("#0E2D0E", 0.8, 0.05, 0.8)]),
+    lit("Midnight Bloom", ["#1A0B2E", "#0F0A1F", "#03040D"], "#F0E6FF", "#FF6EC7", &[]),
+    lit("Vapor Dusk", ["#2B0F3A", "#1A0B26", "#0A0612"], "#FFDDF4", "#00F0FF", &[]),
+    lit("Abyssal Teal", ["#002A2E", "#00161A", "#000608"], "#CFFFF7", "#00FFC6", &[]),
+    plain("Cyberpunk Base", "#090B10", "#AEE2FF", "#F70A8D"),
+    plain("Mainframe Matrix", "#050A05", "#00FF41", "#00FF41"),
+    plain("Miami Synthwave", "#262335", "#36F9F6", "#FF7EDB"),
+    plain("Old School CRT", "#1A0B00", "#FFB000", "#FFB000"),
+    plain("Blood Ice", "#0A0000", "#FF2A2A", "#00FFFF"),
+    plain("Corpo Gold", "#111111", "#D4AF37", "#FFFFFF"),
+    plain("Netrunner", "#001A22", "#00FFCC", "#FF0055"),
+    plain("Toxic Waste", "#0D0D0D", "#BFFF00", "#8A2BE2"),
+    plain("Ghost Ops", "#1E2127", "#ABB2BF", "#56B6C2"),
+    plain("Neon Pastel", "#1E1E2E", "#D9E0EE", "#F5C2E7"),
+    plain("Blacklight", "#0F0019", "#D7B4FF", "#00F0FF"),
+    plain("Sakura Circuit", "#1C1117", "#FFC8DD", "#FF5D8F"),
+    plain("Carbon Fiber", "#161616", "#D4D4D4", "#FFCC00"),
+    plain("Deep Reef", "#001219", "#94D2BD", "#EE9B00"),
+    plain("Arctic Signal", "#0B1622", "#DFF6FF", "#7FFFD4"),
 ];
 
 /// The theme worn until another is picked.
 pub const DEFAULT: &str = "Quantika Steel";
 
-/// The gradient themes: each one's name and its gradient's top and bottom colors. Its middle is
-/// the theme's background.
-const GRADIENTS: [(&str, &str, &str); 6] = [
-    ("Quantika Steel", "#151A21", "#07090C"),
-    ("Northern Lights", "#04211F", "#1E0B33"),
-    ("Sunset Drive", "#2A0B3D", "#3B1808"),
-    ("Deep Space", "#000000", "#170A2C"),
-    ("Ocean Abyss", "#00283A", "#00050A"),
-    ("Jungle Canopy", "#0E2A10", "#020A06"),
-];
+fn find(name: &str) -> Option<&'static Theme> {
+    THEMES.iter().find(|theme| theme.name == name)
+}
 
-/// Theme `name`'s gradient from the top, if it has one.
-fn gradient(name: &str) -> Option<[&'static str; 3]> {
-    let (_, background, _, _) = THEMES.iter().find(|theme| theme.0 == name)?;
-    let (_, top, bottom) = GRADIENTS.iter().find(|gradient| gradient.0 == name)?;
-    Some([top, background, bottom])
+impl Theme {
+    /// Its gradient from the top, if it has one.
+    fn colors(&self) -> Option<[&'static str; 3]> {
+        let (top, bottom) = self.gradient?;
+        Some([top, self.background, bottom])
+    }
+
+    /// What kind it is, as the Theme popover tags it.
+    fn family(&self) -> &'static str {
+        match self {
+            _ if self.frost == GLASS => "glass",
+            _ if !self.glows.is_empty() => "glow",
+            _ if self.gradient.is_some() => "gradient",
+            _ => "solid",
+        }
+    }
 }
 
 /// The sixteen ANSI colors all the themes share.
@@ -143,19 +236,33 @@ fn rgb(hex: &str) -> String {
 }
 
 /// What to write to the terminal for theme `name`, or `None` if there's no such theme. The
-/// Quantika window is told its gradient too, from the top, or none.
+/// Quantika window is told its gradient too, from the top, or none, its glows and its frost.
 pub fn sequence(name: &str) -> Option<String> {
-    let gradient = gradient(name).map_or(String::new(), |colors| colors.join(" "));
-    let gradient = user_var("QUANTIKA_GRADIENT", &gradient);
-    if name == OWN {
-        return Some(format!("{RESET}{gradient}"));
+    let theme = find(name);
+    if theme.is_none() && name != OWN {
+        return None;
     }
-    let &(_, background, foreground, cursor) = THEMES.iter().find(|theme| theme.0 == name)?;
-    let mut out = gradient;
+    let gradient = theme
+        .and_then(Theme::colors)
+        .map_or(String::new(), |colors| colors.join(" "));
+    let glows: Vec<String> = (theme.map_or(&[][..], |theme| theme.glows).iter())
+        .map(|(color, x, y, reach)| format!("{color} {x} {y} {reach}"))
+        .collect();
+    let frost = theme.map_or(FROST, |theme| theme.frost);
+    let mut out = user_var("QUANTIKA_GRADIENT", &gradient)
+        + &user_var("QUANTIKA_GLOW", &glows.join(","))
+        + &user_var("QUANTIKA_FROST", &frost.to_string());
+    let Some(theme) = theme else {
+        return Some(format!("{RESET}{out}"));
+    };
     for (index, color) in PALETTE.iter().enumerate() {
         out += &format!("\x1b]4;{index};{}\x07", rgb(color));
     }
-    for (code, color) in [(10, foreground), (11, background), (12, cursor)] {
+    for (code, color) in [
+        (10, theme.foreground),
+        (11, theme.background),
+        (12, theme.cursor),
+    ] {
         out += &format!("\x1b]{code};{}\x07", rgb(color));
     }
     Some(out)
@@ -170,6 +277,191 @@ pub fn saved_opacity(config: &Value) -> Option<u8> {
 /// Asks the Quantika window for `percent` opacity.
 pub fn opacity(percent: u8) -> String {
     user_var("QUANTIKA_OPACITY", &percent.to_string())
+}
+
+/// The background the window draws unless another is picked: a wallpaper of its own, which it
+/// knows by this name.
+pub const BUILT_IN: &str = "Quantika Glow Dark";
+/// The choice of no wallpaper: the window lets the desktop through, at its opacity.
+pub const NO_BACKGROUND: &str = "None (see-through)";
+/// The Background tab's last row, which asks for a picture of the user's own.
+pub const OWN_PICTURE: &str = "Your own picture…";
+/// Where, under the home folder, pictures are offered as backgrounds, in it or deeper.
+const WALLPAPERS: &str = "Pictures/wallpapers";
+
+/// Whether the window can draw `path` as a background: a PNG or a JPEG.
+pub fn is_picture(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase());
+    matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg"))
+}
+
+/// The backgrounds to pick from, each by name and as the window is told it: none, the built-in
+/// one, the user's own `pictures` that are still there, then those in ~/Pictures/wallpapers, by
+/// name, the built-in one's copy left out.
+pub fn backgrounds(home: &Path, pictures: &[String]) -> Vec<(String, String)> {
+    fn found(folder: &Path, pictures: &mut Vec<std::path::PathBuf>) {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found(&path, pictures);
+            } else if is_picture(&path) {
+                pictures.push(path);
+            }
+        }
+    }
+    let named =
+        |path: std::path::PathBuf| (picture_name(&path), path.to_string_lossy().into_owned());
+    let own = (pictures.iter().map(std::path::PathBuf::from))
+        .filter(|path| path.is_file())
+        .map(named);
+    let mut wallpapers = Vec::new();
+    found(&home.join(WALLPAPERS), &mut wallpapers);
+    let mut wallpapers: Vec<(String, String)> = wallpapers.into_iter().map(named).collect();
+    wallpapers.sort();
+    let mut all = vec![(NO_BACKGROUND.to_owned(), String::new())];
+    all.push((BUILT_IN.to_owned(), BUILT_IN.to_owned()));
+    for (name, value) in own.chain(wallpapers) {
+        if all.iter().all(|(named, _)| *named != name) {
+            all.push((name, value));
+        }
+    }
+    all
+}
+
+/// `quantika-glow-dark-4k.png` as `Quantika Glow Dark`: words, without a size.
+fn picture_name(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let words = stem.split(['-', '_', ' ']).filter(|word| {
+        let size = ["4k", "5k", "8k", "hd", "uhd", "fhd"];
+        !word.is_empty() && !size.contains(&word.to_lowercase().as_str())
+    });
+    let word = |word: &str| {
+        let mut chars = word.chars();
+        chars.next().map_or(String::new(), |first| {
+            first.to_uppercase().chain(chars).collect()
+        })
+    };
+    words.map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// The background saved in `config`, as the window is told it: the built-in one until another
+/// is picked.
+pub fn saved_background(config: &Value) -> String {
+    config["background"].as_str().unwrap_or(BUILT_IN).to_owned()
+}
+
+/// Asks the Quantika window for `background`, a PNG's path, the built-in one, or nothing.
+pub fn wallpaper(background: &str) -> String {
+    user_var("QUANTIKA_WALLPAPER", background)
+}
+
+/// Whether popups are glass: in the Quantika window, which draws it behind them. Elsewhere they're
+/// solid, to stand out from the panes behind them.
+pub fn glassy() -> bool {
+    static IN_WINDOW: LazyLock<bool> = LazyLock::new(|| env::var_os("QUANTIKA_APP").is_some());
+    !cfg!(test) && *IN_WINDOW
+}
+
+/// This frame's popups, and what the window was last told of them, which nothing has been yet.
+static PANELS: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
+static SENT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Has the window draw glass behind a popup at `area` this frame.
+pub fn panel(area: Rect) {
+    if glassy() {
+        PANELS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(area);
+    }
+}
+
+/// What to tell the window of this frame's popups, if that changed since the last: the accent
+/// their edges glow in, then each one's column, row, width and height. Called once a frame, after
+/// drawing it.
+pub fn panels() -> Option<String> {
+    let rects = std::mem::take(
+        &mut *PANELS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let mut value = String::new();
+    if !rects.is_empty() {
+        let [r, g, b] = pixel(accent());
+        value = format!("#{r:02X}{g:02X}{b:02X}");
+        for rect in rects {
+            value += &format!(" {} {} {} {}", rect.x, rect.y, rect.width, rect.height);
+        }
+    }
+    let mut sent = SENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if sent.as_ref() == Some(&value) {
+        return None;
+    }
+    *sent = Some(value.clone());
+    Some(user_var("QUANTIKA_GLASS", &value))
+}
+
+/// The prefixes of the Theme popover's rows, before a theme, an accent or a background.
+pub const THEME_ROW: &str = "Theme: ";
+pub const ACCENT_ROW: &str = "Accent: ";
+pub const BACKGROUND_ROW: &str = "Background: ";
+
+/// A Theme popover row as it's drawn: a swatch, the name without its prefix, and a tag for the
+/// right side. `None` for other rows.
+pub fn decor(item: &str) -> Option<(Vec<Span<'static>>, &str, &'static str)> {
+    let solid =
+        |text: &'static str, fg: Color, bg: Color| Span::styled(text, Style::new().fg(fg).bg(bg));
+    if let Some(name) = item.strip_prefix(THEME_ROW) {
+        let Some(theme) = find(name) else {
+            return Some((vec![Span::raw("        ")], name, "terminal"));
+        };
+        let color = |hex: &str| {
+            let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0);
+            Color::Rgb(byte(1), byte(3), byte(5))
+        };
+        let [top, middle, bottom] = theme.colors().unwrap_or([theme.background; 3]);
+        let (fg, bg) = (color(theme.foreground), color(middle));
+        // Its glows, as bright as they glow, which their dark middles don't show.
+        let glow = |at: usize| {
+            theme.glows.get(at).map_or(bg, |glow| {
+                let Color::Rgb(r, g, b) = color(glow.0) else {
+                    return bg;
+                };
+                let most = f32::from(r.max(g).max(b).max(1));
+                let up = |c: u8| (f32::from(c) * 230.0 / most) as u8;
+                Color::Rgb(up(r), up(g), up(b))
+            })
+        };
+        let swatch = vec![
+            solid(" ", fg, color(top)),
+            solid("A", fg, bg),
+            solid("a", fg, bg),
+            solid("●", glow(0), bg),
+            solid("●", glow(1), bg),
+            solid("▌", color(theme.cursor), bg),
+            solid(" ", fg, color(bottom)),
+            Span::raw(" "),
+        ];
+        return Some((swatch, name, theme.family()));
+    }
+    if let Some(name) = item.strip_prefix(ACCENT_ROW) {
+        let color = ACCENTS
+            .iter()
+            .find(|accent| accent.0 == name)
+            .map_or(MUTED, |accent| accent.1);
+        return Some((vec![Span::styled("██ ", Style::new().fg(color))], name, ""));
+    }
+    let name = item.strip_prefix(BACKGROUND_ROW)?;
+    let (mark, tag) = match name {
+        NO_BACKGROUND => ("░░ ", ""),
+        BUILT_IN => ("▓▓ ", "built in"),
+        OWN_PICTURE => (" + ", "PNG, JPEG"),
+        _ => ("▓▓ ", ""),
+    };
+    let color = if name == OWN_PICTURE { accent() } else { MUTED };
+    Some((vec![Span::styled(mark, Style::new().fg(color))], name, tag))
 }
 
 /// Sets user variable `name` to `value`: how quantika-cli tells the Quantika window things and asks
