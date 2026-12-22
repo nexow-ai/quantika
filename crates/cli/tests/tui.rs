@@ -130,6 +130,11 @@ impl Desk {
         self.0.join("tides")
     }
 
+    /// Quantika's shared data, once a test makes it: projects then start with a copy of it.
+    fn shared(&self) -> PathBuf {
+        self.0.join("share/quantika")
+    }
+
     /// The URLs asked of `curl` so far.
     fn asked(&self) -> String {
         fs::read_to_string(self.bin().join("asked")).unwrap_or_default()
@@ -261,7 +266,11 @@ impl Tui {
         command.env("PATH", path.unwrap());
         command.env("HOME", desk.0.join("home"));
         command.env("XDG_CONFIG_HOME", desk.0.join("config"));
-        command.env("QUANTIKA_HOME", desk.data());
+        // A desk with shared data has projects keep their own, as Quantika does unless told.
+        match desk.shared().is_dir() {
+            true => command.env("XDG_DATA_HOME", desk.0.join("share")),
+            false => command.env("QUANTIKA_HOME", desk.data()),
+        }
         command.env("SHELL", "/bin/sh");
         command.env("PS1", "$ ");
         command.env("LANG", "C.UTF-8");
@@ -876,6 +885,51 @@ fn a_widget_asks_once_then_shows_its_frames_live_and_ends_with_its_pane() {
     tui.sees("BTC · 1d  +9.90%");
     assert!(!tui.text().contains("Run them?"));
     tui.quit();
+}
+
+#[test]
+fn a_project_starts_from_the_shared_data_and_then_keeps_its_own() {
+    let desk = Desk::new("own");
+    seed(&desk.shared());
+    let tui = desk.start();
+    let own = desk.project().join(".quantika");
+    assert!(own.join("catalog.db").is_file() && own.join("bars").is_dir());
+    assert_eq!(fs::read_to_string(own.join(".gitignore")).unwrap(), "*\n");
+    // An alert set here is the project's alone, and so is its layout.
+    tui.send("!").send(" < 6000").send(ENTER);
+    tui.sees("Alert set: ^GSPC under 6,000.00");
+    let start = Instant::now();
+    while !own.join("layout.json").is_file() {
+        assert!(start.elapsed() < PATIENCE, "no layout in the project");
+        thread::sleep(Duration::from_millis(10));
+    }
+    tui.quit();
+    let alerts = |home: &Path| {
+        quantika_data::Catalog::open(home)
+            .unwrap()
+            .alerts()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((alerts(&own), alerts(&desk.shared())), (1, 0));
+
+    // quantika-cli finds the project's data from a folder in it, and else the shared data.
+    fs::remove_dir_all(desk.shared()).unwrap();
+    let ls = |dir: &Path| {
+        let said = std::process::Command::new(env!("CARGO_BIN_EXE_quantika-cli"))
+            .arg("ls")
+            .current_dir(dir)
+            .env_clear()
+            .env("HOME", desk.0.join("home"))
+            .env("XDG_DATA_HOME", desk.0.join("share"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&said.stdout).into_owned()
+    };
+    let deep = desk.project().join("strategies/old");
+    fs::create_dir_all(&deep).unwrap();
+    assert!(ls(&deep).contains("SPY"), "{}", ls(&deep));
+    assert!(ls(&desk.0).contains("no series yet"), "{}", ls(&desk.0));
 }
 
 #[test]

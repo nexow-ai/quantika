@@ -1391,10 +1391,7 @@ impl App {
         if now == self.session {
             return;
         }
-        let path = session::file(&self.config_path, &self.shared.root);
-        let saved = (path.parent().map_or(Ok(()), fs::create_dir_all))
-            .and_then(|()| session::write_atomic(&path, now.to_string().as_bytes()));
-        if let Err(err) = saved {
+        if let Err(err) = session::save(&self.config_path, &self.shared.root, &now) {
             self.message = Some(format!("Can't save the layout: {err}"));
         }
         self.session = now; // Tried once until it changes again.

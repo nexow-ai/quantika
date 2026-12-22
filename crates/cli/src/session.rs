@@ -43,10 +43,53 @@ pub fn save_config(path: &Path, config: &Value) -> Result<(), String> {
     write_atomic(path, text.as_bytes()).map_err(|err| err.to_string())
 }
 
-/// Where `root`'s session is saved: in a folder next to the settings file, `config`.
+/// Where `root`'s session is saved: in its own data, or for a project without, as with
+/// `QUANTIKA_HOME`, in a folder next to the settings file, `config`.
 pub fn file(config: &Path, root: &Path) -> PathBuf {
+    let own = root.join(quantika_data::PROJECT_HOME);
+    match own.is_dir() {
+        true => own.join("layout.json"),
+        false => kept(config, root),
+    }
+}
+
+/// Where sessions were kept before projects had data of their own.
+fn kept(config: &Path, root: &Path) -> PathBuf {
     let name = format!("{}.json", crate::claude::folder_name(root));
     config.with_file_name("sessions").join(name)
+}
+
+/// Moves `root`'s session from next to the settings into its own data, now that it has some,
+/// leaving a note of where it is behind, for the list of projects worked in.
+pub fn move_in(config: &Path, root: &Path) {
+    let (from, to) = (kept(config, root), file(config, root));
+    // Copied: the two may be on different disks.
+    if from != to && from.is_file() && !to.exists() && fs::copy(&from, &to).is_ok() {
+        let _ = note(config, root);
+    }
+}
+
+/// Saves `root`'s session where [`file()`] says. When that's in the project, a note of where it
+/// is, next to the settings, keeps it in the list of projects worked in, by when.
+pub fn save(config: &Path, root: &Path, session: &Value) -> io::Result<()> {
+    let path = file(config, root);
+    if path != kept(config, root) {
+        note(config, root)?;
+    }
+    write(&path, session)
+}
+
+/// Where `root` is, where its session was kept.
+fn note(config: &Path, root: &Path) -> io::Result<()> {
+    write(
+        &kept(config, root),
+        &json!({"root": root.to_string_lossy()}),
+    )
+}
+
+fn write(path: &Path, value: &Value) -> io::Result<()> {
+    (path.parent().map_or(Ok(()), fs::create_dir_all))
+        .and_then(|()| write_atomic(path, value.to_string().as_bytes()))
 }
 
 /// Whether `dir` is the home folder or `/`: where the app's icon starts, and no project.
