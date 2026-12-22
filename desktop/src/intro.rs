@@ -627,8 +627,26 @@ fn play() {
 
 const RATE: u32 = 44_100;
 
-/// The sound, timed to the picture: a charge rising as the line comes on, a click as each facet
-/// locks, a deep hit and a bright chord when the edge flashes, and a blip a letter.
+/// A resonant state-variable filter: one step gives its low-pass and its band-pass.
+#[derive(Default)]
+struct Filter {
+    low: f32,
+    band: f32,
+}
+
+impl Filter {
+    fn run(&mut self, input: f32, cutoff: f32, damping: f32) -> (f32, f32) {
+        let tune = 2.0 * (std::f32::consts::PI * cutoff / RATE as f32).sin();
+        self.low += tune * self.band;
+        self.band += tune * (input - self.low - damping * self.band);
+        (self.low, self.band)
+    }
+}
+
+/// The sound, timed to the picture, of a ship's computer waking: a hum swelling as its filter
+/// opens and a warp rising, data chattering as the facets lock and the wordmark is written, a deep
+/// pulse, a choir sliding from "oo" to "ah" and a crystal bell when the edge flashes, a sonar ping
+/// for the scan and two notes up for "systems online", all in a wide space.
 fn sound() -> Vec<f32> {
     use std::f32::consts::TAU;
     let rate = RATE as f32;
@@ -640,93 +658,110 @@ fn sound() -> Vec<f32> {
             *sample += voice(at as f32 / rate - from);
         }
     };
-    // The charge: two voices a fifth apart, sweeping up, louder as they go, cut as the facets come.
-    for (ratio, gain) in [(1.0, 0.16), (1.5, 0.08)] {
-        let mut phase = 0.0f32;
-        add(0.0, 0.62, &mut |t| {
-            let freq = ratio * 110.0 * 8f32.powf(t / 0.6);
-            phase = (phase + freq / rate) % 1.0;
-            let wave = (TAU * phase).sin() + 0.3 * (2.0 * TAU * phase).sin();
-            let release = ((0.62 - t) / 0.06).clamp(0.0, 1.0);
-            gain * wave * (t / 0.6).powi(2) * release
-        });
-    }
-    // Air rushing: noise, brighter as it rises, gone by the flash.
-    let (mut seed, mut low) = (0x9E37_79B9u32, 0.0f32);
-    add(0.0, 0.95, &mut |t| {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        let noise = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
-        let bright = 0.03 + 0.25 * (t / 0.95);
-        low += bright * (noise - low);
-        0.22 * low * (std::f32::consts::PI * t / 0.95).sin().powi(2)
+    // Detuned saws, summed: the raw stuff of the hum and the choir.
+    let saws = |phases: &mut [f32], freqs: &[f32]| -> f32 {
+        let mut sum = 0.0;
+        for (phase, freq) in phases.iter_mut().zip(freqs) {
+            *phase = (*phase + freq / rate) % 1.0;
+            sum += 2.0 * *phase - 1.0;
+        }
+        sum
+    };
+    // The hum: saws a fifth apart under a resonant filter opening up to the flash and closing
+    // behind it, over a sub.
+    let (mut filter, mut phases) = (Filter::default(), [0.0f32; 4]);
+    add(0.0, LENGTH, &mut |t| {
+        let swell = if t < FLASH {
+            t / FLASH
+        } else {
+            (-(t - FLASH) / 1.2).exp()
+        };
+        let raw = saws(&mut phases, &[110.0, 110.6, 164.8, 165.3]);
+        let (low, _) = filter.run(raw, 140.0 + 2200.0 * swell * swell, 0.3);
+        (0.05 * low + 0.12 * (TAU * 55.0 * t).sin()) * swell.max(0.25) * (t / 0.3).min(1.0)
     });
-    // Each facet locking in: a short metallic click, a little higher each time.
-    for index in 0..5 {
-        let at = 0.2 + 0.08 * index as f32 + 0.36;
-        let freq = 2600.0 + 180.0 * index as f32;
-        add(at, at + 0.08, &mut |t| {
-            let ring = (TAU * freq * t).sin() + 0.5 * (TAU * freq * 1.47 * t).sin();
-            0.09 * ring * (-t / 0.018).exp()
+    // The warp: noise through a narrow band sweeping up, cut at the flash.
+    let mut filter = Filter::default();
+    add(0.0, FLASH, &mut |t| {
+        let white = 2.0 * noise((t * rate) as u32) - 1.0;
+        let (_, band) = filter.run(white, 250.0 * 24f32.powf(t / FLASH), 0.1);
+        0.03 * band * (t / FLASH).powi(3) * ((FLASH - t) / 0.02).min(1.0)
+    });
+    // The computer thinking: quick blips at random notes of a pentatonic scale.
+    let (mut at, mut blip) = (0.3, 1_000_000);
+    while at < WRITE.1 {
+        blip += 3;
+        let step = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22][(noise(blip) * 9.99) as usize];
+        let note = 1046.5 * 2f32.powf(step as f32 / 12.0);
+        let length = 0.03 + 0.03 * noise(blip + 1);
+        add(at, at + length, &mut |t| {
+            let gate = (t / 0.003).min(1.0) * ((length - t) / 0.005).clamp(0.0, 1.0);
+            0.03 * gate * ((TAU * note * t).sin() + 0.25 * (3.0 * TAU * note * t).sin())
         });
+        at += length + 0.01 + 0.05 * noise(blip + 2);
     }
-    // The flash: a hit that falls in pitch, and a bright chord, each note beating with a twin.
+    // The flash: a pulse falling deep.
     let mut phase = 0.0f32;
     add(FLASH, LENGTH, &mut |t| {
-        phase = (phase + (36.0 + 40.0 * (-t / 0.12).exp()) / rate) % 1.0;
-        0.55 * (TAU * phase).sin() * (-t / 0.45).exp() * (t / 0.004).min(1.0)
+        phase = (phase + (32.0 + 60.0 * (-t / 0.15).exp()) / rate) % 1.0;
+        0.45 * (TAU * phase).sin() * (-t / 0.6).exp() * (t / 0.005).min(1.0)
     });
-    for (note, gain) in [
-        (880.0, 0.07),
-        (1318.5, 0.06),
-        (1760.0, 0.05),
-        (2217.5, 0.04),
-        (2637.0, 0.03),
-    ] {
-        add(FLASH, LENGTH, &mut |t| {
-            let tremolo = 1.0 + 0.25 * (TAU * 7.0 * t).sin();
-            let pair = (TAU * note * t).sin() + (TAU * (note + 2.5) * t).sin();
-            gain * pair * tremolo * (-t / 0.6).exp() * (t / 0.006).min(1.0)
-        });
-    }
-    // A blip a letter, up a pentatonic scale, as the wordmark is written.
-    let letters = [
-        1046.5, 1174.7, 1318.5, 1568.0, 1760.0, 2093.0, 2349.3, 2637.0,
-    ];
-    for (index, note) in letters.into_iter().enumerate() {
-        let at = WRITE.0 + (WRITE.1 - WRITE.0) * index as f32 / letters.len() as f32;
-        add(at, at + 0.07, &mut |t| {
-            0.05 * (TAU * note * t).sin() * (-t / 0.02).exp()
-        });
-    }
-    // The wordmark torn: crackles of crushed noise.
-    let mut seed = 0x1234_5678u32;
-    for (from, to) in GLITCHES {
-        let mut held = 0.0f32;
-        add(from, to + 0.02, &mut |t| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            // Held for a few samples at a time, as a crushed signal is.
-            if ((t * rate) as u32).is_multiple_of(9) {
-                held = (seed as f32 / u32::MAX as f32 * 2.0 - 1.0).signum();
-            }
-            0.08 * held * (1.0 - t / (to + 0.02 - from))
-        });
-    }
-    // The scan: a soft tone gliding up.
-    let mut phase = 0.0f32;
-    add(SCAN.0, SCAN.1, &mut |t| {
-        let p = t / (SCAN.1 - SCAN.0);
-        phase = (phase + (520.0 + 700.0 * p) / rate) % 1.0;
-        0.04 * (TAU * phase).sin() * (std::f32::consts::PI * p).sin()
+    // The choir: an A chord of saws through three formants gliding from "oo" to "ah".
+    let (mut filters, mut phases) = (<[Filter; 3]>::default(), [0.0f32; 6]);
+    add(FLASH, LENGTH, &mut |t| {
+        let raw = saws(&mut phases, &[220.0, 220.8, 329.6, 330.5, 440.0, 441.1]);
+        let open = ease(t / 0.5);
+        let mut voice = 0.0;
+        for (filter, (from, to, gain)) in filters.iter_mut().zip([
+            (300.0, 800.0, 1.0),
+            (870.0, 1150.0, 0.6),
+            (2240.0, 2900.0, 0.3),
+        ]) {
+            voice += gain * filter.run(raw, from + (to - from) * open, 0.15).1;
+        }
+        0.012 * voice * (t / 0.15).min(1.0) * (-t / 1.0).exp()
     });
-    // Space: an echo, then nothing over full scale, and a quiet end.
-    let delay = (0.17 * rate) as usize;
-    for at in delay..out.len() {
-        out[at] += 0.3 * out[at - delay];
+    // The bell: frequency modulation at an odd ratio, its brightness dying first.
+    add(FLASH, LENGTH, &mut |t| {
+        let bend = 4.0 * (-t / 0.25).exp() * (TAU * 1760.0 * 1.4 * t).sin();
+        0.07 * (TAU * 1760.0 * t + bend).sin() * (-t / 0.8).exp() * (t / 0.002).min(1.0)
+    });
+    // The scan: a sonar ping.
+    add(SCAN.0, LENGTH, &mut |t| {
+        0.08 * (TAU * 1975.5 * t).sin() * (-t / 0.3).exp() * (t / 0.002).min(1.0)
+    });
+    // Systems online: two notes up, a fourth apart.
+    for (at, note) in [(TYPE.1 + 0.02, 1318.5), (TYPE.1 + 0.14, 1760.0)] {
+        add(at, LENGTH, &mut |t| {
+            0.06 * (TAU * note * t).sin() * (-t / 0.35).exp() * (t / 0.004).min(1.0)
+        });
     }
+    // Space: a reverb of four damped combs and two all-passes, then an echo.
+    let mut wet = vec![0.0f32; out.len()];
+    for delay in [0.0297, 0.0371, 0.0411, 0.0437] {
+        let delay = (delay * rate) as usize;
+        let (mut comb, mut damped) = (vec![0.0f32; out.len()], 0.0f32);
+        for at in delay..out.len() {
+            damped += 0.4 * (comb[at - delay] - damped);
+            comb[at] = out[at] + 0.84 * damped;
+            wet[at] += 0.25 * comb[at];
+        }
+    }
+    for delay in [0.005, 0.0017] {
+        let delay = (delay * rate) as usize;
+        let input = wet.clone();
+        for at in delay..wet.len() {
+            wet[at] = -0.7 * input[at] + input[at - delay] + 0.7 * wet[at - delay];
+        }
+    }
+    let delay = (0.23 * rate) as usize;
+    for at in 0..out.len() {
+        out[at] += 0.5 * wet[at];
+        if at >= delay {
+            out[at] += 0.3 * out[at - delay];
+        }
+    }
+    // Nothing over full scale, and a quiet end.
     let peak = out
         .iter()
         .fold(0.0f32, |peak, sample| peak.max(sample.abs()));

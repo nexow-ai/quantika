@@ -9,28 +9,205 @@ use serde_json::Value;
 use crate::History;
 use crate::catalog::Watch;
 
-/// The watchlist a new catalog starts with: label, Yahoo's symbol and what it is.
-pub const DEFAULTS: [(&str, &str, &str); 19] = [
-    ("VIX", "^VIX", "CBOE volatility index"),
-    ("SP500", "^GSPC", "S&P 500"),
-    ("NASDAQ", "^IXIC", "Nasdaq Composite"),
-    ("DAX", "^GDAXI", "DAX"),
-    ("STOXX50", "^STOXX50E", "Euro Stoxx 50"),
-    ("NIKKEI", "^N225", "Nikkei 225"),
-    ("US10Y", "^TNX", "US 10-year Treasury yield"),
-    ("DXY", "DX-Y.NYB", "US dollar index"),
-    ("GOLD", "GC=F", "Gold futures"),
-    ("SILVER", "SI=F", "Silver futures"),
-    ("OIL", "CL=F", "WTI crude oil futures"),
-    ("BRENT", "BZ=F", "Brent crude oil futures"),
-    ("BTC", "BTC-USD", "Bitcoin in US dollars"),
-    ("ETH", "ETH-USD", "Ether in US dollars"),
-    ("SOL", "SOL-USD", "Solana in US dollars"),
-    ("GBP", "GBPUSD=X", "GBP/USD"),
-    ("EUR", "EURUSD=X", "EUR/USD"),
-    ("AUD", "AUDUSD=X", "AUD/USD"),
-    ("JPY", "JPY=X", "USD/JPY"),
+/// The watchlist's groups, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    Indices,
+    Volatility,
+    Rates,
+    Fx,
+    Metals,
+    Energy,
+    Agriculture,
+    /// Futures not of the defaults, whose market their symbol doesn't say.
+    Futures,
+    Crypto,
+    Stocks,
+}
+
+impl Group {
+    /// Its icon and its name. The icons are one cell wide in any font that has them.
+    pub fn title(self) -> (&'static str, &'static str) {
+        match self {
+            Group::Indices => ("∑", "Indices"),
+            Group::Volatility => ("≋", "Volatility"),
+            Group::Rates => ("%", "Rates"),
+            Group::Fx => ("↔", "Currencies"),
+            Group::Metals => ("◆", "Metals"),
+            Group::Energy => ("ϟ", "Energy"),
+            Group::Agriculture => ("♣", "Agriculture"),
+            Group::Futures => ("◎", "Futures"),
+            Group::Crypto => ("₿", "Crypto"),
+            Group::Stocks => ("▦", "Stocks & ETFs"),
+        }
+    }
+}
+
+type Market = (&'static str, &'static str, &'static str);
+
+/// The watchlist a new catalog starts with, group by group: label, Yahoo's symbol and what it is.
+/// Indices go Americas, Europe, Asia-Pacific; rates from the shortest; FX from the dollar index
+/// through the majors and crosses; crypto and stocks by market value.
+pub const DEFAULTS: [(Group, &[Market]); 9] = [
+    (
+        Group::Indices,
+        &[
+            ("SP500", "^GSPC", "S&P 500"),
+            ("DOW", "^DJI", "Dow Jones Industrial Average"),
+            ("NASDAQ", "^IXIC", "Nasdaq Composite"),
+            ("NDX100", "^NDX", "Nasdaq 100"),
+            ("RUSSELL", "^RUT", "Russell 2000"),
+            ("TSX", "^GSPTSE", "S&P/TSX Composite"),
+            ("BOVESPA", "^BVSP", "Bovespa"),
+            ("IPC", "^MXX", "S&P/BMV IPC"),
+            ("STOXX50", "^STOXX50E", "Euro Stoxx 50"),
+            ("DAX", "^GDAXI", "DAX"),
+            ("FTSE100", "^FTSE", "FTSE 100"),
+            ("CAC40", "^FCHI", "CAC 40"),
+            ("IBEX35", "^IBEX", "IBEX 35"),
+            ("FTSEMIB", "FTSEMIB.MI", "FTSE MIB"),
+            ("SMI", "^SSMI", "Swiss Market Index"),
+            ("AEX", "^AEX", "AEX"),
+            ("NIKKEI", "^N225", "Nikkei 225"),
+            ("HANGSENG", "^HSI", "Hang Seng"),
+            ("SHANGHAI", "000001.SS", "SSE Composite"),
+            ("KOSPI", "^KS11", "KOSPI"),
+            ("NIFTY50", "^NSEI", "Nifty 50"),
+            ("ASX200", "^AXJO", "S&P/ASX 200"),
+        ],
+    ),
+    (
+        Group::Volatility,
+        &[
+            ("VIX", "^VIX", "CBOE volatility index"),
+            ("VXN", "^VXN", "CBOE Nasdaq 100 volatility index"),
+            ("VVIX", "^VVIX", "CBOE VIX volatility index"),
+            ("OVX", "^OVX", "CBOE crude oil volatility index"),
+            ("GVZ", "^GVZ", "CBOE gold volatility index"),
+        ],
+    ),
+    (
+        Group::Rates,
+        &[
+            ("US3M", "^IRX", "US 13-week Treasury bill yield"),
+            ("US2Y", "2YY=F", "US 2-year Treasury yield futures"),
+            ("US5Y", "^FVX", "US 5-year Treasury yield"),
+            ("US10Y", "^TNX", "US 10-year Treasury yield"),
+            ("US30Y", "^TYX", "US 30-year Treasury yield"),
+        ],
+    ),
+    (
+        Group::Fx,
+        &[
+            ("DXY", "DX-Y.NYB", "US dollar index"),
+            ("EURUSD", "EURUSD=X", "EUR/USD"),
+            ("GBPUSD", "GBPUSD=X", "GBP/USD"),
+            ("USDJPY", "JPY=X", "USD/JPY"),
+            ("USDCHF", "CHF=X", "USD/CHF"),
+            ("AUDUSD", "AUDUSD=X", "AUD/USD"),
+            ("NZDUSD", "NZDUSD=X", "NZD/USD"),
+            ("USDCAD", "CAD=X", "USD/CAD"),
+            ("EURGBP", "EURGBP=X", "EUR/GBP"),
+            ("EURJPY", "EURJPY=X", "EUR/JPY"),
+            ("EURCHF", "EURCHF=X", "EUR/CHF"),
+            ("GBPJPY", "GBPJPY=X", "GBP/JPY"),
+            ("USDCNH", "CNH=X", "USD/CNH"),
+            ("USDMXN", "MXN=X", "USD/MXN"),
+        ],
+    ),
+    (
+        Group::Metals,
+        &[
+            ("GOLD", "GC=F", "Gold futures"),
+            ("SILVER", "SI=F", "Silver futures"),
+            ("PLATINUM", "PL=F", "Platinum futures"),
+            ("PALLADIUM", "PA=F", "Palladium futures"),
+            ("COPPER", "HG=F", "Copper futures"),
+        ],
+    ),
+    (
+        Group::Energy,
+        &[
+            ("WTI", "CL=F", "WTI crude oil futures"),
+            ("BRENT", "BZ=F", "Brent crude oil futures"),
+            ("NATGAS", "NG=F", "Natural gas futures"),
+            ("GASOLINE", "RB=F", "RBOB gasoline futures"),
+            ("HEATOIL", "HO=F", "Heating oil futures"),
+        ],
+    ),
+    (
+        Group::Agriculture,
+        &[
+            ("CORN", "ZC=F", "Corn futures"),
+            ("WHEAT", "ZW=F", "Chicago wheat futures"),
+            ("SOYBEANS", "ZS=F", "Soybean futures"),
+            ("COFFEE", "KC=F", "Coffee futures"),
+            ("COCOA", "CC=F", "Cocoa futures"),
+            ("SUGAR", "SB=F", "Sugar No. 11 futures"),
+            ("COTTON", "CT=F", "Cotton futures"),
+            ("CATTLE", "LE=F", "Live cattle futures"),
+        ],
+    ),
+    (
+        Group::Crypto,
+        &[
+            ("BTC", "BTC-USD", "Bitcoin in US dollars"),
+            ("ETH", "ETH-USD", "Ether in US dollars"),
+            ("XRP", "XRP-USD", "XRP in US dollars"),
+            ("BNB", "BNB-USD", "BNB in US dollars"),
+            ("SOL", "SOL-USD", "Solana in US dollars"),
+            ("DOGE", "DOGE-USD", "Dogecoin in US dollars"),
+            ("TRX", "TRX-USD", "TRON in US dollars"),
+            ("ADA", "ADA-USD", "Cardano in US dollars"),
+            ("LINK", "LINK-USD", "Chainlink in US dollars"),
+            ("AVAX", "AVAX-USD", "Avalanche in US dollars"),
+            ("LTC", "LTC-USD", "Litecoin in US dollars"),
+        ],
+    ),
+    (
+        Group::Stocks,
+        &[
+            ("NVDA", "NVDA", "NVIDIA"),
+            ("MSFT", "MSFT", "Microsoft"),
+            ("AAPL", "AAPL", "Apple"),
+            ("GOOGL", "GOOGL", "Alphabet"),
+            ("AMZN", "AMZN", "Amazon"),
+            ("META", "META", "Meta Platforms"),
+            ("AVGO", "AVGO", "Broadcom"),
+            ("TSLA", "TSLA", "Tesla"),
+            ("BRK-B", "BRK-B", "Berkshire Hathaway"),
+            ("JPM", "JPM", "JPMorgan Chase"),
+        ],
+    ),
 ];
+
+/// The defaults in the watchlist's order.
+pub fn defaults() -> impl Iterator<Item = &'static Market> {
+    DEFAULTS.iter().flat_map(|(_, markets)| markets.iter())
+}
+
+/// `symbol`'s group: a default's own, or else what Yahoo's symbol says. `EURUSD=X` is a currency,
+/// `BTC-USD` a crypto (but `BRK-B` a stock), `GC=F` a future and `^GSPC` an index.
+pub fn group(symbol: &str) -> Group {
+    let default = DEFAULTS
+        .iter()
+        .find(|(_, markets)| markets.iter().any(|m| m.1 == symbol));
+    if let Some((group, _)) = default {
+        return *group;
+    }
+    let quoted_in = symbol.rsplit_once('-').map_or(0, |(_, quote)| quote.len());
+    if symbol.ends_with("=X") {
+        Group::Fx
+    } else if symbol.ends_with("=F") {
+        Group::Futures
+    } else if symbol.starts_with('^') {
+        Group::Indices
+    } else if quoted_in >= 3 {
+        Group::Crypto
+    } else {
+        Group::Stocks
+    }
+}
 
 /// Where instruments from here say they come from.
 pub const VENUE: &str = "yahoo";
@@ -439,13 +616,36 @@ mod tests {
     use super::*;
 
     fn defaults() -> Vec<Watch> {
-        (DEFAULTS.iter())
+        (super::defaults())
             .map(|&(label, symbol, name)| Watch {
                 symbol: symbol.into(),
                 label: label.into(),
                 name: name.into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_symbol_s_group_is_its_default_s_or_what_its_suffix_says() {
+        let groups = [
+            "^VIX", "2YY=F", "JPY=X", "GC=F", "BRK-B", "EURNOK=X", "ES=F", "^STOXX",
+        ]
+        .map(group);
+        use Group::*;
+        assert_eq!(
+            groups,
+            [Volatility, Rates, Fx, Metals, Stocks, Fx, Futures, Indices]
+        );
+        let groups = ["PEPE-USD", "ETH-EUR", "RDS-A", "SAN.MC", "SPY"].map(group);
+        assert_eq!(groups, [Crypto, Crypto, Stocks, Stocks, Stocks]);
+        let mut seen = std::collections::HashSet::new();
+        for (expected, markets) in DEFAULTS {
+            for &(label, symbol, _) in markets {
+                assert!(seen.insert(symbol), "{symbol} twice");
+                assert_eq!(group(symbol), expected, "{label}");
+            }
+        }
+        assert!(DEFAULTS.is_sorted_by_key(|(group, _)| *group));
     }
 
     #[test]
@@ -474,7 +674,7 @@ mod tests {
             got,
             [
                 ("SP500", "7,258.07".into(), "▲0.01%".into(), true),
-                ("EUR", "1.0850".into(), "▼0.42%".into(), true),
+                ("EURUSD", "1.0850".into(), "▼0.42%".into(), true),
             ],
             "BTC and ETH have no price, and NOPE isn't watched"
         );
