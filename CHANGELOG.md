@@ -4,6 +4,31 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.23.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.2...v0.23.0-dev.3) (2026-12-22)
+
+### Features
+
+* **cli:** a Widget pane that shows a project's program live ([ba4f545](https://github.com/nexow-ai/quantika/commit/ba4f5454f5af40a9c8c6accf846e37fa4f6559bf))
+* **cli:** agents in a terminal pane drive the app with quantika-cli app ([a049bea](https://github.com/nexow-ai/quantika/commit/a049bea75f47746126d7fbf269c7e60f5d89fdfe))
+* **cli:** bots, the live runs a project keeps by name ([d48b0db](https://github.com/nexow-ai/quantika/commit/d48b0dbed2667709e7a8cd55d0e70843f09fc172))
+* **cli:** keep venue keys outside projects, which name them ([4aa1ea1](https://github.com/nexow-ai/quantika/commit/4aa1ea135cca055cf92b25106ae087ea783cfc1e))
+* **cli:** move panes with Alt+M, or by dropping a title on another ([03884f6](https://github.com/nexow-ai/quantika/commit/03884f6e92bfbf3cb4dc18edb823740081989b86))
+* **cli:** open each project on its own data, its layout inside it ([f31cb85](https://github.com/nexow-ai/quantika/commit/f31cb85b5895f7c71853f366fba55a98f9d915df))
+* **cli:** print the stored series and any symbol's bars for programs ([4376afb](https://github.com/nexow-ai/quantika/commit/4376afb818cf9ae4d69e98ac099c9000343cde70))
+* **cli:** swap two panes and turn a split in the layout tree ([03f2263](https://github.com/nexow-ai/quantika/commit/03f22632a5bd43f48731ea309f9d88e0ab9a5246))
+* **cli:** widgets, programs of a project's that print charts as JSON ([4c86500](https://github.com/nexow-ai/quantika/commit/4c865001d19f9569146de6ba3dafe377c3285939))
+* **data:** projects keep data of their own, in .quantika ([0229406](https://github.com/nexow-ai/quantika/commit/02294061a31c9639a26697c572f4db50ac157093))
+* **run:** keep strategy builds shared, and a live run a project ([6c98d9d](https://github.com/nexow-ai/quantika/commit/6c98d9dd82e184ed175aadaeef91451b7d68b857))
+
+### Bug Fixes
+
+* **run:** skip a line over 8 MB that a project's program prints ([0a369b8](https://github.com/nexow-ai/quantika/commit/0a369b887e4e9dad5a37ea89753d34f8c5c53778))
+
+### Documentation
+
+* **cli:** tell agents how to operate the Quantika they run in ([027b134](https://github.com/nexow-ai/quantika/commit/027b134790dd65ebdafb20de939f4339c51750a1))
+* **cli:** tell agents to make a widget when asked for a chart ([c2b77ae](https://github.com/nexow-ai/quantika/commit/c2b77aef95f64d6c343a822597bc5d49bf4687c1))
+
 ## [0.23.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.1...v0.23.0-dev.2) (2026-12-22)
 
 ### Features
