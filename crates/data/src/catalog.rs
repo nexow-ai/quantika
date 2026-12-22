@@ -172,7 +172,7 @@ impl Catalog {
         std::fs::create_dir_all(home)?;
         let conn = Connection::open(home.join("catalog.db"))?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        wal(&conn)?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let newest = 1 + UPGRADES.len() as i64;
         let version = |conn: &Connection| -> rusqlite::Result<i64> {
@@ -574,6 +574,24 @@ fn parse_metrics(json: &str) -> Vec<(String, f64)> {
         .collect()
 }
 
+/// Switches `conn`'s database to WAL, which it then stays in. Two Quantikas opening a new catalog
+/// at once both switch it, and SQLite tells one it's locked without waiting, so that one tries
+/// again, for as long as the busy timeout.
+fn wal(conn: &Connection) -> rusqlite::Result<()> {
+    let mut tries = 0;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(rusqlite::Error::SqliteFailure(err, _))
+                if err.code == rusqlite::ErrorCode::DatabaseBusy && tries < 100 =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use quantika_core::{Money, OrderId, Side};
@@ -702,6 +720,21 @@ mod tests {
         let again = Catalog::open(&home).unwrap().watchlist().unwrap();
         assert_eq!(again.len(), first.len(), "not seeded twice");
         assert_eq!(again.last(), Some(&aapl));
+    }
+
+    #[test]
+    fn new_catalogs_opened_at_once_all_open() {
+        // SQLite tells one of two switching to WAL at once that it's locked, now and then.
+        for round in 0..100 {
+            let home = temp(&format!("at-once-{round}"));
+            std::fs::create_dir_all(&home).unwrap();
+            drop(Connection::open(home.join("catalog.db")).unwrap());
+            let open = |home: PathBuf| std::thread::spawn(move || Catalog::open(&home).map(drop));
+            let opened = [open(home.clone()), open(home.clone()), open(home.clone())];
+            let opened = opened.map(|thread| thread.join().unwrap());
+            assert!(opened.iter().all(std::result::Result::is_ok), "{opened:?}");
+            std::fs::remove_dir_all(&home).unwrap();
+        }
     }
 
     #[test]
