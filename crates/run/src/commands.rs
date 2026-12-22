@@ -20,7 +20,7 @@ use quantika_exec::ibkr::Ibkr;
 use quantika_exec::oanda::Oanda;
 use quantika_strategies::Entry;
 use rayon::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::project::Info;
 
@@ -1743,6 +1743,21 @@ pub fn report_text(ran: &Ran) -> String {
 }
 
 /// The catalog's series, one a line.
+/// The series stored, as JSON: for programs, such as a project's widgets.
+pub fn ls_json(catalog: &Catalog) -> Result<String, String> {
+    let series: Vec<Value> = (catalog.series().map_err(text)?.iter())
+        .map(|s| {
+            json!({
+                "symbol": label(&s.instrument), "interval": s.interval.name(), "bars": s.count,
+                "first": fmt_date(s.first), "last": fmt_date(s.last),
+                "currency": s.instrument.currency, "class": s.instrument.asset_class.name(),
+                "name": s.instrument.name,
+            })
+        })
+        .collect();
+    Ok(Value::Array(series).to_string())
+}
+
 pub fn ls(catalog: &Catalog) -> Result<String, String> {
     let series = catalog.series().map_err(text)?;
     if series.is_empty() {

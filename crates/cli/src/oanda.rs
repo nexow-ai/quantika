@@ -47,6 +47,10 @@ pub fn command(args: &[String]) -> Result<(), String> {
     };
     let &(_, method, path, _) = oanda::endpoint(name)
         .ok_or_else(|| format!("no endpoint {name}: quantika-cli oanda lists them"))?;
+    // A change to a live account, asked for in a Quantika terminal, waits for the user's yes.
+    if env == Env::Live && method != "GET" {
+        crate::control::allow(&format!("quantika-cli oanda {}", args.join(" ")))?;
+    }
     let body = match body.as_deref() {
         Some("-") => {
             let mut text = String::new();

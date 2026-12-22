@@ -715,6 +715,10 @@ pub fn spawn(
     for name in ["QUANTIKA_APP", "QUANTIKA_PANE", "QUANTIKA_FRESH"] {
         command.env_remove(name);
     }
+    // And `quantika-cli app` drives this Quantika.
+    if let Some(path) = crate::control::PATH.get() {
+        command.env(crate::control::VAR, path);
+    }
     let child = pair.slave.spawn_command(command).map_err(text)?;
     drop(pair.slave);
 

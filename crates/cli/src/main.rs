@@ -4,6 +4,7 @@ mod alerts;
 mod app;
 mod chart;
 mod claude;
+mod control;
 mod form;
 mod git;
 mod grid;
@@ -38,10 +39,11 @@ use crossterm::event::{
 use crossterm::execute;
 use crossterm::style::Print;
 use crossterm::terminal::SetTitle;
-use quantika_core::Interval;
-use quantika_core::time::{now, parse_date};
+use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
+use quantika_core::{Bar, Interval, Price};
 use quantika_data::Catalog;
 use quantika_run::{catalog, commands, live};
+use serde_json::json;
 
 use app::{App, Event};
 
@@ -52,7 +54,11 @@ const USAGE: &str = "usage:
                                 hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY
   quantika-cli fetch SYMBOL… --ticks --from YYYY-MM-DD [--to YYYY-MM-DD]
                                 Binance's trades of each day, to replay
-  quantika-cli ls
+  quantika-cli ls [--json]       the series stored
+  quantika-cli bars SYMBOL [--interval 1d] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
+                                a symbol's bars from where fetch gets them, printed, not stored:
+                                time,open,high,low,close,volume a line, or with --json
+                                {\"symbol\", \"interval\", \"bars\": [[unix seconds, o, h, l, c, v]…]}
   quantika-cli strategies
   quantika-cli bench [--instruments 100] [--bars 100000]
   quantika-cli --version
@@ -69,7 +75,9 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 13] = [
+    "app",
+    "bars",
     "fetch",
     "ls",
     "strategies",
@@ -89,14 +97,15 @@ fn main() -> ExitCode {
         Some(command) if COMMANDS.contains(&command) => run(command, &args[1..]),
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
                 commands::MC_USAGE,
                 commands::LIVE_USAGE,
                 quantika_run::tape::USAGE,
-                oanda::USAGE
+                oanda::USAGE,
+                control::USAGE
             );
             Ok(())
         }
@@ -177,10 +186,16 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
                 n => Err(format!("{n} fetch(es) failed")),
             }
         }
+        "ls" if args.iter().any(|arg| arg == "--json") => {
+            println!("{}", commands::ls_json(&catalog()?)?);
+            Ok(())
+        }
         "ls" => {
             print!("{}", commands::ls(&catalog()?)?);
             Ok(())
         }
+        "app" => control::command(args),
+        "bars" => bars(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {
@@ -193,9 +208,78 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             print!("{}", commands::bench(instruments.max(1), bars.max(2)));
             Ok(())
         }
-        // The ones that run a strategy, which may be the project's.
-        command => quantika_run::run(command, args),
+        // The ones that run a strategy, which may be the project's. Real money, asked for in a
+        // Quantika terminal, maybe by an agent, waits for the user's yes there.
+        command => {
+            if command == "live" && args.iter().any(|arg| arg == "--mainnet") {
+                // Its words checked first: a yes to a run that can't start is a wasted one.
+                commands::live_spec(args)?;
+                control::allow(&format!("quantika-cli live {}", args.join(" ")))?;
+            }
+            quantika_run::run(command, args)
+        }
     }
+}
+
+/// `quantika-cli bars`: a symbol's bars, printed.
+fn bars(args: &[String]) -> Result<(), String> {
+    let interval = match option(args, "--interval") {
+        Some(name) => Interval::parse(name).ok_or_else(|| format!("no interval {name}"))?,
+        None => Interval::D1,
+    };
+    let date = |name| match option(args, name) {
+        Some(date) => parse_date(date).ok_or_else(|| format!("{date} isn't a YYYY-MM-DD date")),
+        None => Ok(now()),
+    };
+    let to = date("--to")?;
+    let from = match option(args, "--from") {
+        Some(_) => date("--from")?,
+        None => to - 365 * 24 * 3600 * SECOND,
+    };
+    let mut symbols = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--interval" | "--from" | "--to" => drop(words.next()),
+            "--json" => {}
+            flag if flag.starts_with("--") => return Err(format!("bars has no option {flag}")),
+            symbol => symbols.push(symbol),
+        }
+    }
+    let [symbol] = symbols[..] else {
+        return Err("bars of one symbol: quantika-cli bars SPY".into());
+    };
+    let bars = commands::history(symbol, interval, from, to)?.bars;
+    let row = |bar: &Bar| {
+        let price = |price: Price| price.to_f64();
+        (
+            price(bar.open),
+            price(bar.high),
+            price(bar.low),
+            price(bar.close),
+        )
+    };
+    if args.iter().any(|arg| arg == "--json") {
+        let bars: Vec<_> = (bars.iter())
+            .map(|bar| {
+                let (open, high, low, close) = row(bar);
+                json!([bar.ts / SECOND, open, high, low, close, bar.volume.to_f64()])
+            })
+            .collect();
+        let interval = interval.name();
+        println!(
+            "{}",
+            json!({"symbol": symbol, "interval": interval, "bars": bars})
+        );
+        return Ok(());
+    }
+    println!("time,open,high,low,close,volume");
+    for bar in &bars {
+        let (open, high, low, close) = row(bar);
+        let volume = bar.volume.to_f64();
+        println!("{},{open},{high},{low},{close},{volume}", fmt_ts(bar.ts));
+    }
+    Ok(())
 }
 
 /// The app, in `folder`, or with none from home or `/`, as the app's icon starts it, in the
@@ -206,6 +290,8 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     // SAFETY: no other thread has started yet. Removed so programs started from here don't pass
     // it on to a later quantika-cli.
     unsafe { std::env::remove_var(welcome::VAR) };
+    // SAFETY: as above. One started in another's terminal answers its own agents, not that one's.
+    unsafe { std::env::remove_var(control::VAR) };
     let root = PathBuf::from(folder.as_deref().unwrap_or("."));
     let root = match root.canonicalize() {
         Ok(root) if root.is_dir() => root,
@@ -326,6 +412,14 @@ fn event_loop(
     )?;
     let _ = std::env::set_current_dir(&root);
     let mut app = App::new(root, catalog, tx.clone());
+    // For the agents in its terminals: `quantika-cli app`.
+    let _listening = match control::listen(tx.clone()) {
+        Ok(listening) => Some(listening),
+        Err(err) => {
+            app.message = Some(format!("Agents can't reach this Quantika: {err}"));
+            None
+        }
+    };
     app.fresh = std::env::var_os(FRESH_VAR).is_some();
     usage::watch(tx, app.in_window);
     app.watch_quotes();
@@ -360,7 +454,8 @@ fn event_loop(
             if std::mem::take(&mut app.needs_clear) {
                 forget(terminal)?;
             }
-            terminal.draw(|frame| app.draw(frame))?;
+            let frame = terminal.draw(|frame| app.draw(frame))?;
+            app.answer(frame.buffer);
             app.needs_draw = false;
             next_frame = Instant::now() + FRAME;
         }
