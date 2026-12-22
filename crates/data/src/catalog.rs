@@ -12,16 +12,96 @@ use crate::store::{self, Series};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-/// `$QUANTIKA_HOME`, else `~/.local/share/quantika`.
+/// The folder in a project with its own data: its catalog, bars, layout and live run.
+pub const PROJECT_HOME: &str = ".quantika";
+
+/// `$QUANTIKA_HOME`; else the data of the project the current folder is in; else Quantika's
+/// own, [`shared_home`].
 pub fn default_home() -> PathBuf {
     if let Some(home) = std::env::var_os("QUANTIKA_HOME") {
         return PathBuf::from(home);
     }
+    let here = std::env::current_dir().ok();
+    (here.as_deref().and_then(project_home)).unwrap_or_else(shared_home)
+}
+
+/// Quantika's own data, no project's: `$XDG_DATA_HOME/quantika`, else
+/// `~/.local/share/quantika`. What a project's data starts as a copy of, and where its
+/// strategies are built.
+pub fn shared_home() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("quantika")
+}
+
+/// The data of the project `dir` is in: the nearest [`PROJECT_HOME`] from it up. The home folder
+/// and `/` are no project, so it stops short of them.
+pub fn project_home(dir: &Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    project_home_under(dir, home.as_deref())
+}
+
+fn project_home_under(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    (dir.ancestors())
+        .take_while(|dir| Some(*dir) != home && dir.parent().is_some())
+        .map(|dir| dir.join(PROJECT_HOME))
+        .find(|data| data.is_dir())
+}
+
+/// Gives the project in `root` data of its own, unless it has some: a copy of `shared`'s catalog
+/// and bars, so it has all there was, recorded ticks linked rather than copied, as they can be
+/// large, and a `.gitignore` that has git skip it all. Returns its folder.
+pub fn adopt(root: &Path, shared: &Path) -> Result<PathBuf> {
+    let home = root.join(PROJECT_HOME);
+    if home.is_dir() {
+        return Ok(home);
+    }
+    // Made beside it, then renamed into place whole: another Quantika may be making it too.
+    static MAKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = MAKING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let making = root.join(format!("{PROJECT_HOME}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&making);
+    std::fs::create_dir_all(&making)?;
+    std::fs::write(making.join(".gitignore"), "*\n")?;
+    if shared.join("catalog.db").is_file() {
+        // As it is now, whole, even while another Quantika writes to it.
+        let from = Connection::open(shared.join("catalog.db"))?;
+        from.busy_timeout(std::time::Duration::from_secs(5))?;
+        let to = making.join("catalog.db");
+        from.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    }
+    copy(&shared.join("bars"), &making.join("bars"), false)?;
+    copy(&shared.join("ticks"), &making.join("ticks"), true)?;
+    match std::fs::rename(&making, &home) {
+        Ok(()) => Ok(home),
+        Err(_) if home.is_dir() => {
+            let _ = std::fs::remove_dir_all(&making);
+            Ok(home)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Copies the folder `from` to `to`, or links its files where `link` and it can: there's
+/// nothing to copy when it isn't there.
+fn copy(from: &Path, to: &Path, link: bool) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(to)?;
+    for entry in entries {
+        let entry = entry?;
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type()?.is_dir() {
+            copy(&from, &to, link)?;
+        } else if !(link && std::fs::hard_link(&from, &to).is_ok()) {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 const SCHEMA: &str = "
@@ -720,6 +800,98 @@ mod tests {
         let again = Catalog::open(&home).unwrap().watchlist().unwrap();
         assert_eq!(again.len(), first.len(), "not seeded twice");
         assert_eq!(again.last(), Some(&aapl));
+    }
+
+    #[test]
+    fn a_project_s_data_is_the_nearest_up_short_of_the_home_folder() {
+        let home = temp("homes");
+        let project = home.join("work/fx");
+        std::fs::create_dir_all(project.join("strategies/old")).unwrap();
+        std::fs::create_dir_all(home.join(PROJECT_HOME)).unwrap();
+        let deep = project.join("strategies/old");
+        // The home folder's own is no project's.
+        assert_eq!(project_home_under(&deep, Some(&home)), None);
+        std::fs::create_dir_all(project.join(PROJECT_HOME)).unwrap();
+        let data = Some(project.join(PROJECT_HOME));
+        assert_eq!(project_home_under(&deep, Some(&home)), data);
+        assert_eq!(project_home_under(&project, Some(&home)), data);
+        assert_eq!(project_home_under(&home.join("work"), Some(&home)), None);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_project_starts_with_a_copy_of_the_shared_data_and_keeps_its_own() {
+        let shared = temp("shared");
+        let root = temp("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let catalog = Catalog::open(&shared).unwrap();
+        catalog.add_alert("SPY", Some(true), 700.0).unwrap();
+        // Open, with its last changes still in the write-ahead log.
+        std::fs::create_dir_all(shared.join("bars/yahoo")).unwrap();
+        std::fs::write(shared.join("bars/yahoo/SPY-1d.bin"), "bars").unwrap();
+        std::fs::create_dir_all(shared.join("ticks/binance/BTCUSDT")).unwrap();
+        std::fs::write(shared.join("ticks/binance/BTCUSDT/2026-12-21.bin"), "ticks").unwrap();
+
+        let home = adopt(&root, &shared).unwrap();
+        assert_eq!(home, root.join(PROJECT_HOME));
+        assert_eq!(
+            std::fs::read_to_string(home.join(".gitignore")).unwrap(),
+            "*\n"
+        );
+        let own = Catalog::open(&home).unwrap();
+        assert_eq!(
+            own.alerts().unwrap().len(),
+            1,
+            "the shared alerts, as they were"
+        );
+        let bars = std::fs::read_to_string(home.join("bars/yahoo/SPY-1d.bin")).unwrap();
+        assert_eq!(bars, "bars");
+        let ticks = home.join("ticks/binance/BTCUSDT/2026-12-21.bin");
+        assert_eq!(std::fs::read_to_string(&ticks).unwrap(), "ticks");
+        // Each its own from then on, and adopting again changes nothing.
+        own.add_alert("QQQ", None, 500.0).unwrap();
+        assert_eq!(catalog.alerts().unwrap().len(), 1);
+        assert_eq!(adopt(&root, &shared).unwrap(), home);
+        assert_eq!(Catalog::open(&home).unwrap().alerts().unwrap().len(), 2);
+        // Nothing left of the making.
+        let names: Vec<String> = (std::fs::read_dir(&root).unwrap().flatten())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, [PROJECT_HOME]);
+        // With no shared data yet, it starts empty.
+        let fresh = temp("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        let home = adopt(&fresh, &temp("none")).unwrap();
+        assert!(home.join(".gitignore").is_file() && !home.join("catalog.db").exists());
+        for dir in [shared, root, fresh] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn projects_adopted_at_once_end_with_one_copy() {
+        let shared = temp("shared-at-once");
+        Catalog::open(&shared).unwrap();
+        let root = temp("at-once");
+        std::fs::create_dir_all(&root).unwrap();
+        let adopting = |_| {
+            let (root, shared) = (root.clone(), shared.clone());
+            std::thread::spawn(move || adopt(&root, &shared).map_err(|err| err.to_string()))
+        };
+        let homes: Vec<_> = (0..4).map(adopting).collect();
+        let homes: Vec<_> = homes
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect();
+        assert!(
+            homes
+                .iter()
+                .all(|home| home == &Ok(root.join(PROJECT_HOME))),
+            "{homes:?}"
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&shared).unwrap();
     }
 
     #[test]

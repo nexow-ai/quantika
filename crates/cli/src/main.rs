@@ -26,7 +26,7 @@ mod welcome;
 mod widget;
 
 use std::io::{self, IsTerminal, stdout};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -42,7 +42,7 @@ use crossterm::style::Print;
 use crossterm::terminal::SetTitle;
 use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
-use quantika_data::Catalog;
+use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
 use quantika_run::{catalog, commands, live};
 use serde_json::json;
 
@@ -64,6 +64,13 @@ const USAGE: &str = "usage:
   quantika-cli bench [--instruments 100] [--bars 100000]
   quantika-cli --version
   quantika-cli ";
+
+/// Where data is kept, for the help.
+const DATA: &str =
+    "Each project keeps its data in .quantika/ in its folder: its catalog, bars, layout and
+live run. It starts as a copy of Quantika's shared data, ~/.local/share/quantika, the first time
+the app opens it, and quantika-cli uses it in the project's folders. QUANTIKA_HOME says where
+instead.";
 
 /// Set by the Quantika window for a second tab on a project, as a duplicate: see `App::fresh`.
 const FRESH_VAR: &str = "QUANTIKA_FRESH";
@@ -99,7 +106,7 @@ fn main() -> ExitCode {
         Some(command) if COMMANDS.contains(&command) => run(command, &args[1..]),
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
@@ -312,7 +319,6 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     } else {
         Some(root)
     };
-    let catalog = catalog()?;
     let switch = ratatui::run(|terminal| {
         // Wraps ratatui's hook, which leaves raw mode and the alternate screen. Only the main
         // thread's panic ends the app.
@@ -346,7 +352,10 @@ fn tui(folder: Option<String>) -> Result<(), String> {
             None => welcome::run(terminal, &config),
         };
         let result = match root {
-            Ok(Some(root)) => event_loop(terminal, root, catalog),
+            Ok(Some(root)) => match project_catalog(&root, &config) {
+                Ok(catalog) => event_loop(terminal, root, catalog),
+                Err(err) => Err(io::Error::other(err)),
+            },
             other => other.map(|_| None),
         };
         release_terminal()?;
@@ -357,6 +366,23 @@ fn tui(folder: Option<String>) -> Result<(), String> {
         Some(folder) => Err(welcome::reexec(folder.as_deref()).to_string()),
         None => Ok(()),
     }
+}
+
+/// The catalog of the project in `root`: its own, `.quantika`, made from the shared data the
+/// first time, with its layout moved in. `QUANTIKA_HOME` says where instead, and the home folder
+/// and `/`, no projects, have the shared data.
+fn project_catalog(root: &Path, config: &Path) -> Result<Catalog, String> {
+    let home = match std::env::var_os("QUANTIKA_HOME") {
+        Some(home) => PathBuf::from(home),
+        None if session::nowhere(root) => shared_home(),
+        None => {
+            let own = adopt(root, &shared_home());
+            let own = own.map_err(|err| format!("{}: {err}", root.join(PROJECT_HOME).display()))?;
+            session::move_in(config, root);
+            own
+        }
+    };
+    Catalog::open(&home).map_err(|err| format!("{}: {err}", home.display()))
 }
 
 /// Has the next frame draw everything again, on a clear screen, as a terminal that changes size may

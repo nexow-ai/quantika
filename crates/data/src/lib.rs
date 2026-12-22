@@ -18,7 +18,8 @@ use quantika_core::{Bar, Event, Instrument, InstrumentId, Ts};
 use serde_json::Value;
 
 pub use catalog::{
-    Alert, Catalog, FillRow, NewRun, Result, RunInfo, SeriesInfo, Watch, default_home,
+    Alert, Catalog, FillRow, NewRun, PROJECT_HOME, Result, RunInfo, SeriesInfo, Watch, adopt,
+    default_home, project_home, shared_home,
 };
 pub use store::Series;
 

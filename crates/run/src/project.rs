@@ -1,7 +1,8 @@
 //! A project's own strategies: the Rust files in its `strategies/` folder, a strategy each, run
 //! by file name. They are built, with the engine and commands of the Quantika checkout this
 //! program was built from, into a program of their own, so they never have to be added to its
-//! source. The builds are kept in `$QUANTIKA_HOME/build`.
+//! source. The builds are kept in Quantika's shared data, `~/.local/share/quantika/build`, or in
+//! `$QUANTIKA_HOME/build`: every project's, as they share all but their strategies.
 
 use std::ffi::OsString;
 use std::fs;
@@ -13,7 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use quantika_data::default_home;
+use quantika_data::shared_home;
 
 use crate::commands;
 
@@ -111,7 +112,9 @@ impl Project {
         // Of its own name, as every project's program goes in the one target folder: they share
         // the build of everything but their strategies.
         let id = format!("project-{:016x}", hasher.finish());
-        let build = default_home().join("build");
+        // Not in the project's own data: the build of all but its strategies is the same.
+        let shared = std::env::var_os("QUANTIKA_HOME").map(PathBuf::from);
+        let build = shared.unwrap_or_else(shared_home).join("build");
         let dir = build.join(&id);
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
         fs::create_dir_all(dir.join("src")).map_err(wrong)?;
