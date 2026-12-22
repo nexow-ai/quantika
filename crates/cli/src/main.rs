@@ -4,6 +4,7 @@ mod alerts;
 mod app;
 mod chart;
 mod claude;
+mod control;
 mod form;
 mod git;
 mod grid;
@@ -74,7 +75,8 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 13] = [
+    "app",
     "bars",
     "fetch",
     "ls",
@@ -95,14 +97,15 @@ fn main() -> ExitCode {
         Some(command) if COMMANDS.contains(&command) => run(command, &args[1..]),
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
                 commands::MC_USAGE,
                 commands::LIVE_USAGE,
                 quantika_run::tape::USAGE,
-                oanda::USAGE
+                oanda::USAGE,
+                control::USAGE
             );
             Ok(())
         }
@@ -191,6 +194,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             print!("{}", commands::ls(&catalog()?)?);
             Ok(())
         }
+        "app" => control::command(args),
         "bars" => bars(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
@@ -204,8 +208,16 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             print!("{}", commands::bench(instruments.max(1), bars.max(2)));
             Ok(())
         }
-        // The ones that run a strategy, which may be the project's.
-        command => quantika_run::run(command, args),
+        // The ones that run a strategy, which may be the project's. Real money, asked for in a
+        // Quantika terminal, maybe by an agent, waits for the user's yes there.
+        command => {
+            if command == "live" && args.iter().any(|arg| arg == "--mainnet") {
+                // Its words checked first: a yes to a run that can't start is a wasted one.
+                commands::live_spec(args)?;
+                control::allow(&format!("quantika-cli live {}", args.join(" ")))?;
+            }
+            quantika_run::run(command, args)
+        }
     }
 }
 
@@ -278,6 +290,8 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     // SAFETY: no other thread has started yet. Removed so programs started from here don't pass
     // it on to a later quantika-cli.
     unsafe { std::env::remove_var(welcome::VAR) };
+    // SAFETY: as above. One started in another's terminal answers its own agents, not that one's.
+    unsafe { std::env::remove_var(control::VAR) };
     let root = PathBuf::from(folder.as_deref().unwrap_or("."));
     let root = match root.canonicalize() {
         Ok(root) if root.is_dir() => root,
@@ -398,6 +412,14 @@ fn event_loop(
     )?;
     let _ = std::env::set_current_dir(&root);
     let mut app = App::new(root, catalog, tx.clone());
+    // For the agents in its terminals: `quantika-cli app`.
+    let _listening = match control::listen(tx.clone()) {
+        Ok(listening) => Some(listening),
+        Err(err) => {
+            app.message = Some(format!("Agents can't reach this Quantika: {err}"));
+            None
+        }
+    };
     app.fresh = std::env::var_os(FRESH_VAR).is_some();
     usage::watch(tx, app.in_window);
     app.watch_quotes();
@@ -432,7 +454,8 @@ fn event_loop(
             if std::mem::take(&mut app.needs_clear) {
                 forget(terminal)?;
             }
-            terminal.draw(|frame| app.draw(frame))?;
+            let frame = terminal.draw(|frame| app.draw(frame))?;
+            app.answer(frame.buffer);
             app.needs_draw = false;
             next_frame = Instant::now() + FRAME;
         }

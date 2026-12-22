@@ -786,6 +786,50 @@ fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
 }
 
 #[test]
+fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
+    let desk = Desk::new("agent");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Terminal").sees("$ ");
+    // The stub curl, not the login shell's: no network.
+    let path = format!("PATH={}:$PATH", desk.bin().display());
+    tui.send(&path).send(ENTER);
+    tui.send(&format!("q={}", env!("CARGO_BIN_EXE_quantika-cli")))
+        .send(ENTER);
+    // What they print says where panes are, as their titles do: out of the way of pane_at.
+    tui.send("$q app open runs --beside 1 --side down >/dev/null")
+        .send(ENTER);
+    tui.sees("No runs yet").pane_at("2 Runs", (0, 20));
+    tui.send("clear; $q app state").send(ENTER).sees("* 3 ");
+    tui.send("$q app swap 1 2 >/dev/null")
+        .send(ENTER)
+        .pane_at("1 Runs", (0, 0));
+    tui.send("$q app zoom 9")
+        .send(ENTER)
+        .sees("no pane 9: there are 3");
+    // The focus stayed in the terminal all along: what's typed goes there.
+    tui.send("echo still-typing")
+        .send(ENTER)
+        .sees("still-typing");
+    // What a widget's program reads: the series stored, and any symbol's bars.
+    tui.send("clear; $q ls --json | cut -c1-30").send(ENTER);
+    tui.sees(r#"[{"symbol":"SPY","interval":"1"#);
+    tui.send("$q bars ^GSPC --json | cut -c1-48").send(ENTER);
+    tui.sees(r#"{"symbol":"^GSPC","interval":"1d","bars":[[1"#);
+
+    // Real money, asked for there: the user's yes, in the app, lets it run.
+    let live = "$q live sma_cross --symbols binance:BTCUSDT --mainnet --budget 10";
+    tui.send(&format!("{live} --max-drawdown 5")).send(ENTER);
+    tui.sees("Real money: type yes to let a terminal run quantika-cli live sma_cross");
+    tui.send(ESC)
+        .sees("not let to run: the user didn't type yes in Quantika");
+    // Outside Quantika's terminals, the user ran it themselves: nothing to ask.
+    tui.send("clear; unset QUANTIKA_SOCKET; $q app state")
+        .send(ENTER);
+    tui.sees("QUANTIKA_SOCKET isn't set");
+    tui.quit();
+}
+
+#[test]
 fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
     let desk = Desk::new("typed");
     let tui = desk.start();

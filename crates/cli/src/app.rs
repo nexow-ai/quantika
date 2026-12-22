@@ -37,6 +37,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::alerts;
 use crate::claude;
 use crate::commands;
+use crate::control;
 use crate::form::{self, Form};
 use crate::git;
 use crate::grid::{self, Grid};
@@ -174,6 +175,8 @@ pub enum Event {
     Oanda(Env, Result<Value, String>),
     /// What closing or canceling something on an OANDA account came to.
     Acted(Env, Result<String, String>),
+    /// What `quantika-cli app` asks, from a terminal, and where to answer.
+    Control(Value, control::Answer),
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -202,6 +205,98 @@ fn walk(exe: &str, spec: &str) -> String {
         }
     }
     format!("{exe} walk {} --train 3y --test 1y", kept.join(" "))
+}
+
+/// The text in `area` of `buffer`, a line a row, without the spaces at their ends.
+fn text_of(buffer: &ScreenBuffer, area: Rect) -> String {
+    let area = area.intersection(buffer.area);
+    let rows = (area.top()..area.bottom()).map(|y| {
+        let row: String = (area.left()..area.right())
+            .map(|x| buffer[(x, y)].symbol())
+            .collect();
+        row.trim_end().to_owned()
+    });
+    rows.collect::<Vec<_>>().join("\n").trim_end().to_owned()
+}
+
+/// `c` as typed: an Enter for a new line, and Shift for a capital.
+fn typed(c: char) -> KeyEvent {
+    match c {
+        '\n' | '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        c if c.is_uppercase() => KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT),
+        c => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+    }
+}
+
+/// The key `name` names: `a`, `!`, `enter`, `alt+m`, `ctrl+shift+right`, `f1`.
+fn key_named(name: &str) -> Result<KeyEvent, String> {
+    let (mods, key) = match name.strip_suffix("++") {
+        Some(mods) => (mods, "+"),
+        None => name
+            .rsplit_once('+')
+            .filter(|(_, key)| !key.is_empty())
+            .unwrap_or(("", name)),
+    };
+    let mut modifiers = KeyModifiers::NONE;
+    for part in mods.split('+').filter(|part| !part.is_empty()) {
+        modifiers |= match part.to_lowercase().as_str() {
+            "alt" => KeyModifiers::ALT,
+            "ctrl" | "control" => KeyModifiers::CONTROL,
+            "shift" => KeyModifiers::SHIFT,
+            other => {
+                return Err(format!(
+                    "no modifier {other:?} in {name:?}: alt, ctrl or shift"
+                ));
+            }
+        };
+    }
+    let lower = key.to_lowercase();
+    let code = match lower.as_str() {
+        "enter" | "return" => KeyCode::Enter,
+        "esc" | "escape" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
+        "backspace" => KeyCode::Backspace,
+        "delete" | "del" => KeyCode::Delete,
+        "space" => KeyCode::Char(' '),
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "pageup" | "pgup" => KeyCode::PageUp,
+        "pagedown" | "pgdn" => KeyCode::PageDown,
+        f if f.len() > 1 && f.starts_with('f') && f[1..].parse::<u8>().is_ok() => {
+            KeyCode::F(f[1..].parse().unwrap_or(1))
+        }
+        _ => {
+            let mut chars = key.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if modifiers.contains(KeyModifiers::SHIFT) => {
+                    KeyCode::Char(c.to_uppercase().next().unwrap_or(c))
+                }
+                (Some(c), None) => KeyCode::Char(c),
+                _ => {
+                    return Err(format!(
+                        "no key {key:?}: a character, or enter, esc, up, f1…"
+                    ));
+                }
+            }
+        }
+    };
+    Ok(KeyEvent::new(code, modifiers))
+}
+
+/// The side `name` names.
+fn side_named(name: &str) -> Result<Side, String> {
+    match name {
+        "left" => Ok(Side::Left),
+        "right" => Ok(Side::Right),
+        "up" | "above" => Ok(Side::Up),
+        "down" | "below" => Ok(Side::Down),
+        other => Err(format!("no side {other:?}: left, right, up or down")),
+    }
 }
 
 /// The watchlist's symbols, and those that alerts wait for.
@@ -332,6 +427,11 @@ pub struct App {
     moving: bool,
     /// The pane whose title is being dragged, to swap with the one it's dropped on.
     carrying: Option<PaneId>,
+    /// Requests through the socket that are done, to answer once the screen shows them.
+    answers: Vec<(control::Answer, Value)>,
+    /// Commands that would trade real money, waiting for the user's yes: by their number.
+    allowing: Vec<(u64, control::Answer)>,
+    next_allow: u64,
     pub needs_draw: bool,
     /// The terminal changed size: draw it all again, as it may have lost some of what it showed,
     /// even if it's back to the size it had.
@@ -437,6 +537,9 @@ impl App {
             alarms: Vec::new(),
             moving: false,
             carrying: None,
+            answers: Vec::new(),
+            allowing: Vec::new(),
+            next_allow: 0,
             needs_draw: true,
             needs_clear: false,
             should_quit: false,
@@ -1298,6 +1401,7 @@ impl App {
                 (self.needs_draw, self.needs_clear) = (true, true);
             }
             Event::Input(_) => {}
+            Event::Control(request, answer) => self.on_control(request, answer),
             Event::Tick => {
                 self.save_session();
                 self.read_window();
@@ -1445,6 +1549,7 @@ impl App {
         if input {
             self.tend();
         }
+        self.settle_allows();
         if self.modal.is_none() {
             self.anchor = None;
         }
@@ -2211,6 +2316,330 @@ impl App {
         true
     }
 
+    // --- What agents ask through the socket ---
+
+    /// A request from `quantika-cli app`: done now, and answered once the screen shows it. Panes
+    /// it opens don't take the focus, which stays with the user, in the agent's terminal maybe.
+    fn on_control(&mut self, request: Value, answer: control::Answer) {
+        let verb = request["verb"].as_str().unwrap_or_default().to_owned();
+        if verb == "confirm" {
+            return self.ask_allow(&request, answer);
+        }
+        let reads = matches!(verb.as_str(), "state" | "screen" | "commands");
+        let done = match (self.money_prompt(), &self.modal) {
+            (Some(title), _) if !reads => Err(format!(
+                "Quantika waits for the user to answer {title:?}: only they answer for real money"
+            )),
+            (_, Some(_)) if !reads && verb != "keys" => Err(format!(
+                "a prompt is open: {}. Answer it with `app keys`, or close it with `app keys esc`",
+                self.prompt().unwrap_or_default()
+            )),
+            _ => {
+                let focus = self.focus;
+                let done = self.control(&verb, &request);
+                let keep = !matches!(verb.as_str(), "focus" | "keys" | "zoom");
+                if keep && self.modal.is_none() && self.panes.contains_key(&focus) {
+                    self.set_focus(focus);
+                }
+                done
+            }
+        };
+        match done {
+            Ok(()) => {
+                self.answers.push((answer, request));
+                self.needs_draw = true;
+            }
+            Err(why) => drop(answer.send(control::failed(&why))),
+        }
+    }
+
+    fn control(&mut self, verb: &str, request: &Value) -> Result<(), String> {
+        let number = |key: &str| request[key].as_u64().unwrap_or(0);
+        match verb {
+            "state" | "screen" | "commands" => {}
+            "do" => {
+                let name = request["name"].as_str().unwrap_or_default().trim();
+                let command = (keymap::COMMANDS.iter())
+                    .find(|command| command.name.eq_ignore_ascii_case(name))
+                    .ok_or_else(|| format!("no command {name:?}: `app commands` lists them"))?;
+                if !self.offers(command) {
+                    return Err(format!("{:?} isn't offered here now", command.name));
+                }
+                self.message = None;
+                self.run_command(command);
+                if let Some(text) = request["answer"].as_str() {
+                    self.answer_prompt(text)?;
+                }
+            }
+            "keys" => {
+                let keys: Vec<KeyEvent> = match request["text"].as_str() {
+                    Some(text) => text.chars().map(typed).collect(),
+                    None => (request["keys"].as_array().into_iter().flatten())
+                        .map(|key| key_named(key.as_str().unwrap_or_default()))
+                        .collect::<Result<_, _>>()?,
+                };
+                for key in keys {
+                    if let Some(title) = self.money_prompt() {
+                        return Err(format!("stopped at {title:?}, which only the user answers"));
+                    }
+                    self.press(key);
+                }
+            }
+            "open" => {
+                let kind = request["kind"].as_str().unwrap_or_default();
+                if !panes::KINDS.iter().any(|known| known.key == kind) {
+                    let kinds: Vec<&str> = panes::KINDS.iter().map(|known| known.key).collect();
+                    return Err(format!("no kind {kind:?}: one of {}", kinds.join(", ")));
+                }
+                let mut saved = match &request["state"] {
+                    Value::Object(state) => Value::Object(state.clone()),
+                    _ => json!({}),
+                };
+                saved["pane"] = json!(kind);
+                let opened = match request["beside"].as_u64() {
+                    Some(at) => {
+                        let at = self.pane_numbered(at)?;
+                        let side = side_named(request["side"].as_str().unwrap_or("right"))?;
+                        let pane = Pane::open(&mut self.shared, &saved)?;
+                        self.split_off(at, side, pane, false)
+                    }
+                    None if request["new"].as_bool() == Some(true) => self.open_new(&saved, false),
+                    None => self.show(saved, false),
+                };
+                if opened.is_none() {
+                    return Err(self
+                        .message
+                        .take()
+                        .unwrap_or_else(|| "no room for it".into()));
+                }
+            }
+            "focus" => {
+                let id = self.pane_numbered(number("pane"))?;
+                self.set_focus(id);
+            }
+            "close" => {
+                let id = self.pane_numbered(number("pane"))?;
+                self.remove(id);
+            }
+            "zoom" => {
+                let id = self.pane_numbered(number("pane"))?;
+                self.zoom = !(self.zoom && self.focus == id);
+                self.set_focus(id);
+            }
+            "turn" => {
+                let id = self.pane_numbered(number("pane"))?;
+                if !self.layout.turn(self.main, id) {
+                    return Err("its split can't turn: there's none, or no room".into());
+                }
+            }
+            "swap" => {
+                let one = self.pane_numbered(number("pane"))?;
+                let other = self.pane_numbered(number("with"))?;
+                self.layout.swap(one, other);
+            }
+            "split" => {
+                let at = self.pane_numbered(number("pane"))?;
+                let side = side_named(request["side"].as_str().unwrap_or_default())?;
+                match request["kind"].as_str() {
+                    // As Alt+Shift+an arrow does: the grid asks what it shows.
+                    None => {
+                        self.set_focus(at);
+                        self.split(side);
+                    }
+                    Some(kind) => {
+                        let pane = Pane::open(&mut self.shared, &json!({ "pane": kind }))?;
+                        if self.split_off(at, side, pane, false).is_none() {
+                            return Err(self.message.take().unwrap_or_default());
+                        }
+                    }
+                }
+            }
+            other => return Err(format!("no verb {other:?}")),
+        }
+        Ok(())
+    }
+
+    /// The pane numbered `number`, as titles number them.
+    fn pane_numbered(&self, number: u64) -> Result<PaneId, String> {
+        let order = self.layout.panes();
+        let at = usize::try_from(number).unwrap_or(0).wrapping_sub(1);
+        (order.get(at).copied()).ok_or_else(|| {
+            format!(
+                "no pane {number}: there are {}, numbered from 1",
+                order.len()
+            )
+        })
+    }
+
+    /// Answers the prompt a command opened with `text`, as typed and entered.
+    fn answer_prompt(&mut self, text: &str) -> Result<(), String> {
+        if let Some(title) = self.money_prompt() {
+            return Err(format!("{title:?} is for the user to answer"));
+        }
+        match &mut self.modal {
+            Some(Modal::Input { input, .. }) => *input = LineInput::new(text),
+            Some(Modal::Confirm { .. }) => {
+                let yes = matches!(text.trim().to_lowercase().as_str(), "y" | "yes");
+                let key = KeyCode::Char(if yes { 'y' } else { 'n' });
+                self.press(KeyEvent::new(key, KeyModifiers::NONE));
+                return Ok(());
+            }
+            Some(Modal::Pick { .. } | Modal::Grid(_)) => {
+                for key in text.chars().map(typed) {
+                    self.press(key);
+                }
+            }
+            _ => return Err("it asked nothing to answer".into()),
+        }
+        self.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        Ok(())
+    }
+
+    /// The prompt open, if it's one about real money, which only the user answers.
+    fn money_prompt(&self) -> Option<String> {
+        match &self.modal {
+            Some(Modal::Input {
+                title,
+                then: Then::Mainnet | Then::OandaLive(..) | Then::Allow(_),
+                ..
+            }) => Some(title.clone()),
+            _ => None,
+        }
+    }
+
+    /// What the prompt open asks, if one is.
+    fn prompt(&self) -> Option<String> {
+        Some(match self.modal.as_ref()? {
+            Modal::Input { title, .. } | Modal::Confirm { title, .. } => title.clone(),
+            Modal::Pick { title, .. } => title.clone(),
+            Modal::Grid(_) => "What should this pane show?".to_owned(),
+            Modal::Form(_) => {
+                "a form: Tab goes through it, Enter runs it, Esc closes it".to_owned()
+            }
+            Modal::Shell { .. } => "the Project popover's shell".to_owned(),
+        })
+    }
+
+    /// A command run in a terminal that would trade real money asks the user first, unless
+    /// another prompt is open, which it waits for.
+    fn ask_allow(&mut self, request: &Value, answer: control::Answer) {
+        if self.modal.is_some() {
+            return drop(answer.send(control::failed(control::BUSY)));
+        }
+        // What to type first: a long command is cut at the prompt's end, and shows whole in
+        // its terminal, behind.
+        let what = request["what"].as_str().unwrap_or("a command");
+        let title = format!("Real money: type yes to let a terminal run {what}");
+        self.modal = Some(Modal::input(title, "", Then::Allow(self.next_allow)));
+        self.allowing.push((self.next_allow, answer));
+        self.next_allow += 1;
+        self.needs_draw = true;
+    }
+
+    /// Tells the command waiting for it whether the user said yes.
+    fn allow(&mut self, id: u64, yes: bool) {
+        if let Some(at) = self.allowing.iter().position(|(waiting, _)| *waiting == id) {
+            let (_, answer) = self.allowing.remove(at);
+            let _ = answer.send(match yes {
+                true => json!({"ok": true, "text": "confirmed"}),
+                false => control::failed(control::REFUSED),
+            });
+        }
+        self.message = Some(if yes { "Let it run" } else { "Not let to run" }.to_owned());
+    }
+
+    /// Those waiting for a yes whose prompt was closed some other way: Esc, a click away.
+    fn settle_allows(&mut self) {
+        let open = match &self.modal {
+            Some(Modal::Input {
+                then: Then::Allow(id),
+                ..
+            }) => Some(*id),
+            _ => None,
+        };
+        for (id, answer) in std::mem::take(&mut self.allowing) {
+            match Some(id) == open {
+                true => self.allowing.push((id, answer)),
+                false => drop(answer.send(control::failed(control::REFUSED))),
+            }
+        }
+    }
+
+    /// Answers the requests done since the last frame, now that `buffer` shows what they did.
+    pub fn answer(&mut self, buffer: &ScreenBuffer) {
+        for (answer, request) in std::mem::take(&mut self.answers) {
+            let text = match request["verb"].as_str() {
+                Some("screen") => match request["pane"].as_u64() {
+                    None => text_of(buffer, buffer.area),
+                    Some(number) => match self.pane_numbered(number) {
+                        Ok(id) => text_of(buffer, self.area_of(id)),
+                        Err(why) => {
+                            let _ = answer.send(control::failed(&why));
+                            continue;
+                        }
+                    },
+                },
+                Some("commands") => (keymap::COMMANDS.iter())
+                    .filter(|command| self.offers(command))
+                    .map(|command| match command.keys {
+                        "" => command.name.to_owned(),
+                        keys => format!("{}  [{keys}]", command.name),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => self.state_text(),
+            };
+            let panes: Vec<Value> = (self.layout.panes().iter().enumerate())
+                .map(|(at, id)| {
+                    json!({
+                        "number": at + 1,
+                        "kind": self.panes[id].view.key(),
+                        "title": self.panes[id].title(&self.shared),
+                        "focused": *id == self.focus,
+                    })
+                })
+                .collect();
+            let _ = answer.send(json!({
+                "ok": true, "text": text, "panes": panes, "prompt": self.prompt(),
+                "message": self.message, "zoomed": self.zoom,
+            }));
+        }
+    }
+
+    /// The panes by number, the focus marked, and any prompt or footer message.
+    fn state_text(&self) -> String {
+        let mut lines: Vec<String> = (self.layout.panes().iter().enumerate())
+            .map(|(at, id)| {
+                let pane = &self.panes[id];
+                let mark = if *id == self.focus { '*' } else { ' ' };
+                let kind = match pane.view.key() {
+                    "" => "empty",
+                    kind => kind,
+                };
+                let area = self.area_of(*id);
+                let (width, height, x, y) = (area.width, area.height, area.x, area.y);
+                let title = pane.title(&self.shared);
+                format!(
+                    "{mark} {} {title}  ({kind}, {width}×{height} at {x},{y})",
+                    at + 1
+                )
+            })
+            .collect();
+        if self.zoom {
+            lines.push("The focused pane is zoomed: the others are hidden.".into());
+        }
+        if self.moving {
+            lines.push("Move mode is on.".into());
+        }
+        if let Some(prompt) = self.prompt() {
+            lines.push(format!("Prompt: {prompt}"));
+        }
+        if let Some(message) = &self.message {
+            lines.push(format!("Footer: {message}"));
+        }
+        lines.join("\n")
+    }
+
     /// Quits, for good or to the welcome, asking first when that would close programs.
     /// Quantika can't tell whether one is mid-task, so an open one always asks.
     fn leave(&mut self, then: Then) {
@@ -2809,6 +3238,7 @@ impl App {
             Then::Mainnet if value.trim() == "yes" => self.go_live(true),
             Then::Mainnet => self.message = Some("Not started".into()),
             Then::Oanda(env, act) => self.oanda_act(env, act),
+            Then::Allow(id) => self.allow(id, value.trim() == "yes"),
             Then::OandaLive(env, act) if value.trim() == "yes" => self.oanda_act(env, act),
             Then::OandaLive(..) => self.message = Some("Not done".into()),
             Then::DeleteRun(id) => {
@@ -3694,6 +4124,7 @@ mod tests {
         fn draw(&mut self) -> String {
             self.screen.draw(|frame| self.app.draw(frame)).unwrap();
             let buffer = self.screen.backend().buffer();
+            self.app.answer(buffer);
             (0..buffer.area.height)
                 .map(|y| {
                     let row = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol());
@@ -4058,6 +4489,190 @@ mod tests {
         rig.app.alarms[0].0 -= ALARM;
         rig.app.expire_message();
         assert!(!footer(&mut rig).contains("TSLA"));
+    }
+
+    #[test]
+    fn keys_are_named_as_the_footer_shows_them() {
+        let key = |code, modifiers| Ok(KeyEvent::new(code, modifiers));
+        for (name, expected) in [
+            ("a", key(KeyCode::Char('a'), NONE)),
+            ("!", key(KeyCode::Char('!'), NONE)),
+            ("+", key(KeyCode::Char('+'), NONE)),
+            ("ctrl++", key(KeyCode::Char('+'), KeyModifiers::CONTROL)),
+            ("Enter", key(KeyCode::Enter, NONE)),
+            ("alt+m", key(KeyCode::Char('m'), ALT)),
+            ("shift+r", key(KeyCode::Char('R'), KeyModifiers::SHIFT)),
+            (
+                "ctrl+shift+right",
+                key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            ),
+            ("f12", key(KeyCode::F(12), NONE)),
+            ("space", key(KeyCode::Char(' '), NONE)),
+        ] {
+            assert_eq!(key_named(name), expected, "{name}");
+        }
+        assert!(key_named("hyper+a").unwrap_err().contains("no modifier"));
+        assert!(key_named("ab").unwrap_err().contains("no key"));
+        assert_eq!(
+            typed('Q'),
+            KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::SHIFT)
+        );
+        assert_eq!(typed('\n'), KeyEvent::new(KeyCode::Enter, NONE));
+    }
+
+    /// What the app answers `request`, sent through its socket, once the screen shows it.
+    fn ask(rig: &mut Rig, request: Value) -> Value {
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app.handle(Event::Control(request, answer));
+        rig.draw();
+        answered.try_recv().unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn an_agent_drives_the_app_and_waits_for_the_user_on_real_money() {
+        let mut rig = Rig::new("control");
+        rig.show(json!({ "pane": "watchlist" }));
+        let watchlist = rig.app.focus;
+        let open = json!({"verb": "open", "kind": "alerts", "state": {}, "new": false});
+        assert_eq!(ask(&mut rig, open)["ok"], true);
+        let beside = json!({"verb": "open", "kind": "runs", "beside": 1, "side": "down"});
+        let answer = ask(&mut rig, beside);
+        assert_eq!(rig.kinds(), ["watchlist", "runs", "alerts"]);
+        assert_eq!(rig.app.focus, watchlist, "the user's focus stays");
+        let panes = answer["panes"].as_array().unwrap();
+        assert_eq!(
+            (panes[0]["kind"].as_str(), panes[0]["focused"].as_bool()),
+            (Some("watchlist"), Some(true))
+        );
+        assert_eq!(panes[2]["number"], 3);
+
+        // Its text, as the screen shows it, and the state.
+        let screen = ask(&mut rig, json!({"verb": "screen", "pane": 3}));
+        let text = screen["text"].as_str().unwrap();
+        assert!(
+            text.contains("Alerts") && !text.contains("Watchlist"),
+            "{text}"
+        );
+        let state = ask(&mut rig, json!({"verb": "state"}));
+        assert!(
+            state["text"].as_str().unwrap().starts_with("* 1 "),
+            "{state}"
+        );
+        let none = ask(&mut rig, json!({"verb": "screen", "pane": 9}));
+        assert!(
+            none["error"]
+                .as_str()
+                .unwrap()
+                .contains("no pane 9: there are 3")
+        );
+
+        // The layout, by number.
+        ask(&mut rig, json!({"verb": "swap", "pane": 1, "with": 3}));
+        assert_eq!(rig.kinds(), ["alerts", "runs", "watchlist"]);
+        ask(&mut rig, json!({"verb": "close", "pane": 2}));
+        assert_eq!(rig.kinds(), ["alerts", "watchlist"]);
+        let wrong = ask(&mut rig, json!({"verb": "open", "kind": "nope"}));
+        assert!(
+            wrong["error"]
+                .as_str()
+                .unwrap()
+                .contains("no kind \"nope\": one of")
+        );
+
+        // An F1 command, its prompt answered: here, where the focus is.
+        ask(&mut rig, json!({"verb": "focus", "pane": 1}));
+        let alert = json!({"verb": "do", "name": "Alerts: add one", "answer": "SPY 700"});
+        let answer = ask(&mut rig, alert);
+        assert_eq!(answer["ok"], true, "{answer}");
+        let alerts = rig.app.shared.catalog.alerts().unwrap();
+        assert_eq!((alerts[0].symbol.as_str(), alerts[0].price), ("SPY", 700.0));
+        // One of another pane's goes there, as from F1, and its prompt waits for an answer.
+        let elsewhere = json!({"verb": "do", "name": "Watchlist: add a symbol"});
+        let asked = ask(&mut rig, elsewhere);
+        assert!(
+            asked["prompt"]
+                .as_str()
+                .unwrap()
+                .starts_with("Watch a Yahoo symbol")
+        );
+        let busy = ask(&mut rig, json!({"verb": "swap", "pane": 1, "with": 2}));
+        assert!(
+            busy["error"].as_str().unwrap().contains("app keys esc"),
+            "{busy}"
+        );
+        ask(&mut rig, json!({"verb": "keys", "keys": ["esc"]}));
+        let window = json!({"verb": "do", "name": "New window: the welcome"});
+        assert!(
+            ask(&mut rig, window)["error"]
+                .as_str()
+                .unwrap()
+                .contains("isn't offered")
+        );
+        let keys = json!({"verb": "keys", "keys": ["alt+m", "left"]});
+        assert_eq!(ask(&mut rig, keys)["ok"], true);
+        assert_eq!(rig.kinds(), ["watchlist", "alerts"]);
+        assert!(rig.app.moving);
+        ask(&mut rig, json!({"verb": "keys", "keys": ["enter"]}));
+
+        // A command in a terminal asks to trade real money: only the user's yes lets it.
+        let confirm = || json!({"verb": "confirm", "what": "quantika-cli live x --mainnet"});
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app.handle(Event::Control(confirm(), answer));
+        assert!(
+            rig.draw()
+                .contains("Real money: type yes to let a terminal run quantika-cli live")
+        );
+        assert!(answered.try_recv().is_err(), "it waits");
+        for request in [
+            json!({"verb": "keys", "text": "yes\n"}),
+            json!({"verb": "do", "name": "Quit", "answer": "yes"}),
+            json!({"verb": "close", "pane": 1}),
+        ] {
+            let refused = ask(&mut rig, request);
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("only they answer"),
+                "{refused}"
+            );
+        }
+        assert!(
+            ask(&mut rig, json!({"verb": "state"}))["text"]
+                .as_str()
+                .unwrap()
+                .contains("Prompt: Real money")
+        );
+        // Another asks meanwhile: it waits its turn.
+        assert_eq!(ask(&mut rig, confirm())["error"], control::BUSY);
+        for c in "yes".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(answered.try_recv().unwrap()["ok"], true);
+        // Esc says no, and so does any other answer.
+        for user in [KeyCode::Esc, KeyCode::Enter] {
+            let (answer, answered) = std::sync::mpsc::channel();
+            rig.app.handle(Event::Control(confirm(), answer));
+            rig.key(user, NONE);
+            assert_eq!(answered.try_recv().unwrap()["error"], control::REFUSED);
+        }
+        assert!(rig.app.modal.is_none() && rig.app.allowing.is_empty());
+
+        // And the app's own real-money prompt: the agent can't type into it.
+        let mainnet = "--mainnet trades real money. Type yes to start";
+        rig.app.modal = Some(Modal::input(mainnet, "", Then::Mainnet));
+        let typed = ask(&mut rig, json!({"verb": "keys", "keys": ["y"]}));
+        assert!(
+            typed["error"]
+                .as_str()
+                .unwrap()
+                .contains("only they answer"),
+            "{typed}"
+        );
+        assert!(
+            matches!(&rig.app.modal, Some(Modal::Input { input, .. }) if input.text().is_empty())
+        );
     }
 
     #[test]
