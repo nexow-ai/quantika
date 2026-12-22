@@ -4,6 +4,23 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.28.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.28.0-dev.1...v0.28.0-dev.2) (2026-12-22)
+
+### Features
+
+* **cli:** list what a venue trades and the options on it ([6183db8](https://github.com/nexow-ai/quantika/commit/6183db852ee28cac2de9aed8f66a7f3531f079d6))
+* **data:** add Deribit's markets and crypto options to the library ([a1eb029](https://github.com/nexow-ai/quantika/commit/a1eb029d1d4807723a496786ad77e1898877352d))
+* **data:** get prices from Deribit, Binance's options and DEX pools ([a9511b4](https://github.com/nexow-ai/quantika/commit/a9511b4276de04b7bfa5d4f78bc0e1616c66db84))
+* **data:** give tickers their funding, open interest and dollars traded ([1cc6b82](https://github.com/nexow-ai/quantika/commit/1cc6b8220122d1f266ea6f4d9365b5117e43dbce))
+
+### Bug Fixes
+
+* **cli:** end quietly when nobody reads a long list on ([d402981](https://github.com/nexow-ai/quantika/commit/d402981d010cad15f37eed16216f5c2fc5fa51f8))
+
+### Code Refactoring
+
+* **core:** move resampling and short counts out of the panes ([def639a](https://github.com/nexow-ai/quantika/commit/def639a2261f6827ac3a98e0a489d2217fb7228d))
+
 ## [0.28.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.27.1...v0.28.0-dev.1) (2026-12-22)
 
 ### Features
