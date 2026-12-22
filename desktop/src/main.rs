@@ -5,6 +5,7 @@
 
 mod backdrop;
 mod gl;
+mod intro;
 mod keys;
 mod paint;
 mod tab;
@@ -44,6 +45,8 @@ pub enum Event {
     Open(Option<PathBuf>),
     /// A wallpaper has been read.
     Wallpaper,
+    /// Time for the welcome's next frame.
+    Frame,
 }
 
 struct App {
@@ -131,7 +134,9 @@ impl App {
         folder: Option<PathBuf>,
     ) -> Result<(), String> {
         if let Some(folder) = folder {
-            return self.open_window(event_loop, &Start::Project(folder, false));
+            self.open_window(event_loop, &Start::Project(folder, false))?;
+            self.welcome();
+            return Ok(());
         }
         let record = std::fs::read_to_string(&self.record).unwrap_or_default();
         for (tabs, active) in kept(&record) {
@@ -147,9 +152,19 @@ impl App {
             self.windows.last_mut().expect("as above").activate(active);
         }
         self.remember();
-        match self.windows.is_empty() {
-            true => self.open_window(event_loop, &Start::Last),
-            false => Ok(()),
+        if self.windows.is_empty() {
+            self.open_window(event_loop, &Start::Last)?;
+        }
+        self.welcome();
+        Ok(())
+    }
+
+    /// The welcome, in the window in front, unless the settings keep it away.
+    fn welcome(&mut self) {
+        if let Some(win) = self.windows.last_mut()
+            && intro::wanted(&config_folder())
+        {
+            win.intro = Some(intro::Intro::new(self.proxy.clone()));
         }
     }
 
@@ -461,6 +476,10 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Exit(pane) => self.exited(event_loop, pane),
             Event::Wallpaper => self.windows.iter_mut().for_each(Win::redraw),
+            Event::Frame => self
+                .windows
+                .iter()
+                .for_each(|win| win.window.request_redraw()),
             Event::Open(folder) => {
                 let start = folder.map_or(Start::Welcome, |folder| {
                     let mut tabs = self.windows.iter().flat_map(|win| &win.tabs);

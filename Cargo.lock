@@ -2531,6 +2531,7 @@ dependencies = [
  "glutin-winit",
  "image",
  "portable-pty",
+ "resvg",
  "serde_json",
  "tiny-skia",
  "unicode-width",

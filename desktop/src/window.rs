@@ -14,6 +14,7 @@ use winit::window::{CursorIcon, ResizeDirection, Window, WindowAttributes};
 
 use crate::backdrop::{self, Wallpaper};
 use crate::gl::{self, Gl};
+use crate::intro::Intro;
 use crate::keys::{self, Mouse};
 use crate::paint::{Canvas, Cursor, Painter};
 use crate::tab::{Glass, Look, Size, Tab};
@@ -55,6 +56,8 @@ pub struct Win {
     wallpaper: Wallpaper,
     /// Told when a wallpaper has been read.
     wake: EventLoopProxy<crate::Event>,
+    /// The welcome when the app opens, while it plays.
+    pub intro: Option<Intro>,
     /// The backdrop's base, what it was drawn for, and whether it has a wallpaper, which glass
     /// blurs.
     base: Option<(BaseKey, Vec<[u8; 4]>, bool)>,
@@ -150,6 +153,7 @@ impl Win {
             scene: Scene::default(),
             wallpaper: Wallpaper::default(),
             wake,
+            intro: None,
             base: None,
             rows: Vec::new(),
             cursor: None,
@@ -405,6 +409,17 @@ impl Win {
         }
         (self.scene, self.cursor) = (scene, cursor);
         let (from, to) = changed.unwrap_or((0, 0));
+        if let Some(intro) = &mut self.intro {
+            let whole = 0..self.canvas.height;
+            match intro.draw(&self.canvas, &mut self.painter) {
+                Some(frame) => return self.gl.show(&self.window, frame, whole),
+                // What it covered, back.
+                None => {
+                    self.intro = None;
+                    return self.gl.show(&self.window, &self.canvas, whole);
+                }
+            }
+        }
         self.gl.show(&self.window, &self.canvas, from..to)
     }
 
