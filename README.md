@@ -156,7 +156,8 @@ than one tab, quantika-cli draws the window's tabs on its top row, each with wha
 doing. Right-click one for its menu, drag it to move it, middle-click it to close it, or use
 Ctrl+Shift+T/R/D/W (new, reopen the last closed, duplicate, close) and Alt+R to rename. The window
 keeps its tabs: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one tab or
-all of them. AltGr tapped then 1–9 or ←/→ switches tabs, and Alt+Enter fills the screen.
+all of them. AltGr tapped then 1–9 or ←/→ switches tabs. The window opens filling the screen, and
+Alt+Enter brings it down to a smaller window and back.
 
 ## Venues and data
 
