@@ -206,6 +206,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
+        json!({"pane": "portfolio", "live": true}),
     ]);
     states
 }
@@ -1543,4 +1544,55 @@ fn a_widget_asks_first_then_draws_every_chart_and_runs_again_when_its_files_chan
     });
     assert!(!screen(&mut rig, &mut pane).contains("It failed"));
     pane.close(&mut rig.shared);
+}
+
+#[test]
+fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_on_m() {
+    let mut rig = Rig::new("portfolio");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let row = |name: &str, qty: f64, value: f64, gain: Option<f64>| json!({"name": name, "qty": qty, "value": value, "gain": gain, "currency": "USDT"});
+    let read = json!([
+        {"venue": "binance", "rows": [row("USDT", 1000.5, 1000.5, None),
+                                      row("BTCUSDT", -0.01, -650.0, Some(-2.5))],
+         "totals": [["USDT", 1000.5]], "note": "USD-M futures: 401: Invalid API-key"},
+        {"venue": "oanda", "error": "no test keys: quantika-cli keys set NAME --venue oanda"},
+        {"venue": "hyperliquid", "rows": [], "totals": [["USDT", 20.0]], "note": null},
+    ]);
+    stub(
+        &quantika,
+        &format!("#!/bin/sh\necho \"$@\" >> asked\ncat <<'EOF'\n{read}\nEOF\n"),
+    );
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "portfolio"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 120, 30).join("\n")
+    };
+    until("read", || screen(&mut rig, &mut pane).contains("Totals"));
+    let shown = screen(&mut rig, &mut pane);
+    for part in [
+        "binance",
+        "1,000.50",
+        "BTCUSDT",
+        "-0.01000000",
+        "-650.0000",
+        "-2.5000",
+        "USD-M futures: 401: Invalid API-key",
+        "no test keys: quantika-cli keys set NAME --venue oanda",
+        "Nothing held",
+        "Totals  1,020.50 USDT",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    assert_eq!(pane.title(&rig.shared), "Portfolio, test accounts");
+    rig.press(&mut pane, KeyCode::Char('m'));
+    assert_eq!(pane.title(&rig.shared), "Portfolio, live accounts");
+    let asked = || fs::read_to_string(rig.root.join("asked")).unwrap_or_default();
+    until("the live ones read", || {
+        asked().contains("portfolio --json --live")
+    });
+    assert!(asked().starts_with("portfolio --json\n"), "{}", asked());
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
 }

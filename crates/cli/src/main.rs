@@ -17,6 +17,7 @@ mod media;
 mod modal;
 mod oanda;
 mod panes;
+mod portfolio;
 mod session;
 mod shell;
 mod skills;
@@ -85,7 +86,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "app",
     "bars",
     "fetch",
@@ -100,6 +101,7 @@ const COMMANDS: [&str; 15] = [
     "oanda",
     "bench",
     "keys",
+    "portfolio",
     "widget",
 ];
 
@@ -116,8 +118,11 @@ fn main() -> ExitCode {
                 }
                 _ => args[1..].to_vec(),
             };
-            // The keys the project names, the live ones only for a run with real money.
-            let live = command == "live" && rest.iter().any(|arg| arg == "--mainnet");
+            // The keys the project names, the live ones only for a run with real money, or to
+            // read what the live accounts hold.
+            let flag = |name: &str| rest.iter().any(|arg| arg == name);
+            let live = (command == "live" && flag("--mainnet"))
+                || (command == "portfolio" && flag("--live"));
             if let Some(here) = &here {
                 // SAFETY: no other thread has started yet.
                 unsafe { keys::apply(here, &keys::ALL, live) };
@@ -126,7 +131,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
@@ -136,7 +141,8 @@ fn main() -> ExitCode {
                 oanda::USAGE,
                 control::USAGE,
                 widget::USAGE,
-                keys::USAGE
+                keys::USAGE,
+                portfolio::USAGE
             );
             Ok(())
         }
@@ -229,6 +235,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "bars" => bars(args),
         "widget" => widget::command(args),
         "keys" => keys::command(args),
+        "portfolio" => portfolio::command(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {

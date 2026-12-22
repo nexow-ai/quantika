@@ -166,6 +166,7 @@ const CORRELATION: Place = Kind("correlation");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
+const PORTFOLIO: Place = Kind("portfolio");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -227,6 +228,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the runs, to sort and compare", "runs"),
     open("Open the live run", "live"),
     open("Open an OANDA account", "account"),
+    open("Open the portfolio: what the accounts hold", "portfolio"),
     open("New terminal", "terminal"),
     open("New Claude Code", "claude"),
     open("New coding agent: pick one", "agent"),
@@ -276,6 +278,8 @@ pub const COMMANDS: &[Command] = &[
     keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
     keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
     keys("Widget: run its program again", "r", WIDGET, &[(Char('r'), NONE)]),
+    keys("Portfolio: the test accounts or the live ones", "m", PORTFOLIO, &[(Char('m'), NONE)]),
+    keys("Portfolio: read the accounts again", "r", PORTFOLIO, &[(Char('r'), NONE)]),
     keys("Live: pick one of the project's bots to run", "b", LIVE, &[(Char('b'), NONE)]),
     keys("Live: keep the run as a bot of the project's", "w", LIVE, &[(Char('w'), NONE)]),
     keys("Widget: ask to run the project's widgets", "Enter", WIDGET, &[(Enter, NONE)]),
