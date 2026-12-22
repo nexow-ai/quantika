@@ -119,7 +119,7 @@ Markets close hours apart, so Tokyo's stocks seem to follow New York's less than
 | `series` | For each instrument and interval stored: first and last bar, bar count, source and when it was updated |
 | `runs` | Each backtest and live run: strategy, the command that ran it, its range, metrics and equity curve |
 | `fills` | Each run's fills |
-| `watchlist` | The Watchlist pane's symbols; a new catalog starts with indices, rates, commodities, crypto and FX |
+| `watchlist` | The Watchlist pane's symbols; a new catalog starts with some 85 markets, which the pane groups: indices, volatility, rates, currencies, metals, energy, agriculture, crypto, stocks |
 | `alerts` | The Alerts pane's: a symbol, above or below a price, and when and where it fired |
 
 ## Symbols
