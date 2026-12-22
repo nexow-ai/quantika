@@ -55,7 +55,8 @@ const USAGE: &str = "usage:
   quantika-cli [FOLDER]         the terminal app, in a project folder
   quantika-cli fetch SYMBOL… [--interval 1d] [--from YYYY-MM-DD]
                                 Yahoo's SPY, or binance:BTCUSDT, binance-usdm:BTCUSDT,
-                                hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY
+                                hyperliquid:BTC, deribit:BTC-PERPETUAL, dex:solana:POOL,
+                                alpaca:SPY, oanda:EUR_USD, ibkr:SPY
   quantika-cli fetch SYMBOL… --ticks --from YYYY-MM-DD [--to YYYY-MM-DD]
                                 Binance's trades of each day, to replay
   quantika-cli ls [--json]       the series stored
@@ -86,7 +87,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 19] = [
     "app",
     "bars",
     "fetch",
@@ -102,6 +103,8 @@ const COMMANDS: [&str; 17] = [
     "bench",
     "keys",
     "library",
+    "tickers",
+    "options",
     "portfolio",
     "widget",
 ];
@@ -132,13 +135,15 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
                 commands::MC_USAGE,
                 commands::LIVE_USAGE,
                 quantika_run::library::USAGE,
+                quantika_run::listings::TICKERS_USAGE,
+                quantika_run::listings::OPTIONS_USAGE,
                 quantika_run::tape::USAGE,
                 oanda::USAGE,
                 control::USAGE,
@@ -239,6 +244,8 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
         "library" => quantika_run::library::run(args),
+        "tickers" => quantika_run::listings::run_tickers(args),
+        "options" => quantika_run::listings::run_options(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {

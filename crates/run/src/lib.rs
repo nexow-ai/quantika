@@ -4,13 +4,14 @@
 
 pub mod commands;
 pub mod library;
+pub mod listings;
 pub mod live;
 pub mod project;
 pub mod tape;
 
-use std::process::ExitCode;
 use std::fmt::Display;
 use std::io::{self, Write};
+use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
@@ -46,7 +47,6 @@ pub fn main(strategies: &'static [(&'static str, Entry)]) -> ExitCode {
     }
 }
 
-/// Whether `args` ask for JSON, and the rest of them.
 /// Prints `text` and a newline, unless whoever reads it has left, as `head` does of a long list.
 pub fn say(text: impl Display) -> Result<(), String> {
     let mut out = io::stdout().lock();
@@ -56,6 +56,7 @@ pub fn say(text: impl Display) -> Result<(), String> {
     }
 }
 
+/// Whether `args` ask for JSON, and the rest of them.
 fn json_or_text(args: &[String]) -> (bool, Vec<String>) {
     let rest: Vec<String> = (args.iter().filter(|arg| *arg != "--json"))
         .cloned()
