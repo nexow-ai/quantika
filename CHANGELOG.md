@@ -4,6 +4,51 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.23.0](https://github.com/nexow-ai/quantika/compare/v0.22.0...v0.23.0) (2026-12-22)
+
+### Features
+
+* **cli:** a Portfolio pane, and quantika-cli portfolio ([b270e97](https://github.com/nexow-ai/quantika/commit/b270e97874790d9556ca9e2524014dfdb0047c42))
+* **cli:** a Widget pane that shows a project's program live ([ba4f545](https://github.com/nexow-ai/quantika/commit/ba4f5454f5af40a9c8c6accf846e37fa4f6559bf))
+* **cli:** agents in a terminal pane drive the app with quantika-cli app ([a049bea](https://github.com/nexow-ai/quantika/commit/a049bea75f47746126d7fbf269c7e60f5d89fdfe))
+* **cli:** an Alerts pane that tells when a price gets there ([f061d5a](https://github.com/nexow-ai/quantika/commit/f061d5a6e8503bc752dcb4c24bc4dad1966bd850))
+* **cli:** bots, the live runs a project keeps by name ([d48b0db](https://github.com/nexow-ai/quantika/commit/d48b0dbed2667709e7a8cd55d0e70843f09fc172))
+* **cli:** keep venue keys outside projects, which name them ([4aa1ea1](https://github.com/nexow-ai/quantika/commit/4aa1ea135cca055cf92b25106ae087ea783cfc1e))
+* **cli:** move panes with Alt+M, or by dropping a title on another ([03884f6](https://github.com/nexow-ai/quantika/commit/03884f6e92bfbf3cb4dc18edb823740081989b86))
+* **cli:** open each project on its own data, its layout inside it ([f31cb85](https://github.com/nexow-ai/quantika/commit/f31cb85b5895f7c71853f366fba55a98f9d915df))
+* **cli:** print the stored series and any symbol's bars for programs ([4376afb](https://github.com/nexow-ai/quantika/commit/4376afb818cf9ae4d69e98ac099c9000343cde70))
+* **cli:** show how the watchlist moves together ([3f520ac](https://github.com/nexow-ai/quantika/commit/3f520ac8370d9bb27b40438c009ed10fdd2d24d8))
+* **cli:** swap two panes and turn a split in the layout tree ([03f2263](https://github.com/nexow-ai/quantika/commit/03f22632a5bd43f48731ea309f9d88e0ab9a5246))
+* **cli:** widgets, programs of a project's that print charts as JSON ([4c86500](https://github.com/nexow-ai/quantika/commit/4c865001d19f9569146de6ba3dafe377c3285939))
+* **data:** keep price alerts in the catalog, at schema version 2 ([3ae14c2](https://github.com/nexow-ai/quantika/commit/3ae14c2c86863174ecf2da54b3559a8991811a6d))
+* **data:** projects keep data of their own, in .quantika ([0229406](https://github.com/nexow-ai/quantika/commit/02294061a31c9639a26697c572f4db50ac157093))
+* **desktop:** open the window filling the screen ([9498ee6](https://github.com/nexow-ai/quantika/commit/9498ee66873892ab4a3601ec2c4ea47b1e285e8c))
+* **exec:** read what each venue's account holds, once ([7e7c12e](https://github.com/nexow-ai/quantika/commit/7e7c12ead9f59cfa0a22f211ad0a7414fdef5631))
+* **run:** keep strategy builds shared, and a live run a project ([6c98d9d](https://github.com/nexow-ai/quantika/commit/6c98d9dd82e184ed175aadaeef91451b7d68b857))
+
+### Bug Fixes
+
+* **data:** close a currency's day where the next one opens ([3b77354](https://github.com/nexow-ai/quantika/commit/3b77354126c381822a37ef9c18dcf704d9c29d77))
+* **data:** open a new catalog from two Quantikas at once ([a437abb](https://github.com/nexow-ai/quantika/commit/a437abb5596da5b0408c9fed593265dafb2e54fa))
+* **run:** skip a line over 8 MB that a project's program prints ([0a369b8](https://github.com/nexow-ai/quantika/commit/0a369b887e4e9dad5a37ea89753d34f8c5c53778))
+
+### Code Refactoring
+
+* **cli:** draw any heat map with the sweep map's grid ([c63fe00](https://github.com/nexow-ai/quantika/commit/c63fe00edc60a55810fe94ae0efb7160aaf6ccba))
+
+### Documentation
+
+* **cli:** tell agents how to operate the Quantika they run in ([027b134](https://github.com/nexow-ai/quantika/commit/027b134790dd65ebdafb20de939f4339c51750a1))
+* **cli:** tell agents to make a widget when asked for a chart ([c2b77ae](https://github.com/nexow-ai/quantika/commit/c2b77aef95f64d6c343a822597bc5d49bf4687c1))
+* describe the correlation pane and Yahoo's currency closes ([e43a35c](https://github.com/nexow-ai/quantika/commit/e43a35c35b3403e9abfd8f349b7bffeb2c9ca380))
+* describe the split panes, agents and widgets, and what projects keep ([f71241e](https://github.com/nexow-ai/quantika/commit/f71241ef0087fc774c3235d080031220c2d80404))
+* **site:** the tour splits panes and has Claude build a widget ([a15289c](https://github.com/nexow-ai/quantika/commit/a15289c7c6b6e4054f979395f01b8eb993d75568))
+
+### Chores
+
+* merge dev into docs/agent-dashboard ([c0b191c](https://github.com/nexow-ai/quantika/commit/c0b191cf2dd9bfb29b3d29ae383b8818832296eb))
+* merge dev into docs/agent-dashboard ([444550a](https://github.com/nexow-ai/quantika/commit/444550a2058e5cbcf0f337f4381cf11dd994070e))
+
 ## [0.23.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.4...v0.23.0-dev.5) (2026-12-22)
 
 ### Documentation
