@@ -6,4 +6,5 @@ pub mod binance;
 pub mod hyperliquid;
 pub mod ibkr;
 pub mod oanda;
+pub mod portfolio;
 mod reconcile;
