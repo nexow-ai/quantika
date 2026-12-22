@@ -67,6 +67,7 @@ const MODEL: &str = "Model: ";
 const EFFORT: &str = "Effort: ";
 /// The command whose row has a ✓ while zoomed.
 const ZOOM: &str = "Zoom the focused pane";
+const MOVE: &str = "Move the focused pane: arrows swap it, R turns its split";
 const SHOW_QUOTES: &str = "Show the watchlist's quotes in the footer";
 /// Followed by a percent. Only in the Quantika window.
 const OPACITY: &str = "Window opacity: ";
@@ -78,10 +79,11 @@ const SHELL: &str = "Switch from a shell: cd, then Ctrl+O";
 const REVEAL_ROOT: &str = "Open the project in the file manager";
 const COPY_ROOT: &str = "Copy the project's path";
 /// The right-click menu of a pane's title: each row's label, and the command it runs.
-const PANE_MENU: [(&str, &str); 8] = [
+const PANE_MENU: [(&str, &str); 9] = [
     ("Show something else", "Choose what the focused pane shows"),
     ("Split right", "Split: a new pane on the right"),
     ("Split below", "Split: a new pane below"),
+    ("Move: swap with a neighbour", MOVE),
     ("Zoom", ZOOM),
     ("Duplicate", "Duplicate the focused pane"),
     ("Rename", "Rename the focused pane"),
@@ -115,6 +117,8 @@ const LIVE_RUN: &str = "Live run…";
 const ALL_RUNS: &str = "All runs, to sort and compare…";
 /// Seconds before the footer's quotes move on by one, when they don't all fit.
 const QUOTE_TURN: u32 = 3;
+/// What the footer says in move mode.
+const MOVING: &str = "Move: ←→↑↓ swaps it with the pane there · R turns its split · Enter done";
 /// Seconds a status message shows, unless a key clears it first.
 const MESSAGE_SECONDS: u32 = 5;
 /// How long an alert that fired holds the footer, whatever is typed meanwhile.
@@ -324,6 +328,10 @@ pub struct App {
     clicks: Clicks<PaneId>,
     /// The alerts that fired just now: when, and what each says.
     alarms: Vec<(Instant, String)>,
+    /// Alt+M's mode: arrows swap the focused pane with its neighbours, and R turns its split.
+    moving: bool,
+    /// The pane whose title is being dragged, to swap with the one it's dropped on.
+    carrying: Option<PaneId>,
     pub needs_draw: bool,
     /// The terminal changed size: draw it all again, as it may have lost some of what it showed,
     /// even if it's back to the size it had.
@@ -427,6 +435,8 @@ impl App {
             areas: Vec::new(),
             clicks: Clicks::default(),
             alarms: Vec::new(),
+            moving: false,
+            carrying: None,
             needs_draw: true,
             needs_clear: false,
             should_quit: false,
@@ -704,6 +714,7 @@ impl App {
                 let mut items = commands_where(&|command| {
                     command.name.starts_with("Split")
                         || command.name == ZOOM
+                        || command.name == MOVE
                         || matches!(command.action, Action::Even | Action::Classic)
                 });
                 if self.in_window {
@@ -2098,6 +2109,9 @@ impl App {
 
     /// Keys handled before the focused pane sees them, a program's too.
     fn on_global_key(&mut self, key: KeyEvent) -> bool {
+        if self.moving && self.on_move_key(key) {
+            return true;
+        }
         if key.code == KeyCode::F(1) && key.modifiers.is_empty() {
             self.command_menu();
             return true;
@@ -2142,6 +2156,7 @@ impl App {
             (KeyModifiers::ALT, None) => match key.code {
                 KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
                 KeyCode::Char('z') => self.zoom = !self.zoom,
+                KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
                 KeyCode::Char('w') => self.remove(self.focus),
                 KeyCode::Char('o') => self.leave(Then::Switch(None)),
@@ -2155,6 +2170,43 @@ impl App {
                 _ => return false,
             },
             _ => return false,
+        }
+        true
+    }
+
+    /// A key in move mode: an arrow swaps the focused pane with the one on that side, keeping the
+    /// focus on it, and R turns the split it's in. Enter and Esc end the mode, and so does any
+    /// other key, which then does what it does. Returns whether it used the key.
+    fn on_move_key(&mut self, key: KeyEvent) -> bool {
+        self.needs_draw = true;
+        let plain = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        let side = match key.code {
+            KeyCode::Left => Some(Side::Left),
+            KeyCode::Right => Some(Side::Right),
+            KeyCode::Up => Some(Side::Up),
+            KeyCode::Down => Some(Side::Down),
+            _ => None,
+        };
+        match (plain, key.code, side) {
+            (true, _, Some(side)) => {
+                if let Some(other) = self.layout.beside(self.main, self.focus, side) {
+                    self.layout.swap(self.focus, other);
+                }
+            }
+            (true, KeyCode::Char('r' | 'R'), _) => {
+                if !self.layout.turn(self.main, self.focus) {
+                    let (columns, rows) = LEAST;
+                    self.message = Some(match self.panes.len() {
+                        1 => "One pane has no split to turn".to_owned(),
+                        _ => format!("No room to turn: each pane keeps {columns}×{rows}"),
+                    });
+                }
+            }
+            (_, KeyCode::Enter | KeyCode::Esc, _) => self.moving = false,
+            _ => {
+                self.moving = false;
+                return false;
+            }
         }
         true
     }
@@ -2925,6 +2977,20 @@ impl App {
         if self.drag_border(mouse) {
             return;
         }
+        if let Some(from) = self.carrying {
+            match mouse.kind {
+                MouseEventKind::Drag(_) => return,
+                MouseEventKind::Up(_) => {
+                    self.carrying = None;
+                    let to = self.pane_at(mouse.column, mouse.row);
+                    if let Some(to) = to.filter(|&to| to != from && !self.zoom) {
+                        self.layout.swap(from, to);
+                    }
+                    return;
+                }
+                _ => self.carrying = None,
+            }
+        }
         let under = self.pane_at(mouse.column, mouse.row);
         if let MouseEventKind::Down(button) = mouse.kind
             && let Some(id) = under
@@ -2938,6 +3004,10 @@ impl App {
             }
             if on_title && button == MouseButton::Left && self.clicks.double(id) {
                 return self.ask_pane_name(id);
+            }
+            if on_title && button == MouseButton::Left {
+                self.carrying = Some(id);
+                return;
             }
             if let Some(action) = self.pane().action_at(mouse) {
                 return match action {
@@ -3453,6 +3523,14 @@ impl App {
         if !says.is_empty() {
             return Some(Line::from(says));
         }
+        let mode = match (self.moving, self.carrying) {
+            (true, _) => Some(MOVING),
+            (_, Some(_)) => Some("Drop it on another pane to swap the two"),
+            _ => None,
+        };
+        if let Some(mode) = mode {
+            return Some(Line::styled(mode, Style::new().fg(theme::accent())));
+        }
         let hints = self.pane().view.hints(&self.shared)?;
         Some(Line::styled(hints, Style::new().fg(theme::MUTED)))
     }
@@ -3845,7 +3923,11 @@ mod tests {
             .collect();
         assert_eq!(rows, PANE_MENU.map(|(label, _)| label));
         // Duplicate, then close the copy.
-        for _ in 0..4 {
+        let duplicate = PANE_MENU
+            .iter()
+            .position(|row| row.0 == "Duplicate")
+            .unwrap();
+        for _ in 0..duplicate {
             rig.key(KeyCode::Down, NONE);
         }
         rig.key(KeyCode::Enter, NONE);
@@ -3976,6 +4058,67 @@ mod tests {
         rig.app.alarms[0].0 -= ALARM;
         rig.app.expire_message();
         assert!(!footer(&mut rig).contains("TSLA"));
+    }
+
+    #[test]
+    fn alt_m_moves_the_focused_pane_until_another_key_and_a_title_dropped_swaps_two() {
+        let mut rig = Rig::new("move");
+        for kind in ["watchlist", "runs", "data"] {
+            rig.show(json!({ "pane": kind }));
+        }
+        assert_eq!(rig.kinds(), ["watchlist", "runs", "data"]);
+        let data = rig.app.focus;
+        rig.key(KeyCode::Char('m'), ALT);
+        assert!(rig.draw().contains(MOVING));
+        rig.key(KeyCode::Left, NONE);
+        rig.key(KeyCode::Left, NONE);
+        rig.key(KeyCode::Left, NONE); // Nothing there: it stays first.
+        assert_eq!(rig.kinds(), ["data", "watchlist", "runs"]);
+        assert_eq!(rig.app.focus, data, "the focus goes with it");
+        let wide = rig.app.area_of(data).width;
+        rig.key(KeyCode::Char('R'), KeyModifiers::SHIFT);
+        let (top, under) = (
+            rig.app.area_of(data),
+            rig.app.area_of(rig.app.layout.panes()[1]),
+        );
+        assert!(top.width > wide && under.y > top.y, "{top} over {under}");
+        // Any other key ends it, and does what it does: here, going to the pane below.
+        rig.key(KeyCode::Down, ALT);
+        assert!(!rig.app.moving && rig.app.focus != data);
+        assert!(!rig.draw().contains(MOVING));
+
+        // A title dragged onto another pane: the two change places.
+        let runs = rig.app.layout.panes()[2];
+        let (from, to) = (rig.app.area_of(runs), rig.app.area_of(data));
+        rig.mouse(MouseEventKind::Down(MouseButton::Left), from.x + 2, from.y);
+        rig.mouse(MouseEventKind::Drag(MouseButton::Left), to.x + 5, to.y + 3);
+        assert!(rig.draw().contains("Drop it on another pane"));
+        rig.mouse(MouseEventKind::Up(MouseButton::Left), to.x + 5, to.y + 3);
+        assert_eq!(rig.kinds(), ["runs", "watchlist", "data"]);
+        // A title clicked, not dragged, changes nothing. Another pane's: a second click on the
+        // same title would be a double click, which renames it.
+        let title = rig.app.area_of(rig.app.layout.panes()[1]);
+        rig.mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            title.x + 2,
+            title.y,
+        );
+        rig.mouse(MouseEventKind::Up(MouseButton::Left), title.x + 2, title.y);
+        assert_eq!(rig.kinds(), ["runs", "watchlist", "data"]);
+        assert!(rig.app.modal.is_none());
+
+        // One pane alone has no split to turn, and Esc ends the mode.
+        for id in rig.app.layout.panes().into_iter().skip(1) {
+            rig.app.remove(id);
+        }
+        rig.key(KeyCode::Char('m'), ALT);
+        rig.key(KeyCode::Char('r'), NONE);
+        assert_eq!(
+            rig.app.message.as_deref(),
+            Some("One pane has no split to turn")
+        );
+        rig.key(KeyCode::Esc, NONE);
+        assert!(!rig.app.moving);
     }
 
     #[test]
