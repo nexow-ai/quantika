@@ -1,5 +1,5 @@
-//! The grid that asks what a pane shows: a card for each of [`KINDS`], with its icon, its name
-//! and what it's for.
+//! The grid that asks what a pane shows: a card for each of [`KINDS`], and for each of the
+//! project's widgets, with its icon, its name and what it's for.
 
 use std::collections::HashMap;
 
@@ -30,6 +30,45 @@ pub enum Outcome {
     None,
     Cancel,
     Pick(&'static Kind),
+    /// One of the project's widgets, by name.
+    Widget(String),
+}
+
+/// A card: a kind of pane, or one of the project's widgets, which draws as the widget kind.
+enum Card {
+    Kind(&'static Kind),
+    Widget {
+        name: String,
+        title: String,
+        about: String,
+    },
+}
+
+impl Card {
+    fn name(&self) -> &str {
+        match self {
+            Card::Kind(kind) => kind.name,
+            Card::Widget { title, .. } => title,
+        }
+    }
+
+    fn about(&self) -> &str {
+        match self {
+            Card::Kind(kind) => kind.about,
+            Card::Widget { about, .. } => about,
+        }
+    }
+
+    /// The kind whose icon it has.
+    fn kind(&self) -> &'static Kind {
+        match self {
+            Card::Kind(kind) => kind,
+            Card::Widget { .. } => KINDS
+                .iter()
+                .find(|kind| kind.key == "widget")
+                .unwrap_or(&KINDS[0]),
+        }
+    }
 }
 
 pub struct Grid {
@@ -37,7 +76,8 @@ pub struct Grid {
     pub pane: PaneId,
     pub fresh: bool,
     filter: String,
-    /// Indexes into `KINDS` that match the filter, best first, and the one selected of them.
+    items: Vec<Card>,
+    /// Indexes into `items` that match the filter, best first, and the one selected of them.
     shown: Vec<usize>,
     selected: usize,
     /// How many cards a row had, and where each was, from the last draw.
@@ -47,12 +87,22 @@ pub struct Grid {
 }
 
 impl Grid {
-    pub fn new(pane: PaneId, fresh: bool) -> Grid {
+    /// The grid for pane `pane`, with the project's `widgets` by name, title and what each is
+    /// about after the kinds. The widget kind is one only while the project has none.
+    pub fn new(pane: PaneId, fresh: bool, widgets: Vec<(String, String, String)>) -> Grid {
+        let none = widgets.is_empty();
+        let kinds = (KINDS.iter())
+            .filter(|kind| kind.key != "widget" || none)
+            .map(Card::Kind);
+        let widgets =
+            (widgets.into_iter()).map(|(name, title, about)| Card::Widget { name, title, about });
+        let items: Vec<Card> = kinds.chain(widgets).collect();
         Grid {
             pane,
             fresh,
             filter: String::new(),
-            shown: (0..KINDS.len()).collect(),
+            shown: (0..items.len()).collect(),
+            items,
             selected: 0,
             columns: 1,
             cards: TabHits::default(),
@@ -61,17 +111,26 @@ impl Grid {
     }
 
     fn pick(&self) -> Outcome {
-        (self.shown.get(self.selected)).map_or(Outcome::None, |&at| Outcome::Pick(&KINDS[at]))
+        match self.shown.get(self.selected).map(|&at| &self.items[at]) {
+            None => Outcome::None,
+            Some(Card::Kind(kind)) => Outcome::Pick(kind),
+            Some(Card::Widget { name, .. }) => Outcome::Widget(name.clone()),
+        }
     }
 
     /// Shows the options `text` matches: by name, or if none does, by what they're for.
     fn set_filter(&mut self, text: String) {
-        let by = |item: &dyn Fn(&Kind) -> String| {
-            rank(&KINDS.iter().map(item).collect::<Vec<_>>(), &text)
+        let by = |item: &dyn Fn(&Card) -> &str| {
+            let items: Vec<String> = self
+                .items
+                .iter()
+                .map(|card| item(card).to_owned())
+                .collect();
+            rank(&items, &text)
         };
-        self.shown = by(&|kind| kind.name.to_owned());
+        self.shown = by(&|card| card.name());
         if self.shown.is_empty() {
-            self.shown = by(&|kind| kind.about.to_owned());
+            self.shown = by(&|card| card.about());
         }
         (self.filter, self.selected) = (text, 0);
     }
@@ -144,7 +203,7 @@ impl Grid {
         let columns = (room / CARD_WIDTH.0).clamp(1, COLUMNS);
         let card = (room / columns).min(CARD_WIDTH.1);
         // As tall as every option needs, so it doesn't jump as the filter narrows them.
-        let rows = (KINDS.len() as u16).div_ceil(columns) * CARD_HEIGHT;
+        let rows = (self.items.len() as u16).div_ceil(columns) * CARD_HEIGHT;
         let (width, height) = (
             (columns * card + 4).min(screen.width),
             (rows + 2).min(screen.height),
@@ -186,7 +245,7 @@ impl Grid {
         let on_screen = (self.shown.iter().enumerate())
             .skip(top * self.columns)
             .take(visible * self.columns);
-        for (at, &kind) in on_screen {
+        for (at, &item) in on_screen {
             let (row, column) = (at / self.columns - top, at % self.columns);
             let rect = Rect::new(
                 inner.x + 1 + column as u16 * card,
@@ -195,15 +254,16 @@ impl Grid {
                 CARD_HEIGHT,
             )
             .intersection(inner);
-            let icon = self.icons.entry(kind).or_insert_with(|| icon(&KINDS[kind]));
-            draw_card(frame, rect, &KINDS[kind], icon, at == self.selected);
+            let card = &self.items[item];
+            let icon = self.icons.entry(item).or_insert_with(|| icon(card.kind()));
+            draw_card(frame, rect, card, icon, at == self.selected);
             self.cards.0.push((at, rect));
         }
         area
     }
 }
 
-fn draw_card(frame: &mut Frame, area: Rect, kind: &Kind, icon: &mut Option<Shown>, selected: bool) {
+fn draw_card(frame: &mut Frame, area: Rect, card: &Card, icon: &mut Option<Shown>, selected: bool) {
     let accent = Style::new().fg(theme::accent());
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -227,7 +287,7 @@ fn draw_card(frame: &mut Frame, area: Rect, kind: &Kind, icon: &mut Option<Shown
     match icon {
         Some(icon) => media::draw(frame, picture, icon),
         None => frame.render_widget(
-            Paragraph::new(format!(" {}", kind.glyph)).style(accent),
+            Paragraph::new(format!(" {}", card.kind().glyph)).style(accent),
             picture,
         ),
     }
@@ -240,7 +300,7 @@ fn draw_card(frame: &mut Frame, area: Rect, kind: &Kind, icon: &mut Option<Shown
         true => accent.add_modifier(Modifier::BOLD),
         false => Style::new().add_modifier(Modifier::BOLD),
     };
-    frame.render_widget(Line::styled(kind.name, name), text);
+    frame.render_widget(Line::styled(card.name(), name), text);
     let about = Rect {
         y: text.y + 1,
         height: text.height.saturating_sub(1),
@@ -248,7 +308,7 @@ fn draw_card(frame: &mut Frame, area: Rect, kind: &Kind, icon: &mut Option<Shown
     };
     let muted = Style::new().fg(MUTED);
     frame.render_widget(
-        Paragraph::new(kind.about)
+        Paragraph::new(card.about())
             .style(muted)
             .wrap(Wrap { trim: true }),
         about,
@@ -275,9 +335,10 @@ fn svg(kind: &Kind, color: &str) -> String {
 mod tests {
     use super::*;
 
-    fn press(grid: &mut Grid, code: KeyCode) -> Option<&'static str> {
+    fn press(grid: &mut Grid, code: KeyCode) -> Option<String> {
         match grid.on_key(code.into()) {
-            Outcome::Pick(kind) => Some(kind.key),
+            Outcome::Pick(kind) => Some(kind.key.to_owned()),
+            Outcome::Widget(name) => Some(format!("widget {name}")),
             _ => None,
         }
     }
@@ -307,7 +368,7 @@ mod tests {
             let picture = media::svg(&svg(kind, "#aee2ff"), Size::new(8, 8));
             assert!(picture.is_ok(), "{}: {:?}", kind.key, picture.err());
             assert_eq!(kind.glyph.chars().count(), 1, "{}", kind.key);
-            let mut grid = Grid::new(1, true);
+            let mut grid = Grid::new(1, true, Vec::new());
             grid.set_filter(kind.name.to_owned());
             // One column of the narrowest cards.
             let screen = drawn(&mut grid, CARD_WIDTH.0 + 4, CARD_HEIGHT + 2);
@@ -318,8 +379,33 @@ mod tests {
     }
 
     #[test]
+    fn the_project_s_widgets_are_cards_after_the_kinds_in_place_of_the_widget_kind() {
+        let widget =
+            |name: &str, title: &str| (name.into(), title.into(), "The top 20 by volume".into());
+        let widgets = vec![
+            widget("crypto-heat", "Crypto returns"),
+            widget("fx", "FX baskets"),
+        ];
+        let mut grid = Grid::new(1, true, widgets);
+        assert_eq!(grid.items.len(), KINDS.len() + 1, "both, and not the kind");
+        assert!(grid.items.iter().all(|card| card.name() != "Widget"));
+        assert_eq!(grid.items.last().map(Card::name), Some("FX baskets"));
+        grid.paste("crypto");
+        let screen = drawn(&mut grid, 120, 40);
+        assert!(screen.contains("Crypto returns"), "{screen}");
+        assert!(screen.contains("The top 20 by volume"), "{screen}");
+        assert_eq!(
+            press(&mut grid, KeyCode::Enter).as_deref(),
+            Some("widget crypto-heat")
+        );
+        // With none yet, the kind says what widgets are.
+        let none = Grid::new(1, true, Vec::new());
+        assert!(none.items.iter().any(|card| card.name() == "Widget"));
+    }
+
+    #[test]
     fn arrows_move_over_the_cards_and_typing_filters_them() {
-        let mut grid = Grid::new(1, true);
+        let mut grid = Grid::new(1, true, Vec::new());
         drawn(&mut grid, 120, 40);
         assert_eq!(grid.columns, 3);
         press(&mut grid, KeyCode::Right);
@@ -333,7 +419,10 @@ mod tests {
         press(&mut grid, KeyCode::Down);
         assert_eq!(grid.selected, KINDS.len() - 1);
         grid.paste("watch");
-        assert_eq!(press(&mut grid, KeyCode::Enter), Some("watchlist"));
+        assert_eq!(
+            press(&mut grid, KeyCode::Enter).as_deref(),
+            Some("watchlist")
+        );
         for _ in 0..5 {
             press(&mut grid, KeyCode::Backspace);
         }
@@ -347,7 +436,7 @@ mod tests {
     #[test]
     fn it_draws_at_any_size_with_the_selected_card_on_screen() {
         for (width, height) in [(1, 1), (20, 6), (40, 9), (80, 24), (200, 60)] {
-            let mut grid = Grid::new(1, false);
+            let mut grid = Grid::new(1, false, Vec::new());
             for _ in 0..KINDS.len() {
                 drawn(&mut grid, width, height);
                 if (width, height) != (1, 1) {
@@ -364,7 +453,7 @@ mod tests {
 
     #[test]
     fn a_click_picks_the_card_under_the_mouse() {
-        let mut grid = Grid::new(1, true);
+        let mut grid = Grid::new(1, true, Vec::new());
         drawn(&mut grid, 120, 40);
         let card = grid.cards.rect(4).unwrap();
         let mouse = |kind| MouseEvent {

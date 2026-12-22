@@ -64,6 +64,8 @@ pub enum Then {
     DeleteRun(i64),
     /// Close or cancel something on an OANDA practice account.
     Oanda(Env, Act),
+    /// `y`, to let the project's widgets run its programs.
+    Trust,
     /// `yes`, to let a command run in a terminal trade real money: by its number among those
     /// asked.
     Allow(u64),

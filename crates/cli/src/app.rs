@@ -54,6 +54,7 @@ use crate::theme;
 use crate::ui::{Clicks, TabHits, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
+use crate::widget;
 
 /// The panes Alt+Shift+T can bring back.
 const CLOSED: usize = 50;
@@ -205,6 +206,15 @@ fn walk(exe: &str, spec: &str) -> String {
         }
     }
     format!("{exe} walk {} --train 3y --test 1y", kept.join(" "))
+}
+
+/// What the user is asked before a project's widgets run its programs.
+const TRUST: &str = "This project's widgets run its programs, in widgets/. Run them?";
+
+/// Whether the user let the project in `root` run its widgets, as `config` keeps it.
+fn trusts(config: &Value, root: &std::path::Path) -> bool {
+    let root = root.display().to_string();
+    (config["trusted"].as_array().into_iter().flatten()).any(|known| *known == root.as_str())
 }
 
 /// The text in `area` of `buffer`, a line a row, without the spaces at their ends.
@@ -583,6 +593,7 @@ impl App {
             modal_tabs: TabHits::default(),
             spec: String::new(),
         };
+        app.shared.trusted = trusts(&app.config, &app.shared.root);
         app.reload();
         // A live run started earlier goes on without Quantika: follow it again.
         if let Ok(stream) = UnixStream::connect(live::socket(app.shared.catalog.home())) {
@@ -1703,18 +1714,31 @@ impl App {
 
     /// Asks what the focused pane shows. Esc closes it if it's `fresh`.
     fn ask_kind(&mut self, fresh: bool) {
-        self.modal = Some(Modal::Grid(Box::new(Grid::new(self.focus, fresh))));
+        let widgets = (widget::specs(&self.shared.root).into_iter())
+            .filter_map(|(name, spec)| Some((name, spec.ok()?)))
+            .map(|(name, spec)| (name, spec.title, spec.about))
+            .collect();
+        let grid = Grid::new(self.focus, fresh, widgets);
+        self.modal = Some(Modal::Grid(Box::new(grid)));
     }
 
     /// What was picked in the grid, or `None` for nothing.
-    fn answer_grid(&mut self, picked: Option<&'static panes::Kind>) {
+    fn answer_grid(&mut self, picked: grid::Outcome) {
         let Some(Modal::Grid(grid)) = self.modal.take() else {
             return;
         };
+        let picked = match picked {
+            grid::Outcome::Pick(kind) => Some(json!({"pane": kind.key})),
+            grid::Outcome::Widget(name) => Some(json!({"pane": "widget", "widget": name})),
+            grid::Outcome::None | grid::Outcome::Cancel => None,
+        };
         match picked {
             // The program it ran may have ended meanwhile, and its pane with it.
-            Some(kind) if !self.panes.contains_key(&grid.pane) => self.open_kind(kind.key),
-            Some(kind) => self.fill(grid.pane, &json!({"pane": kind.key}), true),
+            Some(saved) if !self.panes.contains_key(&grid.pane) => match &saved["widget"] {
+                Value::Null => self.open_kind(saved["pane"].as_str().unwrap_or_default()),
+                _ => drop(self.show(saved, true)),
+            },
+            Some(saved) => self.fill(grid.pane, &saved, true),
             None if grid.fresh => self.remove(grid.pane),
             None => {}
         }
@@ -2082,6 +2106,14 @@ impl App {
                 );
             }
             Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::Trust if self.shared.trusted || self.modal.is_some() => {}
+            Cmd::Trust => {
+                let title = TRUST.to_owned();
+                self.modal = Some(Modal::Confirm {
+                    title,
+                    then: Then::Trust,
+                });
+            }
             Cmd::AskAlert(symbol) => {
                 let title = "Alert when a price gets to: SPY 700, SPY > 700, BTC-USD < 40000";
                 // Kept, not selected as a prompt's text usually is: what's typed is the price.
@@ -2322,13 +2354,14 @@ impl App {
     /// it opens don't take the focus, which stays with the user, in the agent's terminal maybe.
     fn on_control(&mut self, request: Value, answer: control::Answer) {
         let verb = request["verb"].as_str().unwrap_or_default().to_owned();
+        let widget = [&request["kind"], &request["state"]["pane"]].contains(&&json!("widget"));
         if verb == "confirm" {
             return self.ask_allow(&request, answer);
         }
         let reads = matches!(verb.as_str(), "state" | "screen" | "commands");
         let done = match (self.money_prompt(), &self.modal) {
             (Some(title), _) if !reads => Err(format!(
-                "Quantika waits for the user to answer {title:?}: only they answer for real money"
+                "Quantika waits for the user to answer {title:?}, which only they answer"
             )),
             (_, Some(_)) if !reads && verb != "keys" => Err(format!(
                 "a prompt is open: {}. Answer it with `app keys`, or close it with `app keys esc`",
@@ -2350,6 +2383,10 @@ impl App {
                 self.needs_draw = true;
             }
             Err(why) => drop(answer.send(control::failed(&why))),
+        }
+        // A widget opened in a project whose programs haven't been let run: the user is asked.
+        if widget && !self.shared.trusted {
+            self.run(Cmd::Trust);
         }
     }
 
@@ -2495,16 +2532,34 @@ impl App {
         Ok(())
     }
 
-    /// The prompt open, if it's one about real money, which only the user answers.
+    /// The prompt open, if it's one only the user answers: about real money, or whether the
+    /// project's programs run.
     fn money_prompt(&self) -> Option<String> {
         match &self.modal {
             Some(Modal::Input {
                 title,
                 then: Then::Mainnet | Then::OandaLive(..) | Then::Allow(_),
                 ..
+            })
+            | Some(Modal::Confirm {
+                title,
+                then: Then::Trust,
             }) => Some(title.clone()),
             _ => None,
         }
+    }
+
+    /// Lets the project's widgets run its programs, from now on.
+    fn trust(&mut self) {
+        let root = self.shared.root.display().to_string();
+        let config = session::load_config(&self.config_path);
+        let mut trusted = config["trusted"].as_array().cloned().unwrap_or_default();
+        if !trusted.iter().any(|known| known == root.as_str()) {
+            trusted.push(json!(root));
+        }
+        self.save_setting("trusted", Value::Array(trusted));
+        self.shared.trusted = true;
+        self.tend();
     }
 
     /// What the prompt open asks, if one is.
@@ -2836,8 +2891,7 @@ impl App {
             },
             Modal::Grid(grid) => match grid.on_key(key) {
                 grid::Outcome::None => {}
-                grid::Outcome::Cancel => self.answer_grid(None),
-                grid::Outcome::Pick(kind) => self.answer_grid(Some(kind)),
+                outcome => self.answer_grid(outcome),
             },
             Modal::Input { input, .. } => match key.code {
                 KeyCode::Esc => self.modal = None,
@@ -2988,8 +3042,8 @@ impl App {
         if let Some(Modal::Grid(grid)) = &mut self.modal {
             self.needs_draw = true;
             match grid.on_mouse(mouse) {
-                grid::Outcome::Pick(kind) => self.answer_grid(Some(kind)),
                 grid::Outcome::None | grid::Outcome::Cancel => {}
+                outcome => self.answer_grid(outcome),
             }
             return;
         }
@@ -3239,6 +3293,7 @@ impl App {
             Then::Mainnet => self.message = Some("Not started".into()),
             Then::Oanda(env, act) => self.oanda_act(env, act),
             Then::Allow(id) => self.allow(id, value.trim() == "yes"),
+            Then::Trust => self.trust(),
             Then::OandaLive(env, act) if value.trim() == "yes" => self.oanda_act(env, act),
             Then::OandaLive(..) => self.message = Some("Not done".into()),
             Then::DeleteRun(id) => {
@@ -4489,6 +4544,33 @@ mod tests {
         rig.app.alarms[0].0 -= ALARM;
         rig.app.expire_message();
         assert!(!footer(&mut rig).contains("TSLA"));
+    }
+
+    #[test]
+    fn widgets_run_once_the_user_lets_the_project_s_programs_run() {
+        let mut rig = Rig::new("trust");
+        let root = rig.app.shared.root.clone();
+        let state = json!({"widget": "heat"});
+        let open = json!({"verb": "open", "kind": "widget", "state": state});
+        let opened = ask(&mut rig, open);
+        assert_eq!(opened["prompt"], TRUST, "{opened}");
+        // The agent that opened it can't answer for the user.
+        let typed = ask(&mut rig, json!({"verb": "keys", "keys": ["y"]}));
+        assert!(
+            typed["error"]
+                .as_str()
+                .unwrap()
+                .contains("only they answer"),
+            "{typed}"
+        );
+        assert!(!rig.app.shared.trusted);
+        rig.key(KeyCode::Char('y'), NONE);
+        assert!(rig.app.shared.trusted && rig.app.modal.is_none());
+        // Kept for this project only, outside it.
+        let config = session::load_config(&rig.app.config_path);
+        assert!(trusts(&config, &root) && !trusts(&config, &root.join("other")));
+        rig.app.run(Cmd::Trust);
+        assert!(rig.app.modal.is_none(), "asked no more");
     }
 
     #[test]

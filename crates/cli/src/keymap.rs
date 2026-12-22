@@ -165,6 +165,7 @@ const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
+const WIDGET: Place = Kind("widget");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -230,6 +231,7 @@ pub const COMMANDS: &[Command] = &[
     open("New Claude Code", "claude"),
     open("New coding agent: pick one", "agent"),
     open("Open the system's use", "system"),
+    open("Open a widget: charts an agent made for the project", "widget"),
 
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "Ctrl+Shift+T", "tab"),
@@ -273,6 +275,8 @@ pub const COMMANDS: &[Command] = &[
     keys("Alerts: remove the selected one", "d", ALERTS, &[(Char('d'), NONE)]),
     keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
     keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
+    keys("Widget: run its program again", "r", WIDGET, &[(Char('r'), NONE)]),
+    keys("Widget: ask to run the project's widgets", "Enter", WIDGET, &[(Enter, NONE)]),
     keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),

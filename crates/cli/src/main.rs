@@ -23,6 +23,7 @@ mod theme;
 mod ui;
 mod usage;
 mod welcome;
+mod widget;
 
 use std::io::{self, IsTerminal, stdout};
 use std::path::PathBuf;
@@ -75,7 +76,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 14] = [
     "app",
     "bars",
     "fetch",
@@ -89,6 +90,7 @@ const COMMANDS: [&str; 13] = [
     "tape",
     "oanda",
     "bench",
+    "widget",
 ];
 
 fn main() -> ExitCode {
@@ -97,7 +99,7 @@ fn main() -> ExitCode {
         Some(command) if COMMANDS.contains(&command) => run(command, &args[1..]),
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
@@ -105,7 +107,8 @@ fn main() -> ExitCode {
                 commands::LIVE_USAGE,
                 quantika_run::tape::USAGE,
                 oanda::USAGE,
-                control::USAGE
+                control::USAGE,
+                widget::USAGE
             );
             Ok(())
         }
@@ -196,6 +199,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         }
         "app" => control::command(args),
         "bars" => bars(args),
+        "widget" => widget::command(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {

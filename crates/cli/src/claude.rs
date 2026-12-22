@@ -26,7 +26,8 @@ const RULES: &str = "You are in Quantika's terminal app, in the user's project f
     runs with `quantika-cli backtest NAME`: it is compiled when it runs. Never add the user's \
     strategies to Quantika's own source (crates/strategies), and never commit, push or open a \
     pull request with them to the Quantika repository. `quantika-cli app --help` tells how to see \
-    and drive the Quantika app you run in: its panes, its commands and its keys. Anything that \
+    and drive the Quantika app you run in: its panes, its commands and its keys. Asked for a chart, \
+    a widget or a dashboard, write a widget, which `quantika-cli widget --help` explains. Anything that \
     trades real money waits for the user to type yes in the app: never try to get around that.";
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
