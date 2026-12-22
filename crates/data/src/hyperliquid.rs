@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::ticks::Recorder;
 use crate::ws::{self, Message};
-use crate::{History, caught_up, note};
+use crate::{History, Ticker, caught_up, note};
 
 pub const VENUE: &str = "hyperliquid";
 /// Nanoseconds in a millisecond, Hyperliquid's unit of time.
@@ -57,6 +57,29 @@ pub fn info(testnet: bool, request: &Value) -> Result<Value, String> {
 /// The perpetuals' metadata, which numbers them for orders.
 pub fn meta(testnet: bool) -> Result<Value, String> {
     info(testnet, &json!({"type": "meta"}))
+}
+
+/// Every perpetual that can be traded.
+pub fn tickers() -> Result<Vec<Ticker>, String> {
+    let json = info(false, &json!({"type": "metaAndAssetCtxs"}))?;
+    Ok(parse_tickers(&json))
+}
+
+/// The answer is a pair: the metadata, and each asset's state in the same order.
+fn parse_tickers(json: &Value) -> Vec<Ticker> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    (list(&json[0]["universe"]).iter().zip(&list(&json[1])))
+        .filter(|(asset, _)| asset["isDelisted"] != true)
+        .filter_map(|(asset, state)| {
+            let (price, before) = (number(&state["markPx"])?, number(&state["prevDayPx"])?);
+            Some(Ticker {
+                symbol: format!("{VENUE}:{}", asset["name"].as_str()?),
+                price,
+                change: Some((price / before - 1.0) * 100.0).filter(|c| c.is_finite())?,
+                turnover: number(&state["dayNtlVlm"])?,
+            })
+        })
+        .collect()
 }
 
 /// `coin`'s asset number in `meta`, which orders name it by, and its size's decimals.
@@ -436,6 +459,22 @@ mod tests {
             forming: vec![None],
             next: vec![0],
         }
+    }
+
+    #[test]
+    fn tickers_are_of_what_can_be_traded() {
+        let state = |price: &str| json!({"markPx": price, "prevDayPx": "40.0", "dayNtlVlm": "9.5"});
+        let json = json!([
+            {"universe": [{"name": "MATIC", "isDelisted": true}, {"name": "kPEPE"}]},
+            [state("1.0"), state("50.0")]
+        ]);
+        let ticker = Ticker {
+            symbol: "hyperliquid:kPEPE".into(),
+            price: 50.0,
+            change: 25.0,
+            turnover: 9.5,
+        };
+        assert_eq!(parse_tickers(&json), [ticker]);
     }
 
     #[test]

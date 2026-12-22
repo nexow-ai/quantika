@@ -48,6 +48,18 @@ pub struct History {
     pub bars: Vec<Bar>,
 }
 
+/// A market's last 24 hours, as its venue sums up all it has in one answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ticker {
+    /// With the venue's prefix, as the commands take it.
+    pub symbol: String,
+    pub price: f64,
+    /// In percent.
+    pub change: f64,
+    /// What changed hands, in the quote currency.
+    pub turnover: f64,
+}
+
 /// `url`'s JSON, fetched with curl, as kalipso does, so plain requests need no TLS stack here.
 fn get(url: &str, from: &str) -> std::result::Result<Value, String> {
     curl(&[url], from)
