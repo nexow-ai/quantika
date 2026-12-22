@@ -7,15 +7,17 @@ use std::time::Instant;
 use unicode_width::UnicodeWidthStr;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{MouseButton, MouseScrollDelta};
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowAttributes};
 
+use crate::backdrop::{self, Wallpaper};
 use crate::gl::{self, Gl};
+use crate::intro::Intro;
 use crate::keys::{self, Mouse};
 use crate::paint::{Canvas, Cursor, Painter};
-use crate::tab::{Look, Size, Tab};
+use crate::tab::{Glass, Look, Size, Tab};
 
 /// The text's size in points, and the sizes Ctrl++ and Ctrl+- stop at.
 const POINTS: f32 = 11.0;
@@ -35,7 +37,12 @@ struct Scene {
     bar: String,
     look: Look,
     opacity: f32,
+    glass: Glass,
 }
+
+/// What a backdrop's base was drawn for: the window's size, the look, the opacity and the
+/// wallpaper shown, which may still be the one before the look's.
+type BaseKey = ((u32, u32), Look, f32, Option<String>);
 
 pub struct Win {
     pub tabs: Vec<Tab>,
@@ -46,6 +53,14 @@ pub struct Win {
     painter: Painter,
     canvas: Canvas,
     scene: Scene,
+    wallpaper: Wallpaper,
+    /// Told when a wallpaper has been read.
+    wake: EventLoopProxy<crate::Event>,
+    /// The welcome when the app opens, while it plays.
+    pub intro: Option<Intro>,
+    /// The backdrop's base, what it was drawn for, and whether it has a wallpaper, which glass
+    /// blurs.
+    base: Option<(BaseKey, Vec<[u8; 4]>, bool)>,
     rows: Vec<Vec<vt100::Cell>>,
     cursor: Option<(u16, Cursor)>,
     focused: bool,
@@ -110,7 +125,10 @@ pub enum OnBar {
 }
 
 impl Win {
-    pub fn new(event_loop: &ActiveEventLoop) -> Result<Win, Box<dyn Error>> {
+    pub fn new(
+        event_loop: &ActiveEventLoop,
+        wake: EventLoopProxy<crate::Event>,
+    ) -> Result<Win, Box<dyn Error>> {
         // No frame, as the app fills it: the desktop's own keys move it. It opens filling the
         // screen, and Alt+Enter brings it down to its size.
         let attributes = WindowAttributes::default()
@@ -133,6 +151,10 @@ impl Win {
             painter,
             canvas: Canvas::new(0, 0),
             scene: Scene::default(),
+            wallpaper: Wallpaper::default(),
+            wake,
+            intro: None,
+            base: None,
             rows: Vec::new(),
             cursor: None,
             focused: true,
@@ -262,6 +284,12 @@ impl Win {
         (text, places)
     }
 
+    /// Draws it all again: a wallpaper it waited for has been read.
+    pub fn redraw(&mut self) {
+        self.scene = Scene::default();
+        self.window.request_redraw();
+    }
+
     /// Draws what changed since the last time.
     pub fn draw(&mut self) -> Result<(), Box<dyn Error>> {
         let size = self.size();
@@ -286,18 +314,41 @@ impl Win {
             cell,
             look: said.look.clone(),
             opacity: said.opacity.unwrap_or(OPACITY),
+            glass: said.glass.clone(),
             bar,
         };
         let all = scene != self.scene;
+        let shift = u16::from(!scene.bar.is_empty());
         if all {
-            if (self.canvas.width, self.canvas.height) != (size.0 as usize, size.1 as usize) {
-                self.canvas = Canvas::new(size.0 as usize, size.1 as usize);
+            let pixels = (size.0 as usize, size.1 as usize);
+            if (self.canvas.width, self.canvas.height) != pixels {
+                self.canvas = Canvas::new(pixels.0, pixels.1);
             }
-            (self.canvas).background(0..size.1 as usize, &scene.look, scene.opacity);
+            let wallpaper = (self.wallpaper).get(&scene.look.wallpaper, size, &self.wake);
+            let shown = wallpaper.map(|(name, _)| name.to_owned());
+            let key = (size, scene.look.clone(), scene.opacity, shown);
+            if self.base.as_ref().is_none_or(|(drawn, ..)| *drawn != key) {
+                let picture = wallpaper.map(|(_, pixels)| pixels);
+                let base = backdrop::base(pixels, &scene.look, scene.opacity, picture);
+                self.base = Some((key, base, picture.is_some()));
+            }
+            if let Some((_, base, blur)) = &self.base {
+                self.canvas.backdrop.clone_from(base);
+                let grid = ((left, top + u32::from(shift) * cell.1), cell);
+                let pixels = &mut self.canvas.backdrop;
+                backdrop::glass(
+                    pixels,
+                    size.0 as usize,
+                    &scene.glass,
+                    &scene.look,
+                    grid,
+                    *blur,
+                );
+            }
+            self.canvas.background(0..size.1 as usize);
             self.rows.clear();
         }
 
-        let shift = u16::from(!scene.bar.is_empty());
         let cells = |screen: &vt100::Screen, row: u16| -> Vec<vt100::Cell> {
             (0..columns)
                 .filter_map(|column| screen.cell(row, column).cloned())
@@ -338,7 +389,7 @@ impl Win {
                 break; // Not resized yet.
             }
             if !all {
-                (self.canvas).background(from..to, &scene.look, scene.opacity);
+                self.canvas.background(from..to);
             }
             let cursor = now.map(|(_, cursor)| cursor);
             self.painter.row(
@@ -358,6 +409,17 @@ impl Win {
         }
         (self.scene, self.cursor) = (scene, cursor);
         let (from, to) = changed.unwrap_or((0, 0));
+        if let Some(intro) = &mut self.intro {
+            let whole = 0..self.canvas.height;
+            match intro.draw(&self.canvas, &mut self.painter) {
+                Some(frame) => return self.gl.show(&self.window, frame, whole),
+                // What it covered, back.
+                None => {
+                    self.intro = None;
+                    return self.gl.show(&self.window, &self.canvas, whole);
+                }
+            }
+        }
         self.gl.show(&self.window, &self.canvas, from..to)
     }
 

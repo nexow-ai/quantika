@@ -64,8 +64,12 @@ const COLUMNS_STEP: u16 = 2;
 const ROWS_STEP: u16 = 1;
 
 // The popovers' settings, as their rows read. A row's text says what choosing it does.
-const THEME: &str = "Theme: ";
-const ACCENT: &str = "Accent: ";
+const THEME: &str = theme::THEME_ROW;
+const ACCENT: &str = theme::ACCENT_ROW;
+/// Only in the Quantika window.
+const BACKGROUND: &str = theme::BACKGROUND_ROW;
+/// The Theme popover's tabs. The last only in the Quantika window, which draws backgrounds.
+const THEME_TABS: [&str; 3] = ["Theme", "Accent", "Background"];
 const MODEL: &str = "Model: ";
 const EFFORT: &str = "Effort: ";
 /// The command whose row has a ✓ while zoomed.
@@ -523,6 +527,10 @@ pub struct App {
     /// drawn, for clicks.
     stats_tab: usize,
     modal_tabs: TabHits,
+    /// The Theme popover's tab, an index into `THEME_TABS`, and the backgrounds its last one
+    /// lists, by name and as the window is told them.
+    theme_tab: usize,
+    backgrounds: Vec<(String, String)>,
 }
 
 impl App {
@@ -592,6 +600,8 @@ impl App {
             git_running: false,
             stats_tab: usage::DATA,
             modal_tabs: TabHits::default(),
+            theme_tab: 0,
+            backgrounds: Vec::new(),
             spec: String::new(),
         };
         app.shared.trusted = trusts(&app.config, &app.shared.root);
@@ -636,10 +646,12 @@ impl App {
             .unwrap_or(theme::DEFAULT)
             .to_owned();
         let opacity = theme::saved_opacity(config);
+        let background = theme::saved_background(config);
         self.set_theme(&theme);
         if let Some(percent) = opacity {
             self.set_opacity(percent);
         }
+        self.to_terminal += &theme::wallpaper(&background);
         self
     }
 
@@ -842,12 +854,10 @@ impl App {
                 items.push(SHOW_QUOTES.to_owned());
                 ("Layout".to_owned(), items)
             }
-            Popover::Theme => {
-                let themes = (theme::THEMES.iter().map(|theme| theme.0)).chain([theme::OWN]);
-                let mut items: Vec<String> = themes.map(|name| format!("{THEME}{name}")).collect();
-                items.extend((theme::ACCENTS.iter()).map(|(name, _)| format!("{ACCENT}{name}")));
-                ("Theme and accent color".to_owned(), items)
-            }
+            Popover::Theme => (
+                "Look: ←→ switches tabs · Enter keeps it".to_owned(),
+                self.theme_items(),
+            ),
             Popover::Stats => {
                 self.count_stats();
                 (
@@ -898,6 +908,48 @@ impl App {
                 .unwrap_or(0);
         }
         self.modal = Some(modal);
+    }
+
+    /// The Theme popover's rows for its tab: the themes, the accents, or the window's backgrounds.
+    fn theme_items(&mut self) -> Vec<String> {
+        match self.theme_tab {
+            0 => (theme::THEMES.iter().map(|theme| theme.name))
+                .chain([theme::OWN])
+                .map(|name| format!("{THEME}{name}"))
+                .collect(),
+            1 => (theme::ACCENTS.iter())
+                .map(|(name, _)| format!("{ACCENT}{name}"))
+                .collect(),
+            _ => {
+                self.backgrounds = theme::backgrounds(&home(), &self.own_pictures());
+                let mut names: Vec<&str> = self
+                    .backgrounds
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                // After none and the built-in one, where it's seen without scrolling.
+                names.insert(2.min(names.len()), theme::OWN_PICTURE);
+                names
+                    .iter()
+                    .map(|name| format!("{BACKGROUND}{name}"))
+                    .collect()
+            }
+        }
+    }
+
+    /// The pictures of their own the user has made backgrounds.
+    fn own_pictures(&self) -> Vec<String> {
+        let pictures = self.config["pictures"].as_array().into_iter().flatten();
+        pictures
+            .filter_map(|path| path.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// How the window is told the background named `name`, or `None` if it isn't one.
+    fn background_named(&self, name: &str) -> Option<String> {
+        (self.backgrounds.iter())
+            .find(|(named, _)| named == name)
+            .map(|(_, value)| value.clone())
     }
 
     /// A Project or Runs popover row that isn't a command or a setting.
@@ -1201,6 +1253,9 @@ impl App {
             Some(name == saved("theme").unwrap_or(theme::DEFAULT))
         } else if let Some(name) = item.strip_prefix(ACCENT) {
             Some(name == saved("accent").unwrap_or(theme::ACCENTS[0].0))
+        } else if let Some(name) = item.strip_prefix(BACKGROUND) {
+            let saved = theme::saved_background(&self.config);
+            Some(self.background_named(name) == Some(saved))
         } else if let Some(model) = item.strip_prefix(MODEL) {
             Some(model == self.shared.terms.model)
         } else if let Some(effort) = item.strip_prefix(EFFORT) {
@@ -1224,6 +1279,17 @@ impl App {
         } else if let Some(name) = item.strip_prefix(ACCENT) {
             theme::set_accent(name);
             ("accent", json!(name))
+        } else if item.strip_prefix(BACKGROUND) == Some(theme::OWN_PICTURE) {
+            self.close_modal();
+            let title = "Your picture for the background: a PNG or a JPEG";
+            self.modal = Some(Modal::input(title, "~/Pictures/", Then::Picture));
+            return;
+        } else if let Some(name) = item.strip_prefix(BACKGROUND) {
+            let Some(background) = self.background_named(name) else {
+                return;
+            };
+            self.to_terminal += &theme::wallpaper(&background);
+            ("background", json!(background))
         } else if let Some(model) = item.strip_prefix(MODEL) {
             self.shared.terms.model = model.to_owned();
             ("claude_model", json!(model))
@@ -1261,6 +1327,10 @@ impl App {
             self.set_theme(name);
         } else if let Some(name) = item.strip_prefix(ACCENT) {
             theme::set_accent(name);
+        } else if let Some(background) =
+            (item.strip_prefix(BACKGROUND)).and_then(|name| self.background_named(name))
+        {
+            self.to_terminal += &theme::wallpaper(&background);
         }
         self.previewing = true;
     }
@@ -1279,6 +1349,7 @@ impl App {
                 .unwrap_or(theme::DEFAULT)
                 .to_owned();
             self.set_theme(&name);
+            self.to_terminal += &theme::wallpaper(&theme::saved_background(&self.config));
         }
     }
 
@@ -3176,6 +3247,25 @@ impl App {
             Then::RenameProject(pane) => {
                 self.ask_window(&format!("rename {pane} {}", value.trim()));
             }
+            Then::Picture => {
+                let typed = value.trim();
+                let path = match typed.strip_prefix('~') {
+                    Some(rest) => home().join(rest.trim_start_matches('/')),
+                    None => PathBuf::from(typed),
+                };
+                let path = (path.canonicalize()).map_err(|err| format!("{typed}: {err}"))?;
+                if !path.is_file() || !theme::is_picture(&path) {
+                    return Err(format!("{typed} isn't a PNG or a JPEG"));
+                }
+                let path = path.to_string_lossy().into_owned();
+                let mut pictures = self.own_pictures();
+                if !pictures.contains(&path) {
+                    pictures.push(path.clone());
+                }
+                self.save_setting("pictures", json!(pictures));
+                self.save_setting("background", json!(path));
+                self.to_terminal += &theme::wallpaper(&path);
+            }
             Then::Watch => {
                 let symbol = symbol_text(value);
                 if symbol.is_empty() {
@@ -3739,7 +3829,13 @@ impl App {
                 _ => self.is_set(item),
             };
             let stats_tabs = usage::TABS.map(str::to_owned);
+            let theme_tabs: Vec<String> = self
+                .theme_tabs()
+                .iter()
+                .map(|&tab| tab.to_owned())
+                .collect();
             let (tabs, tiles) = match self.popover() {
+                Some(Popover::Theme) => (Some((&theme_tabs[..], self.theme_tab)), None),
                 Some(Popover::Stats) => {
                     let tiles = match self.stats_tab {
                         usage::MACHINE => Some(&self.shared.usage.machine[..]),
@@ -3923,6 +4019,7 @@ impl App {
     fn step_tab(&mut self, later: bool) {
         let now = match self.popover() {
             Some(Popover::Stats) => self.stats_tab,
+            Some(Popover::Theme) => self.theme_tab,
             _ => return,
         };
         let tab = match later {
@@ -3934,12 +4031,26 @@ impl App {
         }
     }
 
-    /// A popover's tab `tab`: the Stats popover's Data, Machine or Quantika.
+    /// A popover's tab `tab`: the Stats popover's Data, Machine or Quantika, or the Theme
+    /// popover's.
     fn pick_tab(&mut self, tab: usize) {
-        if self.popover() == Some(Popover::Stats) && tab < usage::TABS.len() {
-            self.stats_tab = tab;
-            self.refresh_stats();
+        match self.popover() {
+            Some(Popover::Stats) if tab < usage::TABS.len() => {
+                self.stats_tab = tab;
+                self.refresh_stats();
+            }
+            Some(Popover::Theme) if tab < self.theme_tabs().len() => {
+                self.theme_tab = tab;
+                self.open_popover(Popover::Theme);
+                self.needs_draw = true;
+            }
+            _ => {}
         }
+    }
+
+    /// The Theme popover's tabs here: backgrounds only in the Quantika window.
+    fn theme_tabs(&self) -> &'static [&'static str] {
+        &THEME_TABS[..2 + usize::from(self.in_window)]
     }
 
     /// The footer popover that's open, if one is.
@@ -5086,5 +5197,74 @@ mod tests {
             "cd\nefgh\nij"
         );
         assert!(buffer[(3, 0)].modifier.contains(Modifier::REVERSED));
+    }
+
+    #[test]
+    fn the_theme_popover_has_tabs_and_takes_a_picture_of_ones_own() {
+        let mut rig = Rig::new("look");
+        rig.app.in_window = true;
+        rig.app.open_popover(Popover::Theme);
+        let screen = rig.draw();
+        assert!(
+            screen.contains("Theme") && screen.contains("Background"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Quantika Steel") && screen.contains("glass"),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains("Theme: "),
+            "the tab says what the rows are: {screen}"
+        );
+
+        rig.app.step_tab(true);
+        assert!(rig.draw().contains("Magenta"), "the accents");
+        rig.app.step_tab(true);
+        let screen = rig.draw();
+        assert!(screen.contains(theme::BUILT_IN), "{screen}");
+        assert!(screen.contains(theme::OWN_PICTURE), "{screen}");
+
+        rig.app
+            .apply_setting(&format!("{BACKGROUND}{}", theme::OWN_PICTURE));
+        let asks = matches!(
+            rig.app.modal,
+            Some(Modal::Input {
+                then: Then::Picture,
+                ..
+            })
+        );
+        assert!(asks, "it asks for the picture");
+        let picture = rig.home.join("mine.png");
+        fs::write(&picture, b"").unwrap();
+        let path = picture
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        rig.app.to_terminal.clear();
+        rig.app.try_finish(Then::Picture, &path).unwrap();
+        assert!(rig.app.to_terminal.contains(&theme::wallpaper(&path)));
+        assert_eq!(rig.app.config["background"], json!(path));
+        assert_eq!(
+            rig.app.config["pictures"],
+            json!([path]),
+            "kept in the list"
+        );
+        let text = rig.home.join("notes.txt");
+        fs::write(&text, b"").unwrap();
+        assert!(
+            rig.app
+                .try_finish(Then::Picture, &text.to_string_lossy())
+                .is_err()
+        );
+
+        rig.app.in_window = false;
+        rig.app.theme_tab = 0;
+        rig.app.open_popover(Popover::Theme);
+        assert!(
+            !rig.draw().contains("Background"),
+            "no backgrounds outside the window"
+        );
     }
 }

@@ -66,6 +66,8 @@ pub enum Then {
     Oanda(Env, Act),
     /// `y`, to let the project's widgets run its programs.
     Trust,
+    /// A picture of the user's own for the window's background.
+    Picture,
     /// One of the project's bots, to run next, and a name to keep the next run by.
     Bot,
     SaveBot,
@@ -384,8 +386,7 @@ fn draw_popover(
         block = block.title_bottom(typed);
     }
     let mut inner = block.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(block, area);
+    draw_frame(frame, block, area);
     let mut hits = Vec::new();
     let mut tab_hits = TabHits::default();
     if let Some((titles, active)) = tabs
@@ -430,6 +431,21 @@ fn draw_popover(
             "  "
         };
         let mut line = vec![Span::styled(check, mark)];
+        if let Some((swatch, label, tag)) = theme::decor(item) {
+            line.extend(swatch);
+            line.push(Span::raw(label.to_owned()));
+            let used: usize = line.iter().map(Span::width).sum::<usize>() + tag.width() + 1;
+            let gap = (rect.width as usize).saturating_sub(used).max(1);
+            let tag_style = match row == *selected {
+                true => style,
+                false => Style::new().fg(theme::MUTED),
+            };
+            line.push(Span::raw(" ".repeat(gap)));
+            line.push(Span::styled(tag, tag_style));
+            frame.render_widget(Paragraph::new(Line::from(line)).style(style), rect);
+            hits.push((row, rect));
+            continue;
+        }
         let (label, keycap) = match split_row(item).filter(|_| keys) {
             Some((label, keys)) => (label, Some(keys)),
             None => (item.as_str(), None),
@@ -540,8 +556,13 @@ fn draw_tile(frame: &mut Frame, tile: &Tile, area: Rect) {
     frame.render_widget(bars, body);
 }
 
-/// How wide a list's row is drawn: with its keys as a keycap when `keys`, and a space after.
+/// How wide a list's row is drawn: with its keys as a keycap when `keys`, and a space after, or
+/// as the Theme popover draws it.
 fn row_width(item: &str, keys: bool) -> usize {
+    if let Some((swatch, label, tag)) = theme::decor(item) {
+        let swatch: usize = swatch.iter().map(Span::width).sum();
+        return swatch + label.width() + 2 + tag.width();
+    }
     match split_row(item).filter(|_| keys) {
         Some((label, keys)) => label.width() + 2 + keys.width() + 3,
         None => item.width(),
@@ -577,16 +598,29 @@ fn item_spans(item: &str) -> Vec<Span<'static>> {
 }
 
 /// The frame of every popup and popover: the accent border, a bold title and a solid
-/// background, so it stands out from the panes behind it even in a see-through terminal.
+/// background, so it stands out from the panes behind it even in a see-through terminal. In the
+/// Quantika window it's glass instead, which the window draws: see `draw_frame`.
 pub(crate) fn popup_block(title: &str) -> Block<'static> {
+    let background = if theme::glassy() {
+        Color::Reset
+    } else {
+        Color::Black
+    };
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(theme::accent()))
-        .style(Style::new().bg(Color::Black))
+        .style(Style::new().bg(background))
         .title(Span::styled(
             format!(" {title} "),
             Style::new().add_modifier(Modifier::BOLD),
         ))
+}
+
+/// Draws a popup's `block` over `area`, cleared, with glass behind it in the Quantika window.
+pub(crate) fn draw_frame(frame: &mut Frame, block: Block, area: Rect) {
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    theme::panel(area);
 }
 
 /// The Project popover's shell, by the button at `anchor`, with the folder it is in, `cwd`, on a
@@ -613,8 +647,7 @@ pub fn draw_shell(
     };
     let block = popup_block("Shell: cd anywhere, then Ctrl+O opens it as the project · Esc closes");
     let inner = block.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(block, area);
+    draw_frame(frame, block, area);
     if inner.is_empty() {
         return (area, TabHits::default());
     }
@@ -723,8 +756,7 @@ pub fn draw_modal(
     }
     let block = popup_block(title).title_bottom(Line::from(hints).right_aligned());
     let inner = block.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(block, area);
+    draw_frame(frame, block, area);
     let mut hits = Vec::new();
     if inner.is_empty() {
         return (area, TabHits(hits), TabHits::default()); // Too small to show anything inside the border.

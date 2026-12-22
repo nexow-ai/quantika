@@ -8,11 +8,11 @@ use ratatui::Frame;
 use ratatui::layout::{Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
 use crate::layout::PaneId;
 use crate::media::{self, Shown};
-use crate::modal::{popup_block, rank};
+use crate::modal::{draw_frame, popup_block, rank};
 use crate::panes::{KINDS, Kind};
 use crate::theme::{self, MUTED};
 use crate::ui::TabHits;
@@ -233,8 +233,7 @@ impl Grid {
         }
         let block = popup_block(&title).title_bottom(Line::from(hints).right_aligned());
         let inner = block.inner(area);
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
+        draw_frame(frame, block, area);
         (self.columns, self.cards) = (usize::from(columns), TabHits::default());
         if self.shown.is_empty() {
             let none = Paragraph::new(" Nothing matches").style(Style::new().fg(MUTED));

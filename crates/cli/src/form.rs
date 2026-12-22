@@ -11,10 +11,10 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
 use crate::commands;
-use crate::modal::{LineInput, popup_block};
+use crate::modal::{LineInput, draw_frame, popup_block};
 use crate::theme::{self, FALL, MUTED};
 use crate::ui::TabHits;
 
@@ -544,8 +544,7 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
     }
     let block = popup_block(&title).title_bottom(Line::from(hints).right_aligned());
     let inner = block.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(block, area);
+    draw_frame(frame, block, area);
 
     let muted = Style::new().fg(MUTED);
     let failed = Style::new().fg(FALL);
