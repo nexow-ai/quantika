@@ -100,11 +100,6 @@ matched by date, where a bar that opens after 21:00 UTC is of the next one, as c
 summer, and a move goes from one day both were open to the next. Fewer than 20 of them say nothing.
 Markets close hours apart, so Tokyo's stocks seem to follow New York's less than they do.
 
-Yahoo's daily bars of currencies (`EURUSD=X`) close at about their own open: the price as the day
-starts, not as it ends. The pane takes the next day's open instead. Charts and backtests use the
-bars as Yahoo has them, which tells a strategy each day's close a day late. Its weekly and hourly
-bars of currencies don't have this.
-
 ## The catalog
 
 `catalog.db` is SQLite in WAL mode. Its tables:
@@ -135,7 +130,9 @@ from where the series ends, so running it again only adds what is new.
 or the start, and **replace** what was stored: a dividend adjusts every bar before it, so stored
 history goes stale. Bars are split- and dividend-adjusted, gaps and duplicates are left out, and
 so is the bar still forming. Prices quoted in pence, cents or agorot (London, Johannesburg, Tel
-Aviv) are converted to pounds, rand and shekels. Intraday history only goes back as far as Yahoo
+Aviv) are converted to pounds, rand and shekels. A currency's daily bar (`EURUSD=X`) closes where the
+next day opens: what Yahoo calls its close has been its price as the day starts since about 2010.
+Daily currencies fetched with v0.22.0 or before have it that way, so fetch them again. Intraday history only goes back as far as Yahoo
 keeps it:
 
 | Interval | How far back |
