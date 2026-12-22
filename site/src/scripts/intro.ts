@@ -4,7 +4,7 @@
 // Once a visit, never with reduced motion. The first click plays its sound, from where the
 // picture is, as browsers keep sound until one; the next click, a key or a scroll ends it.
 import LOGO from '../../../assets/brand/logo-dark.svg?raw';
-import { FLASH, GLITCHES, LENGTH, RATE, SCAN, WRITE, sound } from '../lib/intro.ts';
+import { FLASH, GLITCHES, LENGTH, RATE, SCAN, TYPE, WRITE, ease, noise, sound } from '../lib/intro.ts';
 
 /** When it starts fading out. */
 const OUT = LENGTH - 0.45;
@@ -19,7 +19,6 @@ const FACETS: [number, [number, number]][] = [
 ];
 const GLOW = 7;
 const WORDMARK = 8;
-const TYPE = [1.65, 2.0];
 const TAGLINE = 'A L G O R I T H M I C   ·   A G E N T I C   ·   T R A D I N G';
 const STATUS = `QUANTIKA v${document.body.dataset.version ?? ''}  //  SYSTEMS ONLINE`;
 const HINT = '▶ CLICK FOR SOUND';
@@ -28,16 +27,6 @@ const SPARKS = 110;
 const LOGO_W = 1218;
 const LOGO_H = 244;
 const SEEN = 'quantika.intro';
-
-/** From 0 to 1 as `t` does, slowing at the end. */
-const ease = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
-/** A number from 0 to 1 that looks random, the same for the same seed: the app's sparks. */
-function noise(seed: number) {
-  let x = (Math.imul(seed, 0x9e3779b9) ^ 0x85ebca6b) >>> 0;
-  x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0;
-  x = Math.imul(x ^ (x >>> 12), 0x297a2d39) >>> 0;
-  return ((x ^ (x >>> 15)) >>> 0) / 0xffffffff;
-}
 
 /** A canvas `w` by `h` pixels and its pen. */
 function sheet(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
