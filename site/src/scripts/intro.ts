@@ -1,11 +1,12 @@
 // The app's opening intro (desktop/src/intro.rs) over the home page: a HUD frames it, the cube's
 // facets fly in and lock, its cyan edge flashes with a ring and sparks, the wordmark is written in
 // and glitches, a scan passes over it and the tagline is typed, then it all fades to the page.
-// Once a visit, never with reduced motion; a click, a key or a scroll ends it.
+// Once a visit, never with reduced motion. The first click plays its sound, from where the
+// picture is, as browsers keep sound until one; the next click, a key or a scroll ends it.
 import LOGO from '../../../assets/brand/logo-dark.svg?raw';
+import { FLASH, GLITCHES, LENGTH, RATE, SCAN, WRITE, sound } from '../lib/intro.ts';
 
-/** How long it lasts, in seconds, and when it starts fading out. */
-const LENGTH = 3.0;
+/** When it starts fading out. */
 const OUT = LENGTH - 0.45;
 const CYAN = '91 233 245';
 /** The facets' lines in `LOGO`, as they come in, each with where it comes from in the logo's heights. */
@@ -18,13 +19,10 @@ const FACETS: [number, [number, number]][] = [
 ];
 const GLOW = 7;
 const WORDMARK = 8;
-const FLASH = 0.98;
-const WRITE = [1.05, 1.6];
-const GLITCHES = [[1.62, 1.68], [1.74, 1.77], [1.83, 1.87]];
-const SCAN = [1.7, 2.1];
 const TYPE = [1.65, 2.0];
 const TAGLINE = 'A L G O R I T H M I C   ·   A G E N T I C   ·   T R A D I N G';
 const STATUS = `QUANTIKA v${document.body.dataset.version ?? ''}  //  SYSTEMS ONLINE`;
+const HINT = '▶ CLICK FOR SOUND';
 const SPARKS = 110;
 /** The logo's viewBox: 1218 by 244, from 78 down. */
 const LOGO_W = 1218;
@@ -106,8 +104,23 @@ async function play() {
     const t = (performance.now() - start) / 1000;
     if (t < OUT) start -= (OUT - t) * 1000;
   };
-  const SKIPS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+  // The sound, from the first click on and from where the picture is.
+  let audio: AudioContext | undefined;
+  const click = () => {
+    if (audio) return skip();
+    audio = new AudioContext();
+    const samples = sound();
+    const buffer = audio.createBuffer(1, samples.length, RATE);
+    buffer.copyToChannel(samples, 0);
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audio.destination);
+    source.onended = () => audio?.close();
+    source.start(0, Math.min(LENGTH, (performance.now() - start) / 1000));
+  };
+  const SKIPS = ['keydown', 'wheel', 'touchmove'] as const;
   SKIPS.forEach((e) => addEventListener(e, skip, { passive: true }));
+  addEventListener('click', click);
 
   /** A cyan line across `y`, from and to the x given, soft above and below. */
   const line = (y: number, from: number, to: number, a: number) => {
@@ -126,6 +139,7 @@ async function play() {
     if (t >= LENGTH) {
       canvas.remove();
       SKIPS.forEach((e) => removeEventListener(e, skip));
+      removeEventListener('click', click);
       return;
     }
     if (W !== innerWidth || H !== innerHeight || canvas.width !== Math.round(W * dpr)) {
@@ -262,6 +276,10 @@ async function play() {
       pen.fillStyle = `rgb(120 130 150 / ${a})`;
       const x = W - inset - 8 - pen.measureText(STATUS).width;
       pen.fillText(STATUS.slice(0, Math.ceil(status * STATUS.length)), x, H - inset - 28);
+      if (!audio) {
+        pen.fillStyle = `rgb(${CYAN} / ${0.8 * a})`;
+        pen.fillText(HINT.slice(0, Math.ceil(status * HINT.length)), inset + 8, H - inset - 28);
+      }
     }
     requestAnimationFrame(frame);
   };
