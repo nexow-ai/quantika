@@ -2,7 +2,7 @@
 
 A strategy is a Rust type that implements `quantika_engine::Strategy`, plus an `ENTRY` that names
 it and its parameters. Yours are files in your project's `strategies/` folder, which the CLI and the
-TUI run by file name, beside the three that ship with Quantika. The same code backtests, replays
+app run by file name, beside the three that ship with Quantika. The same code backtests, replays
 recorded ticks and trades live.
 
 ## The three that ship
@@ -20,7 +20,7 @@ recorded ticks and trades live.
 else the account `ant auth login` signed in to. Its answer also carries a note to itself, which it
 is shown at the next bar.
 
-Each answer is kept under `$QUANTIKA_HOME/agent` by a hash of its request, so a backtest run again
+Each answer is kept in the project's data, `.quantika/agent`, by a hash of its request, so a backtest run again
 asks nothing it asked before, costs nothing for it, and comes out the same. A run makes at most
 `calls` new calls: a backtest or a replay that runs out of them, or whose call fails, fails, as a
 result the agent didn't decide would mislead. A live run notes a failed call and asks again at the
@@ -76,7 +76,7 @@ impl Strategy for BuyHold {
 
 There is nothing to register or install. Running one of a project's strategies compiles them all,
 with the engine from the Quantika checkout `quantika-cli` was built from, into a program of the
-project's own under `$QUANTIKA_HOME/build`. The first build after installing or updating Quantika
+project's own, kept in Quantika's shared data, `~/.local/share/quantika/build`. The first build after installing or updating Quantika
 takes a few minutes; after that, an edited strategy takes a second or two, and an unchanged one
 less. A file that doesn't compile stops the project's other strategies too, and says where it's
 wrong.

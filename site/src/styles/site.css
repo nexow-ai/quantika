@@ -358,7 +358,7 @@ kbd {
 .dtabs .on { padding: 0 .6ch; margin: 0 -.6ch; background: var(--line-2); color: var(--fg); }
 .dp.on .dtabs .on { background: var(--accent); color: var(--bg); }
 .dbody { flex: 1; margin: 0; padding: .2em 1ch; overflow: hidden; font: inherit; white-space: pre; }
-/* The Terminal wraps, as a terminal does; the Explorer and Monitor lay out to their width. */
+/* Claude's terminal wraps, as a terminal does; the other panes lay out to their width. */
 .dp:nth-child(2) .dbody { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dfoot { grid-column: 1 / -1; display: flex; gap: 2ch; padding: .25em 1ch 0; white-space: nowrap; overflow: hidden; color: var(--fg); }
 .dfoot i { font-style: normal; color: var(--muted); }
@@ -392,6 +392,13 @@ kbd {
 :is(.screen, .feature, .agent) .y { color: #e8c468; }
 :is(.screen, .feature, .agent) .m { color: var(--muted); }
 :is(.screen, .feature, .agent) .w { color: var(--steel); }
+/* A heat map's cells, from falling to rising, each with its number written in it. */
+.screen :is(.h-2, .h-1, .h0, .h1, .h2) { color: var(--fg); }
+.screen .h-2 { background: color-mix(in oklab, var(--red) 80%, #262b36); color: #000; }
+.screen .h-1 { background: color-mix(in oklab, var(--red) 38%, #262b36); }
+.screen .h0 { background: #262b36; }
+.screen .h1 { background: color-mix(in oklab, var(--accent) 38%, #262b36); }
+.screen .h2 { background: color-mix(in oklab, var(--accent) 80%, #262b36); color: #000; }
 .dctl { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; margin-top: 1.3rem; }
 .play { width: 2.6rem; height: 2.2rem; border: 1px solid var(--line-2); font-size: 12px; }
 .play:hover { border-color: var(--accent); color: var(--accent); }
