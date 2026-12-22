@@ -157,7 +157,8 @@ CREATE TABLE watchlist (
 
 /// What each version after the first adds to the one before it, for a catalog to be brought up to
 /// date from whichever it is at. Never changed once released: another version is added.
-const UPGRADES: [&str; 1] = ["
+const UPGRADES: [&str; 2] = [
+    "
 CREATE TABLE alerts (
     id INTEGER PRIMARY KEY,
     symbol TEXT NOT NULL,
@@ -167,7 +168,13 @@ CREATE TABLE alerts (
     fired_at INTEGER,
     fired_price REAL
 );
-"];
+",
+    // The defaults grew: they go first, in their order, and what was added keeps its own after
+    // them. See `Catalog::open`.
+    "UPDATE watchlist SET position = position + 1000;",
+];
+/// The version whose defaults the watchlist has.
+const DEFAULTS_VERSION: i64 = 3;
 
 /// A bar series the catalog knows of.
 #[derive(Clone, Debug, PartialEq)]
@@ -261,19 +268,24 @@ impl Catalog {
         if version(&conn)? < newest {
             // Locked before it's read again: another Quantika may be at it too.
             let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
-            let mut at = version(&tx)?;
+            let was = version(&tx)?;
+            let mut at = was;
             if at == 0 {
                 tx.execute_batch(SCHEMA)?;
-                for (position, (label, symbol, name)) in crate::yahoo::DEFAULTS.iter().enumerate() {
-                    tx.execute(
-                        "INSERT INTO watchlist VALUES (?1, ?2, ?3, ?4)",
-                        params![symbol, label, name, position as i64],
-                    )?;
-                }
                 at = 1;
             }
             for upgrade in UPGRADES.iter().skip(at as usize - 1) {
                 tx.execute_batch(upgrade)?;
+            }
+            // Once: one removed after this isn't put back.
+            if was < DEFAULTS_VERSION {
+                for (position, (label, symbol, name)) in crate::yahoo::defaults().enumerate() {
+                    tx.execute(
+                        "INSERT INTO watchlist VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (symbol) DO UPDATE SET label = ?2, name = ?3, position = ?4",
+                        params![symbol, label, name, position as i64],
+                    )?;
+                }
             }
             // One made by a later Quantika is left as it is: it has all this one needs.
             tx.pragma_update(None, "user_version", at.max(newest))?;
@@ -532,7 +544,7 @@ impl Catalog {
         Ok(())
     }
 
-    /// The watchlist, in its order.
+    /// The watchlist, group by group, in its order within each.
     pub fn watchlist(&self) -> Result<Vec<Watch>> {
         let mut statement = self
             .conn
@@ -544,10 +556,12 @@ impl Catalog {
                 name: row.get(2)?,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut watchlist: Vec<Watch> = rows.collect::<rusqlite::Result<_>>()?;
+        watchlist.sort_by_key(|watch| crate::yahoo::group(&watch.symbol));
+        Ok(watchlist)
     }
 
-    /// Puts `watch` at the end of the watchlist, or renames it if it is on it already.
+    /// Puts `watch` at the end of its group of the watchlist, or renames it if it is on it already.
     pub fn add_watch(&self, watch: &Watch) -> Result<()> {
         self.conn.execute(
             "INSERT INTO watchlist VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position), -1) + 1 FROM watchlist))
@@ -788,18 +802,33 @@ mod tests {
         let home = temp("watch");
         let catalog = Catalog::open(&home).unwrap();
         let first = catalog.watchlist().unwrap();
-        assert_eq!(first.len(), crate::yahoo::DEFAULTS.len());
-        catalog.remove_watch(&first[0].symbol).unwrap();
-        let aapl = Watch {
-            symbol: "AAPL".into(),
-            label: "AAPL".into(),
-            name: "Apple".into(),
+        let symbols = |list: &[Watch]| -> Vec<String> {
+            list.iter().map(|watch| watch.symbol.clone()).collect()
         };
-        catalog.add_watch(&aapl).unwrap();
+        let defaults = crate::yahoo::defaults().map(|market| market.1.to_owned());
+        assert_eq!(symbols(&first), defaults.collect::<Vec<_>>());
+        catalog.remove_watch(&first[0].symbol).unwrap();
+        let watch = |symbol: &str| Watch {
+            symbol: symbol.into(),
+            label: symbol.into(),
+            name: symbol.into(),
+        };
+        catalog.add_watch(&watch("SAN.MC")).unwrap();
+        catalog.add_watch(&watch("EURNOK=X")).unwrap();
         drop(catalog);
         let again = Catalog::open(&home).unwrap().watchlist().unwrap();
-        assert_eq!(again.len(), first.len(), "not seeded twice");
-        assert_eq!(again.last(), Some(&aapl));
+        assert_eq!(again.len(), first.len() + 1, "not seeded twice");
+        assert_eq!(
+            again.last(),
+            Some(&watch("SAN.MC")),
+            "a stock, after the stocks"
+        );
+        let after = |symbol: &str| symbols(&again).iter().position(|s| s == symbol).unwrap() + 1;
+        assert_eq!(
+            again[after("MXN=X")],
+            watch("EURNOK=X"),
+            "after the currencies"
+        );
     }
 
     #[test]
@@ -910,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_catalog_gains_alerts_and_loses_nothing() {
+    fn a_version_1_catalog_gains_alerts_and_the_defaults_and_loses_nothing() {
         let home = temp("upgrade");
         // As v0.22.0 and before made it, with a series, a run and a watchlist of its owner's.
         std::fs::create_dir_all(&home).unwrap();
@@ -936,7 +965,12 @@ mod tests {
         let watched: Vec<String> = (catalog.watchlist().unwrap().into_iter())
             .map(|watch| watch.symbol)
             .collect();
-        assert_eq!(watched, ["QQQ"], "not the first catalog's defaults");
+        let mut defaults: Vec<_> = crate::yahoo::defaults().map(|m| m.1.to_owned()).collect();
+        defaults.push("QQQ".into());
+        assert_eq!(
+            watched, defaults,
+            "the defaults, then its own, in its group"
+        );
         assert_eq!(catalog.alerts().unwrap(), []);
         let version = |catalog: &Catalog| -> i64 {
             let ask = |row: &rusqlite::Row| row.get(0);
@@ -945,7 +979,7 @@ mod tests {
                 .query_row("PRAGMA user_version", [], ask)
                 .unwrap()
         };
-        assert_eq!(version(&catalog), 2);
+        assert_eq!(version(&catalog), DEFAULTS_VERSION);
         // A later Quantika's is left at its version.
         catalog.conn.pragma_update(None, "user_version", 5).unwrap();
         drop(catalog);

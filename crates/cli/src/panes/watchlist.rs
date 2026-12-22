@@ -1,17 +1,32 @@
-//! The watchlist: live Yahoo quotes.
+//! The watchlist: live Yahoo quotes, group by group.
 
-use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 use quantika_core::Interval;
-use quantika_data::yahoo;
+use quantika_data::yahoo::{self, Group, Quote};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Cell;
 
 use super::{Action, Cmd, List, Shared, View, hint, right};
-use crate::theme::{MUTED, RISE};
+use crate::theme::{self, MUTED, RISE};
 use crate::ui;
+
+/// The rows: each group's title, then its quotes, by their index.
+type Lines = Vec<(Group, Option<usize>)>;
+
+fn lines(quotes: &[Quote]) -> Lines {
+    let mut lines = Vec::with_capacity(quotes.len() + 10);
+    for (at, quote) in quotes.iter().enumerate() {
+        let group = yahoo::group(&quote.symbol);
+        if lines.last().is_none_or(|&(last, _)| last != group) {
+            lines.push((group, None));
+        }
+        lines.push((group, Some(at)));
+    }
+    lines
+}
 
 #[derive(Default)]
 pub struct Watchlist {
@@ -19,9 +34,26 @@ pub struct Watchlist {
 }
 
 impl Watchlist {
+    /// The quote selected. A title stands for its group's first.
+    fn selected(&self, lines: &Lines) -> Option<usize> {
+        let at = self.list.selected(lines.len())?;
+        lines[at].1.or_else(|| lines.get(at + 1)?.1)
+    }
+
+    /// Moves the selection off a title: up to the last quote of the group above when going up,
+    /// or else down to its group's first.
+    fn off_title(&mut self, lines: &Lines, up: bool) {
+        if let Some(at) = self.list.selected(lines.len())
+            && lines[at].1.is_none()
+        {
+            self.list
+                .step(if up && at > 0 { -1 } else { 1 }, lines.len());
+        }
+    }
+
     fn act(&self, code: KeyCode, go: bool, shared: &Shared) -> Cmd {
         let symbol =
-            (self.list.selected(shared.quotes.len())).map(|at| shared.quotes[at].symbol.clone());
+            (self.selected(&lines(&shared.quotes))).map(|at| shared.quotes[at].symbol.clone());
         match (code, symbol) {
             (KeyCode::Enter, Some(symbol)) => Cmd::Chart(symbol, None, go),
             (KeyCode::Char('a'), _) => Cmd::AskWatch,
@@ -56,15 +88,21 @@ impl View for Watchlist {
     }
 
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
-        match self.list.on_key(key.code, shared.quotes.len()) {
-            true => Cmd::None,
-            false => self.act(key.code, true, shared),
+        let lines = lines(&shared.quotes);
+        if !self.list.on_key(key.code, lines.len()) {
+            return self.act(key.code, true, shared);
         }
+        let up = matches!(key.code, KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp);
+        self.off_title(&lines, up);
+        Cmd::None
     }
 
-    /// A click on a row charts it, and the focus stays here.
+    /// A click on a row charts it, on a title its group's first, and the focus stays here.
     fn on_mouse(&mut self, mouse: MouseEvent, shared: &mut Shared) -> Cmd {
-        match self.list.on_mouse(mouse, shared.quotes.len()) {
+        let lines = lines(&shared.quotes);
+        let clicked = self.list.on_mouse(mouse, lines.len());
+        self.off_title(&lines, mouse.kind == MouseEventKind::ScrollUp);
+        match clicked {
             Some(_) => self.act(KeyCode::Enter, false, shared),
             None => Cmd::None,
         }
@@ -72,8 +110,20 @@ impl View for Watchlist {
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
         let muted = Style::new().fg(MUTED);
-        let rows = (shared.quotes.iter())
-            .map(|q| {
+        let lines = lines(&shared.quotes);
+        self.off_title(&lines, false);
+        let rows = (lines.iter())
+            .map(|&(group, at)| {
+                let Some(at) = at else {
+                    let (icon, name) = group.title();
+                    let bold = Style::new().add_modifier(Modifier::BOLD);
+                    let title = Line::from(vec![
+                        Span::styled(icon, bold.fg(theme::accent())),
+                        Span::styled(format!(" {name}"), bold.fg(MUTED)),
+                    ]);
+                    return vec![Cell::from(title)];
+                };
+                let q = &shared.quotes[at];
                 let color = ui::direction_color(f64::from(q.direction()));
                 let dot = match q.open {
                     true => Span::styled("●", Style::new().fg(RISE)),

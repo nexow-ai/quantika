@@ -4633,21 +4633,21 @@ mod tests {
                 price,
                 decimals: 2,
             };
-            let symbols = ["^GSPC", "TSLA"];
+            let symbols = ["^GSPC", "NFLX"];
             (symbols.map(quote).to_vec(), symbols.map(last).to_vec())
         };
         let watched = |rig: &Rig| -> Vec<String> {
             let watch = rig.app.watch.lock().unwrap();
             watch.iter().map(|watch| watch.symbol.clone()).collect()
         };
-        assert!(!watched(&rig).contains(&"TSLA".to_owned()));
-        rig.app.finish(Then::Alert, "tsla 300".into());
+        assert!(!watched(&rig).contains(&"NFLX".to_owned()));
+        rig.app.finish(Then::Alert, "nflx 300".into());
         assert_eq!(
             rig.app.message.as_deref(),
-            Some("Alert set: TSLA at 300.00")
+            Some("Alert set: NFLX at 300.00")
         );
         assert!(
-            watched(&rig).contains(&"TSLA".to_owned()),
+            watched(&rig).contains(&"NFLX".to_owned()),
             "it's not on the watchlist"
         );
 
@@ -4663,13 +4663,13 @@ mod tests {
             .collect();
         assert_eq!(shown, ["^GSPC"], "nor does it get there for its alert");
         assert!(rig.app.alarms.is_empty());
-        rig.app.finish(Then::Alert, "TSLA < 295".into());
+        rig.app.finish(Then::Alert, "NFLX < 295".into());
         let said = rig.app.message.clone().unwrap();
-        assert_eq!(said, "TSLA is there already, at 290.00");
+        assert_eq!(said, "NFLX is there already, at 290.00");
         rig.app
             .handle(Event::Quotes(yahoo::D1 + 1, Some(quotes(300.5))));
         let footer = |rig: &mut Rig| rig.draw().lines().last().unwrap().to_owned();
-        assert!(footer(&mut rig).contains("! TSLA over 300.00: 300.50 now"));
+        assert!(footer(&mut rig).contains("! NFLX over 300.00: 300.50 now"));
         // Typing on doesn't put it away, and what a key says shows beside it.
         rig.key(KeyCode::Down, NONE);
         rig.app.message = Some("Something else".into());
@@ -4681,10 +4681,10 @@ mod tests {
         rig.app
             .handle(Event::Quotes(yahoo::D1, Some(quotes(310.0))));
         assert_eq!(rig.app.alarms.len(), 1, "once");
-        assert!(!watched(&rig).contains(&"TSLA".to_owned()), "it's over");
+        assert!(!watched(&rig).contains(&"NFLX".to_owned()), "it's over");
         rig.app.alarms[0].0 -= ALARM;
         rig.app.expire_message();
-        assert!(!footer(&mut rig).contains("TSLA"));
+        assert!(!footer(&mut rig).contains("NFLX"));
     }
 
     #[test]

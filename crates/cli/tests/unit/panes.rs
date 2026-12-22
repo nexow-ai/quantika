@@ -311,6 +311,35 @@ fn the_actions_that_fit_are_clicked_and_the_rest_are_behind_the_dots() {
 }
 
 #[test]
+fn the_watchlist_titles_its_groups_and_never_selects_a_title() {
+    let mut rig = Rig::new("groups");
+    let mut pane = rig.open(json!({"pane": "watchlist"}));
+    let charted = |rig: &mut Rig, pane: &mut Pane| match rig.press(pane, KeyCode::Enter) {
+        Cmd::Chart(symbol, None, true) => symbol,
+        _ => panic!("Enter charts the selected"),
+    };
+    // Before it's drawn, the first title stands for its first quote.
+    assert_eq!(charted(&mut rig, &mut pane), "SPY");
+    let rows = rig.rows(&mut pane, 60, 10);
+    assert!(rows[2].contains("▦ Stocks & ETFs"), "{rows:#?}");
+    assert!(
+        rows[3].contains("SPY") && rows[5].contains("BTC-USD"),
+        "{rows:#?}"
+    );
+    assert!(rows[4].contains("₿ Crypto"), "{rows:#?}");
+    for (key, symbol) in [
+        (KeyCode::Down, "BTC-USD"),
+        (KeyCode::Up, "SPY"),
+        (KeyCode::Up, "SPY"),
+        (KeyCode::End, "BTC-USD"),
+        (KeyCode::Home, "SPY"),
+    ] {
+        rig.press(&mut pane, key);
+        assert_eq!(charted(&mut rig, &mut pane), symbol, "after {key:?}");
+    }
+}
+
+#[test]
 fn data_rows_chart_at_their_interval_and_prefill_a_backtest() {
     let mut rig = Rig::new("data");
     let mut pane = rig.open(json!({"pane": "data"}));
