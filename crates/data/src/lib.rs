@@ -49,14 +49,14 @@ pub struct History {
 }
 
 /// A market's last 24 hours, as its venue sums up all it has in one answer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ticker {
     /// With the venue's prefix, as the commands take it.
     pub symbol: String,
     pub price: f64,
     /// In percent.
     pub change: f64,
-    /// What changed hands, in the quote currency.
+    /// What changed hands, in dollars, or in a coin worth one.
     pub turnover: f64,
 }
 
@@ -79,6 +79,35 @@ fn curl(args: &[&str], from: &str) -> std::result::Result<Value, String> {
         .args(args)
         .stdin(Stdio::null())
         .output()
+    /// What a perpetual's longs pay its shorts at the rate now, in percent a year.
+    pub funding: Option<f64>,
+    /// What's open, in the same.
+    pub open_interest: Option<f64>,
+    /// What it's called, where its symbol doesn't say: a DEX's pool.
+    pub name: String,
+}
+
+impl Ticker {
+    /// How many decimals show its price: two of a high one, four digits of a low one.
+    pub fn decimals(&self) -> usize {
+        match self.price.abs() {
+            high if high >= 1000.0 => 2,
+            unit if unit >= 1.0 => 4,
+            0.0 => 2,
+            // At -3 for thousandths: 0.001846.
+            low => (3.0 - low.log10().floor()).min(12.0) as usize,
+        }
+    }
+}
+
+/// A funding rate paid every so many `hours`, a fraction, as percent a year.
+fn yearly(rate: f64, hours: f64) -> f64 {
+    rate * 100.0 * 365.0 * 24.0 / hours
+}
+
+/// `json`'s rows, or none if it isn't a list.
+fn rows(json: &Value) -> &[Value] {
+    json.as_array().map_or(&[], Vec::as_slice)
         .map_err(|err| format!("couldn't run curl: {err}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());

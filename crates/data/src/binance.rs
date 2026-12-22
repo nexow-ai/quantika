@@ -6,6 +6,7 @@
 //! bars it missed, which it fetches when it connects.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -20,7 +21,7 @@ use serde_json::Value;
 
 use crate::ticks::{Recorder, TRADE, Tick};
 use crate::ws::{self, Message};
-use crate::{History, Ticker, caught_up, download, note, unzip};
+use crate::{History, Ticker, caught_up, download, note, rows, unzip, yearly};
 
 /// Nanoseconds in a millisecond, Binance's unit of time.
 pub const MS: Ts = 1_000_000;
@@ -75,7 +76,7 @@ pub fn interval_name(interval: Interval) -> &'static str {
     }
 }
 
-fn get(url: &str) -> Result<Value, String> {
+pub(crate) fn get(url: &str) -> Result<Value, String> {
     let json = crate::get(url, "Binance")?;
     match json["msg"].as_str() {
         Some(msg) if json["code"].is_i64() => Err(format!("Binance: {msg}")),
@@ -146,15 +147,63 @@ fn parse_instrument(market: Market, info: &Value, symbol: &str) -> Result<Instru
     })
 }
 
-/// Every symbol of `market` that traded in the last 24 hours.
+/// Every symbol of `market` that traded in the last 24 hours, the futures with their funding.
 pub fn tickers(market: Market) -> Result<Vec<Ticker>, String> {
+    let rest = market.rest(false);
     // The futures have no smaller kind of answer, and don't mind being asked for one.
-    let url = format!("{}/ticker/24hr?type=MINI", market.rest(false));
-    Ok(parse_tickers(market, &get(&url)?))
+    let json = get(&format!("{rest}/ticker/24hr?type=MINI"))?;
+    let mut tickers = parse_tickers(market, &json);
+    count_in_dollars(&mut tickers);
+    if market == Market::UsdM {
+        let rates = get(&format!("{rest}/premiumIndex"))?;
+        let hours = get(&format!("{rest}/fundingInfo"))?;
+        fund(&mut tickers, &rates, &hours);
+    }
+    Ok(tickers)
+}
+
+/// Turns the `tickers`' turnover from what each is quoted in, bitcoin or rupiah, into dollars, by
+/// the prices among them. Those it can't tell have none.
+fn count_in_dollars(tickers: &mut [Ticker]) {
+    let pair = |ticker: &Ticker| ticker.symbol.split(':').next_back().map(str::to_owned);
+    let prices: HashMap<String, f64> = (tickers.iter())
+        .filter_map(|ticker| Some((pair(ticker)?, ticker.price)))
+        .collect();
+    let dollar = |currency: &str| match currency {
+        "USDT" => Some(1.0),
+        _ => (prices.get(&format!("{currency}USDT")).copied()).or_else(|| {
+            prices
+                .get(&format!("USDT{currency}"))
+                .map(|price| 1.0 / price)
+        }),
+    };
+    for ticker in tickers {
+        // The quote currency is the longest end of the pair that has a price: BTC in WBTCBTC.
+        let pair = pair(ticker).unwrap_or_default();
+        let ends = (1..pair.len()).filter_map(|at| pair.get(at..));
+        ticker.turnover *= ends.into_iter().find_map(dollar).unwrap_or(0.0);
+    }
+}
+
+/// Gives the futures' `tickers` their funding: its last `rates`, paid every 8 hours but for those
+/// that `hours` says otherwise of.
+fn fund(tickers: &mut [Ticker], rates: &Value, hours: &Value) {
+    let by_symbol = |json: &Value, field: &str| -> HashMap<String, Value> {
+        (rows(json).iter())
+            .filter_map(|row| Some((row["symbol"].as_str()?.to_owned(), row[field].clone())))
+            .collect()
+    };
+    let rates = by_symbol(rates, "lastFundingRate");
+    let hours = by_symbol(hours, "fundingIntervalHours");
+    for ticker in tickers {
+        let symbol = ticker.symbol.split(':').next_back().unwrap_or_default();
+        let every = hours.get(symbol).and_then(Value::as_f64).unwrap_or(8.0);
+        ticker.funding = (rates.get(symbol).and_then(number)).map(|rate| yearly(rate, every));
+    }
 }
 
 fn parse_tickers(market: Market, json: &Value) -> Vec<Ticker> {
-    (json.as_array().into_iter().flatten())
+    (rows(json).iter())
         .filter(|ticker| ticker["count"].as_u64() > Some(0))
         .filter_map(|ticker| {
             let (price, open) = (number(&ticker["lastPrice"])?, number(&ticker["openPrice"])?);
@@ -163,6 +212,7 @@ fn parse_tickers(market: Market, json: &Value) -> Vec<Ticker> {
                 price,
                 change: Some((price / open - 1.0) * 100.0).filter(|c| c.is_finite())?,
                 turnover: number(&ticker["quoteVolume"])?,
+                ..Ticker::default()
             })
         })
         .collect()
@@ -290,7 +340,7 @@ fn month(ts: Ts) -> (Ts, Ts) {
 ///
 /// ponytail: paced to stay inside the futures request weight, so a month of minutes takes
 /// under a minute. Whole months before this one come from data.binance.vision instead.
-fn klines(
+pub(crate) fn klines(
     rest: &str,
     symbol: &str,
     interval: Interval,
@@ -615,8 +665,40 @@ mod tests {
             price: 11.0,
             change: (11.0 / 10.0 - 1.0) * 100.0,
             turnover: 1234.5,
+            ..Ticker::default()
         };
-        assert_eq!(parse_tickers(Market::UsdM, &json), [ticker]);
+        let mut tickers = parse_tickers(Market::UsdM, &json);
+        assert_eq!(tickers, [ticker]);
+        let rates = json!([{"symbol": "BTCUSDT", "lastFundingRate": "0.00010000"}]);
+        let funding = |hours: &Value, tickers: &mut [Ticker]| {
+            fund(tickers, &rates, hours);
+            tickers[0].funding.unwrap()
+        };
+        assert!((funding(&json!([]), &mut tickers) - 10.95).abs() < 1e-9);
+        let hours = json!([{"symbol": "BTCUSDT", "fundingIntervalHours": 4}]);
+        assert!(
+            (funding(&hours, &mut tickers) - 21.9).abs() < 1e-9,
+            "paid twice as often"
+        );
+    }
+
+    #[test]
+    fn turnover_is_counted_in_dollars_whatever_the_pair_is_quoted_in() {
+        let ticker = |symbol: &str, price: f64, turnover: f64| Ticker {
+            symbol: format!("binance:{symbol}"),
+            price,
+            turnover,
+            ..Ticker::default()
+        };
+        let mut tickers = [
+            ticker("BTCUSDT", 50_000.0, 7.0),
+            ticker("ETHBTC", 0.03, 2.0),
+            ticker("USDTIDR", 16_000.0, 32_000.0),
+            ticker("币安人生USDT", 0.1, 5.0),
+            ticker("ABCXYZ", 1.0, 9.0),
+        ];
+        count_in_dollars(&mut tickers);
+        assert_eq!(tickers.map(|t| t.turnover), [7.0, 100_000.0, 2.0, 5.0, 0.0]);
     }
 
     #[test]
