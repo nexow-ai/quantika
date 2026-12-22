@@ -830,6 +830,55 @@ fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
 }
 
 #[test]
+fn a_widget_asks_once_then_shows_its_frames_live_and_ends_with_its_pane() {
+    let desk = Desk::new("widget");
+    let folder = desk.project().join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let spec = json!({"title": "Crypto heat", "about": "Returns by period",
+                      "run": ["sh", "widgets/heat.sh"]});
+    fs::write(folder.join("heat.json"), spec.to_string()).unwrap();
+    let frame = |btc: f64| {
+        json!({"charts": [{"type": "heatmap", "format": "percent", "rows": ["BTC", "ETH"],
+                           "columns": ["1d", "1w"], "values": [[btc, -0.034], [0.021, null]]}]})
+    };
+    // A frame, and another once told.
+    let script = format!(
+        "echo $$ > widgets/pid\nprintf '%s\\n' '{}'\nwhile [ ! -e widgets/go ]; do sleep 0.05; done\n\
+         printf '%s\\n' '{}'\nexec sleep 600\n",
+        frame(0.012),
+        frame(0.099)
+    );
+    fs::write(folder.join("heat.sh"), script).unwrap();
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Crypto heat");
+    tui.sees("This project's widgets run its programs, in widgets/. Run them?");
+    tui.send("y").sees("BTC · 1d  +1.20%");
+    fs::write(folder.join("go"), "").unwrap();
+    tui.sees("BTC · 1d  +9.90%");
+
+    // Closing its pane ends its program.
+    let pid = fs::read_to_string(folder.join("pid")).unwrap();
+    let alive = || Path::new("/proc").join(pid.trim()).exists();
+    assert!(alive());
+    tui.send(&alt('w')).loses("BTC · 1d");
+    let start = Instant::now();
+    while alive() {
+        assert!(start.elapsed() < PATIENCE, "its program still runs");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Shown again, it isn't asked again, nor after a restart.
+    tui.send(&split(RIGHT))
+        .pick("Crypto heat")
+        .sees("BTC · 1d  +9.90%");
+    assert!(!tui.text().contains("Run them?"));
+    tui.quit();
+    let tui = desk.open();
+    tui.sees("BTC · 1d  +9.90%");
+    assert!(!tui.text().contains("Run them?"));
+    tui.quit();
+}
+
+#[test]
 fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
     let desk = Desk::new("typed");
     let tui = desk.start();

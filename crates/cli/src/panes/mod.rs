@@ -21,6 +21,7 @@ mod sweep;
 mod system;
 mod tape;
 mod watchlist;
+mod widget;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -56,6 +57,7 @@ pub use program::Program;
 pub use run::RunPane;
 pub use sweep::Sweep;
 pub use tape::Tape;
+pub use widget::Widget;
 
 /// Something a pane can show.
 pub struct Kind {
@@ -212,6 +214,14 @@ pub const KINDS: &[Kind] = &[
         open: program::Agents::open,
     },
     Kind {
+        key: "widget",
+        name: "Widget",
+        about: "Charts an agent makes for this project",
+        icon: r#"<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>"#,
+        glyph: "◫",
+        open: |shared, saved| Ok(Box::new(Widget::open(shared, saved))),
+    },
+    Kind {
         key: "system",
         name: "System",
         about: "What the machine and Quantika are using",
@@ -349,6 +359,8 @@ pub enum Cmd {
     Run(term::Kind),
     /// The actions that didn't fit their row.
     More,
+    /// Asks the user whether the project's widgets may run its programs.
+    Trust,
 }
 
 /// What more than one pane needs.
@@ -380,6 +392,8 @@ pub struct Shared {
     /// What the data home holds, and what the machine and Quantika use.
     pub stats: Vec<String>,
     pub usage: Usage,
+    /// Whether the user let this project's widgets run its programs.
+    pub trusted: bool,
 }
 
 impl Shared {
@@ -407,6 +421,7 @@ impl Shared {
             oanda: Default::default(),
             stats: Vec::new(),
             usage: Usage::default(),
+            trusted: false,
         }
     }
 

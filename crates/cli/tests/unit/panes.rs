@@ -205,6 +205,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
+        json!({"pane": "widget", "widget": "nowhere"}),
     ]);
     states
 }
@@ -1430,4 +1431,116 @@ fn alerts_show_how_far_their_prices_are_and_when_they_fired() {
         panic!("! asks for one of the selected symbol");
     };
     assert_eq!(symbol, "SPY");
+}
+
+#[test]
+fn a_widget_asks_first_then_draws_every_chart_and_runs_again_when_its_files_change() {
+    let mut rig = Rig::new("widget");
+    let folder = rig.root.join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let pixel = image::Rgba([0, 200, 255, 255]);
+    image::RgbaImage::from_pixel(4, 4, pixel)
+        .save(folder.join("dot.png"))
+        .unwrap();
+    let frame = json!({"title": "Markets", "charts": [
+        {"type": "heatmap", "format": "percent", "rows": ["BTC", "ETH"], "columns": ["1d", "1w"],
+         "values": [[0.012, -0.034], [0.021, null]]},
+        {"type": "heatmap", "format": "compact", "by": "column", "rows": ["BTC", "ETH"],
+         "columns": ["1d", "1w"], "values": [[1e6, 2e6], [3e5, null]]},
+        {"type": "table", "format": "price", "columns": ["symbol", "price"], "rows": [["BTC", 61234.5]]},
+        {"type": "stat", "items": [{"label": "Breadth", "value": 0.62, "change": 0.05}]},
+        {"type": "bars", "labels": ["SOL"], "values": [3.5]},
+        {"type": "text", "lines": ["hello from the widget"]},
+        {"type": "line", "x": "time", "series": [
+            {"name": "BTC", "points": [[1_766_300_000, 1], [1_766_386_400, 2]]},
+            {"name": "ETH", "points": [[1_766_300_000, 2], [1_766_386_400, 1]]}]},
+        {"type": "candles", "bars": [[1_766_300_000, 1, 2, 0.5, 1.5], [1_766_386_400, 1.5, 3, 1, 2]]},
+        {"type": "svg", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>"},
+        {"type": "png", "path": "widgets/dot.png"},
+    ]});
+    let spec = |extra: Value| {
+        let mut spec = json!({"title": "Markets", "run": ["sh", "widgets/markets.sh"]});
+        if let Value::Object(extra) = extra {
+            spec.as_object_mut().unwrap().extend(extra);
+        }
+        fs::write(folder.join("markets.json"), spec.to_string()).unwrap();
+    };
+    spec(json!({}));
+    // A frame, then, once told, an error and a line that isn't a frame.
+    let script = format!(
+        "echo $$ > started\nprintf '%s\\n' '{frame}'\nwhile [ ! -e go ]; do sleep 0.02; done\n\
+         echo warming >&2\necho nope\nexec sleep 60\n"
+    );
+    fs::write(folder.join("markets.sh"), script).unwrap();
+    let mut pane = rig.open(json!({"pane": "widget", "widget": "markets"}));
+
+    // Nothing runs before the user lets the project's widgets run.
+    assert!(matches!(pane.view.opened(), Cmd::Trust));
+    assert!(rig.draw(&mut pane, 80, 24).contains("Enter asks whether"));
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::Trust));
+    assert!(!pane.view.tend(&mut rig.shared) && !runs(&rig, "started"));
+    rig.shared.trusted = true;
+
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 120, 100).join("\n")
+    };
+    until("drawn", || {
+        screen(&mut rig, &mut pane).contains("hello from the widget")
+    });
+    let shown = screen(&mut rig, &mut pane);
+    for part in [
+        "BTC · 1d  +1.20%",
+        "-3.40%",
+        // The other heat map follows the selection, its legend that column's.
+        "1d: 300.0K",
+        "BTC · 1d  1.0M",
+        "61,234.50",
+        "Breadth 0.6200 ▲5.00%",
+        "SOL █",
+        "■ BTC  ■ ETH",
+        "last 2 +100.00%  high 3  low 0.5000",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    assert_eq!(pane.title(&rig.shared), "Markets");
+    rig.press(&mut pane, KeyCode::Right);
+    let shown = screen(&mut rig, &mut pane);
+    assert!(
+        shown.contains("BTC · 1w  -3.40%") && shown.contains("BTC · 1w  2.0M"),
+        "{shown}"
+    );
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+
+    // A line that isn't a frame says so, over the last one that was.
+    fs::write(rig.root.join("go"), "").unwrap();
+    until("refused", || {
+        screen(&mut rig, &mut pane).contains("Not a frame: not JSON")
+    });
+    assert!(screen(&mut rig, &mut pane).contains("hello from the widget"));
+
+    // Its program changed: it runs again, the old one ended. This one fails, and says why.
+    let second = r#"{"charts": [{"type": "text", "lines": ["second run"]}]}"#;
+    let script = format!("printf '%s\\n' '{second}'\necho 'no data for BTC' >&2\nexit 4\n");
+    fs::write(folder.join("markets.sh"), script).unwrap();
+    until("run again", || {
+        screen(&mut rig, &mut pane).contains("second run")
+    });
+    until("the first ended", || !runs(&rig, "started"));
+    until("failed", || {
+        screen(&mut rig, &mut pane).contains("It failed: no data for BTC")
+    });
+
+    // Its JSON changed: run every second, it's run again once it ends.
+    let script = "n=$(cat runs 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > runs\n\
+                  printf '{\"charts\": [{\"type\": \"text\", \"lines\": [\"run %s\"]}]}\\n' $n\n";
+    fs::write(folder.join("markets.sh"), script).unwrap();
+    spec(json!({"every": 1}));
+    until("run every second", || {
+        screen(&mut rig, &mut pane).contains("run 2")
+    });
+    assert!(!screen(&mut rig, &mut pane).contains("It failed"));
+    pane.close(&mut rig.shared);
 }
