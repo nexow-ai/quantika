@@ -265,13 +265,20 @@ fn the_library_lists_markets_by_category_region_and_words() {
 }
 
 #[test]
-fn a_tape_needs_a_venue_with_live_trades() {
+fn what_a_venue_does_not_have_is_said_without_asking_it() {
     let home = home("tape");
     for (args, why) in [
         (&["tape"][..], "usage: quantika-cli tape SYMBOL"),
         (&["tape", "SPY"], "Yahoo has no live trades"),
         (&["tape", "ibkr:SPY", "--json"], "bars here, not trades"),
         (&["tape", "kraken:XBT"], "no venue kraken"),
+        (&["tape", "deribit:BTC-PERPETUAL"], "not live trades"),
+        (&["tickers"], "usage: quantika-cli tickers VENUE"),
+        (&["tickers", "ibkr"], "ibkr doesn't list what it trades"),
+        (&["tickers", "dex:dogechain"], "there are solana, base"),
+        (&["options"], "usage: quantika-cli options SYMBOL"),
+        (&["options", "ibkr:SPY"], "options are on Deribit's coins"),
+        (&["bars", "dex:solana"], "a pool is dex:CHAIN:ADDRESS"),
     ] {
         let err = stderr(&cli(&home, args));
         assert!(err.contains(why), "{args:?}: {err}");

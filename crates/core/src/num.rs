@@ -138,6 +138,15 @@ impl Mul<f64> for Money {
     }
 }
 
+/// A count in a few columns: `950`, `12.3K`, `4.5M`, `9.2B`.
+pub fn compact(x: f64) -> String {
+    let units = [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")];
+    match units.into_iter().find(|(size, _)| x.abs() >= *size) {
+        Some((size, unit)) => format!("{:.1}{unit}", x / size),
+        None => format!("{x:.0}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +157,14 @@ mod tests {
         assert_eq!(Price::from_f64(47_937.1).to_string(), "47937.1");
         assert_eq!(Money(-3 * SCALE as i128).to_string(), "-3");
         assert_eq!(Price(1).to_string(), "0.000000001");
+    }
+
+    #[test]
+    fn counts_stay_short() {
+        assert_eq!(
+            [950.0, 12_345.0, 4.5e6, 9.2e9].map(compact),
+            ["950", "12.3K", "4.5M", "9.2B"]
+        );
     }
 
     #[test]

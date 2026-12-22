@@ -207,7 +207,8 @@ pub fn group(symbol: &str) -> Group {
             (Category::Commodities, "energy") => Group::Energy,
             (Category::Commodities, _) => Group::Agriculture,
             (Category::Futures, _) => Group::Futures,
-            (Category::Crypto | Category::CryptoFutures | Category::Memes, _) => Group::Crypto,
+            (Category::Crypto | Category::CryptoFutures, _) => Group::Crypto,
+            (Category::CryptoOptions | Category::Memes, _) => Group::Crypto,
             (Category::Stocks | Category::Etfs, _) => Group::Stocks,
         };
     }

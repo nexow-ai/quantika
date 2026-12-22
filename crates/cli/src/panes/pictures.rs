@@ -125,15 +125,6 @@ pub fn short(x: f64) -> String {
     format_price(x, decimals)
 }
 
-/// A count in a few columns: `950`, `12.3K`, `4.5M`, `9.2B`.
-pub fn compact(x: f64) -> String {
-    let units = [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")];
-    match units.into_iter().find(|(size, _)| x.abs() >= *size) {
-        Some((size, unit)) => format!("{:.1}{unit}", x / size),
-        None => format!("{x:.0}"),
-    }
-}
-
 /// Money in a column: 2 decimals, grouped by thousands, and `-` while unknown.
 pub fn money(x: f64) -> String {
     match x.is_finite() {
@@ -159,10 +150,6 @@ mod tests {
 
     #[test]
     fn columns_stay_short() {
-        assert_eq!(
-            [950.0, 12_345.0, 4.5e6, 9.2e9].map(compact),
-            ["950", "12.3K", "4.5M", "9.2B"]
-        );
         assert_eq!(short(1_465.780_805), "1,465.78");
         assert_eq!(short(152.0), "152");
         assert_eq!(short(5.548_685_953), "5.5487");

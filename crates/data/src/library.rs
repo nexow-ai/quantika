@@ -17,11 +17,13 @@ pub enum Category {
     Volatility,
     Crypto,
     CryptoFutures,
+    /// Coins, and what else there is on their exchanges, with options: each by what they're on.
+    CryptoOptions,
     Memes,
 }
 
 impl Category {
-    pub const ALL: [Category; 11] = [
+    pub const ALL: [Category; 12] = [
         Category::Indices,
         Category::Stocks,
         Category::Etfs,
@@ -32,6 +34,7 @@ impl Category {
         Category::Volatility,
         Category::Crypto,
         Category::CryptoFutures,
+        Category::CryptoOptions,
         Category::Memes,
     ];
 
@@ -48,6 +51,7 @@ impl Category {
             Category::Volatility => "volatility",
             Category::Crypto => "crypto",
             Category::CryptoFutures => "crypto-futures",
+            Category::CryptoOptions => "crypto-options",
             Category::Memes => "memes",
         }
     }
@@ -69,6 +73,7 @@ impl Category {
             Category::Volatility => ("≋", "Volatility"),
             Category::Crypto => ("₿", "Crypto"),
             Category::CryptoFutures => ("∞", "Crypto futures"),
+            Category::CryptoOptions => ("Θ", "Crypto options"),
             Category::Memes => ("☻", "Meme coins"),
         }
     }
@@ -228,8 +233,9 @@ static LIBRARY: LazyLock<Vec<Market>> = LazyLock::new(|| {
         .collect()
 });
 
+/// The first with each symbol: what has options is a market of its own before that.
 static BY_SYMBOL: LazyLock<HashMap<&str, &Market>> =
-    LazyLock::new(|| LIBRARY.iter().map(|m| (m.symbol, m)).collect());
+    LazyLock::new(|| LIBRARY.iter().rev().map(|m| (m.symbol, m)).collect());
 
 /// All of it: category by category, in each region the most important first.
 pub fn all() -> &'static [Market] {
@@ -275,14 +281,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_line_of_the_table_is_a_market_with_a_symbol_of_its_own() {
+    fn every_line_of_the_table_is_a_market_once_in_its_category() {
         let lines = (include_str!("library.tsv").lines()).filter(|line| !line.starts_with('#'));
         let mut symbols = HashSet::new();
         for line in lines {
             let market = Market::parse(line).unwrap_or_else(|| panic!("{line}"));
             let known = REGIONS.iter().any(|region| region.0 == market.region);
             assert!(known, "a region of {line}");
-            assert!(symbols.insert(market.symbol), "{} twice", market.symbol);
+            let once = symbols.insert((market.category, market.symbol));
+            assert!(once, "{} twice", market.symbol);
             for text in [market.symbol, market.label, market.name] {
                 assert!(!text.is_empty() && text.trim() == text, "{line}");
             }
@@ -327,6 +334,10 @@ mod tests {
         assert_eq!(found(None, Some("JP"), "nikkei 300"), ["^N300"]);
         assert_eq!(found(Some(Category::Indices), Some("NZ"), ""), ["^NZ50"]);
         assert!(found(Some(Category::Forex), None, "toyota").is_empty());
+        // Bitcoin's perpetual is a future, and what bitcoin's options are on.
+        let bitcoin = "deribit:BTC-PERPETUAL";
+        assert_eq!(find(bitcoin).unwrap().category, Category::CryptoFutures);
+        assert!(found(Some(Category::CryptoOptions), None, "bitcoin").contains(&bitcoin));
     }
 
     #[test]

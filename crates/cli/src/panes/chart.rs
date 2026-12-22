@@ -1,8 +1,9 @@
 //! A chart: one symbol at a timeframe of the row above it, as candles or a line.
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use quantika_core::num::compact;
 use quantika_core::time::{fmt_date, fmt_ts};
-use quantika_core::{Bar, Interval};
+use quantika_core::{Bar, Interval, resample};
 use quantika_data::yahoo::format_price;
 use quantika_engine::indicators::LowPass;
 use ratatui::Frame;
@@ -12,8 +13,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
-use super::bars::{Bars, DAILY, Key, TIMEFRAMES, resample};
-use super::pictures::{Pictures, compact};
+use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
+use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
 use crate::chart::{self, Plot};
 use crate::media;

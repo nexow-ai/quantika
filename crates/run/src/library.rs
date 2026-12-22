@@ -8,10 +8,12 @@ use std::thread;
 use std::time::Duration;
 
 use quantika_data::library::{self, Category, Market};
-use quantika_data::{Ticker, Watch, binance, hyperliquid, yahoo};
+use quantika_data::{Ticker, Watch, yahoo};
 use serde_json::{Value, json};
 
 use crate::commands::split_symbol;
+use crate::listings::{chain, tickers};
+use crate::say;
 
 pub const USAGE: &str = "library [CATEGORY] [--region R] [--find TEXT] [--json]
          The markets Quantika knows: its categories and their regions, or those of one category,
@@ -52,12 +54,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err("the library has no such market; any symbol of Yahoo's works too".into());
     }
     match (check, json) {
-        (true, _) => return checked(&markets),
-        (_, true) => println!("{}", as_json(&markets)),
-        _ if whole => print!("{}", overview()),
-        _ => print!("{}", listed(&markets)),
+        (true, _) => checked(&markets),
+        (_, true) => say(as_json(&markets)),
+        _ if whole => say(overview()),
+        _ => say(listed(&markets).trim_end()),
     }
-    Ok(())
 }
 
 fn as_json(markets: &[&Market]) -> Value {
@@ -81,7 +82,7 @@ fn overview() -> String {
         }
         text += "\n";
     }
-    text + &format!("{} markets\n", library::all().len())
+    text + &format!("{} markets", library::all().len())
 }
 
 /// `markets`, under their categories and regions.
@@ -110,6 +111,18 @@ fn checked(markets: &[&'static Market]) -> Result<(), String> {
     let mut wrong = check_yahoo(&yahoos)?;
     let mut trading: HashMap<&str, HashSet<String>> = HashMap::new();
     for market in venues {
+        if market.category == Category::CryptoOptions {
+            // As with Yahoo, asked for this many a venue is busy now and then.
+            let found = chain(market.symbol, None).or_else(|_| {
+                thread::sleep(Duration::from_secs(3));
+                chain(market.symbol, None)
+            });
+            if let Err(err) = found {
+                eprintln!("{err}");
+                wrong.push((market, Wrong::NoOptions));
+            }
+            continue;
+        }
         let (venue, _) = split_symbol(market.symbol)?;
         if !trading.contains_key(venue) {
             trading.insert(venue, names(tickers(venue)?));
@@ -134,6 +147,7 @@ fn checked(markets: &[&'static Market]) -> Result<(), String> {
 enum Wrong {
     Silent,
     Stale,
+    NoOptions,
     /// It has a price, but none from before: charts of it have nothing to show.
     NoHistory,
 }
@@ -143,6 +157,7 @@ impl Wrong {
         match self {
             Wrong::Silent => "no answer",
             Wrong::Stale => "hasn't traded in a month",
+            Wrong::NoOptions => "no options on it",
             Wrong::NoHistory => "a last price only, with no history",
         }
     }
@@ -150,15 +165,6 @@ impl Wrong {
 
 fn names(tickers: Vec<Ticker>) -> HashSet<String> {
     tickers.into_iter().map(|ticker| ticker.symbol).collect()
-}
-
-/// Everything `venue` trades.
-fn tickers(venue: &str) -> Result<Vec<Ticker>, String> {
-    match binance::Market::from_venue(venue) {
-        Some(market) => binance::tickers(market),
-        None if venue == hyperliquid::VENUE => hyperliquid::tickers(),
-        None => Err(format!("{venue} doesn't list what it trades")),
-    }
 }
 
 /// What's wrong with Yahoo's `markets`, in their order.

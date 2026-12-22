@@ -2,11 +2,15 @@
 
 pub mod alpaca;
 pub mod binance;
+pub mod binance_options;
 pub mod catalog;
+pub mod deribit;
+pub mod dex;
 pub mod hyperliquid;
 pub mod ibkr;
 pub mod library;
 pub mod oanda;
+pub mod options;
 pub mod store;
 pub mod ticks;
 pub mod ws;
@@ -15,7 +19,8 @@ pub mod yahoo;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use quantika_core::{Bar, Event, Instrument, InstrumentId, Ts};
+use quantika_core::time::now;
+use quantika_core::{Bar, Event, Instrument, InstrumentId, Interval, Ts, resample};
 use serde_json::Value;
 
 pub use catalog::{
@@ -48,16 +53,61 @@ pub struct History {
     pub bars: Vec<Bar>,
 }
 
+/// `interval`'s finished bars from `from`, where a source has none that long: put together from
+/// the shorter ones `history` gets it from a time on.
+fn made_of(
+    interval: Interval,
+    from: Ts,
+    history: impl FnOnce(Ts) -> std::result::Result<History, String>,
+) -> std::result::Result<History, String> {
+    let span = interval.nanos();
+    // From before the first one starts, or it'd be missing its first bars.
+    let mut made = history(from.max(span) - span)?;
+    made.bars = resample(&made.bars, span);
+    let now = now();
+    (made.bars).retain(|bar| bar.ts >= from && bar.ts + span <= now);
+    Ok(made)
+}
+
 /// A market's last 24 hours, as its venue sums up all it has in one answer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ticker {
     /// With the venue's prefix, as the commands take it.
     pub symbol: String,
     pub price: f64,
     /// In percent.
     pub change: f64,
-    /// What changed hands, in the quote currency.
+    /// What changed hands, in dollars, or in a coin worth one.
     pub turnover: f64,
+    /// What a perpetual's longs pay its shorts at the rate now, in percent a year.
+    pub funding: Option<f64>,
+    /// What's open, in the same.
+    pub open_interest: Option<f64>,
+    /// What it's called, where its symbol doesn't say: a DEX's pool.
+    pub name: String,
+}
+
+impl Ticker {
+    /// How many decimals show its price: two of a high one, four digits of a low one.
+    pub fn decimals(&self) -> usize {
+        match self.price.abs() {
+            high if high >= 1000.0 => 2,
+            unit if unit >= 1.0 => 4,
+            0.0 => 2,
+            // At -3 for thousandths: 0.001846.
+            low => (3.0 - low.log10().floor()).min(12.0) as usize,
+        }
+    }
+}
+
+/// A funding rate paid every so many `hours`, a fraction, as percent a year.
+fn yearly(rate: f64, hours: f64) -> f64 {
+    rate * 100.0 * 365.0 * 24.0 / hours
+}
+
+/// `json`'s rows, or none if it isn't a list.
+fn rows(json: &Value) -> &[Value] {
+    json.as_array().map_or(&[], Vec::as_slice)
 }
 
 /// `url`'s JSON, fetched with curl, as kalipso does, so plain requests need no TLS stack here.
@@ -169,6 +219,55 @@ pub(crate) fn next_poll(now: Ts, period: Ts, after: [Ts; 2]) -> Ts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_price_shows_digits_that_say_something() {
+        let decimals = |price| {
+            Ticker {
+                price,
+                ..Ticker::default()
+            }
+            .decimals()
+        };
+        let prices = [48_925.5, 61.8, 0.5, 0.001_845_9, 0.000_001_234, 0.0];
+        assert_eq!(prices.map(decimals), [2, 4, 4, 6, 9, 2]);
+    }
+
+    #[test]
+    fn bars_made_of_shorter_ones_are_whole() {
+        use quantika_core::time::{DAY, parse_date};
+        use quantika_core::{AssetClass, Price, Qty};
+        let from = parse_date("2026-12-09").unwrap(); // A Wednesday.
+        let days = |since: Ts| {
+            let mut days = Vec::new();
+            let mut day = since;
+            while day < now() {
+                days.push(Bar {
+                    ts: day,
+                    volume: Qty::from_f64(1.0),
+                    ..Bar::default()
+                });
+                day += DAY;
+            }
+            let instrument = Instrument {
+                id: InstrumentId(0),
+                symbol: "X".into(),
+                venue: "x".into(),
+                asset_class: AssetClass::Other,
+                currency: "USD".into(),
+                tick: Price::from_f64(0.01),
+                lot: Qty::from_f64(1.0),
+                multiplier: 1,
+                name: "X".into(),
+            };
+            let bars = days;
+            Ok(History { instrument, bars })
+        };
+        let weeks = made_of(Interval::W1, from, days).unwrap().bars;
+        assert_eq!(weeks[0].ts, parse_date("2026-12-14").unwrap());
+        assert!(weeks.iter().all(|week| week.volume == Qty::from_f64(7.0)));
+        assert!(weeks.last().unwrap().ts + 7 * DAY <= now(), "not this week");
+    }
+
     #[test]
     fn polls_follow_each_period_twice() {
         use quantika_core::time::{HOUR, MINUTE, SECOND, parse_date};

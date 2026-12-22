@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::ticks::Recorder;
 use crate::ws::{self, Message};
-use crate::{History, Ticker, caught_up, note};
+use crate::{History, Ticker, caught_up, note, rows, yearly};
 
 pub const VENUE: &str = "hyperliquid";
 /// Nanoseconds in a millisecond, Hyperliquid's unit of time.
@@ -67,8 +67,7 @@ pub fn tickers() -> Result<Vec<Ticker>, String> {
 
 /// The answer is a pair: the metadata, and each asset's state in the same order.
 fn parse_tickers(json: &Value) -> Vec<Ticker> {
-    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    (list(&json[0]["universe"]).iter().zip(&list(&json[1])))
+    (rows(&json[0]["universe"]).iter().zip(rows(&json[1])))
         .filter(|(asset, _)| asset["isDelisted"] != true)
         .filter_map(|(asset, state)| {
             let (price, before) = (number(&state["markPx"])?, number(&state["prevDayPx"])?);
@@ -77,6 +76,9 @@ fn parse_tickers(json: &Value) -> Vec<Ticker> {
                 price,
                 change: Some((price / before - 1.0) * 100.0).filter(|c| c.is_finite())?,
                 turnover: number(&state["dayNtlVlm"])?,
+                funding: number(&state["funding"]).map(|rate| yearly(rate, 1.0)),
+                open_interest: number(&state["openInterest"]).map(|open| open * price),
+                name: String::new(),
             })
         })
         .collect()
@@ -463,7 +465,10 @@ mod tests {
 
     #[test]
     fn tickers_are_of_what_can_be_traded() {
-        let state = |price: &str| json!({"markPx": price, "prevDayPx": "40.0", "dayNtlVlm": "9.5"});
+        let state = |price: &str| {
+            json!({"markPx": price, "prevDayPx": "40.0", "dayNtlVlm": "9.5", "openInterest": "3",
+                "funding": "0.0000125"})
+        };
         let json = json!([
             {"universe": [{"name": "MATIC", "isDelisted": true}, {"name": "kPEPE"}]},
             [state("1.0"), state("50.0")]
@@ -473,6 +478,9 @@ mod tests {
             price: 50.0,
             change: 25.0,
             turnover: 9.5,
+            funding: Some(yearly(0.0000125, 1.0)),
+            open_interest: Some(150.0),
+            name: String::new(),
         };
         assert_eq!(parse_tickers(&json), [ticker]);
     }

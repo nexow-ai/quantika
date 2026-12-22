@@ -1,0 +1,179 @@
+//! Binance's options, by REST: chains with what each is worth, its implied volatility and its
+//! greeks, and bars. Prices only, with no key: orders don't go there.
+
+use std::collections::HashMap;
+
+use quantika_core::time::{DAY, civil_from_days, now};
+use quantika_core::{AssetClass, Instrument, InstrumentId, Interval, Price, Qty, Ts};
+use serde_json::Value;
+
+use crate::options::{Chain, Contract, Greeks, eight_utc};
+use crate::{History, binance, rows};
+
+pub const VENUE: &str = "binance-options";
+const REST: &str = "https://eapi.binance.com/eapi/v1";
+
+fn number(value: &Value) -> Option<f64> {
+    value.as_str()?.parse().ok()
+}
+
+/// A price where 0 says there's none.
+fn some(value: &Value) -> Option<f64> {
+    number(value).filter(|&price| price > 0.0)
+}
+
+/// `symbol`'s finished `interval` bars from `from` to `to`: what Binance has of a contract's life.
+pub fn history(symbol: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
+    let (_, _, call) =
+        parse_name(symbol).ok_or_else(|| format!("Binance has no option {symbol}"))?;
+    let bars = binance::klines(REST, symbol, interval, from, to)?;
+    let coin = symbol.split('-').next().unwrap_or(symbol);
+    Ok(History {
+        instrument: Instrument {
+            id: InstrumentId(0),
+            symbol: symbol.to_owned(),
+            venue: VENUE.to_owned(),
+            asset_class: AssetClass::Other,
+            currency: "USDT".into(),
+            tick: Price::from_f64(0.001),
+            lot: Qty::from_f64(0.01),
+            multiplier: 1,
+            name: format!("{coin} {} {symbol}", if call { "call" } else { "put" }),
+        },
+        bars,
+    })
+}
+
+/// A contract's expiry, strike and whether it's a call, by its name: `BTC-261225-85000-C`.
+fn parse_name(name: &str) -> Option<(Ts, f64, bool)> {
+    let [_, date, strike, kind] = name.split('-').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let digits = |range: std::ops::Range<usize>| date.get(range)?.parse::<u32>().ok();
+    let (year, month, day) = (digits(0..2)?, digits(2..4)?, digits(4..6)?);
+    let expiry = eight_utc(2000 + i64::from(year), month, day);
+    Some((expiry, strike.parse().ok()?, kind == "C"))
+}
+
+/// The options on `underlying`, `BTCUSDT`, of every expiry, or of `expiry` with what's open of
+/// each, which is asked for an expiry at a time.
+pub fn chain(underlying: &str, expiry: Option<Ts>) -> Result<Chain, String> {
+    let index = binance::get(&format!("{REST}/index?underlying={underlying}"))?;
+    let price = number(&index["indexPrice"])
+        .ok_or_else(|| format!("Binance has no options on {underlying}"))?;
+    let coin = underlying.strip_suffix("USDT").unwrap_or(underlying);
+    let marks = binance::get(&format!("{REST}/mark"))?;
+    let tickers = binance::get(&format!("{REST}/ticker"))?;
+    let mut chain = parse_chain(&marks, &tickers, coin, price).only(expiry);
+    if let Some(expiry) = expiry {
+        let (year, month, day) = civil_from_days(expiry / DAY);
+        let open = binance::get(&format!(
+            "{REST}/openInterest?underlyingAsset={coin}&expiration={:02}{month:02}{day:02}",
+            year % 100
+        ));
+        // The rest is worth showing without it.
+        open_interest(&mut chain, &open.unwrap_or_default());
+    }
+    Ok(chain)
+}
+
+fn parse_chain(marks: &Value, tickers: &Value, coin: &str, price: f64) -> Chain {
+    let traded: HashMap<&str, &Value> = (rows(tickers).iter())
+        .filter_map(|row| Some((row["symbol"].as_str()?, row)))
+        .collect();
+    let contracts = rows(marks).iter().filter_map(|mark| {
+        let name = mark["symbol"].as_str()?;
+        if name.split('-').next() != Some(coin) {
+            return None;
+        }
+        let (expiry, strike, call) = parse_name(name)?;
+        let traded = traded.get(name).copied().unwrap_or(&Value::Null);
+        let greek = |field: &str| number(&mark[field]);
+        Some(Contract {
+            symbol: format!("{VENUE}:{name}"),
+            expiry,
+            strike,
+            call,
+            bid: some(&traded["bidPrice"]),
+            ask: some(&traded["askPrice"]),
+            last: some(&traded["lastPrice"]),
+            mark: number(&mark["markPrice"]),
+            iv: some(&mark["markIV"]),
+            volume: number(&traded["volume"]),
+            open_interest: None,
+            underlying: price,
+            greeks: greek("delta")
+                .zip(greek("gamma"))
+                .zip(greek("vega").zip(greek("theta")))
+                .map(|((delta, gamma), (vega, theta))| Greeks {
+                    delta,
+                    gamma,
+                    vega,
+                    theta,
+                }),
+        })
+    });
+    Chain::new(price, "USDT", contracts.filter(alive).collect())
+}
+
+/// Whether it's still to expire: Binance goes on listing one for a while after.
+fn alive(contract: &Contract) -> bool {
+    contract.expiry > now()
+}
+
+/// Puts what's open of each contract in `chain`.
+fn open_interest(chain: &mut Chain, json: &Value) {
+    for row in rows(json) {
+        let symbol = format!("{VENUE}:{}", row["symbol"].as_str().unwrap_or_default());
+        if let Some(contract) = chain.contracts.iter_mut().find(|c| c.symbol == symbol) {
+            contract.open_interest = number(&row["sumOpenInterest"]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quantika_core::time::{HOUR, parse_date};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_contract_s_name_says_what_it_is() {
+        let expiry = parse_date("2026-12-25").unwrap() + 8 * HOUR;
+        assert_eq!(
+            parse_name("BTC-261225-85000-C"),
+            Some((expiry, 85_000.0, true))
+        );
+        assert_eq!(parse_name("XRP-261225-1.25-P"), Some((expiry, 1.25, false)));
+        assert_eq!(parse_name("BTCUSDT"), None);
+    }
+
+    #[test]
+    fn a_chain_is_what_each_is_worth_with_what_traded() {
+        // As Binance sent them, but for the year: these never expire.
+        let marks = json!([
+            {"symbol": "BTC-991225-85000-C", "markPrice": "0.002", "bidIV": "-1.0",
+                "markIV": "1.463", "delta": "0.00000179", "theta": "-0.01094322", "gamma": "0.0",
+                "vega": "0.00034117"},
+            {"symbol": "ETH-991225-3000-C", "markPrice": "1.0", "markIV": "0.5"},
+            {"symbol": "BTC-201225-85000-C", "markPrice": "1.0", "markIV": "0.5"}
+        ]);
+        let tickers = json!([{"symbol": "BTC-991225-85000-C", "lastPrice": "10",
+            "bidPrice": "0", "askPrice": "10", "volume": "0.41"}]);
+        let mut chain = parse_chain(&marks, &tickers, "BTC", 48_743.35);
+        let [call] = &chain.contracts[..] else {
+            panic!("bitcoin's, and not expired: {chain:?}")
+        };
+        assert_eq!(
+            (call.bid, call.ask, call.last),
+            (None, Some(10.0), Some(10.0))
+        );
+        assert_eq!((call.iv, call.volume), (Some(1.463), Some(0.41)));
+        assert_eq!(call.greeks.unwrap().theta, -0.01094322);
+        let open = json!([{"symbol": "BTC-991225-85000-C", "sumOpenInterest": "418.09"},
+            {"symbol": "BTC-991225-1-P", "sumOpenInterest": "1"}]);
+        open_interest(&mut chain, &open);
+        assert_eq!(chain.contracts[0].open_interest, Some(418.09));
+    }
+}

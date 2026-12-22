@@ -17,7 +17,7 @@ use crate::theme::{self, RISE};
 
 /// Where data comes from and orders go: name, venue as symbols are prefixed with it, what it
 /// does, and whether it's here yet. The website reads these rows.
-const VENUE_ROWS: [(&str, &str, &str, bool); 8] = [
+const VENUE_ROWS: [(&str, &str, &str, bool); 11] = [
     ("Yahoo Finance", "", "quotes, bars", true),
     ("Binance spot", "binance", "bars, live feed, orders", true),
     (
@@ -27,11 +27,19 @@ const VENUE_ROWS: [(&str, &str, &str, bool); 8] = [
         true,
     ),
     (
+        "Binance options",
+        "binance-options",
+        "bars, chains, greeks",
+        true,
+    ),
+    (
         "Hyperliquid perps",
         "hyperliquid",
         "bars, live feed, orders",
         true,
     ),
+    ("Deribit", "deribit", "bars, chains, volatility", true),
+    ("DEX pools", "dex", "bars, trending", true),
     (
         "Alpaca US stocks",
         "alpaca",
@@ -54,11 +62,14 @@ const VENUE_ROWS: [(&str, &str, &str, bool); 8] = [
 ];
 
 /// The variable with each venue row's key, if it needs one.
-const VENUE_KEYS: [&str; 8] = [
+const VENUE_KEYS: [&str; 11] = [
     "",
     "QUANTIKA_BINANCE_KEY",
     "QUANTIKA_BINANCE_KEY",
+    "",
     "QUANTIKA_HYPERLIQUID_SECRET_FILE",
+    "",
+    "",
     "QUANTIKA_ALPACA_KEY",
     Env::Practice.token_var(),
     Env::Live.token_var(),

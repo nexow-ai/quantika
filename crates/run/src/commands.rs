@@ -11,7 +11,7 @@ use quantika_data::binance::{self, Market};
 use quantika_data::oanda::{self, Env};
 use quantika_data::ticks::{self, Ticks};
 use quantika_data::{Catalog, History, NewRun, Series, yahoo};
-use quantika_data::{alpaca, hyperliquid, ibkr};
+use quantika_data::{alpaca, binance_options, deribit, dex, hyperliquid, ibkr};
 use quantika_engine::{Config, Ctx, Fees, Limits, Live, Replay, Report, Setup, Venue, stats};
 use quantika_exec::alpaca::Alpaca;
 use quantika_exec::binance::{Binance, Keys};
@@ -29,12 +29,14 @@ fn text<E: ToString>(err: E) -> String {
 }
 
 /// The venue and the symbol `text` names: `binance:BTCUSDT`, `binance-usdm:BTCUSDT` for
-/// Binance's futures, `hyperliquid:BTC` for Hyperliquid's, `alpaca:SPY` or `ibkr:SPY` for a US
-/// stock at Alpaca or Interactive Brokers, `oanda:EUR_USD` for OANDA's, or plain `SPY` for
-/// Yahoo.
+/// Binance's futures, `binance-options:BTC-270326-82000-C` for its options, `hyperliquid:BTC` for
+/// Hyperliquid's, `deribit:BTC-PERPETUAL` for Deribit's, `dex:solana:POOL` for a pool of a
+/// decentralized exchange, `alpaca:SPY` or `ibkr:SPY` for a US stock at Alpaca or Interactive
+/// Brokers, `oanda:EUR_USD` for OANDA's, or plain `SPY` for Yahoo.
 pub fn split_symbol(text: &str) -> Result<(&str, &str), String> {
     let mut venues: Vec<_> = Market::ALL.iter().map(|m| m.venue()).collect();
-    venues.extend([hyperliquid::VENUE, alpaca::VENUE, oanda::VENUE, ibkr::VENUE]);
+    venues.extend([binance_options::VENUE, hyperliquid::VENUE, deribit::VENUE]);
+    venues.extend([dex::VENUE, alpaca::VENUE, oanda::VENUE, ibkr::VENUE]);
     match text.split_once(':') {
         None => Ok((yahoo::VENUE, text)),
         Some((venue, symbol)) if venues.contains(&venue) => Ok((venue, symbol)),
@@ -53,13 +55,17 @@ pub fn label(instrument: &Instrument) -> String {
     }
 }
 
-/// `given`'s `interval` bars that opened in `from..to`, from Yahoo, Binance, Hyperliquid,
-/// Alpaca, OANDA or Interactive Brokers by its venue.
+/// `given`'s `interval` bars that opened in `from..to`, from its venue, or from Yahoo.
 pub fn history(given: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
     let (venue, symbol) = split_symbol(given)?;
     match Market::from_venue(venue) {
         Some(market) => binance::history(market, symbol, interval, from, to),
+        None if venue == binance_options::VENUE => {
+            binance_options::history(symbol, interval, from, to)
+        }
         None if venue == hyperliquid::VENUE => hyperliquid::history(symbol, interval, from, to),
+        None if venue == deribit::VENUE => deribit::history(symbol, interval, from, to),
+        None if venue == dex::VENUE => dex::history(symbol, interval, from, to),
         None if venue == alpaca::VENUE => alpaca::history(symbol, interval, from, to),
         None if venue == oanda::VENUE => oanda::history(symbol, interval, from, to),
         None if venue == ibkr::VENUE => ibkr::history(symbol, interval, from, to),
@@ -1933,6 +1939,7 @@ mod tests {
             split_symbol("binance-usdm:ETHUSDT"),
             Ok(("binance-usdm", "ETHUSDT"))
         );
+        assert_eq!(split_symbol("dex:solana:3EEz"), Ok(("dex", "solana:3EEz")));
         assert!(
             split_symbol("kraken:XBTUSD")
                 .unwrap_err()

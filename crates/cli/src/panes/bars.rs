@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use quantika_core::num::SCALE;
 use quantika_core::time::now;
-use quantika_core::{Bar, Interval, Price, Ts};
+use quantika_core::{Bar, Interval, Price};
 use quantika_data::Catalog;
 
 use crate::app::Event;
@@ -155,25 +155,6 @@ fn stored(catalog: &Catalog, (symbol, interval): &Key) -> Option<Bars> {
     })
 }
 
-/// `bars` merged into bars `span` long, each starting on a multiple of it since 1970 (UTC):
-/// the first's open, the highest high, the lowest low, the last's close and all the volume.
-pub fn resample(bars: &[Bar], span: Ts) -> Vec<Bar> {
-    let mut out: Vec<Bar> = Vec::with_capacity(bars.len() / 2 + 1);
-    for bar in bars {
-        let ts = bar.ts - bar.ts.rem_euclid(span);
-        match out.last_mut() {
-            Some(last) if last.ts == ts => {
-                last.high = last.high.max(bar.high);
-                last.low = last.low.min(bar.low);
-                last.close = bar.close;
-                last.volume += bar.volume;
-            }
-            _ => out.push(Bar { ts, ..*bar }),
-        }
-    }
-    out
-}
-
 /// How many decimals a tick has: 2 for 0.01.
 pub fn decimals(tick: Price) -> usize {
     let (mut step, mut decimals) = (tick.0.max(1), 0);
@@ -187,41 +168,6 @@ pub fn decimals(tick: Price) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quantika_core::Qty;
-    use quantika_core::time::HOUR;
-
-    fn bar(hour: i64, open: f64, high: f64, low: f64, close: f64) -> Bar {
-        Bar {
-            ts: hour * HOUR,
-            open: Price::from_f64(open),
-            high: Price::from_f64(high),
-            low: Price::from_f64(low),
-            close: Price::from_f64(close),
-            volume: Qty::from_f64(1.0),
-        }
-    }
-
-    #[test]
-    fn four_hours_of_hourly_bars_make_one() {
-        let hourly = [
-            bar(3, 9.0, 9.5, 8.0, 9.2), // The end of the 0:00 bar.
-            bar(4, 10.0, 11.0, 9.0, 10.5),
-            bar(5, 10.5, 12.0, 10.0, 11.0),
-            bar(7, 11.0, 11.5, 8.5, 9.0), // 6:00 is missing, as when a market is shut.
-            bar(8, 9.0, 9.0, 9.0, 9.0),
-        ];
-        let four = resample(&hourly, 4 * HOUR);
-        assert_eq!(four.len(), 3);
-        assert_eq!(four[0], Bar { ts: 0, ..hourly[0] });
-        let middle = four[1];
-        assert_eq!(middle.ts, 4 * HOUR);
-        assert_eq!(middle.open, Price::from_f64(10.0));
-        assert_eq!(middle.high, Price::from_f64(12.0));
-        assert_eq!(middle.low, Price::from_f64(8.5));
-        assert_eq!(middle.close, Price::from_f64(9.0));
-        assert_eq!(middle.volume, Qty::from_f64(3.0));
-        assert_eq!(four[2].ts, 8 * HOUR);
-    }
 
     #[test]
     fn a_tick_gives_its_decimals() {
@@ -285,7 +231,7 @@ mod tests {
             (Some("offline"), false)
         );
         assert!(!cache.tend(key.clone(), &catalog, &tx), "it just failed");
-        cache.on_bars(key.clone(), Ok((vec![bar(1, 1.0, 1.0, 1.0, 1.0)], 2)));
+        cache.on_bars(key.clone(), Ok((vec![Bar::default()], 2)));
         assert_eq!(cache.error(&key), None);
         assert!(!cache.tend(key.clone(), &catalog, &tx), "they're fresh");
         cache.refresh(&key);
