@@ -1,6 +1,7 @@
 # Every market Quantika knows from the start, most important first in each region.
 # category	region	symbol	label	name	sector
-# Made on 2026-12-22 out of Yahoo Finance's, Binance's, Hyperliquid's and CoinGecko's public listings.
+# Made on 2026-12-22 out of Yahoo Finance's, Binance's, Hyperliquid's, Deribit's and CoinGecko's public
+# listings.
 # `quantika-cli library check` asks each source for every symbol and names those that no longer answer.
 indices	world	^990100-USD-STRD	MSCIWORLD	MSCI World
 indices	world	^892400-USD-STRD	MSCIACWI	MSCI All Country World
@@ -6110,6 +6111,8 @@ volatility	US	VIXM	VIXM	ProShares VIX Mid-Term Futures
 volatility	JP	^NKVI.OS	NIKKEIVI	Nikkei volatility index
 volatility	IN	^INDIAVIX	INDIAVIX	India VIX
 volatility	AU	^AXVI	AVIX	S&P/ASX 200 volatility index
+volatility	deribit	deribit:BTC-DVOL	BTC DVOL	Deribit bitcoin volatility index
+volatility	deribit	deribit:ETH-DVOL	ETH DVOL	Deribit ether volatility index
 crypto	binance	binance:BTCUSDT	BTC	Bitcoin
 crypto	binance	binance:ETHUSDT	ETH	Ethereum
 crypto	binance	binance:ZECUSDT	ZEC	Zcash
@@ -6319,7 +6322,7 @@ crypto-futures	binance	binance-usdm:ANTUSDT	ANT	Anthropic, PBC perpetual	tradfi
 crypto-futures	binance	binance-usdm:SOLUSDT	SOL	Solana perpetual
 crypto-futures	binance	binance-usdm:NVDAUSDT	NVDA	NVIDIA perpetual	tradfi
 crypto-futures	binance	binance-usdm:SNDKUSDT	SNDK	Sandisk perpetual	tradfi
-crypto-futures	binance	binance-usdm:SOXSUSDT	SOXS	SOXS perpetual	tradfi
+crypto-futures	binance	binance-usdm:SOXSUSDT	SOXS	Direxion Daily Semiconductor Bear 3X Shares perpetual	tradfi
 crypto-futures	binance	binance-usdm:INITUSDT	INIT	Initia perpetual
 crypto-futures	binance	binance-usdm:HOMEUSDT	HOME	HOME perpetual
 crypto-futures	binance	binance-usdm:SKHYNIXUSDT	SKHYNIX	SK hynix perpetual	tradfi
@@ -6328,7 +6331,7 @@ crypto-futures	binance	binance-usdm:XAGUSDT	XAG	Silver perpetual	tradfi
 crypto-futures	binance	binance-usdm:SKYAIUSDT	SKYAI	SkyAI perpetual
 crypto-futures	binance	binance-usdm:XRPUSDT	XRP	XRP perpetual
 crypto-futures	binance	binance-usdm:HYPEUSDT	HYPE	Hyperliquid perpetual
-crypto-futures	binance	binance-usdm:KORUUSDT	KORU	KORU perpetual	tradfi
+crypto-futures	binance	binance-usdm:KORUUSDT	KORU	Direxion Daily MSCI South Korea Bull 3X Shares perpetual	tradfi
 crypto-futures	binance	binance-usdm:BZUSDT	BZ	Brent crude oil perpetual	tradfi
 crypto-futures	binance	binance-usdm:QQQUSDT	QQQ	Invesco QQQ Trust perpetual	tradfi
 crypto-futures	binance	binance-usdm:NEARUSDT	NEAR	NEAR Protocol perpetual
@@ -6355,7 +6358,7 @@ crypto-futures	binance	binance-usdm:SUIUSDT	SUI	Sui perpetual
 crypto-futures	binance	binance-usdm:SPYUSDT	SPY	State Street SPDR S&P 500 ETF Trust perpetual	tradfi
 crypto-futures	binance	binance-usdm:LINKUSDT	LINK	Chainlink perpetual
 crypto-futures	binance	binance-usdm:AMDUSDT	AMD	Advanced Micro Devices perpetual	tradfi
-crypto-futures	binance	binance-usdm:CRCLUSDT	CRCL	CRCL perpetual	tradfi
+crypto-futures	binance	binance-usdm:CRCLUSDT	CRCL	Circle Internet Group perpetual	tradfi
 crypto-futures	binance	binance-usdm:EWYUSDT	EWY	iShares MSCI South Korea ETF perpetual	tradfi
 crypto-futures	binance	binance-usdm:MINIMAXUSDT	MINIMAX	MINIMAX perpetual	tradfi
 crypto-futures	binance	binance-usdm:POWERUSDT	POWER	POWER perpetual
@@ -6515,7 +6518,7 @@ crypto-futures	binance	binance-usdm:LAUSDT	LA	LA perpetual
 crypto-futures	binance	binance-usdm:PHAUSDT	PHA	PHA perpetual
 crypto-futures	binance	binance-usdm:NIGHTUSDT	NIGHT	Midnight perpetual
 crypto-futures	binance	binance-usdm:FLUXUSDT	FLUX	FLUX perpetual
-crypto-futures	binance	binance-usdm:BERAUSDT	BERA	BERA perpetual
+crypto-futures	binance	binance-usdm:BERAUSDT	BERA	Berachain perpetual
 crypto-futures	binance	binance-usdm:TACUSDT	TAC	TAC perpetual
 crypto-futures	binance	binance-usdm:BIGTIMEUSDT	BIGTIME	BIGTIME perpetual
 crypto-futures	binance	binance-usdm:STXUSDT	STX	Stacks perpetual
@@ -6612,7 +6615,7 @@ crypto-futures	hyperliquid	hyperliquid:2Z	2Z	DoubleZero perpetual
 crypto-futures	hyperliquid	hyperliquid:ZK	ZK	ZKsync perpetual
 crypto-futures	hyperliquid	hyperliquid:VIRTUAL	VIRTUAL	Virtuals Protocol perpetual
 crypto-futures	hyperliquid	hyperliquid:AR	AR	Arweave perpetual
-crypto-futures	hyperliquid	hyperliquid:BERA	BERA	BERA perpetual
+crypto-futures	hyperliquid	hyperliquid:BERA	BERA	Berachain perpetual
 crypto-futures	hyperliquid	hyperliquid:SEI	SEI	Sei perpetual
 crypto-futures	hyperliquid	hyperliquid:COMP	COMP	Compound perpetual
 crypto-futures	hyperliquid	hyperliquid:ETC	ETC	Ethereum Classic perpetual
@@ -6630,6 +6633,94 @@ crypto-futures	hyperliquid	hyperliquid:CHIP	CHIP	USD.AI perpetual
 crypto-futures	hyperliquid	hyperliquid:IOTA	IOTA	IOTA perpetual
 crypto-futures	hyperliquid	hyperliquid:ACE	ACE	ACE perpetual
 crypto-futures	hyperliquid	hyperliquid:AIXBT	AIXBT	aixbt perpetual
+crypto-futures	deribit	deribit:BTC-PERPETUAL	BTC	Bitcoin perpetual, settled in BTC
+crypto-futures	deribit	deribit:ETH-PERPETUAL	ETH	Ethereum perpetual, settled in ETH
+crypto-futures	deribit	deribit:BTC_USDC-PERPETUAL	BTC/USDC	Bitcoin perpetual
+crypto-futures	deribit	deribit:SOL_USDC-PERPETUAL	SOL	Solana perpetual
+crypto-futures	deribit	deribit:ETH_USDC-PERPETUAL	ETH/USDC	Ethereum perpetual
+crypto-futures	deribit	deribit:ZEC_USDC-PERPETUAL	ZEC	Zcash perpetual
+crypto-futures	deribit	deribit:XRP_USDC-PERPETUAL	XRP	XRP perpetual
+crypto-futures	deribit	deribit:NVDA_USDC-PERPETUAL	NVDA	NVIDIA perpetual	tradfi
+crypto-futures	deribit	deribit:SOXL_USDC-PERPETUAL	SOXL	Direxion Daily Semiconductor Bull 3X Shares perpetual	tradfi
+crypto-futures	deribit	deribit:QQQ_USDC-PERPETUAL	QQQ	Invesco QQQ Trust perpetual	tradfi
+crypto-futures	deribit	deribit:NATGAS_USDC-PERPETUAL	NATGAS	Natural gas perpetual	tradfi
+crypto-futures	deribit	deribit:HYPE_USDC-PERPETUAL	HYPE	Hyperliquid perpetual
+crypto-futures	deribit	deribit:ANT_USDC-PERPETUAL	ANT	Anthropic, PBC perpetual	tradfi
+crypto-futures	deribit	deribit:NIGHT_USDC-PERPETUAL	NIGHT	Midnight perpetual
+crypto-futures	deribit	deribit:MU_USDC-PERPETUAL	MU	Micron Technology perpetual	tradfi
+crypto-futures	deribit	deribit:BRENTOIL_USDC-PERPETUAL	BRENTOIL	Brent crude oil perpetual	tradfi
+crypto-futures	deribit	deribit:SNXX_USDC-PERPETUAL	SNXX	SNXX perpetual	tradfi
+crypto-futures	deribit	deribit:META_USDC-PERPETUAL	META	Meta Platforms perpetual	tradfi
+crypto-futures	deribit	deribit:SOXS_USDC-PERPETUAL	SOXS	Direxion Daily Semiconductor Bear 3X Shares perpetual	tradfi
+crypto-futures	deribit	deribit:AVAX_USDC-PERPETUAL	AVAX	Avalanche perpetual
+crypto-futures	deribit	deribit:LTC_USDC-PERPETUAL	LTC	Litecoin perpetual
+crypto-futures	deribit	deribit:SILVER_USDC-PERPETUAL	SILVER	Silver perpetual	tradfi
+crypto-futures	deribit	deribit:COIN50_USDC-PERPETUAL	COIN50	Coinbase 50 index perpetual
+crypto-futures	deribit	deribit:ADA_USDC-PERPETUAL	ADA	Cardano perpetual
+crypto-futures	deribit	deribit:GOLD_USDC-PERPETUAL	GOLD	Gold perpetual	tradfi
+crypto-futures	deribit	deribit:ENA_USDC-PERPETUAL	ENA	Ethena perpetual
+crypto-futures	deribit	deribit:LITE_USDC-PERPETUAL	LITE	Lumentum Holdings perpetual	tradfi
+crypto-futures	deribit	deribit:WLD_USDC-PERPETUAL	WLD	Worldcoin perpetual
+crypto-futures	deribit	deribit:ONDO_USDC-PERPETUAL	ONDO	Ondo perpetual
+crypto-futures	deribit	deribit:TSLA_USDC-PERPETUAL	TSLA	Tesla perpetual	tradfi
+crypto-futures	deribit	deribit:WTIOIL_USDC-PERPETUAL	WTIOIL	WTI crude oil perpetual	tradfi
+crypto-futures	deribit	deribit:GOOGL_USDC-PERPETUAL	GOOGL	Alphabet perpetual	tradfi
+crypto-futures	deribit	deribit:HBAR_USDC-PERPETUAL	HBAR	Hedera perpetual
+crypto-futures	deribit	deribit:AMD_USDC-PERPETUAL	AMD	Advanced Micro Devices perpetual	tradfi
+crypto-futures	deribit	deribit:ALGO_USDC-PERPETUAL	ALGO	Algorand perpetual
+crypto-futures	deribit	deribit:NEAR_USDC-PERPETUAL	NEAR	NEAR Protocol perpetual
+crypto-futures	deribit	deribit:AAVE_USDC-PERPETUAL	AAVE	Aave perpetual
+crypto-futures	deribit	deribit:MSTR_USDC-PERPETUAL	MSTR	Strategy perpetual	tradfi
+crypto-futures	deribit	deribit:1000SHIB_USDC-PERPETUAL	1000SHIB	1,000 Shiba Inu perpetual
+crypto-futures	deribit	deribit:W_USDC-PERPETUAL	W	Wormhole perpetual
+crypto-futures	deribit	deribit:SKHY_USDC-PERPETUAL	SKHY	SK hynix perpetual	tradfi
+crypto-futures	deribit	deribit:SPCX_USDC-PERPETUAL	SPCX	Space Exploration Technologies perpetual	tradfi
+crypto-futures	deribit	deribit:DASH_USDC-PERPETUAL	DASH	Dash perpetual
+crypto-futures	deribit	deribit:STRK_USDC-PERPETUAL	STRK	Starknet perpetual
+crypto-futures	deribit	deribit:EWY_USDC-PERPETUAL	EWY	iShares MSCI South Korea ETF perpetual	tradfi
+crypto-futures	deribit	deribit:SNDK_USDC-PERPETUAL	SNDK	Sandisk perpetual	tradfi
+crypto-futures	deribit	deribit:KORU_USDC-PERPETUAL	KORU	Direxion Daily MSCI South Korea Bull 3X Shares perpetual	tradfi
+crypto-futures	deribit	deribit:OP_USDC-PERPETUAL	OP	Optimism perpetual
+crypto-futures	deribit	deribit:VVV_USDC-PERPETUAL	VVV	Venice Token perpetual
+crypto-futures	deribit	deribit:ETC_USDC-PERPETUAL	ETC	Ethereum Classic perpetual
+crypto-futures	deribit	deribit:TAO_USDC-PERPETUAL	TAO	Bittensor perpetual
+crypto-futures	deribit	deribit:CRV_USDC-PERPETUAL	CRV	Curve DAO perpetual
+crypto-futures	deribit	deribit:RENDER_USDC-PERPETUAL	RENDER	Render perpetual
+crypto-futures	deribit	deribit:SPY_USDC-PERPETUAL	SPY	State Street SPDR S&P 500 ETF Trust perpetual	tradfi
+crypto-futures	deribit	deribit:BCH_USDC-PERPETUAL	BCH	Bitcoin Cash perpetual
+crypto-futures	deribit	deribit:CRCL_USDC-PERPETUAL	CRCL	Circle Internet Group perpetual	tradfi
+crypto-futures	deribit	deribit:EURC_USDC-PERPETUAL	EURC	Euro Coin perpetual
+crypto-futures	deribit	deribit:TSM_USDC-PERPETUAL	TSM	Taiwan Semiconductor Manufacturing perpetual	tradfi
+crypto-futures	deribit	deribit:INTC_USDC-PERPETUAL	INTC	Intel perpetual	tradfi
+crypto-futures	deribit	deribit:DELL_USDC-PERPETUAL	DELL	Dell Technologies perpetual	tradfi
+crypto-futures	deribit	deribit:NET_USDC-PERPETUAL	NET	Cloudflare perpetual	tradfi
+crypto-futures	deribit	deribit:AAPL_USDC-PERPETUAL	AAPL	Apple perpetual	tradfi
+crypto-futures	deribit	deribit:BERA_USDC-PERPETUAL	BERA	Berachain perpetual
+crypto-futures	deribit	deribit:CBRS_USDC-PERPETUAL	CBRS	Cerebras Systems perpetual	tradfi
+crypto-futures	deribit	deribit:FIL_USDC-PERPETUAL	FIL	Filecoin perpetual
+crypto-futures	deribit	deribit:DOGE_USDC-PERPETUAL	DOGE	Dogecoin perpetual
+crypto-futures	deribit	deribit:DOT_USDC-PERPETUAL	DOT	Polkadot perpetual
+crypto-futures	deribit	deribit:1000PEPE_USDC-PERPETUAL	1000PEPE	1,000 Pepe perpetual
+crypto-futures	deribit	deribit:AVGO_USDC-PERPETUAL	AVGO	Broadcom perpetual	tradfi
+crypto-futures	deribit	deribit:MRVL_USDC-PERPETUAL	MRVL	Marvell Technology perpetual	tradfi
+crypto-futures	deribit	deribit:PUMP_USDC-PERPETUAL	PUMP	Pump.fun perpetual
+crypto-options	deribit	deribit:BTC-PERPETUAL	BTC	Bitcoin options, settled in BTC
+crypto-options	deribit	deribit:ETH-PERPETUAL	ETH	Ethereum options, settled in ETH
+crypto-options	deribit	deribit:BTC_USDC-PERPETUAL	BTC/USDC	Bitcoin options, settled in USDC
+crypto-options	deribit	deribit:ETH_USDC-PERPETUAL	ETH/USDC	Ethereum options, settled in USDC
+crypto-options	deribit	deribit:HYPE_USDC-PERPETUAL	HYPE/USDC	Hyperliquid options, settled in USDC
+crypto-options	deribit	deribit:SOL_USDC-PERPETUAL	SOL/USDC	Solana options, settled in USDC
+crypto-options	deribit	deribit:XRP_USDC-PERPETUAL	XRP/USDC	XRP options, settled in USDC
+crypto-options	deribit	deribit:AVAX_USDC-PERPETUAL	AVAX/USDC	Avalanche options, settled in USDC
+crypto-options	deribit	deribit:TRX_USDC-PERPETUAL	TRX/USDC	TRON options, settled in USDC
+crypto-options	binance	binance-usdm:BTCUSDT	BTC	Bitcoin options
+crypto-options	binance	binance-usdm:ETHUSDT	ETH	Ethereum options
+crypto-options	binance	binance-usdm:SOLUSDT	SOL	Solana options
+crypto-options	binance	binance-usdm:BNBUSDT	BNB	BNB options
+crypto-options	binance	binance-usdm:XAUUSDT	XAU	Gold options
+crypto-options	binance	binance-usdm:XRPUSDT	XRP	XRP options
+crypto-options	binance	binance-usdm:DOGEUSDT	DOGE	Dogecoin options
+crypto-options	binance	binance-usdm:XAGUSDT	XAG	Silver options
 memes	binance	binance:DOGEUSDT	DOGE	Dogecoin
 memes	binance	binance:PEPEUSDT	PEPE	Pepe
 memes	binance	binance:PUMPUSDT	PUMP	Pump.fun
