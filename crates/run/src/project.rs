@@ -324,7 +324,21 @@ impl Running {
 
 /// Starts `quantika` with `args` in `root`, in a process group of its own.
 pub fn start(quantika: &Path, root: &Path, args: &[&str]) -> Result<Asked, String> {
-    let child = Command::new(quantika)
+    start_without(quantika, root, args, &[])
+}
+
+/// As [`start`], with the environment variables `hidden` left out of its own.
+pub fn start_without(
+    program: &Path,
+    root: &Path,
+    args: &[&str],
+    hidden: &[&str],
+) -> Result<Asked, String> {
+    let mut command = Command::new(program);
+    for var in hidden {
+        command.env_remove(var);
+    }
+    let child = command
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
@@ -332,7 +346,7 @@ pub fn start(quantika: &Path, root: &Path, args: &[&str]) -> Result<Asked, Strin
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
-        .map_err(|err| format!("{}: {err}", quantika.display()))?;
+        .map_err(|err| format!("{}: {err}", program.display()))?;
     let running = Running(Arc::new(Mutex::new(Some(child.id()))));
     Ok(Asked { child, running })
 }

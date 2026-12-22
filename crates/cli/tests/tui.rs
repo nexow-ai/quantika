@@ -933,6 +933,48 @@ fn a_project_starts_from_the_shared_data_and_then_keeps_its_own() {
 }
 
 #[test]
+fn a_project_s_keys_reach_quantika_cli_but_never_a_terminal_s_shell() {
+    let desk = Desk::new("keys");
+    // A key kept outside the project, its secret typed in, and the project naming it.
+    let mut set = std::process::Command::new(env!("CARGO_BIN_EXE_quantika-cli"))
+        .args([
+            "keys", "set", "practice", "--venue", "oanda", "--key", "101-1",
+        ])
+        .env_clear()
+        .env("HOME", desk.0.join("home"))
+        .env("XDG_CONFIG_HOME", desk.0.join("config"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    set.stdin.take().unwrap().write_all(b"token-123\n").unwrap();
+    assert!(set.wait().unwrap().success());
+    let connections = json!({"connections": {"oanda": {"test": "practice"}}});
+    fs::write(
+        desk.project().join("quantika.json"),
+        connections.to_string(),
+    )
+    .unwrap();
+
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Terminal").sees("$ ");
+    // The stub curl, not the login shell's: no network.
+    let path = format!("PATH={}:$PATH", desk.bin().display());
+    tui.send(&path).send(ENTER);
+    tui.send(&format!("q={}", env!("CARGO_BIN_EXE_quantika-cli")))
+        .send(ENTER);
+    tui.send("clear; $q keys; echo oanda vars: $(env | grep -c QUANTIKA_OANDA)")
+        .send(ENTER);
+    tui.sees("practice             oanda        101-…")
+        .sees("oanda vars: 0");
+    // Its own quantika-cli takes the key from the project, and goes as far as asking OANDA.
+    tui.send("$q oanda accounts 2>&1 | tail -1").send(ENTER);
+    tui.sees("Could not resolve host");
+    assert!(!tui.text().contains("token-123") && !tui.text().contains("needs QUANTIKA"));
+    tui.quit();
+}
+
+#[test]
 fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
     let desk = Desk::new("typed");
     let tui = desk.start();

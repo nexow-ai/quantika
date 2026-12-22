@@ -160,7 +160,8 @@ pub fn spec(root: &Path, name: &str) -> Result<Spec, String> {
 /// Starts `spec`'s program in the project in `root`, in a process group of its own.
 pub fn start(root: &Path, spec: &Spec) -> Result<Asked, String> {
     let args: Vec<&str> = spec.run[1..].iter().map(String::as_str).collect();
-    project::start(Path::new(&spec.run[0]), root, &args)
+    // Without the keys the project's connections put in this one's environment.
+    project::start_without(Path::new(&spec.run[0]), root, &args, crate::keys::applied())
 }
 
 /// The files of the project's that its program reads, as far as `run` names them: they and its

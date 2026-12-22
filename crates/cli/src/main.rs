@@ -10,6 +10,7 @@ mod git;
 mod grid;
 mod heat;
 mod keymap;
+mod keys;
 mod layout;
 mod media;
 mod modal;
@@ -83,7 +84,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "app",
     "bars",
     "fetch",
@@ -97,16 +98,27 @@ const COMMANDS: [&str; 14] = [
     "tape",
     "oanda",
     "bench",
+    "keys",
     "widget",
 ];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some(command) if COMMANDS.contains(&command) => run(command, &args[1..]),
+        Some(command) if COMMANDS.contains(&command) => {
+            let here = std::env::current_dir().ok();
+            let rest = args[1..].to_vec();
+            // The keys the project names, the live ones only for a run with real money.
+            let live = command == "live" && rest.iter().any(|arg| arg == "--mainnet");
+            if let Some(here) = &here {
+                // SAFETY: no other thread has started yet.
+                unsafe { keys::apply(here, &keys::ALL, live) };
+            }
+            run(command, &rest)
+        }
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
@@ -115,7 +127,8 @@ fn main() -> ExitCode {
                 quantika_run::tape::USAGE,
                 oanda::USAGE,
                 control::USAGE,
-                widget::USAGE
+                widget::USAGE,
+                keys::USAGE
             );
             Ok(())
         }
@@ -207,6 +220,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "app" => control::command(args),
         "bars" => bars(args),
         "widget" => widget::command(args),
+        "keys" => keys::command(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {
@@ -414,6 +428,10 @@ fn event_loop(
     root: PathBuf,
     catalog: Catalog,
 ) -> io::Result<Option<Option<PathBuf>>> {
+    // OANDA's keys, for its account panes, which ask it from here: the programs the app starts
+    // put the project's in their own environments.
+    // SAFETY: before this process starts any thread.
+    unsafe { keys::apply(&root, &["oanda"], false) };
     let (tx, rx) = mpsc::sync_channel(CHANNEL_SIZE);
     let input = tx.clone();
     thread::spawn(move || {
