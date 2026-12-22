@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use quantika_core::time::{DAY, SECOND, now};
 use quantika_core::{Event, InstrumentId, Interval, Price, Quote, Side, Trade, Ts};
 use quantika_data::binance::{self, Market};
-use quantika_data::{alpaca, hyperliquid, ibkr, oanda, yahoo};
+use quantika_data::{alpaca, binance_options, deribit, dex, hyperliquid, ibkr, oanda, yahoo};
 use serde_json::{Value, json};
 
 use crate::commands::split_symbol;
@@ -157,6 +157,9 @@ pub fn check(symbol: &str) -> Result<(), String> {
             "Yahoo has no live trades: name a venue's, like alpaca:{symbol} or binance:BTCUSDT"
         )),
         (ibkr::VENUE, _) => Err("Interactive Brokers sends bars here, not trades".into()),
+        (venue @ (binance_options::VENUE | deribit::VENUE | dex::VENUE), _) => {
+            Err(format!("{venue} sends prices here, not live trades"))
+        }
         (_, "") => Err(format!("{symbol} which?")),
         _ => Ok(()),
     }
