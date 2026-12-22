@@ -111,12 +111,14 @@ pub enum OnBar {
 
 impl Win {
     pub fn new(event_loop: &ActiveEventLoop) -> Result<Win, Box<dyn Error>> {
-        // No frame, as the app fills it: the desktop's own keys move it.
+        // No frame, as the app fills it: the desktop's own keys move it. It opens filling the
+        // screen, and Alt+Enter brings it down to its size.
         let attributes = WindowAttributes::default()
             .with_title("Quantika")
             .with_decorations(false)
             .with_transparent(true)
-            .with_inner_size(LogicalSize::new(1280, 800));
+            .with_inner_size(LogicalSize::new(1280, 800))
+            .with_maximized(true);
         // By this name the desktop finds its menu entry, and so its icon.
         let attributes = WindowAttributesExtX11::with_name(attributes, "quantika", "quantika");
         let attributes = WindowAttributesExtWayland::with_name(attributes, "quantika", "quantika");
