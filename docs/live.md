@@ -5,8 +5,9 @@ quantika-cli live NAME --symbols binance:A,B [--interval 1m] [--from YYYY-MM-DD]
                        [--paper | --mainnet] [backtest's options…] [param=value…]
 ```
 
-A live run trades a registered strategy on Binance, spot or USDⓈ-M futures, or on
-[OANDA](#oanda), through the same engine a backtest uses, until Ctrl+C or SIGTERM. Stopping it keeps the run in the catalog like a
+A live run trades a registered strategy on Binance, spot or USDⓈ-M futures, on Hyperliquid,
+Alpaca, Interactive Brokers or [OANDA](#oanda), through the same engine a backtest uses, until
+Ctrl+C or SIGTERM. Stopping it keeps the run in the catalog like a
 backtest, with its equity curve and fills.
 
 ## Three modes
@@ -18,7 +19,9 @@ backtest, with its equity curve and fills.
 | `--mainnet` | Binance, with real money | Binance's production feed | Mainnet keys |
 
 A testnet or mainnet run starts from what the Binance account holds; `--cash` sets only a
-`--paper` run's starting cash. The TUI asks you to type `yes` before it starts a `--mainnet` run.
+`--paper` run's starting cash. The app asks you to type `yes` before it starts a `--mainnet` run,
+and so does a `--mainnet` run started in one of its terminal panes, by you or by an agent: it
+waits for your yes in the app, which an agent driving the app can't give.
 
 ## Keys
 
@@ -40,6 +43,32 @@ openssl pkey -in ~/.config/quantika/binance.pem -pubout   # register this with B
 
 Testnet and mainnet keys are separate. See [SECURITY.md](../SECURITY.md#exchange-keys) for how to
 scope a mainnet key.
+
+### Kept by Quantika, named by the project
+
+Instead of variables, `quantika-cli keys set` keeps a key in `~/.config/quantika/keys`, in a folder
+only you can open, asking for its secret without showing it, or copying it from a file:
+
+```sh
+quantika-cli keys set bn-test --venue binance --key "$API_KEY" --secret-file ~/binance-test.pem
+quantika-cli keys set practice --venue oanda --key 101-004-1234567-001   # asks for the token
+quantika-cli keys                                                        # names, never secrets
+```
+
+The key is the API key for Binance and Alpaca, and the account for OANDA and Hyperliquid. A
+project's `quantika.json`, safe to commit, names the keys it uses, one for its test accounts and
+one for its live ones, and IBKR's Gateway:
+
+```json
+{"connections": {"binance": {"test": "bn-test", "live": "bn-main"},
+                 "oanda": {"test": "practice", "live": "oanda-live"},
+                 "ibkr": {"address": "127.0.0.1:4002", "account": "DU1234567"}}}
+```
+
+Every `quantika-cli` run in the project puts them in the variables above: the live keys only for
+`live --mainnet`, and for `portfolio --live`, which reads what the live accounts hold. A variable
+you set yourself wins. The app's terminal panes and widgets never get the keys, so an agent's
+shell never sees a secret; a `quantika-cli` the agent runs reads them from the project.
 
 ## OANDA
 
@@ -84,9 +113,8 @@ quantika-cli oanda --live transactions-since id=1200
 quantika-cli oanda price-stream instruments=EUR_USD   # until Ctrl+C
 ```
 
-In the TUI, Enter on *Oanda practice* or *Oanda live* in the Explorer's Venues tab opens the
-account in the Monitor: its balance, NAV and margin, its positions, trades and pending orders,
-read every 3 seconds. `x` closes the selected position or trade, or cancels the order, once you
+In the app, an Account pane shows the practice account, and `m` the live one: its balance, NAV
+and margin, its positions, trades and pending orders, read every 3 seconds. `x` closes the selected position or trade, or cancels the order, once you
 confirm, by typing `yes` on a live account.
 
 ## How a run goes
@@ -102,7 +130,7 @@ confirm, by typing `yes` on a live account.
    symbol is held in hedge mode, the run doesn't start and says why.
 4. **Live.** The engine takes events from Binance's feed — best bids and offers, trades, and bars as
    they close — and, outside paper runs, from the account's user data stream: fills, and orders
-   cancelled or refused. Every quote and trade is recorded to `$QUANTIKA_HOME/ticks/`
+   cancelled or refused. Every quote and trade is recorded to the project's `.quantika/ticks/`
    ([Data](./data.md#tick-files)). One WebSocket connection, logged on once with the Ed25519 key,
    places and cancels orders without signing each one.
 5. **Missed bars.** Whenever the bar stream connects, it first fetches from REST the bars that
@@ -142,16 +170,23 @@ A backtest with `--ticks` replays the quotes and trades live runs recorded, and 
 
 Paper runs fill on the live ticks with no latency, so a paper run and its replay fill alike.
 
-## The daemon and the TUI
+## Bots
 
-`quantika-cli live` is a process of its own, so closing the TUI never stops trading. It serves
-its run on a Unix socket, `$QUANTIKA_HOME/live.sock`, and there is one run at a time: a second
-`live` refuses to start while the socket answers.
+A project keeps its live runs by name, as bots: `bots/NAME.json` holds a run's words, those after
+`quantika-cli live`. In the Live pane, `w` keeps the run as a bot and `b` picks one to run next;
+`quantika-cli live NAME` runs one, with any words after its own, so `live NAME --mainnet` runs it
+with real money, once you say yes.
+
+## The daemon and the app
+
+`quantika-cli live` is a process of its own, so closing the app never stops trading. It serves
+its run on a Unix socket, `live.sock` in the project's `.quantika/`, and there is one run at a time
+in a project: a second `live` refuses to start while the socket answers.
 
 The terminal app starts runs from the footer's Runs popover (`Live run…`) as such processes
-(detached, in a process group of their own, printing to `$QUANTIKA_HOME/live.log`), follows one
-in a Monitor tab — its account, open orders, equity and log — attaches to a run already going when
-it starts, and stops one by asking it to.
+(detached, in a process group of their own, printing to `.quantika/live.log`), follows one in the
+Live pane — its account, open orders, equity and log — attaches to a run already going when it
+starts, and stops one by asking it to.
 
 The socket speaks JSON lines. On connecting, a client gets the whole run so far, then one update
 per change:
@@ -177,4 +212,3 @@ A client may send one line: `stop`. The types are `Run`, `Update` and `Snapshot`
 - OANDA's daily financing isn't counted as it's charged: a run's equity drifts from the account's
   NAV by it until a reconnect reads the account again. OANDA's bars come about 2 seconds after
   they close, not 100–200 ms.
-- Binance, Hyperliquid, Alpaca and OANDA are the venues. IBKR is planned.

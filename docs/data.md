@@ -2,25 +2,34 @@
 
 ## Where it lives
 
-Everything is under one folder, `$QUANTIKA_HOME`, or if that is unset `$XDG_DATA_HOME/quantika`,
-or `~/.local/share/quantika`:
+Each project keeps its data in its own folder, `.quantika/`, which has a `.gitignore` so git skips
+it:
 
 ```text
-$QUANTIKA_HOME/
-  catalog.db              SQLite: instruments, series, runs, fills, the watchlist
+<project>/.quantika/
+  catalog.db              SQLite: instruments, series, runs, fills, the watchlist, alerts
   bars/<interval>/<id>.bin  one file per instrument and interval
   ticks/<venue>/<SYMBOL>/<YYYY-MM-DD>.bin
                           the quotes and trades live runs received, or Binance's
                           archives held, one file per day (UTC)
-  live.sock               the live run's socket, while one runs
-  live.log                what the last live run started from the TUI printed
+  layout.json             the panes, as they were left
+  live.sock               the project's live run's socket, while one runs
+  live.log                what the last live run started from the app printed
 ```
 
-Point `QUANTIKA_HOME` somewhere else to keep separate sets of data, as the end-to-end tests do.
+The first time the app opens a project, its `.quantika/` starts as a copy of Quantika's shared
+data, `$XDG_DATA_HOME/quantika` or `~/.local/share/quantika`: the catalog copied whole, the bars
+copied, and recorded ticks linked rather than copied, as they can be large. Each project goes its
+own way from then on. `quantika-cli` run in any folder of a project uses its data: the nearest
+`.quantika/` up from where it runs, short of the home folder. Outside a project it uses the shared
+data, which is where the compiled strategies are kept too, in `build/`.
 
-The terminal app's settings and each project's session — its Terminal tabs and Monitor tabs — are
-not data, and live apart from it: `~/.config/quantika/config.json` and
-`~/.config/quantika/sessions/` (under `$XDG_CONFIG_HOME` if that is set).
+Point `QUANTIKA_HOME` somewhere else to use that folder instead, as the end-to-end tests do.
+
+The terminal app's settings are not data, and live apart from it, in
+`~/.config/quantika/config.json` (under `$XDG_CONFIG_HOME` if that is set). So do the venues'
+keys, in `~/.config/quantika/keys`, which a project's `quantika.json` names: see
+[Live trading](./live.md).
 
 ## Bar files
 
@@ -110,7 +119,8 @@ Markets close hours apart, so Tokyo's stocks seem to follow New York's less than
 | `series` | For each instrument and interval stored: first and last bar, bar count, source and when it was updated |
 | `runs` | Each backtest and live run: strategy, the command that ran it, its range, metrics and equity curve |
 | `fills` | Each run's fills |
-| `watchlist` | The Explorer's Watchlist tab; a new catalog starts with indices, rates, commodities, crypto and FX |
+| `watchlist` | The Watchlist pane's symbols; a new catalog starts with indices, rates, commodities, crypto and FX |
+| `alerts` | The Alerts pane's: a symbol, above or below a price, and when and where it fired |
 
 ## Symbols
 
@@ -119,7 +129,10 @@ Markets close hours apart, so Tokyo's stocks seem to follow New York's less than
 | `SYMBOL` | Yahoo Finance | `SPY`, `^GSPC`, `EURUSD=X`, `GC=F`, `BTC-USD` |
 | `binance:SYMBOL` | Binance spot | `binance:BTCUSDT` |
 | `binance-usdm:SYMBOL` | Binance USDⓈ-M futures | `binance-usdm:BTCUSDT` |
+| `hyperliquid:COIN` | Hyperliquid perpetuals | `hyperliquid:BTC` |
+| `alpaca:SYMBOL` | Alpaca: US stocks and ETFs | `alpaca:SPY` |
 | `oanda:INSTRUMENT` | OANDA: FX, metals and CFDs | `oanda:EUR_USD`, `oanda:XAU_USD` |
+| `ibkr:SYMBOL` | Interactive Brokers: US stocks | `ibkr:SPY` |
 
 ## What `fetch` does
 

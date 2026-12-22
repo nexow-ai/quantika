@@ -19,12 +19,12 @@
 | Crate | Holds |
 |---|---|
 | `quantika-core` | Fixed-point `Price`, `Qty` and `Money`; `Ts` and `Interval`; `Instrument`; `Bar`, `Quote`, `Trade` and the `Event` the engine is fed; `Order` and `Fill` |
-| `quantika-data` | The bar store and the SQLite catalog ([Data](./data.md)), and the connectors that bring data in: Yahoo history, Binance history and the Binance live feed |
+| `quantika-data` | The bar store and the SQLite catalog ([Data](./data.md)), where a project's data is, and the connectors that bring data in: Yahoo's history, and each venue's history and live feed |
 | `quantika-engine` | `Engine`, `Replay`, the simulated venue, the portfolio, risk limits and the metrics |
-| `quantika-exec` | The connectors that send orders out: Binance order entry, implementing the engine's `Venue` |
+| `quantika-exec` | The connectors that send orders out: Binance, Hyperliquid, Alpaca, OANDA and IBKR order entry, implementing the engine's `Venue`; and reading what an account holds, for the Portfolio |
 | `quantika-strategies` | The strategies that ship and their registry ([Strategies](./strategies.md)) |
 | `quantika-run` | The commands, the live daemon ([Live trading](./live.md)), and building a project's own strategies into a program that runs the same commands with them |
-| `quantika-cli` | The terminal app — Explorer, Terminal (shells and coding agents, each in a pty) and Monitor panes, with per-project sessions — and the command line. A command that needs one of the project's strategies becomes the project's program |
+| `quantika-cli` | The terminal app — panes split as the user likes and filled from a grid: charts, lists, runs, the live run, the portfolio, widgets, and shells and coding agents each in a pty, with the layout kept in the project — its socket for the agents in its terminals (`quantika-cli app`), the keys and connections, and the command line. A command that needs one of the project's strategies becomes the project's program |
 | `quantika` (desktop) | The app's own window: `quantika-cli` in a pty per project tab, drawn with OpenGL. It links none of the crates above |
 
 Feeds (data in) live in `data` and order adapters (data out) in `exec`, so a backtest never links
