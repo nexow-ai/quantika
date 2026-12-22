@@ -9,6 +9,8 @@ pub mod project;
 pub mod tape;
 
 use std::process::ExitCode;
+use std::fmt::Display;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
@@ -45,6 +47,15 @@ pub fn main(strategies: &'static [(&'static str, Entry)]) -> ExitCode {
 }
 
 /// Whether `args` ask for JSON, and the rest of them.
+/// Prints `text` and a newline, unless whoever reads it has left, as `head` does of a long list.
+pub fn say(text: impl Display) -> Result<(), String> {
+    let mut out = io::stdout().lock();
+    match writeln!(out, "{text}").and_then(|()| out.flush()) {
+        Err(err) if err.kind() != io::ErrorKind::BrokenPipe => Err(err.to_string()),
+        _ => Ok(()),
+    }
+}
+
 fn json_or_text(args: &[String]) -> (bool, Vec<String>) {
     let rest: Vec<String> = (args.iter().filter(|arg| *arg != "--json"))
         .cloned()

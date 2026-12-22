@@ -46,7 +46,7 @@ use crossterm::terminal::SetTitle;
 use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
 use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
-use quantika_run::{catalog, commands, live};
+use quantika_run::{catalog, commands, live, say};
 use serde_json::json;
 
 use app::{App, Event};
@@ -310,19 +310,15 @@ fn bars(args: &[String]) -> Result<(), String> {
             })
             .collect();
         let interval = interval.name();
-        println!(
-            "{}",
-            json!({"symbol": symbol, "interval": interval, "bars": bars})
-        );
-        return Ok(());
+        return say(json!({"symbol": symbol, "interval": interval, "bars": bars}));
     }
-    println!("time,open,high,low,close,volume");
+    let mut text = "time,open,high,low,close,volume".to_owned();
     for bar in &bars {
         let (open, high, low, close) = row(bar);
-        let volume = bar.volume.to_f64();
-        println!("{},{open},{high},{low},{close},{volume}", fmt_ts(bar.ts));
+        let (time, volume) = (fmt_ts(bar.ts), bar.volume.to_f64());
+        text += &format!("\n{time},{open},{high},{low},{close},{volume}");
     }
-    Ok(())
+    say(text)
 }
 
 /// The app, in `folder`, or with none from home or `/`, as the app's icon starts it, in the
