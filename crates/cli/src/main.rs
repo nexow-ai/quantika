@@ -2,6 +2,7 @@
 
 mod alerts;
 mod app;
+mod bots;
 mod chart;
 mod claude;
 mod control;
@@ -107,7 +108,14 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some(command) if COMMANDS.contains(&command) => {
             let here = std::env::current_dir().ok();
-            let rest = args[1..].to_vec();
+            // A bot of the project's, by name, as its words.
+            let rest = match command {
+                "live" => {
+                    let project = here.as_deref().and_then(keys::project);
+                    bots::expand(project.as_deref(), &args[1..])
+                }
+                _ => args[1..].to_vec(),
+            };
             // The keys the project names, the live ones only for a run with real money.
             let live = command == "live" && rest.iter().any(|arg| arg == "--mainnet");
             if let Some(here) = &here {

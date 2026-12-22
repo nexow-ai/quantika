@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
 use crate::alerts;
+use crate::bots;
 use crate::claude;
 use crate::commands;
 use crate::control;
@@ -2103,6 +2104,23 @@ impl App {
                 );
             }
             Cmd::More => self.open_popover(Popover::Actions),
+            Cmd::Bots => {
+                let bots = bots::list(&self.shared.root);
+                if bots.is_empty() {
+                    self.message = Some("No bots yet: w keeps the run above as one".into());
+                    return;
+                }
+                let items = bots
+                    .iter()
+                    .map(|(name, spec)| format!("{name}  {spec}"))
+                    .collect();
+                let title = "A bot of the project's, to run next";
+                self.modal = Some(Modal::pick(title, items, Then::Bot));
+            }
+            Cmd::SaveBot => {
+                let title = "Keep the run above as the bot named";
+                self.modal = Some(Modal::input(title, "", Then::SaveBot));
+            }
             Cmd::Trust if self.shared.trusted || self.modal.is_some() => {}
             Cmd::Trust => {
                 let title = TRUST.to_owned();
@@ -3291,6 +3309,21 @@ impl App {
             Then::Oanda(env, act) => self.oanda_act(env, act),
             Then::Allow(id) => self.allow(id, value.trim() == "yes"),
             Then::Trust => self.trust(),
+            Then::Bot => {
+                let name = value.split_whitespace().next().unwrap_or_default();
+                if let Some(spec) = bots::spec(&self.shared.root, name) {
+                    self.shared.live.spec = spec;
+                    self.message = Some(format!("Next run: the bot {name}. Enter starts it"));
+                }
+            }
+            Then::SaveBot => {
+                let name = value.trim();
+                let spec = self.shared.live.spec.clone();
+                self.message = Some(match bots::save(&self.shared.root, name, &spec) {
+                    Ok(()) => format!("Kept as bots/{name}.json: quantika-cli live {name} runs it"),
+                    Err(why) => why,
+                });
+            }
             Then::OandaLive(env, act) if value.trim() == "yes" => self.oanda_act(env, act),
             Then::OandaLive(..) => self.message = Some("Not done".into()),
             Then::DeleteRun(id) => {
@@ -4568,6 +4601,28 @@ mod tests {
         assert!(trusts(&config, &root) && !trusts(&config, &root.join("other")));
         rig.app.run(Cmd::Trust);
         assert!(rig.app.modal.is_none(), "asked no more");
+    }
+
+    #[test]
+    fn the_live_run_is_kept_as_a_bot_and_picked_back() {
+        let mut rig = Rig::new("bots");
+        rig.show(json!({ "pane": "live" }));
+        let spec = rig.app.shared.live.spec.clone();
+        rig.key(KeyCode::Char('b'), NONE);
+        assert!(rig.draw().contains("No bots yet"));
+        rig.key(KeyCode::Char('w'), NONE);
+        for c in "trend".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert!(rig.draw().contains("Kept as bots/trend.json"));
+        let kept = bots::spec(&rig.app.shared.root, "trend");
+        assert_eq!(kept.as_deref(), Some(spec.as_str()));
+        rig.app.shared.live.spec = "other words".into();
+        rig.key(KeyCode::Char('b'), NONE);
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.app.shared.live.spec, spec);
+        assert!(rig.draw().contains("Next run: the bot trend"));
     }
 
     #[test]

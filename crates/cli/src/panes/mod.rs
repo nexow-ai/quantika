@@ -361,6 +361,9 @@ pub enum Cmd {
     More,
     /// Asks the user whether the project's widgets may run its programs.
     Trust,
+    /// Asks which of the project's bots runs next, and the name to keep the next run by.
+    Bots,
+    SaveBot,
 }
 
 /// What more than one pane needs.
