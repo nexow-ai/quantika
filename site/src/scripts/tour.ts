@@ -60,18 +60,29 @@ async function type(set: (text: string) => void, text: string, ms = 40) {
 
 // ---- What the panes show ----
 
-const WATCH: [string, string, number][] = [
-  ['VIX', '15.82', -0.0412], ['SP500', '6,912.40', 0.0041], ['NASDAQ', '23,118.7', 0.0072], ['DAX', '24,301.5', -0.0008],
-  ['STOXX50', '5,612.20', 0.0011], ['NIKKEI', '49,870.1', 0.0153], ['US10Y', '4.1320', -0.0062], ['DXY', '98.412', 0.0019],
-  ['GOLD', '4,182.30', -0.0091], ['SILVER', '51.220', -0.0204], ['OIL', '66.840', 0.0117], ['BTC', '46,861.0', -0.0172],
-  ['ETH', '1,453.41', -0.0139], ['SOL', '138.920', 0.0088], ['EUR', '1.1712', -0.0021], ['JPY', '149.870', 0.0034],
+// In the app's groups: a title with its icon, then its markets.
+const WATCH: (string | [string, string, number])[] = [
+  '∑ Indices', ['SP500', '6,912.40', 0.0041], ['NASDAQ', '23,118.7', 0.0072], ['DAX', '24,301.5', -0.0008], ['NIKKEI', '49,870.1', 0.0153],
+  '≋ Volatility', ['VIX', '15.82', -0.0412],
+  '% Rates', ['US10Y', '4.1320', -0.0062],
+  '↔ Currencies', ['EURUSD', '1.1712', -0.0021], ['USDJPY', '149.870', 0.0034],
+  '◆ Metals', ['GOLD', '4,182.30', -0.0091],
+  'ϟ Energy', ['WTI', '66.840', 0.0117],
+  '₿ Crypto', ['BTC', '46,861.0', -0.0172], ['ETH', '1,453.41', -0.0139],
 ];
-const watchlist = (sel = -1) =>
-  '           price      D1\n' +
-  WATCH.map(([s, p, c], i) => {
+/** The watchlist with its `sel`th market selected: titles are never. */
+const watchlist = (sel = -1) => {
+  let at = -1;
+  const rows = WATCH.map((row) => {
+    if (typeof row === 'string') return `<b><span class="a">${row[0]}</span><span class="m">${row.slice(1)}</span></b>`;
+    const [s, p, c] = row;
     const line = `${s.padEnd(7)}${p.padStart(9)}  <span class="${c < 0 ? 'r' : 'g'}">${c < 0 ? '▼' : '▲'}${Math.abs(c * 100).toFixed(2)}%</span>`;
-    return i === sel ? `<span class="sel">${line.replace(/<[^>]+>/g, '')} </span>` : line;
-  }).join('\n');
+    return ++at === sel ? `<span class="sel">${line.replace(/<[^>]+>/g, '')} </span>` : line;
+  });
+  return '           price      D1\n' + rows.join('\n');
+};
+/** Where BTC is, which the tour charts. */
+const BTC = WATCH.filter((row) => typeof row !== 'string').findIndex(([s]) => s === 'BTC');
 
 /** Candles in cells: bodies of █, wicks of │, rising in cyan and falling in red, a price on the left. */
 function candles(seed: number, n = 52, h = 15, start = 46_000) {
@@ -187,12 +198,12 @@ const STEPS: Step[] = [
   },
   {
     chapter: 'chart',
-    caption: '<b>Alt+←</b> goes to the pane on the left. The Watchlist streams indices, rates, commodities, crypto and FX; <b>↓</b> picks one.',
+    caption: '<b>Alt+←</b> goes to the pane on the left. The Watchlist groups some 85 markets, from indices and rates to currencies, commodities, crypto and stocks; <b>↓</b> picks one.',
     hold: 700,
     async run() {
       await press('Alt+←');
       focus(1);
-      for (let i = 0; i <= 11; i++) {
+      for (let i = 0; i <= BTC; i++) {
         body(1, watchlist(i));
         await wait(70);
       }
