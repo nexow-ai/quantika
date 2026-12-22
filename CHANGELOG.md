@@ -4,6 +4,15 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.24.0](https://github.com/nexow-ai/quantika/compare/v0.23.0...v0.24.0) (2026-12-22)
+
+### Features
+
+* **cli:** a futuristic launchpad as the welcome ([f1c0b28](https://github.com/nexow-ai/quantika/commit/f1c0b28d5db3e772274e9bc1d84c01abb91edb4f))
+* **cli:** glass and glow themes, and backgrounds in a tabbed Theme popover ([ddd8d09](https://github.com/nexow-ai/quantika/commit/ddd8d09327217f6c227a4f9c159acd9635c8a212))
+* **desktop:** an opening intro with a synthesized sound ([4404c82](https://github.com/nexow-ai/quantika/commit/4404c8290fcaea61c8c290dc8884d1852574d7ba))
+* **desktop:** wallpapers and frosted glass behind the text ([de5136a](https://github.com/nexow-ai/quantika/commit/de5136a90b144c8d0df0eaa28ebb671c47f82a15))
+
 ## [0.24.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.23.0...v0.24.0-dev.1) (2026-12-22)
 
 ### Features
