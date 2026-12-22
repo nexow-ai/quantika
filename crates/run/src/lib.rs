@@ -3,6 +3,7 @@
 //! strategies are built into: see [`project`].
 
 pub mod commands;
+pub mod library;
 pub mod live;
 pub mod project;
 pub mod tape;
