@@ -20,7 +20,7 @@ use quantika_exec::ibkr::Ibkr;
 use quantika_exec::oanda::Oanda;
 use quantika_strategies::Entry;
 use rayon::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::project::Info;
 
@@ -1388,8 +1388,9 @@ pub const LIVE_USAGE: &str =
          assets or positions, and reads it again after a reconnect; --cash is for --paper. It
          won't trade an account already holding more in its symbols than --budget and
          --leverage allow, and ends once --max-drawdown has closed it out; --mainnet needs
-         both. One run at a time, which the TUI's Live tab attaches to, and starts as a process
-         of its own that outlives the TUI, logging to $QUANTIKA_HOME/live.log.";
+         both. One run at a time a project, which the app's Live pane attaches to, and starts
+         as a process of its own that outlives the app, logging to .quantika/live.log.
+         live NAME … runs the project's bot NAME, the words in bots/NAME.json, with any after.";
 
 /// The spec of the live run `words` describe, with 1m bars unless they say otherwise; the words
 /// it was parsed from, which leave out --paper and --mainnet; and whether they ask for those.
@@ -1743,6 +1744,21 @@ pub fn report_text(ran: &Ran) -> String {
 }
 
 /// The catalog's series, one a line.
+/// The series stored, as JSON: for programs, such as a project's widgets.
+pub fn ls_json(catalog: &Catalog) -> Result<String, String> {
+    let series: Vec<Value> = (catalog.series().map_err(text)?.iter())
+        .map(|s| {
+            json!({
+                "symbol": label(&s.instrument), "interval": s.interval.name(), "bars": s.count,
+                "first": fmt_date(s.first), "last": fmt_date(s.last),
+                "currency": s.instrument.currency, "class": s.instrument.asset_class.name(),
+                "name": s.instrument.name,
+            })
+        })
+        .collect();
+    Ok(Value::Array(series).to_string())
+}
+
 pub fn ls(catalog: &Catalog) -> Result<String, String> {
     let series = catalog.series().map_err(text)?;
     if series.is_empty() {

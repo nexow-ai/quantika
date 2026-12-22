@@ -162,7 +162,11 @@ const SWEEP: Place = Kind("sweep");
 const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
 const MONTE_CARLO: Place = Kind("monte-carlo");
+const CORRELATION: Place = Kind("correlation");
 const REPLAY: Place = Kind("replay");
+const ALERTS: Place = Kind("alerts");
+const WIDGET: Place = Kind("widget");
+const PORTFOLIO: Place = Kind("portfolio");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -184,6 +188,12 @@ pub const COMMANDS: &[Command] = &[
     keys("Split: a new pane above", "Alt+Shift+↑", Here, &[(Up, ALT_SHIFT)]),
     keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
+    keys(
+        "Move the focused pane: arrows swap it, R turns its split",
+        "Alt+M",
+        Here,
+        &[(Char('m'), ALT)],
+    ),
     layout("Give the panes even sizes", Action::Even),
     layout("Classic three panes: lists, programs, the rest", Action::Classic),
     keys("Close the focused pane", "Alt+W", Here, &[(Char('w'), ALT)]),
@@ -207,6 +217,8 @@ pub const COMMANDS: &[Command] = &[
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
     open("Open a tape: live quotes and trades", "tape"),
+    open("Open the price alerts", "alerts"),
+    open("Open the watchlist's correlation", "correlation"),
     open("Open the strategies", "strategies"),
     open("Open the data and venues", "data"),
     open("Open a backtest", "backtest"),
@@ -216,10 +228,12 @@ pub const COMMANDS: &[Command] = &[
     open("Open the runs, to sort and compare", "runs"),
     open("Open the live run", "live"),
     open("Open an OANDA account", "account"),
+    open("Open the portfolio: what the accounts hold", "portfolio"),
     open("New terminal", "terminal"),
     open("New Claude Code", "claude"),
     open("New coding agent: pick one", "agent"),
     open("Open the system's use", "system"),
+    open("Open a widget: charts an agent made for the project", "widget"),
 
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "Ctrl+Shift+T", "tab"),
@@ -238,6 +252,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Watchlist: add a symbol", "a", WATCHLIST, &[(Char('a'), NONE)]),
     keys("Watchlist: remove the selected symbol", "d", WATCHLIST, &[(Char('d'), NONE)]),
     keys("Watchlist: fetch the selected's daily bars into Data", "f", WATCHLIST, &[(Char('f'), NONE)]),
+    keys("Watchlist: an alert for the selected's price", "!", WATCHLIST, &[(Char('!'), NONE)]),
     keys("Watchlist: refresh the quotes", "r", WATCHLIST, &[(Char('r'), NONE)]),
     keys("Watchlist: change over a longer timeframe", "→", WATCHLIST, &[(Right, NONE)]),
     keys("Watchlist: change over a shorter timeframe", "←", WATCHLIST, &[(Left, NONE)]),
@@ -252,15 +267,29 @@ pub const COMMANDS: &[Command] = &[
     keys("Chart: another symbol", "Enter", CHART, &[(Enter, NONE)]),
     keys("Chart: the next timeframe", "]", CHART, &[(Char(']'), NONE)]),
     keys("Chart: the previous timeframe", "[", CHART, &[(Char('['), NONE)]),
+    keys("Chart: an alert for its price", "!", CHART, &[(Char('!'), NONE)]),
     keys("Chart: zoom in", "+", CHART, &[(Char('+'), NONE)]),
     keys("Chart: zoom out", "-", CHART, &[(Char('-'), NONE)]),
     keys("Chart: line or candles", "c", CHART, &[(Char('c'), NONE)]),
     keys("Chart: a low-pass filter over it", "l", CHART, &[(Char('l'), NONE)]),
     keys("Chart: refresh it", "r", CHART, &[(Char('r'), NONE)]),
+    keys("Alerts: add one", "a", ALERTS, &[(Char('a'), NONE)]),
+    keys("Alerts: remove the selected one", "d", ALERTS, &[(Char('d'), NONE)]),
+    keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
+    keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
+    keys("Widget: run its program again", "r", WIDGET, &[(Char('r'), NONE)]),
+    keys("Portfolio: the test accounts or the live ones", "m", PORTFOLIO, &[(Char('m'), NONE)]),
+    keys("Portfolio: read the accounts again", "r", PORTFOLIO, &[(Char('r'), NONE)]),
+    keys("Live: pick one of the project's bots to run", "b", LIVE, &[(Char('b'), NONE)]),
+    keys("Live: keep the run as a bot of the project's", "w", LIVE, &[(Char('w'), NONE)]),
+    keys("Widget: ask to run the project's widgets", "Enter", WIDGET, &[(Enter, NONE)]),
     keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),
     keys("Tape: connect again", "r", TAPE, &[(Char('r'), NONE)]),
+    keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
+    keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
+    keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
     keys("Backtest: a Monte Carlo of the run's trades", "m", RUN, &[(Char('m'), NONE)]),

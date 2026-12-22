@@ -1,8 +1,13 @@
-//! The colors of a heat map's cells: from a neutral middle to green for more and red for less
-//! where zero means something, or to the accent for more where it doesn't. A cell's number is
-//! always written in it, so its color is never all that says it.
+//! Heat maps: a grid of cells, each the color of its number. From a neutral middle to green for
+//! more and red for less where zero means something, or to the accent for more where it doesn't.
+//! A cell's number is always written in it, so its color is never all that says it.
 
-use ratatui::style::{Color, Style};
+use crossterm::event::MouseEvent;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
+use ratatui::widgets::Paragraph;
 
 use crate::theme::{self, FALL, RISE};
 
@@ -73,6 +78,147 @@ impl Scale {
         };
         let [r, g, b] = color;
         Style::new().bg(Color::Rgb(r, g, b)).fg(ink)
+    }
+}
+
+/// `scale`'s colors from the worst to the best, for a legend.
+pub fn legend(scale: Scale) -> impl Iterator<Item = Span<'static>> {
+    let (worst, best) = scale.ends();
+    (0..12).map(move |step| {
+        let value = worst + (best - worst) * f64::from(step) / 11.0;
+        Span::styled(" ", scale.style(value))
+    })
+}
+
+/// A map to draw: what its columns and its rows are called, the cell selected, as a column and a
+/// row, and what each cell says and how.
+pub struct Grid<'a> {
+    pub across: &'a [String],
+    pub down: &'a [String],
+    pub at: (usize, usize),
+    pub focused: bool,
+    /// The columns the rows' names take, and the fewest a cell does.
+    pub names: u16,
+    pub least: u16,
+    pub cell: &'a dyn Fn((usize, usize)) -> (String, Style),
+}
+
+/// Where a map's cells are: the first one's column and row, how many there's room for, and each
+/// one's size.
+#[derive(Clone, Copy, Default)]
+pub struct Placed {
+    area: Rect,
+    first: (usize, usize),
+    pub shown: (usize, usize),
+    size: (u16, u16),
+}
+
+impl Placed {
+    /// The cell under the mouse.
+    pub fn at(&self, mouse: MouseEvent) -> Option<(usize, usize)> {
+        let inside = self.area.contains((mouse.column, mouse.row).into());
+        inside.then(|| {
+            (
+                self.first.0 + usize::from((mouse.column - self.area.x) / self.size.0),
+                self.first.1 + usize::from((mouse.row - self.area.y) / self.size.1),
+            )
+        })
+    }
+}
+
+impl Grid<'_> {
+    /// Where it goes in `area`, whose first row the columns' names take. None if not a cell fits.
+    pub fn place(&self, area: Rect) -> Option<Placed> {
+        let names = self.names.min(area.width);
+        let room = Rect {
+            x: area.x + names,
+            y: area.y + 1,
+            width: area.width - names,
+            height: area.height.saturating_sub(1),
+        };
+        let (columns, rows) = (self.across.len(), self.down.len());
+        if room.width < self.least || room.height == 0 || columns == 0 || rows == 0 {
+            return None;
+        }
+        // Bigger cells where there's room, for the map to read as one.
+        let size = (
+            (room.width / columns as u16).clamp(self.least, self.least + 6),
+            (room.height / rows as u16).clamp(1, 3),
+        );
+        let shown = (
+            usize::from(room.width / size.0).min(columns),
+            usize::from(room.height / size.1).min(rows),
+        );
+        // The cell selected in the middle, unless that leaves room at an edge.
+        let first =
+            |at: usize, shown: usize, all: usize| at.saturating_sub(shown / 2).min(all - shown);
+        Some(Placed {
+            area: Rect {
+                width: shown.0 as u16 * size.0,
+                height: shown.1 as u16 * size.1,
+                ..room
+            },
+            first: (
+                first(self.at.0, shown.0, columns),
+                first(self.at.1, shown.1, rows),
+            ),
+            shown,
+            size,
+        })
+    }
+
+    pub fn draw(&self, frame: &mut Frame, placed: Placed) {
+        let Placed {
+            area,
+            first,
+            shown,
+            size,
+        } = placed;
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let name = |on: bool| match on {
+            true => bold,
+            false => Style::new().fg(theme::MUTED),
+        };
+        for column in 0..shown.0 {
+            let at = first.0 + column;
+            let place = Rect::new(area.x + column as u16 * size.0, area.y - 1, size.0, 1);
+            // Room between two names, and as much of a long one as there is.
+            let text: String = (self.across[at].chars())
+                .take(usize::from(size.0.max(2) - 1))
+                .collect();
+            let text = Paragraph::new(text).centered();
+            frame.render_widget(text.style(name(at == self.at.0)), place);
+        }
+        for row in 0..shown.1 {
+            let at = first.1 + row;
+            let y = area.y + row as u16 * size.1;
+            let middle = y + (size.1 - 1) / 2;
+            let width = self.names.max(1) - 1;
+            let place = Rect::new(area.x - self.names, middle, width, 1);
+            let text = Paragraph::new(self.down[at].as_str()).right_aligned();
+            frame.render_widget(text.style(name(at == self.at.1)), place);
+            for column in 0..shown.0 {
+                let cell = (first.0 + column, at);
+                let place = Rect::new(area.x + column as u16 * size.0, y, size.0, size.1);
+                let (mut text, mut style) = (self.cell)(cell);
+                if cell == self.at {
+                    // By its marks too, where the colors don't show it.
+                    text = format!("›{text}‹");
+                    style = match self.focused {
+                        true => Style::new().bg(Color::White).fg(Color::Black),
+                        false => style,
+                    }
+                    .patch(bold);
+                }
+                frame.buffer_mut().set_style(place, style);
+                let line = Rect {
+                    y: middle,
+                    height: 1,
+                    ..place
+                };
+                frame.render_widget(Paragraph::new(text).centered().style(style), line);
+            }
+        }
     }
 }
 

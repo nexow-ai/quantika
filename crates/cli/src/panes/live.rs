@@ -94,6 +94,8 @@ impl View for Live {
             ("e Edit", Char('e')),
             ("↵ Start", Enter),
             ("s Stop", Char('s')),
+            ("b Bots", Char('b')),
+            ("w Save as bot", Char('w')),
         ]
     }
 
@@ -102,6 +104,8 @@ impl View for Live {
             KeyCode::Char('e') => Cmd::EditLive,
             KeyCode::Enter | KeyCode::Char('r') => Cmd::StartLive,
             KeyCode::Char('s') => Cmd::StopLive,
+            KeyCode::Char('b') => Cmd::Bots,
+            KeyCode::Char('w') => Cmd::SaveBot,
             _ => Cmd::None,
         }
     }

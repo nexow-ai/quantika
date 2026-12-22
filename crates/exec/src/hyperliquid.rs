@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::portfolio::{Holding, Holdings, number as amount};
 use crate::reconcile::{Reconciling, Shared, lock};
 
 const SECRET_VAR: &str = "QUANTIKA_HYPERLIQUID_SECRET_FILE";
@@ -870,6 +871,69 @@ fn parse_fill(fill: &Value, order: OrderId, instrument: &Instrument) -> Option<F
         qty: Qty::from_f64(number(&fill["sz"])?),
         fee,
     })
+}
+
+/// What the account holds, read once, by its address alone: info needs no signature. The address
+/// is `QUANTIKA_HYPERLIQUID_ACCOUNT`, or the key's own.
+pub fn holdings(mainnet: bool) -> Result<Holdings, String> {
+    let account = match std::env::var(ACCOUNT_VAR) {
+        Ok(account) => account,
+        Err(_) => Keys::from_env()?.account,
+    };
+    let url = match mainnet {
+        true => "https://api.hyperliquid.xyz/info",
+        false => "https://api.hyperliquid-testnet.xyz/info",
+    };
+    let ask = |kind: &str| {
+        let body = json!({"type": kind, "user": account}).to_string();
+        crate::portfolio::http("POST", url, "", Some(&body))
+    };
+    Ok(hyperliquid_holdings(
+        &ask("clearinghouseState")?,
+        &ask("spotClearinghouseState")?,
+    ))
+}
+
+/// Spot balances, each worth itself, then perpetual positions, whose account counts in USDC.
+pub(crate) fn hyperliquid_holdings(perps: &Value, spot: &Value) -> Holdings {
+    let mut holdings = Holdings::default();
+    for balance in spot["balances"].as_array().into_iter().flatten() {
+        let coin = balance["coin"].as_str().unwrap_or_default();
+        let total = amount(&balance["total"]);
+        if total != 0.0 {
+            holdings.rows.push(Holding {
+                name: coin.to_owned(),
+                qty: total,
+                value: Some(total),
+                gain: None,
+                currency: coin.to_owned(),
+            });
+            holdings.add(coin, total);
+        }
+    }
+    for entry in perps["assetPositions"].as_array().into_iter().flatten() {
+        let position = &entry["position"];
+        holdings.rows.push(Holding {
+            name: format!("{} perp", position["coin"].as_str().unwrap_or_default()),
+            qty: amount(&position["szi"]),
+            value: Some(amount(&position["positionValue"])),
+            gain: Some(amount(&position["unrealizedPnl"])),
+            currency: "USDC".into(),
+        });
+    }
+    // The perpetuals' margin account, with its positions' gains.
+    let value = amount(&perps["marginSummary"]["accountValue"]);
+    if value != 0.0 {
+        holdings.rows.push(Holding {
+            name: "USDC perp account".into(),
+            qty: value,
+            value: Some(value),
+            gain: None,
+            currency: "USDC".into(),
+        });
+        holdings.add("USDC", value);
+    }
+    holdings
 }
 
 #[cfg(test)]

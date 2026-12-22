@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
 use tokio::task::JoinHandle;
 
+use crate::portfolio::{Holding, Holdings, number};
 use crate::reconcile::{Reconciling, Shared, lock};
 
 const KEY_VAR: &str = "QUANTIKA_BINANCE_KEY";
@@ -730,6 +731,105 @@ fn fill(update: &Value, order: OrderId, instrument: &Instrument, ts: Ts) -> Opti
     })
 }
 
+impl Keys {
+    /// `query` as Binance's signed REST endpoints take it: with the time, then the base64 of its
+    /// Ed25519 signature, percent-encoded.
+    fn signed(&self, query: &str, timestamp: i64) -> String {
+        let query = match query {
+            "" => format!("timestamp={timestamp}"),
+            query => format!("{query}&timestamp={timestamp}"),
+        };
+        let signature = (self.sign(&query).replace('+', "%2B"))
+            .replace('/', "%2F")
+            .replace('=', "%3D");
+        format!("{query}&signature={signature}")
+    }
+
+    /// The answer to a signed `GET url?query`, its key in a header curl reads from its stdin.
+    fn get(&self, url: &str, query: &str) -> Result<Value, String> {
+        let query = self.signed(query, now() / MS);
+        let config = format!("header = \"X-MBX-APIKEY: {}\"\n", self.api_key);
+        crate::portfolio::http("GET", &format!("{url}?{query}"), &config, None)
+    }
+}
+
+/// What the spot account holds and the USD-M futures one, read once. Futures need keys allowed
+/// them, and the test ones are another testnet's: without, the spot account still is read.
+pub fn holdings(mainnet: bool) -> Result<Holdings, String> {
+    let keys = Keys::from_env()?;
+    let (spot, usdm) = match mainnet {
+        true => ("https://api.binance.com", "https://fapi.binance.com"),
+        false => (
+            "https://testnet.binance.vision",
+            "https://testnet.binancefuture.com",
+        ),
+    };
+    let account = keys.get(&format!("{spot}/api/v3/account"), "omitZeroBalances=true")?;
+    let mut holdings = spot_holdings(&account);
+    match keys.get(&format!("{usdm}/fapi/v3/account"), "") {
+        Ok(account) => usdm_holdings(&account, &mut holdings),
+        Err(why) => holdings.note = Some(format!("USD-M futures: {why}")),
+    }
+    Ok(holdings)
+}
+
+/// The spot account's balances, each worth itself, in its own currency.
+pub(crate) fn spot_holdings(account: &Value) -> Holdings {
+    let mut holdings = Holdings::default();
+    for balance in account["balances"].as_array().into_iter().flatten() {
+        let asset = balance["asset"].as_str().unwrap_or_default();
+        let qty = number(&balance["free"]) + number(&balance["locked"]);
+        if qty != 0.0 {
+            holdings.rows.push(Holding {
+                name: asset.to_owned(),
+                qty,
+                value: Some(qty),
+                gain: None,
+                currency: asset.to_owned(),
+            });
+            holdings.add(asset, qty);
+        }
+    }
+    holdings
+}
+
+/// The futures wallet by asset, which counts with its gains, and the positions.
+pub(crate) fn usdm_holdings(account: &Value, holdings: &mut Holdings) {
+    for asset in account["assets"].as_array().into_iter().flatten() {
+        let name = asset["asset"].as_str().unwrap_or_default();
+        let (wallet, margin) = (
+            number(&asset["walletBalance"]),
+            number(&asset["marginBalance"]),
+        );
+        if wallet != 0.0 || margin != 0.0 {
+            holdings.rows.push(Holding {
+                name: format!("{name} futures wallet"),
+                qty: wallet,
+                value: Some(margin),
+                gain: Some(number(&asset["unrealizedProfit"])),
+                currency: name.to_owned(),
+            });
+            holdings.add(name, margin);
+        }
+    }
+    for position in account["positions"].as_array().into_iter().flatten() {
+        let qty = number(&position["positionAmt"]);
+        let symbol = position["symbol"].as_str().unwrap_or_default();
+        if qty != 0.0 {
+            let quote = ["USDT", "USDC", "FDUSD"]
+                .into_iter()
+                .find(|quote| symbol.ends_with(quote));
+            holdings.rows.push(Holding {
+                name: symbol.to_owned(),
+                qty,
+                value: Some(number(&position["notional"])),
+                gain: Some(number(&position["unrealizedProfit"])),
+                currency: quote.unwrap_or("USDT").to_owned(),
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use quantika_core::{AssetClass, InstrumentId};
@@ -770,6 +870,28 @@ MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g
             keys.sign("apiKey=key&timestamp=1700000000000")
         );
         assert!(Keys::new("key".into(), "not a key").is_err());
+    }
+
+    #[test]
+    fn a_rest_query_is_signed_and_its_signature_percent_encoded() {
+        let keys = Keys::new("key".into(), PEM).unwrap();
+        let signed = keys.signed("omitZeroBalances=true", 1_700_000_000_000);
+        let (query, signature) = signed.split_once("&signature=").unwrap();
+        assert_eq!(query, "omitZeroBalances=true&timestamp=1700000000000");
+        let raw = keys.sign(query);
+        let encoded = (raw.replace('+', "%2B").replace('/', "%2F")).replace('=', "%3D");
+        assert_eq!(signature, encoded);
+        assert!(!signature.contains(['+', '/', '=']), "{signature}");
+        assert_eq!(
+            keys.signed("", 5),
+            format!("timestamp=5&signature={}", {
+                (keys
+                    .sign("timestamp=5")
+                    .replace('+', "%2B")
+                    .replace('/', "%2F"))
+                .replace('=', "%3D")
+            })
+        );
     }
 
     #[test]

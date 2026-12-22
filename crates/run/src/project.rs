@@ -1,7 +1,8 @@
 //! A project's own strategies: the Rust files in its `strategies/` folder, a strategy each, run
 //! by file name. They are built, with the engine and commands of the Quantika checkout this
 //! program was built from, into a program of their own, so they never have to be added to its
-//! source. The builds are kept in `$QUANTIKA_HOME/build`.
+//! source. The builds are kept in Quantika's shared data, `~/.local/share/quantika/build`, or in
+//! `$QUANTIKA_HOME/build`: every project's, as they share all but their strategies.
 
 use std::ffi::OsString;
 use std::fs;
@@ -13,12 +14,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use quantika_data::default_home;
+use quantika_data::shared_home;
 
 use crate::commands;
 
 /// The folder in a project with its strategies.
 pub const FOLDER: &str = "strategies";
+
+/// The longest line a program's output may have: a widget's frame is one.
+pub const LINE: u64 = 8 << 20;
 
 /// The Quantika checkout this program was built from, which projects are built with.
 pub fn source() -> PathBuf {
@@ -108,7 +112,9 @@ impl Project {
         // Of its own name, as every project's program goes in the one target folder: they share
         // the build of everything but their strategies.
         let id = format!("project-{:016x}", hasher.finish());
-        let build = default_home().join("build");
+        // Not in the project's own data: the build of all but its strategies is the same.
+        let shared = std::env::var_os("QUANTIKA_HOME").map(PathBuf::from);
+        let build = shared.unwrap_or_else(shared_home).join("build");
         let dir = build.join(&id);
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
         fs::create_dir_all(dir.join("src")).map_err(wrong)?;
@@ -318,7 +324,21 @@ impl Running {
 
 /// Starts `quantika` with `args` in `root`, in a process group of its own.
 pub fn start(quantika: &Path, root: &Path, args: &[&str]) -> Result<Asked, String> {
-    let child = Command::new(quantika)
+    start_without(quantika, root, args, &[])
+}
+
+/// As [`start`], with the environment variables `hidden` left out of its own.
+pub fn start_without(
+    program: &Path,
+    root: &Path,
+    args: &[&str],
+    hidden: &[&str],
+) -> Result<Asked, String> {
+    let mut command = Command::new(program);
+    for var in hidden {
+        command.env_remove(var);
+    }
+    let child = command
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
@@ -326,7 +346,7 @@ pub fn start(quantika: &Path, root: &Path, args: &[&str]) -> Result<Asked, Strin
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
-        .map_err(|err| format!("{}: {err}", quantika.display()))?;
+        .map_err(|err| format!("{}: {err}", program.display()))?;
     let running = Running(Arc::new(Mutex::new(Some(child.id()))));
     Ok(Asked { child, running })
 }
@@ -337,27 +357,22 @@ impl Asked {
     }
 
     /// Hands `each` what it prints, line by line, and whether it said it as an error, until it
-    /// ends. Fails with the last line of why it did.
+    /// ends. A line over [`LINE`] bytes is skipped, and said as an error. Fails with the last
+    /// line of why it did.
     pub fn follow(mut self, each: impl Fn(&str, bool) + Sync) -> Result<(), String> {
         let (out, errors) = (self.child.stdout.take(), self.child.stderr.take());
         let last = Mutex::new(String::new());
         thread::scope(|scope| {
             scope.spawn(|| {
-                let lines = errors
-                    .into_iter()
-                    .flat_map(|said| BufReader::new(said).lines());
-                for line in lines.map_while(Result::ok) {
+                for (line, _) in errors.into_iter().flat_map(lines) {
                     each(&line, true);
                     if let Ok(mut last) = last.lock() {
                         *last = line;
                     }
                 }
             });
-            let lines = out
-                .into_iter()
-                .flat_map(|said| BufReader::new(said).lines());
-            for line in lines.map_while(Result::ok) {
-                each(&line, false);
+            for (line, skipped) in out.into_iter().flat_map(lines) {
+                each(&line, skipped);
             }
         });
         match self.wait()? {
@@ -400,6 +415,38 @@ impl Asked {
     }
 }
 
+/// What `said` says, line by line without their ends, each with whether it was too long: one over
+/// [`LINE`] bytes is skipped, as a program that never ends its line can't fill the memory.
+fn lines(said: impl Read) -> impl Iterator<Item = (String, bool)> {
+    let mut said = BufReader::new(said);
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        let read = (&mut said)
+            .take(LINE + 1)
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if read == 0 {
+            return None;
+        }
+        // Its end not reached in all that was read: it's longer.
+        if line.len() as u64 > LINE && line.last() != Some(&b'\n') {
+            // The rest of it, unread, in pieces.
+            while line.last() != Some(&b'\n') {
+                line.clear();
+                match (&mut said).take(LINE).read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            return Some((format!("a line over {} MB, skipped", LINE >> 20), true));
+        }
+        while line.last().is_some_and(|end| matches!(end, b'\n' | b'\r')) {
+            line.pop();
+        }
+        Some((String::from_utf8_lossy(&line).into_owned(), false))
+    })
+}
+
 /// The last line a quantika-cli that failed said.
 fn why(errors: &[u8]) -> String {
     let said = String::from_utf8_lossy(errors);
@@ -432,6 +479,24 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_line_too_long_is_skipped_and_the_next_one_still_read() {
+        let long = "x".repeat(LINE as usize + 10);
+        let said = format!("first\r\n{long}\nnext\n\nlast");
+        let read: Vec<(String, bool)> = lines(said.as_bytes()).collect();
+        let skipped = (format!("a line over {} MB, skipped", LINE >> 20), true);
+        let line = |text: &str| (text.to_owned(), false);
+        assert_eq!(
+            read,
+            [line("first"), skipped, line("next"), line(""), line("last")]
+        );
+        // Exactly as long as allowed, it's read, with its end or without.
+        let most = "y".repeat(LINE as usize);
+        for said in [format!("{most}\n"), most.clone()] {
+            assert_eq!(lines(said.as_bytes()).next(), Some((most.clone(), false)));
+        }
     }
 
     #[test]

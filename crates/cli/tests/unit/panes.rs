@@ -82,6 +82,15 @@ impl Rig {
         let account = json!({"id": "101", "positions": [{"instrument": "EUR_USD",
             "unrealizedPL": "12.3", "long": {"units": "1000", "averagePrice": "1.08500"},
             "short": {"units": "0"}}]});
+        for watch in shared.catalog.watchlist().unwrap() {
+            let key = (watch.symbol, Interval::D1);
+            shared.bars.on_bars(key, Ok((bars(300, Interval::D1), 2)));
+        }
+        for alert in shared.catalog.alerts().unwrap() {
+            shared.catalog.remove_alert(alert.id).unwrap();
+        }
+        let fired = shared.catalog.add_alert("SPY", Some(true), 90.0).unwrap();
+        shared.catalog.fire_alert(fired, 91.0).unwrap();
         shared.oanda = Default::default();
         for env in &mut shared.oanda {
             assert!(env.due());
@@ -192,9 +201,12 @@ fn states() -> Vec<Value> {
         json!({"pane": "tape", "symbol": "binance:BTCUSDT"}),
         json!({"pane": "monte-carlo", "spec": "sma_cross --symbols SPY --paths 500"}),
         json!({"pane": "replay", "run": 1, "at": 60}),
+        json!({"pane": "correlation", "days": 250}),
         json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "terminal", "name": "logs"}),
+        json!({"pane": "widget", "widget": "nowhere"}),
+        json!({"pane": "portfolio", "live": true}),
     ]);
     states
 }
@@ -1252,4 +1264,335 @@ fn a_replay_of_a_series_has_no_fills_and_one_of_two_symbols_has_each() {
         second.contains("QQQ, one of 2") && second.contains("Long "),
         "{second}"
     );
+}
+
+#[test]
+fn a_correlation_shows_each_pair_of_the_watchlist_and_says_what_is_missing() {
+    let mut rig = Rig::new("correlation");
+    for watch in rig.shared.catalog.watchlist().unwrap() {
+        rig.shared.catalog.remove_watch(&watch.symbol).unwrap();
+    }
+    let mut pane = rig.open(json!({"pane": "correlation"}));
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    assert!(shown.contains("It takes two symbols"), "{shown}");
+
+    // B is A upside down, and C, which began late, has few days in common with either.
+    let up = bars(300, Interval::D1);
+    let mirror: Vec<Bar> = (up.iter())
+        .scan((0.0, 100.0), |(last, price), bar| {
+            let close = bar.close.to_f64();
+            let share = if *last == 0.0 {
+                0.0
+            } else {
+                close / *last - 1.0
+            };
+            (*last, *price) = (close, *price * (1.0 - share));
+            Some(Bar {
+                close: Price::from_f64(*price),
+                ..*bar
+            })
+        })
+        .collect();
+    for (label, bars) in [("A", up.clone()), ("B", mirror), ("C", up[290..].to_vec())] {
+        let watch = quantika_data::Watch {
+            symbol: label.into(),
+            label: format!("{label}-long-name"),
+            name: label.into(),
+        };
+        rig.shared.catalog.add_watch(&watch).unwrap();
+        rig.shared
+            .bars
+            .on_bars((label.into(), Interval::D1), Ok((bars, 2)));
+    }
+    let mut pane = rig.open(json!({"pane": "correlation"}));
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    for part in [
+        "A-long-name with B-long-name    -1.00    moved opposite each other    over 120 days",
+        "last 120 days    apart -1",
+        "›-1.00‹",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Right);
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    assert!(
+        shown.contains("with C-long-name    9 days in common, too few to say"),
+        "{shown}"
+    );
+    rig.press(&mut pane, KeyCode::Char('d'));
+    assert_eq!(pane.saved(&rig.shared)["days"], 250);
+    rig.press(&mut pane, KeyCode::Down);
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts the row's symbol");
+    };
+    assert_eq!(symbol, "B");
+
+    // One that couldn't come is named, and leaves the others be.
+    let watch = quantika_data::Watch {
+        symbol: "NOPE".into(),
+        label: "NOPE".into(),
+        name: "NOPE".into(),
+    };
+    rig.shared.catalog.add_watch(&watch).unwrap();
+    assert!(
+        rig.rows(&mut pane, 100, 20)
+            .join("\n")
+            .contains("3 of 4 in")
+    );
+    let key = ("NOPE".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Err("no such symbol".into()));
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    assert!(
+        shown.contains("no bars of NOPE") && shown.contains("-1.00"),
+        "{shown}"
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 8), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    let shown = rig.rows(&mut pane, 30, 20).join("\n");
+    assert!(shown.contains("2 of 4 across"), "{shown}");
+}
+
+#[test]
+fn alerts_show_how_far_their_prices_are_and_when_they_fired() {
+    let mut rig = Rig::new("alerts");
+    let catalog = &rig.shared.catalog;
+    for alert in catalog.alerts().unwrap() {
+        catalog.remove_alert(alert.id).unwrap();
+    }
+    let mut pane = rig.open(json!({"pane": "alerts"}));
+    let shown = rig.rows(&mut pane, 90, 12).join("\n");
+    assert!(shown.contains("a adds an alert"), "{shown}");
+    let catalog = &rig.shared.catalog;
+    catalog.add_alert("NOPE", None, 5.0).unwrap();
+    catalog.add_alert("EURUSD=X", Some(false), 1.0725).unwrap();
+    let fired = catalog.add_alert("SPY", Some(true), 700.0).unwrap();
+    catalog.fire_alert(fired, 701.5).unwrap();
+    assert!(
+        rig.rows(&mut pane, 90, 12)
+            .join("\n")
+            .contains("no price yet")
+    );
+    for (symbol, price, decimals) in [("SPY", 690.0, 2), ("EURUSD=X", 1.1, 4)] {
+        let last = LastPrice {
+            symbol: symbol.into(),
+            price,
+            decimals,
+        };
+        rig.shared.prices.insert(symbol.into(), last);
+    }
+    let shown = rig.rows(&mut pane, 90, 12).join("\n");
+    let row = |symbol: &str| -> String {
+        let row = shown.lines().find(|row| row.contains(symbol)).unwrap();
+        row.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        row("EURUSD=X"),
+        "● EURUSD=X under 1.0725 1.1000 -2.50% away"
+    );
+    assert_eq!(row("NOPE"), "? NOPE at 5.00 — Yahoo has no price");
+    assert!(
+        row("SPY").starts_with("✓ SPY over 700.00 690.00 20"),
+        "{shown}"
+    );
+    assert!(row("SPY").ends_with(" at 701.50"), "{shown}");
+
+    // The fired one waits again when asked to, and one that waits stays as it is.
+    rig.press(&mut pane, KeyCode::End);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Char('r')),
+        Cmd::AlertsChanged
+    ));
+    let waiting = |rig: &Rig| -> usize {
+        let alerts = rig.shared.catalog.alerts().unwrap();
+        alerts.iter().filter(|alert| alert.fired.is_none()).count()
+    };
+    assert_eq!(waiting(&rig), 3);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Char('r')),
+        Cmd::None
+    ));
+    rig.press(&mut pane, KeyCode::Home);
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Char('d')),
+        Cmd::AlertsChanged
+    ));
+    assert_eq!(waiting(&rig), 2);
+    // Another Quantika's shows here too.
+    let other = Catalog::open(&rig.root.join("data")).unwrap();
+    other.add_alert("QQQ", Some(true), 1.0).unwrap();
+    assert!(pane.view.tend(&mut rig.shared));
+    assert!(!pane.view.tend(&mut rig.shared));
+    assert!(rig.rows(&mut pane, 90, 12).join("\n").contains("QQQ"));
+    for (width, height) in [(1, 1), (18, 4), (30, 8), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    let mut watchlist = rig.open(json!({"pane": "watchlist"}));
+    let Cmd::AskAlert(Some(symbol)) = rig.press(&mut watchlist, KeyCode::Char('!')) else {
+        panic!("! asks for one of the selected symbol");
+    };
+    assert_eq!(symbol, "SPY");
+}
+
+#[test]
+fn a_widget_asks_first_then_draws_every_chart_and_runs_again_when_its_files_change() {
+    let mut rig = Rig::new("widget");
+    let folder = rig.root.join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let pixel = image::Rgba([0, 200, 255, 255]);
+    image::RgbaImage::from_pixel(4, 4, pixel)
+        .save(folder.join("dot.png"))
+        .unwrap();
+    let frame = json!({"title": "Markets", "charts": [
+        {"type": "heatmap", "format": "percent", "rows": ["BTC", "ETH"], "columns": ["1d", "1w"],
+         "values": [[0.012, -0.034], [0.021, null]]},
+        {"type": "heatmap", "format": "compact", "by": "column", "rows": ["BTC", "ETH"],
+         "columns": ["1d", "1w"], "values": [[1e6, 2e6], [3e5, null]]},
+        {"type": "table", "format": "price", "columns": ["symbol", "price"], "rows": [["BTC", 61234.5]]},
+        {"type": "stat", "items": [{"label": "Breadth", "value": 0.62, "change": 0.05}]},
+        {"type": "bars", "labels": ["SOL"], "values": [3.5]},
+        {"type": "text", "lines": ["hello from the widget"]},
+        {"type": "line", "x": "time", "series": [
+            {"name": "BTC", "points": [[1_766_300_000, 1], [1_766_386_400, 2]]},
+            {"name": "ETH", "points": [[1_766_300_000, 2], [1_766_386_400, 1]]}]},
+        {"type": "candles", "bars": [[1_766_300_000, 1, 2, 0.5, 1.5], [1_766_386_400, 1.5, 3, 1, 2]]},
+        {"type": "svg", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>"},
+        {"type": "png", "path": "widgets/dot.png"},
+    ]});
+    let spec = |extra: Value| {
+        let mut spec = json!({"title": "Markets", "run": ["sh", "widgets/markets.sh"]});
+        if let Value::Object(extra) = extra {
+            spec.as_object_mut().unwrap().extend(extra);
+        }
+        fs::write(folder.join("markets.json"), spec.to_string()).unwrap();
+    };
+    spec(json!({}));
+    // A frame, then, once told, an error and a line that isn't a frame.
+    let script = format!(
+        "echo $$ > started\nprintf '%s\\n' '{frame}'\nwhile [ ! -e go ]; do sleep 0.02; done\n\
+         echo warming >&2\necho nope\nexec sleep 60\n"
+    );
+    fs::write(folder.join("markets.sh"), script).unwrap();
+    let mut pane = rig.open(json!({"pane": "widget", "widget": "markets"}));
+
+    // Nothing runs before the user lets the project's widgets run.
+    assert!(matches!(pane.view.opened(), Cmd::Trust));
+    assert!(rig.draw(&mut pane, 80, 24).contains("Enter asks whether"));
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::Trust));
+    assert!(!pane.view.tend(&mut rig.shared) && !runs(&rig, "started"));
+    rig.shared.trusted = true;
+
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 120, 100).join("\n")
+    };
+    until("drawn", || {
+        screen(&mut rig, &mut pane).contains("hello from the widget")
+    });
+    let shown = screen(&mut rig, &mut pane);
+    for part in [
+        "BTC · 1d  +1.20%",
+        "-3.40%",
+        // The other heat map follows the selection, its legend that column's.
+        "1d: 300.0K",
+        "BTC · 1d  1.0M",
+        "61,234.50",
+        "Breadth 0.6200 ▲5.00%",
+        "SOL █",
+        "■ BTC  ■ ETH",
+        "last 2 +100.00%  high 3  low 0.5000",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    assert_eq!(pane.title(&rig.shared), "Markets");
+    rig.press(&mut pane, KeyCode::Right);
+    let shown = screen(&mut rig, &mut pane);
+    assert!(
+        shown.contains("BTC · 1w  -3.40%") && shown.contains("BTC · 1w  2.0M"),
+        "{shown}"
+    );
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+
+    // A line that isn't a frame says so, over the last one that was.
+    fs::write(rig.root.join("go"), "").unwrap();
+    until("refused", || {
+        screen(&mut rig, &mut pane).contains("Not a frame: not JSON")
+    });
+    assert!(screen(&mut rig, &mut pane).contains("hello from the widget"));
+
+    // Its program changed: it runs again, the old one ended. This one fails, and says why.
+    let second = r#"{"charts": [{"type": "text", "lines": ["second run"]}]}"#;
+    let script = format!("printf '%s\\n' '{second}'\necho 'no data for BTC' >&2\nexit 4\n");
+    fs::write(folder.join("markets.sh"), script).unwrap();
+    until("run again", || {
+        screen(&mut rig, &mut pane).contains("second run")
+    });
+    until("the first ended", || !runs(&rig, "started"));
+    until("failed", || {
+        screen(&mut rig, &mut pane).contains("It failed: no data for BTC")
+    });
+
+    // Its JSON changed: run every second, it's run again once it ends.
+    let script = "n=$(cat runs 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > runs\n\
+                  printf '{\"charts\": [{\"type\": \"text\", \"lines\": [\"run %s\"]}]}\\n' $n\n";
+    fs::write(folder.join("markets.sh"), script).unwrap();
+    spec(json!({"every": 1}));
+    until("run every second", || {
+        screen(&mut rig, &mut pane).contains("run 2")
+    });
+    assert!(!screen(&mut rig, &mut pane).contains("It failed"));
+    pane.close(&mut rig.shared);
+}
+
+#[test]
+fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_on_m() {
+    let mut rig = Rig::new("portfolio");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let row = |name: &str, qty: f64, value: f64, gain: Option<f64>| json!({"name": name, "qty": qty, "value": value, "gain": gain, "currency": "USDT"});
+    let read = json!([
+        {"venue": "binance", "rows": [row("USDT", 1000.5, 1000.5, None),
+                                      row("BTCUSDT", -0.01, -650.0, Some(-2.5))],
+         "totals": [["USDT", 1000.5]], "note": "USD-M futures: 401: Invalid API-key"},
+        {"venue": "oanda", "error": "no test keys: quantika-cli keys set NAME --venue oanda"},
+        {"venue": "hyperliquid", "rows": [], "totals": [["USDT", 20.0]], "note": null},
+    ]);
+    stub(
+        &quantika,
+        &format!("#!/bin/sh\necho \"$@\" >> asked\ncat <<'EOF'\n{read}\nEOF\n"),
+    );
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "portfolio"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 120, 30).join("\n")
+    };
+    until("read", || screen(&mut rig, &mut pane).contains("Totals"));
+    let shown = screen(&mut rig, &mut pane);
+    for part in [
+        "binance",
+        "1,000.50",
+        "BTCUSDT",
+        "-0.01000000",
+        "-650.0000",
+        "-2.5000",
+        "USD-M futures: 401: Invalid API-key",
+        "no test keys: quantika-cli keys set NAME --venue oanda",
+        "Nothing held",
+        "Totals  1,020.50 USDT",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    assert_eq!(pane.title(&rig.shared), "Portfolio, test accounts");
+    rig.press(&mut pane, KeyCode::Char('m'));
+    assert_eq!(pane.title(&rig.shared), "Portfolio, live accounts");
+    let asked = || fs::read_to_string(rig.root.join("asked")).unwrap_or_default();
+    until("the live ones read", || {
+        asked().contains("portfolio --json --live")
+    });
+    assert!(asked().starts_with("portfolio --json\n"), "{}", asked());
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
 }

@@ -2,25 +2,34 @@
 
 ## Where it lives
 
-Everything is under one folder, `$QUANTIKA_HOME`, or if that is unset `$XDG_DATA_HOME/quantika`,
-or `~/.local/share/quantika`:
+Each project keeps its data in its own folder, `.quantika/`, which has a `.gitignore` so git skips
+it:
 
 ```text
-$QUANTIKA_HOME/
-  catalog.db              SQLite: instruments, series, runs, fills, the watchlist
+<project>/.quantika/
+  catalog.db              SQLite: instruments, series, runs, fills, the watchlist, alerts
   bars/<interval>/<id>.bin  one file per instrument and interval
   ticks/<venue>/<SYMBOL>/<YYYY-MM-DD>.bin
                           the quotes and trades live runs received, or Binance's
                           archives held, one file per day (UTC)
-  live.sock               the live run's socket, while one runs
-  live.log                what the last live run started from the TUI printed
+  layout.json             the panes, as they were left
+  live.sock               the project's live run's socket, while one runs
+  live.log                what the last live run started from the app printed
 ```
 
-Point `QUANTIKA_HOME` somewhere else to keep separate sets of data, as the end-to-end tests do.
+The first time the app opens a project, its `.quantika/` starts as a copy of Quantika's shared
+data, `$XDG_DATA_HOME/quantika` or `~/.local/share/quantika`: the catalog copied whole, the bars
+copied, and recorded ticks linked rather than copied, as they can be large. Each project goes its
+own way from then on. `quantika-cli` run in any folder of a project uses its data: the nearest
+`.quantika/` up from where it runs, short of the home folder. Outside a project it uses the shared
+data, which is where the compiled strategies are kept too, in `build/`.
 
-The terminal app's settings and each project's session — its Terminal tabs and Monitor tabs — are
-not data, and live apart from it: `~/.config/quantika/config.json` and
-`~/.config/quantika/sessions/` (under `$XDG_CONFIG_HOME` if that is set).
+Point `QUANTIKA_HOME` somewhere else to use that folder instead, as the end-to-end tests do.
+
+The terminal app's settings are not data, and live apart from it, in
+`~/.config/quantika/config.json` (under `$XDG_CONFIG_HOME` if that is set). So do the venues'
+keys, in `~/.config/quantika/keys`, which a project's `quantika.json` names: see
+[Live trading](./live.md).
 
 ## Bar files
 
@@ -92,6 +101,14 @@ guessed: at the ask or over it a buy, at the bid or under it a sell, and between
 price came from. Take that as a rough guide: on Binance's BTCUSDT, where the truth is known, the same
 guess was right about two times in three. Tick files don't keep the side.
 
+### What moves together
+
+The app's Correlation pane compares the daily moves of every two symbols of the watchlist, over the
+last 60, 120 or 250 days they have in common: 1 is always together, -1 always opposite. Days are
+matched by date, where a bar that opens after 21:00 UTC is of the next one, as currencies' do in
+summer, and a move goes from one day both were open to the next. Fewer than 20 of them say nothing.
+Markets close hours apart, so Tokyo's stocks seem to follow New York's less than they do.
+
 ## The catalog
 
 `catalog.db` is SQLite in WAL mode. Its tables:
@@ -102,7 +119,8 @@ guess was right about two times in three. Tick files don't keep the side.
 | `series` | For each instrument and interval stored: first and last bar, bar count, source and when it was updated |
 | `runs` | Each backtest and live run: strategy, the command that ran it, its range, metrics and equity curve |
 | `fills` | Each run's fills |
-| `watchlist` | The Explorer's Watchlist tab; a new catalog starts with indices, rates, commodities, crypto and FX |
+| `watchlist` | The Watchlist pane's symbols; a new catalog starts with indices, rates, commodities, crypto and FX |
+| `alerts` | The Alerts pane's: a symbol, above or below a price, and when and where it fired |
 
 ## Symbols
 
@@ -111,7 +129,10 @@ guess was right about two times in three. Tick files don't keep the side.
 | `SYMBOL` | Yahoo Finance | `SPY`, `^GSPC`, `EURUSD=X`, `GC=F`, `BTC-USD` |
 | `binance:SYMBOL` | Binance spot | `binance:BTCUSDT` |
 | `binance-usdm:SYMBOL` | Binance USDⓈ-M futures | `binance-usdm:BTCUSDT` |
+| `hyperliquid:COIN` | Hyperliquid perpetuals | `hyperliquid:BTC` |
+| `alpaca:SYMBOL` | Alpaca: US stocks and ETFs | `alpaca:SPY` |
 | `oanda:INSTRUMENT` | OANDA: FX, metals and CFDs | `oanda:EUR_USD`, `oanda:XAU_USD` |
+| `ibkr:SYMBOL` | Interactive Brokers: US stocks | `ibkr:SPY` |
 
 ## What `fetch` does
 
@@ -122,7 +143,9 @@ from where the series ends, so running it again only adds what is new.
 or the start, and **replace** what was stored: a dividend adjusts every bar before it, so stored
 history goes stale. Bars are split- and dividend-adjusted, gaps and duplicates are left out, and
 so is the bar still forming. Prices quoted in pence, cents or agorot (London, Johannesburg, Tel
-Aviv) are converted to pounds, rand and shekels. Intraday history only goes back as far as Yahoo
+Aviv) are converted to pounds, rand and shekels. A currency's daily bar (`EURUSD=X`) closes where the
+next day opens: what Yahoo calls its close has been its price as the day starts since about 2010.
+Daily currencies fetched with v0.22.0 or before have it that way, so fetch them again. Intraday history only goes back as far as Yahoo
 keeps it:
 
 | Interval | How far back |

@@ -62,9 +62,9 @@ curl -fsSL https://quantika.trade/install.sh | sh
 | **Quant research** | Fifteen metrics on every run: `total_return`, `cagr`, `volatility`, `sharpe`, `sortino`, `max_drawdown` and its length in days, `calmar`, `trades`, `win_rate`, `profit_factor`, `exposure`, `turnover`, `fees` and `final_equity`. Every run, its equity curve and its fills are kept in a SQLite catalog. Decisions are made on a bar's close and filled at the next open: there is no look-ahead to opt out of. `sweep` backtests every combination of a strategy's parameters on every core, `walk` tests the best of each training span on the span after it, and `mc` redraws a run's trades at random to show how much of its result was luck. |
 | **Portfolio management** | Many instruments in one run: `target_weight` takes each position to a share of equity. One base currency, with instruments priced in others valued through FX rates; shorts and leverage when you allow them. |
 | **Risk limits** | Every order is checked before any venue sees it: lot and tick rounding, no price yet, shorting, gross leverage, maximum order value, warm-up. A run trades within its `--budget`, and once equity falls `--max-drawdown` below its best it closes what it holds and stops. A live run refuses an account already holding more than its limits allow. |
-| **Live execution** | Binance spot and USDⓈ-M futures, testnet by default, with Ed25519 API keys; OANDA FX, metals and CFDs, on a practice account by default. `--paper` trades on live prices, and `--mainnet` with real money when you mean it. A run starts from the account's balances and positions, fetches the bars it missed, and reconciles after every reconnect. It runs as a daemon of its own that outlives the terminal app. |
+| **Live execution** | Binance spot and USDⓈ-M futures, testnet by default, with Ed25519 API keys; Hyperliquid perpetuals; Alpaca and Interactive Brokers US stocks; OANDA FX, metals and CFDs, on a practice account by default. Keys are kept outside every project, which names those it uses, and a project's bots are its live runs, kept by name. `--paper` trades on live prices, and `--mainnet` with real money when you mean it. A run starts from the account's balances and positions, fetches the bars it missed, and reconciles after every reconnect. It runs as a daemon of its own that outlives the terminal app. |
 | **Derivatives** | Perpetual futures today: USDⓈ-M contracts with leverage and shorts, live and in backtests, through the same engine. Options chains, Greeks and volatility surfaces are next. |
-| **Agentic trading** | Claude Code, Codex and ten other coding agents run in the Terminal pane, inside your project, beside the charts and runs: they write strategies in its `strategies/` folder, test them and run backtests, and Quantika compiles them as they run. The repo ships quant skills that teach them the traps: overfitting and the deflated Sharpe ratio, look-ahead and survivorship bias, cost models, position sizing. The `agent` strategy has Claude trade through the engine itself: at each bar it sets each symbol's share of equity, and every answer is cached by its request, so a backtest run again asks nothing twice and comes out the same. |
+| **Agentic trading** | Claude Code, Codex and ten other coding agents run in a pane, inside your project, beside the charts and runs: they write strategies in its `strategies/` folder, test them and run backtests, and Quantika compiles them as they run. They drive the app itself through `quantika-cli app`, and build its dashboard: ask one for a chart and it writes a widget, a live pane of the project's. Real money still waits for your yes in the app. The repo ships quant skills that teach them the traps: overfitting and the deflated Sharpe ratio, look-ahead and survivorship bias, cost models, position sizing. The `agent` strategy has Claude trade through the engine itself: at each bar it sets each symbol's share of equity, and every answer is cached by its request, so a backtest run again asks nothing twice and comes out the same. |
 
 ## Performance
 
@@ -117,37 +117,73 @@ quantika                                                     # the same, in a wi
 
 ## The terminal app
 
-`quantika-cli` opens a project folder in three panes:
+`quantika-cli` opens a project folder on one pane, which you split as you like: `Alt+Shift+` an
+arrow splits the focused pane that way, and a grid asks what the new one shows. `Alt+T` asks again
+for the pane you're on. Drag a border to resize, or use `Ctrl+Shift+` an arrow; `Alt+` an arrow,
+`Alt+1…9` or a click goes to another pane; `Alt+Z` zooms one; `Alt+W` closes it and `Alt+Shift+T`
+reopens it. `Alt+M` moves the focused pane: each arrow swaps it with the one on that side, and `R`
+turns its split between side by side and stacked. Dragging a pane's title onto another swaps the
+two. The layout is kept with the project and comes back when you reopen it.
 
-- **Explorer**: the Watchlist, the Data in your catalog and the Venues.
-- **Terminal**: shells and coding agents, each in its own pty, as many tabs as you like, resumed
-  when you reopen the project. `Alt+T` opens a new tab: Terminal, Claude Code, Codex, Antigravity
-  CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. Each tab
-  shows what its agent is doing: ● working, ? waiting on you, ✓ done, ✗ failed. Quantika never
-  sees your agents' credentials.
-- **Monitor**: candlestick charts from 1-minute bars to weekly, in real pixels where the terminal
-  draws pictures (half blocks elsewhere), with volume and a cursor: `[`/`]` change the timeframe,
-  ←/→ or a click move the cursor, `+`/`-` or the wheel zoom, PgUp/PgDn scroll, `l` draws a
-  low-pass filter (Ehlers' Super Smoother) of the period you give over the closes. A backtest run:
-  its return, sharpe, drawdown and trades, then the rest of its metrics, its first symbol's prices
-  with every fill marked, its equity against holding that symbol, its drawdown and its fills.
-  Every run, in a table that `s` sorts by return, sharpe, drawdown or trades, where Space marks
-  runs to draw their equity together. And the live run's account, positions, equity and log.
+A pane shows one of these:
+
+| Pane | What it shows |
+|---|---|
+| Chart | A symbol's price in candles or a line, 1-minute bars to weekly, in real pixels where the terminal draws pictures: `[`/`]` change the timeframe, `l` draws a low-pass filter, `!` sets an alert |
+| Watchlist | Live prices of the symbols you follow |
+| Tape | A symbol's live quotes and trades |
+| Correlation | How the watchlist's symbols moved together |
+| Strategies | Quantika's and the project's, ready to backtest |
+| Data | The bars in the catalog, and the venues they come from |
+| Backtest | A run's metrics, its prices with every fill, its equity, drawdown and fills |
+| Replay | A run, or a chart, unfolding bar by bar |
+| Sweep map | Every mix of two of a strategy's parameters, as a heat map |
+| Monte Carlo | How much of a backtest was luck: its trades redrawn into many paths |
+| Runs | Every backtest, to sort and compare |
+| Live | The live run: its account, orders and log, and the project's bots |
+| Alerts | Prices to be told of, on screen and as a desktop notice |
+| Account | An OANDA account's positions and orders |
+| Portfolio | What the accounts the project connects hold, venue by venue, read only |
+| Terminal, Claude Code, Other agent | A shell, or a coding agent: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid, each in its own pty. Each shows what its agent is doing: ● working, ? waiting on you, ✓ done, ✗ failed. Quantika never sees your agents' credentials |
+| Widget | Charts an agent made for the project, live: see below |
+| System | What the machine and Quantika are using |
 
 A new backtest, and a live run's `e` Edit, open a form: the strategy and its parameters, the
 symbols, the interval and dates, a live run's mode (Test account, Simulator or Mainnet) and
 the rest under More options. Enter runs it once the command line's own parser takes it, and a
 mistake stays in the form, under the field it's about.
 
-Right-click a Terminal or Monitor tab for its menu: a new tab, reopen the tab closed last
-(`Alt+Shift+T`), duplicate (`Alt+Shift+D`), rename (`Alt+Shift+R`) or close. Drag a tab to move it.
-
 The footer is the app's menu: Project, Keys, Runs (new backtest, live run, all runs to compare,
-every past run),
-Claude (the model and effort new tabs start with), Skills, Layout, Theme (21 themes, Quantika
-Steel until another is picked) and Stats (what the data home holds on disk, ticks included, and
-what the machine and Quantika use), then the project's git branch and changes. `F1` lists every command and its keys. Terminal tabs show the git branch after the
+every past run), Claude (the model and effort new tabs start with), Skills, Layout, Theme (21
+themes, Quantika Steel until another is picked) and Stats (what the project's data holds on disk,
+ticks included, and what the machine and Quantika use), then the project's git branch and
+changes. `F1` lists every command and its keys. Terminal panes show the git branch after the
 directory in zsh and bash prompts.
+
+### Agents drive it, and build its charts
+
+An agent in a terminal pane, such as Claude Code, can drive the Quantika it runs in with
+`quantika-cli app`: `app state` lists the panes, `app screen` shows their text, `app do` runs any
+`F1` command, `app open` shows a pane and `app keys` presses keys. Ask it for a chart, a heat map
+or a dashboard, and it writes a **widget**: `widgets/NAME.json` names a program of the project's
+that prints what to draw, a JSON frame a line, and a pane shows it live. Line, area, candles, bars,
+heat map, table, stat, text, SVG and PNG charts are drawn, and `quantika-cli widget --help` has
+the format. The first time a project's widgets would run, Quantika asks you; an agent can't
+answer for you.
+
+Anything that trades real money waits for you: a `live --mainnet` run, or a change to a live
+OANDA account, asked for in a terminal pane opens a prompt in the app, and runs only once you type
+yes there.
+
+### Projects keep their own
+
+A project's folder holds what it's made of: its strategies in `strategies/`, its widgets in
+`widgets/`, its bots in `bots/` (live runs kept by name: `b` and `w` in the Live pane, or
+`quantika-cli live NAME`), and `quantika.json`, which names the keys it uses. Its data, the
+catalog, bars, layout and live run, is in `.quantika/`, which git skips: it starts as a copy of
+Quantika's shared data the first time you open the project. Keys never are in the project: they're
+kept in `~/.config/quantika/keys`, which only you can read, by `quantika-cli keys set`. Terminal
+panes and widgets never see them.
 
 `quantika` is the same app in a window of its own, a project per tab, with nothing else to install.
 The first time, it asks where to save your projects (`~/Documents/quantika`, say): a name typed
@@ -156,7 +192,8 @@ than one tab, quantika-cli draws the window's tabs on its top row, each with wha
 doing. Right-click one for its menu, drag it to move it, middle-click it to close it, or use
 Ctrl+Shift+T/R/D/W (new, reopen the last closed, duplicate, close) and Alt+R to rename. The window
 keeps its tabs: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one tab or
-all of them. AltGr tapped then 1–9 or ←/→ switches tabs, and Alt+Enter fills the screen.
+all of them. AltGr tapped then 1–9 or ←/→ switches tabs. The window opens filling the screen, and
+Alt+Enter brings it down to a smaller window and back.
 
 ## Venues and data
 
@@ -170,8 +207,8 @@ A symbol names its venue: `SPY` is Yahoo's, `binance:BTCUSDT` Binance spot, and
 | Binance USDⓈ-M | `binance-usdm:SYMBOL` | Bars, live feed, orders, leverage and shorts | Live |
 | Hyperliquid | `hyperliquid:COIN` | Perpetuals: bars, live feed, orders | Live |
 | Alpaca | `alpaca:SYMBOL` | US stocks and ETFs on paper and live accounts: bars, live feed, orders | Live |
-| OANDA | `oanda:INSTRUMENT` | FX, metals and CFDs on practice and live accounts: bars, live feed, orders, the account tab, and every v20 endpoint through `quantika-cli oanda` | Live |
-| Interactive Brokers | | | Planned |
+| OANDA | `oanda:INSTRUMENT` | FX, metals and CFDs on practice and live accounts: bars, live feed, orders, the Account pane, and every v20 endpoint through `quantika-cli oanda` | Live |
+| Interactive Brokers | `ibkr:SYMBOL` | US stocks through TWS or IB Gateway, on paper and live accounts: bars, live feed, orders | Live |
 
 Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`.
 
@@ -182,13 +219,18 @@ Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`.
 | `quantika-cli [FOLDER]` | The terminal app, in a project folder |
 | `fetch SYMBOL… [--interval 1d] [--from YYYY-MM-DD]` | Brings bars into the catalog |
 | `fetch SYMBOL… --ticks --from YYYY-MM-DD [--to YYYY-MM-DD]` | Brings a Binance symbol's trades, a day at a time from its archive, to replay with `backtest --ticks` |
-| `ls` | The catalog's series: symbol, interval, bar count, first and last date |
+| `ls [--json]` | The catalog's series: symbol, interval, bar count, first and last date |
+| `bars SYMBOL [--interval 1d] [--from] [--to] [--json]` | A symbol's bars from any venue, printed and not stored: what a widget's program reads |
 | `strategies [--json]` | Quantika's strategies and the project's, and their parameters |
 | `backtest NAME --symbols A,B [options] [param=value…]` | Runs a strategy over stored bars, or with `--ticks` over the ticks live runs recorded, prints its metrics and keeps the run |
 | `sweep NAME --symbols A,B [options] param=5,10 param=50..200:50 … [--by sharpe] [--top 20] [--json]` | Backtests every combination of the parameters' values on every core, and lists the best by any metric: see [Tuning one](./docs/strategies.md#tuning-one) |
 | `walk NAME --symbols A,B [options] param=… --train 3y --test 1y [--by sharpe]` | Walk-forward: picks the best parameters over each training span, runs them over the span after it, and joins those into one out-of-sample result |
 | `mc NAME --symbols A,B [options] [--paths 10000] [--seed 1] [--json]` | Monte Carlo: backtests and keeps the run, then redraws its trades at random into many paths and shows how return and drawdown spread |
-| `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md) |
+| `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md). `live BOT` runs one of the project's bots |
+| `portfolio [--live] [--json]` | What the accounts the project connects hold, read only: balances, positions and totals per currency |
+| `keys [set NAME --venue VENUE \| remove NAME]` | The venues' keys, kept outside every project; a project's `quantika.json` names those it uses |
+| `app VERB …` | Drives the Quantika app it runs in, from one of its terminal panes: what an agent uses |
+| `widget [check NAME \| --help]` | The project's widgets; `check` runs one until its first frame and says what's wrong with it |
 | `tape SYMBOL [--json]` | A symbol's live trades as they happen, until Ctrl+C: Binance's, Hyperliquid's or Alpaca's, and OANDA's prices |
 | `oanda [--live] NAME [ARG…] [key=value…] [--body JSON]` | Calls any of OANDA's v20 endpoints and prints its JSON; with no NAME, lists them |
 | `bench [--instruments 100] [--bars 100000]` | How fast the engine replays and backtests, best and median of three |
@@ -211,16 +253,21 @@ Symbols priced in another currency than `--base` are valued with Yahoo's FX rate
 
 ## On disk
 
-History, ticks and runs live under one folder, `$QUANTIKA_HOME`, in formats simple enough to read
-from anything:
+Each project keeps its data in its own folder, `.quantika/`, which git skips. The first time the
+app opens a project, it starts as a copy of Quantika's shared data, `~/.local/share/quantika`, and
+`quantika-cli` uses it in any of the project's folders. `QUANTIKA_HOME` says where instead:
 
 ```text
-$QUANTIKA_HOME/
-  catalog.db                         SQLite: instruments, series, runs, fills, watchlist
+<project>/.quantika/
+  catalog.db                         SQLite: instruments, series, runs, fills, watchlist, alerts
   bars/<interval>/<id>.bin           one memory-mapped file per instrument and interval
   ticks/<venue>/<SYMBOL>/<date>.bin  what live runs received, one file per UTC day
-  live.sock                          the live run, as JSON lines, while one runs
+  layout.json                        the panes, as they were left
+  live.sock, live.log                the project's live run, while one runs
 ```
+
+The compiled strategies are kept in the shared data, `~/.local/share/quantika/build`, and the
+venues' keys in `~/.config/quantika/keys`, outside every project.
 
 | File | Header | Record |
 |---|---|---|
@@ -237,9 +284,9 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 | Document | Contents |
 |---|---|
 | [Architecture](./docs/architecture.md) | The crates, the one engine loop, events, the simulated venue, risk, metrics |
-| [Data](./docs/data.md) | `$QUANTIKA_HOME`, the bar and tick file formats, the catalog, what `fetch` does per source |
+| [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, what `fetch` does per source |
 | [Strategies](./docs/strategies.md) | Writing one, registering it, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
-| [Live trading](./docs/live.md) | Testnet, paper and mainnet; Binance keys; OANDA practice and live accounts and the `oanda` command; replaying a run's ticks; the live daemon and its socket |
+| [Live trading](./docs/live.md) | Testnet, paper and mainnet; keys and a project's connections; bots; OANDA practice and live accounts and the `oanda` command; replaying a run's ticks; the live daemon and its socket |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Branches, Conventional Commits, the test lanes, CI, releases |
 | [SECURITY.md](./SECURITY.md) | Reporting a vulnerability, and handling exchange keys |
 | [CHANGELOG.md](./CHANGELOG.md) | Every version, generated from the commit history |

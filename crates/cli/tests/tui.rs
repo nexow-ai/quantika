@@ -70,6 +70,11 @@ case "$url" in
 esac
 "#;
 
+/// Notes what it's told to show, in place of the desktop.
+const NOTIFY: &str = r#"#!/bin/sh
+echo "$*" >> "$(dirname "$0")/notified"
+"#;
+
 /// Says what it was started with, keeps the conversation where Claude Code does, and stays open.
 const CLAUDE: &str = r#"#!/bin/sh
 while [ $# -gt 0 ]; do
@@ -102,7 +107,7 @@ impl Desk {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
         let desk = Desk(dir.canonicalize().unwrap());
-        for (program, script) in [("curl", CURL), ("claude", CLAUDE)] {
+        for (program, script) in [("curl", CURL), ("claude", CLAUDE), ("notify-send", NOTIFY)] {
             let path = desk.bin().join(program);
             fs::write(&path, script).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -123,6 +128,11 @@ impl Desk {
 
     fn project(&self) -> PathBuf {
         self.0.join("tides")
+    }
+
+    /// Quantika's shared data, once a test makes it: projects then start with a copy of it.
+    fn shared(&self) -> PathBuf {
+        self.0.join("share/quantika")
     }
 
     /// The URLs asked of `curl` so far.
@@ -256,7 +266,11 @@ impl Tui {
         command.env("PATH", path.unwrap());
         command.env("HOME", desk.0.join("home"));
         command.env("XDG_CONFIG_HOME", desk.0.join("config"));
-        command.env("QUANTIKA_HOME", desk.data());
+        // A desk with shared data has projects keep their own, as Quantika does unless told.
+        match desk.shared().is_dir() {
+            true => command.env("XDG_DATA_HOME", desk.0.join("share")),
+            false => command.env("QUANTIKA_HOME", desk.data()),
+        }
         command.env("SHELL", "/bin/sh");
         command.env("PS1", "$ ");
         command.env("LANG", "C.UTF-8");
@@ -647,6 +661,92 @@ fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
 }
 
 #[test]
+fn panes_swap_with_alt_m_and_by_dropping_a_title_on_another() {
+    let desk = Desk::new("swap");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Runs");
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 Runs", (80, 0));
+    // Runs, focused, goes left; then the two go one over the other.
+    tui.send(&alt('m')).sees("Move: ←→↑↓");
+    tui.send(&format!("\x1b[{LEFT}"));
+    tui.pane_at("1 Runs", (0, 0))
+        .pane_at("2 Watchlist", (80, 0));
+    tui.send("r").send(ENTER).loses("Move: ←→↑↓");
+    let (_, below) = tui.find(" 2 Watchlist ");
+    tui.pane_at("1 Runs", (0, 0))
+        .pane_at("2 Watchlist", (0, below));
+    // Watchlist's title dropped on Runs puts it back on top.
+    tui.drag((3, below), (40, 5));
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 Runs", (0, below));
+    tui.quit();
+    let tui = desk.open();
+    tui.pane_at("1 Watchlist", (0, 0))
+        .pane_at("2 Runs", (0, below));
+    tui.quit();
+}
+
+#[test]
+fn an_alert_fires_once_and_stays_fired() {
+    let desk = Desk::new("alert");
+    let tui = desk.start();
+    let notified = || fs::read_to_string(desk.bin().join("notified")).unwrap_or_default();
+    // Of the watchlist's selected symbol, which is at 6,912.40.
+    tui.send("!")
+        .sees("Alert when a price gets to")
+        .send("< 6,000")
+        .send(ENTER);
+    tui.sees("Alert set: ^GSPC under 6,000.00")
+        .send(&split(RIGHT))
+        .pick("Alerts");
+    tui.sees("● ^GSPC").sees("-13.20% away");
+    tui.send("a")
+        .sees("Alert when a price")
+        .send("^gspc > 6000")
+        .send(ENTER);
+    tui.sees("^GSPC is there already, at 6,912.40");
+    // It gets there: Yahoo's next prices say so.
+    let spark = desk.bin().join("spark.json");
+    let lower = fs::read_to_string(&spark)
+        .unwrap()
+        .replace("6912.4", "5999.5");
+    fs::write(&spark, lower).unwrap();
+    tui.send(&go(LEFT))
+        .send("r")
+        .sees("! ^GSPC under 6,000.00: 5,999.50 now");
+    tui.sees("✓ ^GSPC").send("r").sees("5,999.50");
+    tui.quit();
+    let tui = desk.open();
+    tui.sees("✓ ^GSPC").sees(" at 5,999.50").sees("BTC");
+    tui.quit();
+    assert_eq!(
+        notified(),
+        "--app-name=Quantika -- Quantika alert ^GSPC under 6,000.00: 5,999.50 now\n"
+    );
+}
+
+#[test]
+fn the_watchlist_s_correlation_comes_from_daily_bars() {
+    let desk = Desk::new("correlation");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Correlation");
+    // Every symbol has the same history here.
+    tui.sees("over 120 days")
+        .sees("moved closely together")
+        .sees("›1.00‹");
+    tui.send("d").sees("last 250 days").sees("over 199 days");
+    tui.send(DOWN).send(DOWN).send(ENTER).sees("· 1d · 299.00");
+    let asked = desk.asked();
+    let histories: Vec<&str> = asked.lines().filter(|url| url.contains("/v8/")).collect();
+    let mut once = histories.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), histories.len(), "each symbol's once:\n{asked}");
+    tui.quit();
+}
+
+#[test]
 fn a_tape_says_which_symbols_have_one() {
     let desk = Desk::new("tape");
     let tui = desk.start();
@@ -691,6 +791,186 @@ fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     // Its shell ending closes the pane.
     tui.send("exit").send(ENTER).loses("still-42");
     tui.pane_at("1 Watchlist", (0, 0));
+    tui.quit();
+}
+
+#[test]
+fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
+    let desk = Desk::new("agent");
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Terminal").sees("$ ");
+    // The stub curl, not the login shell's: no network.
+    let path = format!("PATH={}:$PATH", desk.bin().display());
+    tui.send(&path).send(ENTER);
+    tui.send(&format!("q={}", env!("CARGO_BIN_EXE_quantika-cli")))
+        .send(ENTER);
+    // What they print says where panes are, as their titles do: out of the way of pane_at.
+    tui.send("$q app open runs --beside 1 --side down >/dev/null")
+        .send(ENTER);
+    tui.sees("No runs yet").pane_at("2 Runs", (0, 20));
+    tui.send("clear; $q app state").send(ENTER).sees("* 3 ");
+    tui.send("$q app swap 1 2 >/dev/null")
+        .send(ENTER)
+        .pane_at("1 Runs", (0, 0));
+    tui.send("$q app zoom 9")
+        .send(ENTER)
+        .sees("no pane 9: there are 3");
+    // The focus stayed in the terminal all along: what's typed goes there.
+    tui.send("echo still-typing")
+        .send(ENTER)
+        .sees("still-typing");
+    // What a widget's program reads: the series stored, and any symbol's bars.
+    tui.send("clear; $q ls --json | cut -c1-30").send(ENTER);
+    tui.sees(r#"[{"symbol":"SPY","interval":"1"#);
+    tui.send("$q bars ^GSPC --json | cut -c1-48").send(ENTER);
+    tui.sees(r#"{"symbol":"^GSPC","interval":"1d","bars":[[1"#);
+
+    // Real money, asked for there: the user's yes, in the app, lets it run.
+    let live = "$q live sma_cross --symbols binance:BTCUSDT --mainnet --budget 10";
+    tui.send(&format!("{live} --max-drawdown 5")).send(ENTER);
+    tui.sees("Real money: type yes to let a terminal run quantika-cli live sma_cross");
+    tui.send(ESC)
+        .sees("not let to run: the user didn't type yes in Quantika");
+    // Outside Quantika's terminals, the user ran it themselves: nothing to ask.
+    tui.send("clear; unset QUANTIKA_SOCKET; $q app state")
+        .send(ENTER);
+    tui.sees("QUANTIKA_SOCKET isn't set");
+    tui.quit();
+}
+
+#[test]
+fn a_widget_asks_once_then_shows_its_frames_live_and_ends_with_its_pane() {
+    let desk = Desk::new("widget");
+    let folder = desk.project().join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let spec = json!({"title": "Crypto heat", "about": "Returns by period",
+                      "run": ["sh", "widgets/heat.sh"]});
+    fs::write(folder.join("heat.json"), spec.to_string()).unwrap();
+    let frame = |btc: f64| {
+        json!({"charts": [{"type": "heatmap", "format": "percent", "rows": ["BTC", "ETH"],
+                           "columns": ["1d", "1w"], "values": [[btc, -0.034], [0.021, null]]}]})
+    };
+    // A frame, and another once told.
+    let script = format!(
+        "echo $$ > widgets/pid\nprintf '%s\\n' '{}'\nwhile [ ! -e widgets/go ]; do sleep 0.05; done\n\
+         printf '%s\\n' '{}'\nexec sleep 600\n",
+        frame(0.012),
+        frame(0.099)
+    );
+    fs::write(folder.join("heat.sh"), script).unwrap();
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Crypto heat");
+    tui.sees("This project's widgets run its programs, in widgets/. Run them?");
+    tui.send("y").sees("BTC · 1d  +1.20%");
+    fs::write(folder.join("go"), "").unwrap();
+    tui.sees("BTC · 1d  +9.90%");
+
+    // Closing its pane ends its program.
+    let pid = fs::read_to_string(folder.join("pid")).unwrap();
+    let alive = || Path::new("/proc").join(pid.trim()).exists();
+    assert!(alive());
+    tui.send(&alt('w')).loses("BTC · 1d");
+    let start = Instant::now();
+    while alive() {
+        assert!(start.elapsed() < PATIENCE, "its program still runs");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Shown again, it isn't asked again, nor after a restart.
+    tui.send(&split(RIGHT))
+        .pick("Crypto heat")
+        .sees("BTC · 1d  +9.90%");
+    assert!(!tui.text().contains("Run them?"));
+    tui.quit();
+    let tui = desk.open();
+    tui.sees("BTC · 1d  +9.90%");
+    assert!(!tui.text().contains("Run them?"));
+    tui.quit();
+}
+
+#[test]
+fn a_project_starts_from_the_shared_data_and_then_keeps_its_own() {
+    let desk = Desk::new("own");
+    seed(&desk.shared());
+    let tui = desk.start();
+    let own = desk.project().join(".quantika");
+    assert!(own.join("catalog.db").is_file() && own.join("bars").is_dir());
+    assert_eq!(fs::read_to_string(own.join(".gitignore")).unwrap(), "*\n");
+    // An alert set here is the project's alone, and so is its layout.
+    tui.send("!").send(" < 6000").send(ENTER);
+    tui.sees("Alert set: ^GSPC under 6,000.00");
+    let start = Instant::now();
+    while !own.join("layout.json").is_file() {
+        assert!(start.elapsed() < PATIENCE, "no layout in the project");
+        thread::sleep(Duration::from_millis(10));
+    }
+    tui.quit();
+    let alerts = |home: &Path| {
+        quantika_data::Catalog::open(home)
+            .unwrap()
+            .alerts()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((alerts(&own), alerts(&desk.shared())), (1, 0));
+
+    // quantika-cli finds the project's data from a folder in it, and else the shared data.
+    fs::remove_dir_all(desk.shared()).unwrap();
+    let ls = |dir: &Path| {
+        let said = std::process::Command::new(env!("CARGO_BIN_EXE_quantika-cli"))
+            .arg("ls")
+            .current_dir(dir)
+            .env_clear()
+            .env("HOME", desk.0.join("home"))
+            .env("XDG_DATA_HOME", desk.0.join("share"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&said.stdout).into_owned()
+    };
+    let deep = desk.project().join("strategies/old");
+    fs::create_dir_all(&deep).unwrap();
+    assert!(ls(&deep).contains("SPY"), "{}", ls(&deep));
+    assert!(ls(&desk.0).contains("no series yet"), "{}", ls(&desk.0));
+}
+
+#[test]
+fn a_project_s_keys_reach_quantika_cli_but_never_a_terminal_s_shell() {
+    let desk = Desk::new("keys");
+    // A key kept outside the project, its secret typed in, and the project naming it.
+    let mut set = std::process::Command::new(env!("CARGO_BIN_EXE_quantika-cli"))
+        .args([
+            "keys", "set", "practice", "--venue", "oanda", "--key", "101-1",
+        ])
+        .env_clear()
+        .env("HOME", desk.0.join("home"))
+        .env("XDG_CONFIG_HOME", desk.0.join("config"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    set.stdin.take().unwrap().write_all(b"token-123\n").unwrap();
+    assert!(set.wait().unwrap().success());
+    let connections = json!({"connections": {"oanda": {"test": "practice"}}});
+    fs::write(
+        desk.project().join("quantika.json"),
+        connections.to_string(),
+    )
+    .unwrap();
+
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Terminal").sees("$ ");
+    // The stub curl, not the login shell's: no network.
+    let path = format!("PATH={}:$PATH", desk.bin().display());
+    tui.send(&path).send(ENTER);
+    tui.send(&format!("q={}", env!("CARGO_BIN_EXE_quantika-cli")))
+        .send(ENTER);
+    tui.send("clear; $q keys; echo oanda vars: $(env | grep -c QUANTIKA_OANDA)")
+        .send(ENTER);
+    tui.sees("practice             oanda        101-…")
+        .sees("oanda vars: 0");
+    // Its own quantika-cli takes the key from the project, and goes as far as asking OANDA.
+    tui.send("$q oanda accounts 2>&1 | tail -1").send(ENTER);
+    tui.sees("Could not resolve host");
+    assert!(!tui.text().contains("token-123") && !tui.text().contains("needs QUANTIKA"));
     tui.quit();
 }
 

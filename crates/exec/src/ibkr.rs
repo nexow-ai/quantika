@@ -35,6 +35,7 @@ use quantika_data::ibkr::{self, VENUE};
 use quantika_data::note;
 use quantika_engine::{Account, Venue};
 
+use crate::portfolio::{Holding, Holdings};
 use crate::reconcile::{Reconciling, Shared, lock};
 
 const ACCOUNT_VAR: &str = "QUANTIKA_IBKR_ACCOUNT";
@@ -602,6 +603,61 @@ impl Updates {
             .collect();
         Ok((cash, held, left))
     }
+}
+
+/// The paper account's net liquidation value and positions, or the live one's, read once, as a
+/// client of its own.
+pub fn holdings(mainnet: bool) -> Result<Holdings, String> {
+    let text = |err: ibapi::Error| err.to_string();
+    let client = ibkr::connect(ibkr::client_id(false))?;
+    let accounts = client
+        .managed_accounts()
+        .map_err(|err| format!("ibkr: {err}"))?;
+    let account = pick_account(&accounts, std::env::var(ACCOUNT_VAR).ok(), mainnet)?;
+    let mut holdings = Holdings::default();
+    let tags = [AccountSummaryTags::NET_LIQUIDATION];
+    let summary = client.account_summary("All", &tags).map_err(text)?;
+    loop {
+        match summary.next_timeout(ANSWER) {
+            Some(Ok(SubscriptionItem::Data(AccountSummaryResult::Summary(line)))) => {
+                if line.account == account {
+                    let currency = if line.currency.is_empty() {
+                        "USD"
+                    } else {
+                        &line.currency
+                    };
+                    holdings.add(currency, line.value.parse().unwrap_or(0.0));
+                }
+            }
+            Some(Ok(SubscriptionItem::Data(AccountSummaryResult::End))) => break,
+            Some(Ok(_)) => {}
+            Some(Err(err)) => return Err(text(err)),
+            None => return Err("no account summary in time".into()),
+        }
+    }
+    summary.cancel();
+    let positions = client.positions().map_err(text)?;
+    loop {
+        match positions.next_timeout(ANSWER) {
+            Some(Ok(SubscriptionItem::Data(PositionUpdate::Position(position)))) => {
+                if position.account == account && position.position != 0.0 {
+                    let contract = &position.contract;
+                    holdings.rows.push(Holding {
+                        name: contract.symbol.to_string(),
+                        qty: position.position,
+                        value: Some(position.position * position.average_cost),
+                        gain: None,
+                        currency: contract.currency.to_string(),
+                    });
+                }
+            }
+            Some(Ok(SubscriptionItem::Data(PositionUpdate::End))) => break,
+            Some(Ok(_)) => {}
+            Some(Err(err)) => return Err(text(err)),
+            None => return Err("no positions in time".into()),
+        }
+    }
+    Ok(holdings)
 }
 
 #[cfg(test)]

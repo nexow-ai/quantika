@@ -177,3 +177,37 @@ fn an_old_session_with_nothing_open_or_broken_is_the_watchlist() {
         "no program to show"
     );
 }
+
+#[test]
+fn a_session_moves_into_its_project_and_the_project_stays_among_the_recent() {
+    let config = config_in("move-in");
+    let root = config.with_file_name("tides");
+    fs::create_dir_all(&root).unwrap();
+    let old = file(&config, &root);
+    assert_eq!(
+        old.parent(),
+        Some(config.with_file_name("sessions").as_path())
+    );
+    let session = json!({"root": root.to_string_lossy(), "layout": {"pane": "watchlist"}});
+    save(&config, &root, &session).unwrap();
+
+    // Once it has data of its own, its session goes there, and a note of it stays.
+    fs::create_dir_all(root.join(quantika_data::PROJECT_HOME)).unwrap();
+    let new = file(&config, &root);
+    assert_eq!(new, root.join(".quantika/layout.json"));
+    move_in(&config, &root);
+    let read = |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
+    assert_eq!(read(&new), session);
+    assert_eq!(read(&old), json!({"root": root.to_string_lossy()}));
+    assert_eq!(recent(&config), std::slice::from_ref(&root));
+    // Saved from then on in the project, the note again too; moving in again changes nothing.
+    let later = json!({"root": root.to_string_lossy(), "layout": {"pane": "runs"}});
+    save(&config, &root, &later).unwrap();
+    move_in(&config, &root);
+    assert_eq!(
+        (read(&new), read(&old)["layout"].clone()),
+        (later, Value::Null)
+    );
+    assert_eq!(recent(&config), [root]);
+    fs::remove_dir_all(config.parent().unwrap()).unwrap();
+}

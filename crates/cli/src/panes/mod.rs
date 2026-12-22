@@ -3,13 +3,16 @@
 //! file of its own, with what only its pane needs; what several panes need is in [`Shared`].
 
 mod account;
+mod alerts;
 mod bars;
 mod chart;
+mod correlation;
 mod data;
 mod job;
 mod live;
 mod monte_carlo;
 mod pictures;
+mod portfolio;
 mod program;
 mod replay;
 mod run;
@@ -19,6 +22,7 @@ mod sweep;
 mod system;
 mod tape;
 mod watchlist;
+mod widget;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -29,7 +33,7 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::{Interval, Ts};
 use quantika_data::oanda::Env;
-use quantika_data::yahoo::Quote;
+use quantika_data::yahoo::{LastPrice, Quote};
 use quantika_data::{Catalog, RunInfo, SeriesInfo};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
@@ -54,6 +58,7 @@ pub use program::Program;
 pub use run::RunPane;
 pub use sweep::Sweep;
 pub use tape::Tape;
+pub use widget::Widget;
 
 /// Something a pane can show.
 pub struct Kind {
@@ -96,6 +101,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h9M3 12h13M3 18h7"/><path d="M18 9V3.5M15.8 5.7L18 3.5l2.2 2.2M18 15v5.5M15.8 18.3l2.2 2.2 2.2-2.2"/>"#,
         glyph: "⇅",
         open: |_, saved| Ok(Box::new(Tape::open(saved))),
+    },
+    Kind {
+        key: "correlation",
+        name: "Correlation",
+        about: "How the watchlist moves together",
+        icon: r#"<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><path d="M12 6.800a6 6 0 0 1 0 10.400a6 6 0 0 1 0-10.400z" fill="currentColor"/>"#,
+        glyph: "≈",
+        open: |_, saved| Ok(Box::new(correlation::Correlation::open(saved))),
     },
     Kind {
         key: "strategies",
@@ -162,12 +175,28 @@ pub const KINDS: &[Kind] = &[
         open: |_, _| Ok(Box::new(live::Live::default())),
     },
     Kind {
+        key: "alerts",
+        name: "Alerts",
+        about: "Be told when a price gets where you say",
+        icon: r#"<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15z"/><path d="M10 21h4"/>"#,
+        glyph: "!",
+        open: |_, _| Ok(Box::new(alerts::Alerts::default())),
+    },
+    Kind {
         key: "account",
         name: "Account",
         about: "An OANDA account's positions and orders",
         icon: r#"<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M15 14.5h3"/>"#,
         glyph: "$",
         open: |_, saved| Ok(Box::new(account::Account::open(saved))),
+    },
+    Kind {
+        key: "portfolio",
+        name: "Portfolio",
+        about: "What your accounts hold, venue by venue",
+        icon: r#"<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>"#,
+        glyph: "◈",
+        open: |_, saved| Ok(Box::new(portfolio::Portfolio::open(saved))),
     },
     Kind {
         key: "terminal",
@@ -192,6 +221,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9.5 4h5M9.5 13v1.5M14.5 13v1.5M2.5 12v4M21.5 12v4"/>"#,
         glyph: "@",
         open: program::Agents::open,
+    },
+    Kind {
+        key: "widget",
+        name: "Widget",
+        about: "Charts an agent makes for this project",
+        icon: r#"<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>"#,
+        glyph: "◫",
+        open: |shared, saved| Ok(Box::new(Widget::open(shared, saved))),
     },
     Kind {
         key: "system",
@@ -275,6 +312,12 @@ pub enum Cmd {
     None,
     /// Chart this symbol, at this timeframe if given, and whether to go there.
     Chart(String, Option<usize>, bool),
+    /// Ask for a price to be told of, of this symbol if given.
+    AskAlert(Option<String>),
+    /// An alert came or went, so other symbols' prices may be needed.
+    AlertsChanged,
+    /// Tell this in the footer.
+    Say(String),
     /// Ask for a symbol whose trades to follow.
     AskTape,
     /// Ask for a symbol to chart.
@@ -325,6 +368,11 @@ pub enum Cmd {
     Run(term::Kind),
     /// The actions that didn't fit their row.
     More,
+    /// Asks the user whether the project's widgets may run its programs.
+    Trust,
+    /// Asks which of the project's bots runs next, and the name to keep the next run by.
+    Bots,
+    SaveBot,
 }
 
 /// What more than one pane needs.
@@ -344,6 +392,8 @@ pub struct Shared {
     /// The watchlist's quotes, what their changes are over, an index into `yahoo::TIMEFRAMES`,
     /// and whether the last request for them failed.
     pub quotes: Vec<Quote>,
+    /// The last price of each symbol of the watchlist's and the alerts' that Yahoo has one for.
+    pub prices: HashMap<String, LastPrice>,
     pub timeframe: usize,
     pub offline: bool,
     pub bars: bars::Cache,
@@ -354,6 +404,8 @@ pub struct Shared {
     /// What the data home holds, and what the machine and Quantika use.
     pub stats: Vec<String>,
     pub usage: Usage,
+    /// Whether the user let this project's widgets run its programs.
+    pub trusted: bool,
 }
 
 impl Shared {
@@ -373,6 +425,7 @@ impl Shared {
             curves: HashMap::new(),
             strategies: Vec::new(),
             quotes: Vec::new(),
+            prices: HashMap::new(),
             timeframe: quantika_data::yahoo::D1,
             offline: false,
             bars: bars::Cache::default(),
@@ -380,6 +433,7 @@ impl Shared {
             oanda: Default::default(),
             stats: Vec::new(),
             usage: Usage::default(),
+            trusted: false,
         }
     }
 

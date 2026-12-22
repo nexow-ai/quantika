@@ -288,6 +288,42 @@ impl Tree {
             .map(|&(id, _)| id)
     }
 
+    /// Puts panes `a` and `b` in each other's place. Their sizes stay where they were.
+    pub fn swap(&mut self, a: PaneId, b: PaneId) {
+        match self {
+            Tree::Pane(id) if *id == a => *id = b,
+            Tree::Pane(id) if *id == b => *id = a,
+            Tree::Pane(_) => {}
+            Tree::Split { parts, .. } => parts.iter_mut().for_each(|part| part.swap(a, b)),
+        }
+    }
+
+    /// Turns the split that holds pane `id` between side by side and one over the other, unless
+    /// that would leave a pane in `area` less than its [`LEAST`]. Returns whether it did.
+    pub fn turn(&mut self, area: Rect, id: PaneId) -> bool {
+        let mut turned = self.clone();
+        let Some(across) = turned.holding(id) else {
+            return false;
+        };
+        *across = !*across;
+        let fits = turned.least(true) <= area.width && turned.least(false) <= area.height;
+        if fits {
+            *self = turned;
+        }
+        fits
+    }
+
+    /// Whether the split right above pane `id` is side by side, to change.
+    fn holding(&mut self, id: PaneId) -> Option<&mut bool> {
+        let Tree::Split { across, parts, .. } = self else {
+            return None;
+        };
+        if parts.contains(&Tree::Pane(id)) {
+            return Some(across);
+        }
+        parts.iter_mut().find_map(|part| part.holding(id))
+    }
+
     /// Gives the panes of each row the same width, and of each column the same height.
     pub fn even(&mut self) {
         if let Tree::Split {

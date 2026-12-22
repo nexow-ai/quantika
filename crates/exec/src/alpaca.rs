@@ -28,6 +28,7 @@ use quantika_data::ws::{self, Message, Socket};
 use quantika_engine::{Account, Venue};
 use serde_json::{Value, json};
 
+use crate::portfolio::{Holding, Holdings, number as amount};
 use crate::reconcile::{Reconciling, Shared, lock};
 
 /// Order update events after which an order is done with.
@@ -512,6 +513,39 @@ fn parse_fill(data: &Value, order: OrderId, instruments: &[Instrument]) -> Optio
         qty: Qty::from_f64(number(&data["qty"])?),
         fee: Money::ZERO,
     })
+}
+
+/// The account's cash and positions, read once.
+pub fn holdings(mainnet: bool) -> Result<Holdings, String> {
+    let keys = Keys::from_env()?;
+    let account = keys.request("GET", &format!("{}/v2/account", rest(mainnet)), None)?;
+    let positions = keys.request("GET", &format!("{}/v2/positions", rest(mainnet)), None)?;
+    Ok(alpaca_holdings(&account, &positions))
+}
+
+/// The cash, then each position at its market value; the account is worth its equity.
+pub(crate) fn alpaca_holdings(account: &Value, positions: &Value) -> Holdings {
+    let currency = account["currency"].as_str().unwrap_or("USD").to_owned();
+    let cash = amount(&account["cash"]);
+    let mut holdings = Holdings::default();
+    holdings.rows.push(Holding {
+        name: currency.clone(),
+        qty: cash,
+        value: Some(cash),
+        gain: None,
+        currency: currency.clone(),
+    });
+    for position in positions.as_array().into_iter().flatten() {
+        holdings.rows.push(Holding {
+            name: position["symbol"].as_str().unwrap_or_default().to_owned(),
+            qty: amount(&position["qty"]),
+            value: Some(amount(&position["market_value"])),
+            gain: Some(amount(&position["unrealized_pl"])),
+            currency: currency.clone(),
+        });
+    }
+    holdings.add(&currency, amount(&account["equity"]));
+    holdings
 }
 
 #[cfg(test)]

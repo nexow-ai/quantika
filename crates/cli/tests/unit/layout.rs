@@ -199,7 +199,7 @@ fn ten_thousand_random_changes_keep_the_screen_covered() {
         let screen = Rect::new(dice.below(5) as u16, dice.below(5) as u16, width, height);
         let side = Side::ALL[dice.below(4)];
         let at = (dice.below(320) as u16, dice.below(90) as u16);
-        match dice.below(8) {
+        match dice.below(10) {
             0..=2 => {
                 if tree.split(screen, focus, side, next) {
                     focus = next;
@@ -217,6 +217,33 @@ fn ten_thousand_random_changes_keep_the_screen_covered() {
                 }
             }
             6 => focus = tree.beside(screen, focus, side).unwrap_or(focus),
+            7 => {
+                let panes = tree.panes();
+                let other = panes[dice.below(panes.len())];
+                let before = tree.areas(screen);
+                tree.swap(focus, other);
+                let place = |areas: &[(u64, Rect)], id| areas.iter().find(|a| a.0 == id).unwrap().1;
+                let after = tree.areas(screen);
+                assert_eq!(
+                    place(&after, focus),
+                    place(&before, other),
+                    "step {step}: swapped"
+                );
+                assert_eq!(
+                    place(&after, other),
+                    place(&before, focus),
+                    "step {step}: swapped"
+                );
+            }
+            8 => {
+                let before = tree.clone();
+                if tree.turn(screen, focus) {
+                    assert_ne!(tree, before, "step {step}: turned");
+                    assert_eq!(tree.panes(), before.panes(), "step {step}: same order");
+                } else {
+                    assert_eq!(tree, before, "step {step}: left as it was");
+                }
+            }
             _ if dice.below(20) == 0 => tree.even(),
             _ => {}
         }

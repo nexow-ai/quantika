@@ -1,0 +1,846 @@
+//! A widget: the last frame a program of the project's printed, drawn. [`crate::widget`] says
+//! what a frame holds.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Instant, SystemTime};
+
+use crossterm::event::{KeyCode, KeyEvent};
+use quantika_data::yahoo::format_price;
+use quantika_run::project::Running;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout, Rect, Size};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Cell as TableCell, Paragraph, Wrap};
+use serde_json::{Value, json};
+
+use super::pictures::{Lines, Pictures, compact, short};
+use super::{Action, Cmd, Shared, View, hint};
+use crate::app::Event;
+use crate::chart::{self, Fill, Plot};
+use crate::heat::{Grid, Scale, legend};
+use crate::media::{self, Shown};
+use crate::theme::{self, FALL, MUTED, RISE};
+use crate::ui;
+use crate::widget::{self, Cell, Chart, Format, Kind, Spec};
+
+/// The lines it said as errors that are kept, the last, to say why it failed.
+const SAID: usize = 4;
+
+/// The colors of a chart's lines, in this order, never two the same: green and red say up and
+/// down here, so neither is one.
+const COLORS: [Color; widget::MOST_SERIES] = [
+    Color::Cyan,
+    Color::Yellow,
+    Color::LightMagenta,
+    Color::LightBlue,
+    Color::White,
+    Color::Rgb(0xFF, 0x99, 0x33),
+];
+
+/// What a running program said, for the pane to take.
+#[derive(Default)]
+struct Heard {
+    /// Its last frame, read, or why it isn't one.
+    frame: Option<Result<widget::Frame, String>>,
+    errors: VecDeque<String>,
+    /// That it ended, and why if it failed.
+    ended: Option<Result<(), String>>,
+}
+
+/// A widget's program that runs. Dropping it ends it.
+struct Feed {
+    heard: Arc<Mutex<Heard>>,
+    /// Whether it said something since the pane last looked.
+    news: Arc<AtomicBool>,
+    running: Running,
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.running.cancel();
+    }
+}
+
+/// Changes what was heard, and wakes the app once until it has looked: a flood never fills
+/// its queue.
+fn tell(
+    heard: &Mutex<Heard>,
+    news: &AtomicBool,
+    tx: &SyncSender<Event>,
+    change: impl FnOnce(&mut Heard),
+) {
+    change(&mut heard.lock().unwrap_or_else(PoisonError::into_inner));
+    if !news.swap(true, Ordering::AcqRel) {
+        let _ = tx.send(Event::Wake);
+    }
+}
+
+impl Feed {
+    fn start(spec: &Spec, shared: &Shared) -> Result<Feed, String> {
+        let asked = widget::start(&shared.root, spec)?;
+        let feed = Feed {
+            heard: Arc::default(),
+            news: Arc::default(),
+            running: asked.running(),
+        };
+        let (heard, news) = (Arc::clone(&feed.heard), Arc::clone(&feed.news));
+        let tx = shared.tx.clone();
+        thread::spawn(move || {
+            let ended = asked.follow(|line, trouble| match trouble {
+                true => tell(&heard, &news, &tx, |heard| {
+                    heard.errors.push_back(line.to_owned());
+                    if heard.errors.len() > SAID {
+                        heard.errors.pop_front();
+                    }
+                }),
+                // Read here, and not where the app draws: a frame may be megabytes.
+                false => {
+                    let frame = widget::frame(line);
+                    tell(&heard, &news, &tx, |heard| heard.frame = Some(frame));
+                }
+            });
+            tell(&heard, &news, &tx, |heard| heard.ended = Some(ended));
+        });
+        Ok(feed)
+    }
+}
+
+pub struct Widget {
+    name: String,
+    spec: Result<Spec, String>,
+    feed: Option<Feed>,
+    frame: Option<widget::Frame>,
+    /// The frames shown so far: a picture is drawn again only for a new one.
+    count: u64,
+    /// Why the last frame, or the program, failed, and what it last said as errors.
+    failed: Option<String>,
+    errors: Vec<String>,
+    /// When the program ended, to run it again `every` after.
+    ended: Option<Instant>,
+    /// Its files, and when they last changed: it runs again when they do.
+    files: Vec<(PathBuf, Option<SystemTime>)>,
+    /// Whether it asks before running: the project's widgets haven't been let run.
+    asks: bool,
+    /// For each chart, its pictures, and the SVG or PNG it shows, drawn for which frame and size.
+    pictures: Vec<Pictures>,
+    shown: Vec<Option<(String, Result<Shown, String>)>>,
+    /// The heat map's cell selected: its column and its row.
+    at: (usize, usize),
+}
+
+impl Widget {
+    pub fn open(shared: &Shared, saved: &Value) -> Widget {
+        let name = saved["widget"].as_str().unwrap_or_default().to_owned();
+        let spec = match name.as_str() {
+            "" => Err("No widget named".to_owned()),
+            name => widget::spec(&shared.root, name),
+        };
+        let files = watched(&shared.root, &name, &spec);
+        Widget {
+            name,
+            spec,
+            feed: None,
+            frame: None,
+            count: 0,
+            failed: None,
+            errors: Vec::new(),
+            ended: None,
+            files,
+            asks: !shared.trusted,
+            pictures: Vec::new(),
+            shown: Vec::new(),
+            at: (0, 0),
+        }
+    }
+
+    /// Reads its JSON again and runs it afresh, showing the last frame until a new one comes.
+    fn restart(&mut self, root: &Path) {
+        self.spec = widget::spec(root, &self.name);
+        self.files = watched(root, &self.name, &self.spec);
+        (self.feed, self.ended, self.failed) = (None, None, None);
+        self.errors.clear();
+    }
+
+    /// Whether a file of its changed since it was last run.
+    fn changed(&self) -> bool {
+        (self.files.iter()).any(|(path, when)| modified(path) != *when)
+    }
+
+    /// Takes what its program said since it last looked.
+    fn hear(&mut self) -> bool {
+        let Some(feed) = &self.feed else {
+            return false;
+        };
+        if !feed.news.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        let mut heard = feed.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        match heard.frame.take() {
+            Some(Ok(frame)) => {
+                (self.frame, self.failed) = (Some(frame), None);
+                self.count += 1;
+            }
+            Some(Err(why)) => self.failed = Some(format!("Not a frame: {why}")),
+            None => {}
+        }
+        self.errors = heard.errors.iter().cloned().collect();
+        if let Some(ended) = heard.ended.take() {
+            drop(heard);
+            self.feed = None;
+            self.ended = Some(Instant::now());
+            if let Err(why) = ended {
+                self.failed = Some(format!("It failed: {why}"));
+            }
+        }
+        true
+    }
+}
+
+/// When the file at `path` last changed, if it's there.
+fn modified(path: &Path) -> Option<SystemTime> {
+    path.metadata().and_then(|meta| meta.modified()).ok()
+}
+
+/// The files of widget `name` to watch: its JSON, and those it runs.
+fn watched(
+    root: &Path,
+    name: &str,
+    spec: &Result<Spec, String>,
+) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let files = match spec {
+        Ok(spec) => widget::files(root, spec),
+        Err(_) if name.is_empty() => Vec::new(),
+        Err(_) => vec![widget::path(root, name)],
+    };
+    files
+        .into_iter()
+        .map(|path| (modified(&path), path))
+        .map(|(when, path)| (path, when))
+        .collect()
+}
+
+/// `x` as `format` says.
+fn show(format: Format, x: f64) -> String {
+    if !x.is_finite() {
+        return "-".into();
+    }
+    match format {
+        Format::Number => short(x),
+        Format::Percent => format!("{:+.2}%", x * 100.0),
+        Format::Price => format_price(x, 2),
+        Format::Compact => compact(x),
+    }
+}
+
+/// Up, down or neither, for a number that's a change.
+fn direction(x: f64) -> Color {
+    match x.partial_cmp(&0.0) {
+        Some(std::cmp::Ordering::Greater) => RISE,
+        Some(std::cmp::Ordering::Less) => FALL,
+        _ => MUTED,
+    }
+}
+
+impl View for Widget {
+    fn key(&self) -> &'static str {
+        "widget"
+    }
+
+    fn title(&self, _: &Shared) -> String {
+        let title = self.frame.as_ref().and_then(|frame| frame.title.clone());
+        let spec = self.spec.as_ref().ok().map(|spec| spec.title.clone());
+        (title.or(spec)).unwrap_or_else(|| match self.name.as_str() {
+            "" => "Widget".into(),
+            name => name.to_owned(),
+        })
+    }
+
+    fn actions(&self) -> &'static [Action] {
+        match (self.name.is_empty(), self.asks) {
+            (true, _) => &[],
+            (false, true) => &[("↵ Run widgets", KeyCode::Enter)],
+            (false, false) => &[("r Run again", KeyCode::Char('r'))],
+        }
+    }
+
+    fn opened(&self) -> Cmd {
+        match self.asks && !self.name.is_empty() {
+            true => Cmd::Trust,
+            false => Cmd::None,
+        }
+    }
+
+    fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
+        let (columns, rows) = self.heatmap().unwrap_or_default();
+        let (column, row) = &mut self.at;
+        match key.code {
+            KeyCode::Enter if self.asks => return Cmd::Trust,
+            KeyCode::Char('r') if !self.name.is_empty() => {
+                self.restart(&shared.root);
+                self.tend(shared);
+            }
+            KeyCode::Left => *column = column.saturating_sub(1),
+            KeyCode::Right => *column = (*column + 1).min(columns.saturating_sub(1)),
+            KeyCode::Up => *row = row.saturating_sub(1),
+            KeyCode::Down => *row = (*row + 1).min(rows.saturating_sub(1)),
+            _ => {}
+        }
+        Cmd::None
+    }
+
+    fn tend(&mut self, shared: &mut Shared) -> bool {
+        self.asks = !shared.trusted;
+        if self.asks || self.name.is_empty() {
+            return false;
+        }
+        if self.changed() {
+            self.restart(&shared.root);
+        }
+        if self.feed.is_some() {
+            return self.hear();
+        }
+        let Ok(spec) = &self.spec else {
+            return false;
+        };
+        let due = match (self.ended, spec.every) {
+            (None, _) => true,
+            (Some(ended), Some(every)) => ended.elapsed() >= every,
+            (Some(_), None) => false,
+        };
+        if !due {
+            return false;
+        }
+        match Feed::start(spec, shared) {
+            Ok(feed) => self.feed = Some(feed),
+            Err(why) => (self.failed, self.ended) = (Some(why), Some(Instant::now())),
+        }
+        true
+    }
+
+    fn saved(&self, _: &Shared) -> Value {
+        json!({"widget": self.name})
+    }
+
+    fn shows(&self, saved: &Value) -> bool {
+        saved["widget"] == self.name.as_str()
+    }
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
+        if self.name.is_empty() {
+            let text = "A widget shows what a program of the project's draws, and Alt+T lists \
+                        the project's. To make one, ask an agent in a terminal pane, such as \
+                        \"a heat map of the top cryptos' returns over a day, a week and a \
+                        month\": agents read quantika-cli widget --help.";
+            return hint(frame, area, text);
+        }
+        if self.asks {
+            let text = "This project's widgets run its programs, in widgets/. Enter asks whether \
+                        to run them.";
+            return hint(frame, area, text);
+        }
+        // The cell selected, on the first heat map.
+        if let Some((columns, rows)) = self.heatmap() {
+            let (column, row) = self.at;
+            self.at = (
+                column.min(columns.saturating_sub(1)),
+                row.min(rows.saturating_sub(1)),
+            );
+        }
+        let red = Style::new().fg(FALL);
+        let mut said: Vec<Line> = Vec::new();
+        if let Err(why) = &self.spec {
+            said.push(Line::styled(why.clone(), red));
+        }
+        if let Some(why) = &self.failed {
+            said.push(Line::styled(why.clone(), red));
+        }
+        let waiting = self.frame.is_none() && self.feed.is_some();
+        if waiting {
+            said.push(Line::styled(
+                "Waiting for its first frame…",
+                Style::new().fg(MUTED),
+            ));
+        }
+        if self.failed.is_some() || waiting {
+            let muted = Style::new().fg(MUTED);
+            said.extend(
+                self.errors
+                    .iter()
+                    .map(|line| Line::styled(line.clone(), muted)),
+            );
+        }
+        let Some(shown) = &self.frame else {
+            let text = Paragraph::new(said).wrap(Wrap { trim: false });
+            return frame.render_widget(text, area);
+        };
+        // What went wrong over the last frame that was right.
+        let [top, area] = Layout::vertical([
+            Constraint::Length((said.len() as u16).min(area.height / 2)),
+            Constraint::Fill(1),
+        ])
+        .areas(area);
+        frame.render_widget(Paragraph::new(said), top);
+
+        let charts = &shown.charts;
+        if charts.is_empty() {
+            return hint(frame, area, "Its frame has no charts.");
+        }
+        self.pictures.resize_with(charts.len(), Pictures::default);
+        self.shown.resize_with(charts.len(), || None);
+        // Cells are about twice as tall as they're wide.
+        let direction = match area.width >= area.height * 3 {
+            true => Direction::Horizontal,
+            false => Direction::Vertical,
+        };
+        let places = Layout::new(direction, vec![Constraint::Fill(1); charts.len()])
+            .spacing(1)
+            .split(area);
+        // The first heat map has the cell selected, and the others follow its row and column.
+        let mut heat = true;
+        for (at, (chart, place)) in charts.iter().zip(places.iter()).enumerate() {
+            let mut drawing = Drawing {
+                frame,
+                pictures: &mut self.pictures[at],
+                shown: &mut self.shown[at],
+                key: format!("{} {at}", self.count),
+                root: &shared.root,
+                at: self.at,
+                selects: heat && matches!(chart.kind, Kind::Heatmap { .. }),
+                focused,
+            };
+            drawing.chart(chart, *place);
+            heat &= !matches!(chart.kind, Kind::Heatmap { .. });
+        }
+    }
+}
+
+impl Widget {
+    /// The first heat map's columns and rows, if it has one.
+    fn heatmap(&self) -> Option<(usize, usize)> {
+        (self.frame.as_ref()?.charts.iter()).find_map(|chart| match &chart.kind {
+            Kind::Heatmap { rows, columns, .. } => Some((columns.len(), rows.len())),
+            _ => None,
+        })
+    }
+}
+
+/// What a chart is drawn with.
+struct Drawing<'a, 'f> {
+    frame: &'a mut Frame<'f>,
+    pictures: &'a mut Pictures,
+    shown: &'a mut Option<(String, Result<Shown, String>)>,
+    /// Which frame and chart it is, for its pictures to be drawn again only when they change.
+    key: String,
+    root: &'a Path,
+    /// The cell selected, a column and a row, and whether it's on this chart.
+    at: (usize, usize),
+    selects: bool,
+    focused: bool,
+}
+
+impl Drawing<'_, '_> {
+    fn chart(&mut self, chart: &Chart, area: Rect) {
+        let mut area = area;
+        if let Some(title) = &chart.title {
+            let bold = Style::new().add_modifier(Modifier::BOLD);
+            self.frame
+                .render_widget(Line::styled(title.as_str(), bold), area);
+            area = Rect {
+                y: area.y + 1,
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+        }
+        if area.height == 0 || area.width == 0 {
+            return;
+        }
+        let format = chart.format;
+        match &chart.kind {
+            Kind::Lines {
+                series,
+                area: fill,
+                time,
+            } => self.lines(series, *fill, *time, format, area),
+            Kind::Candles(bars) => self.candles(bars, format, area),
+            Kind::Bars { labels, values } => self.bars(labels, values, format, area),
+            Kind::Heatmap {
+                rows,
+                columns,
+                values,
+                sequential,
+                by_column,
+            } => self.heatmap(
+                (rows, columns),
+                values,
+                (*sequential, *by_column),
+                format,
+                area,
+            ),
+            Kind::Table { columns, rows } => self.table(columns, rows, format, area),
+            Kind::Stat(items) => {
+                let lines = items.iter().map(|item| {
+                    let mut line = Line::from(vec![
+                        Span::styled(item.label.clone(), Style::new().fg(MUTED)),
+                        Span::raw(" "),
+                        Span::styled(
+                            text(&item.value, format),
+                            Style::new().add_modifier(Modifier::BOLD),
+                        ),
+                    ]);
+                    if let Some(change) = item.change {
+                        let arrow = if change < 0.0 { "▼" } else { "▲" };
+                        let change = format!(" {arrow}{:.2}%", change.abs() * 100.0);
+                        line.push_span(Span::styled(
+                            change,
+                            Style::new().fg(direction(item.change.unwrap_or(0.0))),
+                        ));
+                    }
+                    line
+                });
+                let lines = ui::pack(lines, area.width);
+                self.frame.render_widget(Paragraph::new(lines), area);
+            }
+            Kind::Text(lines) => {
+                let lines: Vec<Line> = lines.iter().map(|line| Line::raw(line.as_str())).collect();
+                self.frame
+                    .render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+            }
+            Kind::Svg(svg) => {
+                self.picture(area, || media::svg(svg, Size::new(area.width, area.height)))
+            }
+            Kind::Png(path) => {
+                let file = self.root.join(path);
+                self.picture(area, || {
+                    let image =
+                        image::open(&file).map_err(|err| format!("{}: {err}", path.display()))?;
+                    Ok(Shown::new(image))
+                });
+            }
+        }
+    }
+
+    fn lines(
+        &mut self,
+        series: &[widget::Series],
+        fill: bool,
+        time: bool,
+        format: Format,
+        area: Rect,
+    ) {
+        let drawn: Vec<chart::Series> = (series.iter().zip(COLORS))
+            .map(|(series, color)| chart::Series {
+                // Times in nanoseconds, as the pictures read them.
+                points: (series.points.iter())
+                    .map(|&(x, y)| (if time { x * 1e9 } else { x }, y))
+                    .collect(),
+                color,
+                fill: if fill { Fill::Under } else { Fill::None },
+            })
+            .collect();
+        // Which line is which, when there's more than one: never only by its color.
+        let names = (series.len() > 1).then(|| {
+            let names = series.iter().zip(COLORS).flat_map(|(series, color)| {
+                [
+                    Span::styled("■ ", Style::new().fg(color)),
+                    Span::raw(format!("{}  ", series.name)),
+                ]
+            });
+            Line::from(names.collect::<Vec<_>>())
+        });
+        let label = |value: f64| show(format, value);
+        let along = |x: f64| short(x);
+        let lines = Lines {
+            title: names,
+            series: drawn,
+            marks: Vec::new(),
+            label: &label,
+            along: (!time).then_some(&along as &dyn Fn(f64) -> String),
+            slot: 0,
+            key: self.key.clone(),
+        };
+        self.pictures.lines(self.frame, area, lines);
+    }
+
+    fn candles(&mut self, bars: &[quantika_core::Bar], format: Format, area: Rect) {
+        let (Some(first), Some(last)) = (bars.first(), bars.last()) else {
+            return hint(self.frame, area, "No bars.");
+        };
+        let (low, high) = (bars.iter())
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), bar| {
+                (low.min(bar.low.to_f64()), high.max(bar.high.to_f64()))
+            });
+        let change = last.close.to_f64() / first.open.to_f64() - 1.0;
+        let muted = Style::new().fg(MUTED);
+        let line = Line::from(vec![
+            Span::styled("last ", muted),
+            Span::raw(show(format, last.close.to_f64())),
+            Span::styled(
+                format!(" {:+.2}%", change * 100.0),
+                Style::new().fg(direction(change)),
+            ),
+            Span::styled("  high ", muted),
+            Span::raw(show(format, high)),
+            Span::styled("  low ", muted),
+            Span::raw(show(format, low)),
+        ]);
+        let [top, below] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+        self.frame.render_widget(line, top);
+        let plot = Plot {
+            bars,
+            candles: true,
+            overlay: &[],
+            cursor: None,
+            range: chart::range(bars),
+            marks: &[],
+            room: bars.len(),
+        };
+        let key = (0, self.key.clone());
+        self.pictures
+            .picture(self.frame, below, key, |width, height| {
+                chart::render(&plot, width, height)
+            });
+    }
+
+    fn bars(&mut self, labels: &[String], values: &[f64], format: Format, area: Rect) {
+        let texts: Vec<String> = values.iter().map(|&value| show(format, value)).collect();
+        let widest = |texts: &mut dyn Iterator<Item = usize>| texts.max().unwrap_or(0);
+        let name = widest(&mut labels.iter().map(|label| label.chars().count()))
+            .min(usize::from(area.width / 3));
+        let value = widest(&mut texts.iter().map(String::len));
+        let room = usize::from(area.width).saturating_sub(name + value + 2);
+        let most = values
+            .iter()
+            .fold(0.0_f64, |most, value| most.max(value.abs()));
+        let signed = values.iter().any(|value| *value < 0.0);
+        let rows = (labels.iter().zip(values).zip(&texts)).map(|((label, &value), text)| {
+            let share = if most > 0.0 { value.abs() / most } else { 0.0 };
+            let color = match signed {
+                true => direction(value),
+                false => theme::accent(),
+            };
+            let label: String = label.chars().take(name).collect();
+            Line::from(vec![
+                Span::raw(format!("{label:>name$} ")),
+                Span::styled(
+                    "█".repeat((share * room as f64).round() as usize),
+                    Style::new().fg(color),
+                ),
+                Span::raw(format!(" {text}")),
+            ])
+        });
+        self.frame
+            .render_widget(Paragraph::new(rows.collect::<Vec<_>>()), area);
+    }
+
+    fn heatmap(
+        &mut self,
+        (rows, columns): (&[String], &[String]),
+        values: &[Vec<f64>],
+        (sequential, by_column): (Option<bool>, bool),
+        format: Format,
+        area: Rect,
+    ) {
+        let scales = scales(values, columns.len(), sequential, by_column);
+        let scale = |column: usize| scales[if by_column { column } else { 0 }];
+        // Another heat map's cell selected: its row marked here too, and no cell.
+        let at = match self.selects {
+            true => self.at,
+            false => (usize::MAX, self.at.1),
+        };
+        let texts: Vec<Vec<String>> = values
+            .iter()
+            .map(|row| row.iter().map(|&value| show(format, value)).collect())
+            .collect();
+        let widest = texts.iter().flatten().map(String::len).max().unwrap_or(1);
+        let names = rows
+            .iter()
+            .map(|row| row.chars().count())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let cell = |(column, row): (usize, usize)| {
+            (
+                texts[row][column].clone(),
+                scale(column).style(values[row][column]),
+            )
+        };
+        let grid = Grid {
+            across: columns,
+            down: rows,
+            at,
+            focused: self.focused,
+            names: (names as u16).min(area.width / 3),
+            least: (widest as u16 + 1).max(5),
+            cell: &cell,
+        };
+        let [top, below] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+        // The selected column's scale, when each has its own.
+        let shown = match by_column {
+            true => self.at.0.min(columns.len().saturating_sub(1)),
+            false => 0,
+        };
+        let (worst, best) = scale(shown).ends();
+        let mut line = Vec::new();
+        if let Some(column) = columns.get(shown).filter(|_| by_column) {
+            line.push(Span::styled(format!("{column}: "), Style::new().fg(MUTED)));
+        }
+        line.extend([
+            Span::styled(show(format, worst), Style::new().fg(MUTED)),
+            Span::raw(" "),
+        ]);
+        line.extend(legend(scale(shown)));
+        line.extend([
+            Span::raw(" "),
+            Span::styled(show(format, best), Style::new().fg(MUTED)),
+        ]);
+        let (column, row) = self.at;
+        if let (Some(name), Some(period)) = (rows.get(row), columns.get(column)) {
+            let value = &texts[row][column];
+            line.push(Span::raw(format!("   {name} · {period}  ")));
+            line.push(Span::styled(
+                value.clone(),
+                Style::new().add_modifier(Modifier::BOLD),
+            ));
+        }
+        self.frame.render_widget(Line::from(line), top);
+        match grid.place(below) {
+            Some(placed) => grid.draw(self.frame, placed),
+            None => hint(self.frame, below, "Too small for its cells."),
+        }
+    }
+
+    fn table(&mut self, columns: &[String], rows: &[Vec<Cell>], format: Format, area: Rect) {
+        let texts: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| row.iter().map(|cell| text(cell, format)).collect())
+            .collect();
+        let width = |at: usize| {
+            let cells = texts.iter().map(|row| row[at].chars().count());
+            cells
+                .chain([columns[at].chars().count()])
+                .max()
+                .unwrap_or(1)
+                .min(30) as u16
+        };
+        let header: Vec<ui::Column> = (columns.iter().enumerate())
+            .map(|(at, name)| {
+                (
+                    TableCell::from(name.clone()),
+                    Constraint::Length(width(at)),
+                    at.min(255) as u8,
+                )
+            })
+            .collect();
+        let rows: Vec<Vec<TableCell>> = (rows.iter().zip(texts))
+            .map(|(row, texts)| {
+                (row.iter().zip(texts))
+                    .map(|(cell, text)| match cell {
+                        Cell::Number(number) => {
+                            let line = Line::raw(text).right_aligned();
+                            let line = match format {
+                                Format::Percent => line.style(Style::new().fg(direction(*number))),
+                                _ => line,
+                            };
+                            TableCell::from(line)
+                        }
+                        Cell::Text(_) => TableCell::from(text),
+                    })
+                    .collect()
+            })
+            .collect();
+        self.frame
+            .render_widget(ui::table(area.width, header, rows), area);
+    }
+
+    /// The picture `draw` makes, drawn again only for a new frame or size.
+    fn picture(&mut self, area: Rect, draw: impl FnOnce() -> Result<Shown, String>) {
+        let key = format!("{} {}x{}", self.key, area.width, area.height);
+        if self.shown.as_ref().is_none_or(|(was, _)| *was != key) {
+            *self.shown = Some((key, draw()));
+        }
+        match self.shown {
+            Some((_, Ok(shown))) => media::draw(self.frame, area, shown),
+            Some((_, Err(why))) => {
+                let text = Paragraph::new(why.as_str()).style(Style::new().fg(FALL));
+                self.frame
+                    .render_widget(text.wrap(Wrap { trim: true }), area);
+            }
+            None => {}
+        }
+    }
+}
+
+/// The scales a heat map's cells are colored by: one over all its values, or one a column;
+/// sequential, diverging, or as the values say.
+fn scales(
+    values: &[Vec<f64>],
+    columns: usize,
+    sequential: Option<bool>,
+    by_column: bool,
+) -> Vec<Scale> {
+    let scale = |values: Vec<f64>| match sequential {
+        None => Scale::of(values.into_iter(), false),
+        Some(true) => {
+            let least = values.iter().copied().fold(f64::INFINITY, f64::min);
+            Scale::Between(
+                least,
+                values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            )
+        }
+        Some(false) => Scale::Around(
+            values
+                .iter()
+                .fold(0.0, |most: f64, value| most.max(value.abs())),
+        ),
+    };
+    let finite = |value: &&f64| value.is_finite();
+    match by_column {
+        false => vec![scale(
+            values.iter().flatten().filter(finite).copied().collect(),
+        )],
+        true => (0..columns.max(1))
+            .map(|column| {
+                let values = values.iter().filter_map(|row| row.get(column));
+                scale(values.filter(finite).copied().collect())
+            })
+            .collect(),
+    }
+}
+
+/// A cell's text: a number as `format` says.
+fn text(cell: &Cell, format: Format) -> String {
+    match cell {
+        Cell::Number(number) => show(format, *number),
+        Cell::Text(text) => text.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heat_map_colors_by_one_scale_or_by_each_column_s() {
+        // A year's returns, and an hour's: by one scale, the hour's would all look the same.
+        let values = vec![vec![0.5, 0.01], vec![-0.25, f64::NAN], vec![0.1, -0.02]];
+        assert_eq!(scales(&values, 2, None, false), [Scale::Around(0.5)]);
+        let by_column = scales(&values, 2, None, true);
+        assert_eq!(by_column, [Scale::Around(0.5), Scale::Around(0.02)]);
+        assert_eq!(
+            scales(&values, 2, Some(true), true)[1],
+            Scale::Between(-0.02, 0.01)
+        );
+        assert_eq!(scales(&values, 2, Some(false), false), [Scale::Around(0.5)]);
+        // A column with no values, or none at all, still has a scale.
+        assert_eq!(scales(&[vec![f64::NAN]], 1, None, true).len(), 1);
+        assert_eq!(scales(&[], 0, None, true).len(), 1);
+    }
+}

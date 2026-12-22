@@ -47,6 +47,8 @@ pub enum Then {
     Switch(Option<PathBuf>),
     /// A symbol for the watchlist.
     Watch,
+    /// `SYMBOL price` to be told of.
+    Alert,
     /// `SYMBOL [interval] [from]` to fetch into the catalog.
     Fetch,
     /// A symbol for the focused chart, or for a chart to open.
@@ -62,6 +64,14 @@ pub enum Then {
     DeleteRun(i64),
     /// Close or cancel something on an OANDA practice account.
     Oanda(Env, Act),
+    /// `y`, to let the project's widgets run its programs.
+    Trust,
+    /// One of the project's bots, to run next, and a name to keep the next run by.
+    Bot,
+    SaveBot,
+    /// `yes`, to let a command run in a terminal trade real money: by its number among those
+    /// asked.
+    Allow(u64),
     /// `yes`, to close or cancel something on a live OANDA account.
     OandaLive(Env, Act),
     /// F1's list: run the picked command.
