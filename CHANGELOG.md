@@ -4,6 +4,18 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.23.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.4...v0.23.0-dev.5) (2026-12-22)
+
+### Documentation
+
+* describe the split panes, agents and widgets, and what projects keep ([f71241e](https://github.com/nexow-ai/quantika/commit/f71241ef0087fc774c3235d080031220c2d80404))
+* **site:** the tour splits panes and has Claude build a widget ([a15289c](https://github.com/nexow-ai/quantika/commit/a15289c7c6b6e4054f979395f01b8eb993d75568))
+
+### Chores
+
+* merge dev into docs/agent-dashboard ([c0b191c](https://github.com/nexow-ai/quantika/commit/c0b191cf2dd9bfb29b3d29ae383b8818832296eb))
+* merge dev into docs/agent-dashboard ([444550a](https://github.com/nexow-ai/quantika/commit/444550a2058e5cbcf0f337f4381cf11dd994070e))
+
 ## [0.23.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.3...v0.23.0-dev.4) (2026-12-22)
 
 ### Features
