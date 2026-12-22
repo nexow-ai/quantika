@@ -1,4 +1,4 @@
-// The tour: quantika-cli at work, replayed in its three panes with the real keys. A step draws
+// The tour: quantika-cli at work, replayed in three of its panes with the real keys. A step draws
 // the screen as it is after it; jumping to a chapter replays every step before it instantly.
 // The step engine is kalipso.sh's.
 import { rng } from '../lib/lab.ts';
@@ -24,8 +24,12 @@ const wait = (ms: number) =>
     const mine = token;
     setTimeout(() => (mine === token ? ok() : no(STOP)), ms);
   });
-const tabs = (n: number, list: string[], on = 0) =>
-  ($('.dtabs', panes[n - 1]).innerHTML = list.map((t, i) => `<span${i === on ? ' class="on"' : ''}>${t}</span>`).join(''));
+/** A pane's title, and its row of actions, each led by its key. */
+const title = (n: number, text: string) => ($('.dt', panes[n - 1]).textContent = text);
+const actions = (n: number, list: string[]) =>
+  ($('.dtabs', panes[n - 1]).innerHTML = list
+    .map((a) => `<span><span class="a">${esc(a.split(' ')[0])}</span> ${esc(a.split(' ').slice(1).join(' '))}</span>`)
+    .join(''));
 const body = (n: number, html: string) => ($('.dbody', panes[n - 1]).innerHTML = html);
 const caret = '<span class="caret"> </span>';
 let status = '';
@@ -63,7 +67,7 @@ const WATCH: [string, string, number][] = [
   ['ETH', '1,453.41', -0.0139], ['SOL', '138.920', 0.0088], ['EUR', '1.1712', -0.0021], ['JPY', '149.870', 0.0034],
 ];
 const watchlist = (sel = -1) =>
-  ' ↵ Chart  a Add  …\n           price      D1\n' +
+  '           price      D1\n' +
   WATCH.map(([s, p, c], i) => {
     const line = `${s.padEnd(7)}${p.padStart(9)}  <span class="${c < 0 ? 'r' : 'g'}">${c < 0 ? '▼' : '▲'}${Math.abs(c * 100).toFixed(2)}%</span>`;
     return i === sel ? `<span class="sel">${line.replace(/<[^>]+>/g, '')} </span>` : line;
@@ -94,6 +98,7 @@ function candles(seed: number, n = 52, h = 15, start = 46_000) {
   }
   return lines.join('\n');
 }
+const CHART = ['[ Shorter', '] Longer', 'c Line', 'l Low-pass', '! Alert'];
 const timeframes = (on: string) => ' ' + ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1wk'].map((t) => (t === on ? `<span class="sel">${t}</span>` : t)).join('  ') + '   candles';
 
 /** A curve in eighths of a cell: `h` rows of ▁▂▃▄▅▆▇█. */
@@ -133,27 +138,56 @@ const metricsTable = () => {
     .join('\n');
 };
 
+// What Claude is asked for, beside the chart, and the widget it makes.
+const ASK_HEAT = 'a heat map of the top cryptos\' returns over a year, a month, a week and a day';
+const COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'DOGE', 'ADA', 'AVAX', 'LINK', 'SUI'];
+const PERIODS: [string, number][] = [['1y', 0.6], ['1m', 0.2], ['1w', 0.08], ['1d', 0.03]];
+const RETURNS = (() => {
+  const u = rng(5);
+  return COINS.map(() => PERIODS.map(([, scale]) => (u() - 0.48) * 2 * scale));
+})();
+/** The widget's heat map: each column on a scale of its own, a number in every cell. */
+function heat(moved = 0) {
+  const level = (v: number, scale: number) => {
+    const x = v / scale;
+    return x <= -0.6 ? 'h-2' : x <= -0.15 ? 'h-1' : x < 0.15 ? 'h0' : x < 0.6 ? 'h1' : 'h2';
+  };
+  const pct = (v: number) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`;
+  const head = '      ' + PERIODS.map(([p]) => p.padStart(9)).join('');
+  const rows = COINS.map((coin, i) => {
+    const cells = RETURNS[i].map((v, j) => {
+      const now = j === 3 ? v + moved * (i % 3 === 0 ? 0.004 : -0.002) : v;
+      return `<span class="${level(now, PERIODS[j][1])}">${pct(now).padStart(9)}</span>`;
+    });
+    return `${coin.padStart(5)} ${cells.join('')}`;
+  });
+  return ` <span class="m">each column on a scale of its own</span>\n${head}\n${rows.join('\n')}`;
+}
+
 type Step = { chapter?: string; caption: string; hold: number; run: () => Promise<void> | void };
 const STEPS: Step[] = [
   {
     chapter: 'open',
-    caption: '<b>quantika</b> opens your project in three panes: Explorer, Terminal and Monitor. Claude Code starts in the Terminal.',
-    hold: 2200,
+    caption: '<b>quantika</b> opens your project on panes you split as you like: <b>Alt+Shift+</b>an arrow splits one, and a grid asks what it shows. Here, the Watchlist, Claude Code and a chart.',
+    hold: 2400,
     run() {
       status = '';
-      tabs(1, ['Watchlist', 'Data', 'Venues']);
+      title(1, '1 Watchlist');
+      actions(1, ['↵ Chart', 'a Add', '! Alert']);
       body(1, watchlist());
-      tabs(2, ['1 claude']);
+      title(2, '2 Claude Code');
+      actions(2, []);
       body(2, `${claudeHead}<span class="a">&gt;</span> ${caret}`);
-      tabs(3, []);
-      body(3, '<span class="m">No chart open. Enter on a symbol in the\nWatchlist or Data charts it, Alt+T or Enter\nhere asks for one, and the Runs button opens\nbacktests and the live run.</span>');
+      title(3, '3 Chart');
+      actions(3, ['↵ Symbol']);
+      body(3, '<span class="m">No symbol yet. Enter asks for one, or Enter on\na symbol in the Watchlist charts it here.</span>');
       pop('');
       focus(2);
     },
   },
   {
     chapter: 'chart',
-    caption: '<b>Alt+←</b> walks into the Explorer. The Watchlist streams indices, rates, commodities, crypto and FX; <b>↓</b> picks one.',
+    caption: '<b>Alt+←</b> goes to the pane on the left. The Watchlist streams indices, rates, commodities, crypto and FX; <b>↓</b> picks one.',
     hold: 700,
     async run() {
       await press('Alt+←');
@@ -165,24 +199,25 @@ const STEPS: Step[] = [
     },
   },
   {
-    caption: '<b>Enter</b> charts it in the Monitor, fetched from Yahoo or Binance by its venue and kept in the catalog.',
+    caption: '<b>Enter</b> charts it in the chart pane, fetched from Yahoo or Binance by its venue and kept in the project’s catalog.',
     hold: 1800,
     async run() {
       await press('Enter');
-      tabs(3, ['1 BTC-USD 1d']);
+      title(3, '3 BTC-USD 1d');
+      actions(3, CHART);
       body(3, `${timeframes('1d')}\n${candles(7)}`);
       focus(3);
     },
   },
   {
-    caption: '<b>←</b> and <b>→</b> step the timeframe from 1m to 1wk; <b>c</b> flips candles and line.',
+    caption: '<b>[</b> and <b>]</b> step the timeframe from 1m to 1wk; <b>c</b> flips candles and line, <b>!</b> sets an alert on its price.',
     hold: 1800,
     async run() {
-      await press('←');
-      tabs(3, ['1 BTC-USD 4h']);
+      await press('[');
+      title(3, '3 BTC-USD 4h');
       body(3, `${timeframes('4h')}\n${candles(11)}`);
-      await press('←');
-      tabs(3, ['1 BTC-USD 1h']);
+      await press('[');
+      title(3, '3 BTC-USD 1h');
       body(3, `${timeframes('1h')}\n${candles(23)}`);
     },
   },
@@ -191,7 +226,7 @@ const STEPS: Step[] = [
     caption: 'Strategies are Rust, in your project’s <b>strategies/</b>. Ask Claude for one, beside the chart.',
     hold: 500,
     async run() {
-      await press('Alt+←');
+      await press('Alt+2');
       focus(2);
       body(2, `${claudeHead}<span class="a">&gt;</span> ${caret}`);
       await wait(300);
@@ -223,7 +258,7 @@ const STEPS: Step[] = [
     async run() {
       await press('Runs ▴');
       pop(
-        'Runs: Enter opens one in the Monitor',
+        'Runs: Enter opens one',
         `\n <span class="sel"> New backtest…${' '.repeat(52)}</span>\n  Live run…\n  #6    sma_cross       +41.20%  sharpe   0.94  dd   28.31%  BTC-USD\n  #5    buy_hold        +12.07%  sharpe   0.41  dd   33.80%  SPY,QQQ\n`,
         true,
       );
@@ -242,7 +277,7 @@ const STEPS: Step[] = [
     },
   },
   {
-    caption: 'The run opens in the Monitor: the engine’s fifteen metrics, the equity curve, drawdowns and every fill, kept in the catalog.',
+    caption: 'The run shows in the pane: the engine’s fifteen metrics, the equity curve, drawdowns and every fill, kept in the catalog.',
     hold: 3200,
     async run() {
       await press('Enter');
@@ -251,21 +286,66 @@ const STEPS: Step[] = [
       foot();
       await wait(700);
       status = '';
-      tabs(3, ['1 BTC-USD 1h', '2 #7 zscore'], 1);
+      title(3, '3 #7 zscore');
+      actions(3, ['e Edit', 'm Monte Carlo', 'p Replay', 'x Delete']);
       body(
         3,
-        `<span class="m">╭ #7 · 2025-12-14 to 2026-12-14 ─────────────────────────╮</span>\n${metricsTable()}\n<span class="m">╰ e edit and run again · x delete ──────────────────────╯</span>\n <span class="m">equity</span>                                    <span class="g">+18.42%</span>\n${spark(EQUITY, 5, 'g')}\n <span class="m">drawdown</span>\n${spark(DD.map((d) => -d), 2, 'r')}`,
+        `<span class="m">╭ #7 · 2025-12-14 to 2026-12-14 ─────────────────────────╮</span>\n${metricsTable()}\n<span class="m">╰───────────────────────────────────────────────────────╯</span>\n <span class="m">equity</span>                                    <span class="g">+18.42%</span>\n${spark(EQUITY, 5, 'g')}\n <span class="m">drawdown</span>\n${spark(DD.map((d) => -d), 2, 'r')}`,
       );
       focus(3);
     },
   },
   {
+    chapter: 'widget',
+    caption: 'Ask Claude for any chart, and it builds a <b>widget</b>: a program of the project’s that prints what to draw, as a live pane.',
+    hold: 500,
+    async run() {
+      await press('Alt+2');
+      focus(2);
+      body(2, `${claudeHead}<span class="a">&gt;</span> ${caret}`);
+      await wait(300);
+      await type((t) => body(2, `${claudeHead}<span class="a">&gt;</span> ${esc(t)}${caret}`), ASK_HEAT, 22);
+    },
+  },
+  {
+    caption: 'It reads the format, writes the widget, checks its first frame, and opens it with <b>quantika-cli app</b>, the agents’ way of driving the app.',
+    hold: 2200,
+    async run() {
+      await press('Enter');
+      const head = `${claudeHead}<span class="a">&gt;</span> ${esc(ASK_HEAT)}\n\n`;
+      const lines = [
+        'Ran quantika-cli widget --help',
+        'Wrote widgets/crypto-heat.json and crypto_heat.py <span class="g">+58</span>',
+        'Ran quantika-cli widget check crypto-heat <span class="g">a frame in 6.0 s</span>',
+        'Ran quantika-cli app open widget crypto-heat',
+      ];
+      for (let i = 0; i <= lines.length; i++) {
+        body(2, head + lines.map((l, j) => (j < i ? `<span class="g">●</span> ${l}` : j === i ? `<span class="y">●</span> ${l.replace(/<[^>]+>.*$/, '')}…` : '')).filter(Boolean).join('\n'));
+        await wait(520);
+      }
+      title(3, '3 Crypto returns');
+      actions(3, ['r Run again']);
+      body(3, heat());
+    },
+  },
+  {
+    caption: 'The first time, Quantika asks you before it runs a project’s programs. Then the widget keeps drawing as the market moves, and stays in the project.',
+    hold: 2600,
+    async run() {
+      focus(3);
+      for (let i = 1; i <= 3; i++) {
+        await wait(700);
+        body(3, heat(i));
+      }
+    },
+  },
+  {
     chapter: 'live',
-    caption: '<b>Runs ▸ Live run…</b> runs the same strategy, through the same engine, against the live market.',
+    caption: '<b>Runs ▸ Live run…</b> runs the strategy, through the same engine, against the live market. <b>w</b> keeps it as one of the project’s bots.',
     hold: 500,
     async run() {
       await press('Runs ▴');
-      pop('Runs: Enter opens one in the Monitor', `\n  New backtest…\n <span class="sel"> Live run…${' '.repeat(56)}</span>\n  #7    zscore          +18.42%  sharpe   0.63  dd   11.07%  BTCUSDT\n  #6    sma_cross       +41.20%  sharpe   0.94  dd   28.31%  BTC-USD\n`, true);
+      pop('Runs: Enter opens one', `\n  New backtest…\n <span class="sel"> Live run…${' '.repeat(56)}</span>\n  #7    zscore          +18.42%  sharpe   0.63  dd   11.07%  BTCUSDT\n  #6    sma_cross       +41.20%  sharpe   0.94  dd   28.31%  BTC-USD\n`, true);
       await press('Enter');
       const title = 'Live: NAME --symbols binance:A,B [--interval 1m] [--paper | --mainnet] [param=value…]';
       pop(title, `\n <span class="a">&gt;</span> ${caret}\n`);
@@ -274,13 +354,14 @@ const STEPS: Step[] = [
     },
   },
   {
-    caption: 'Testnet by default, <b>--paper</b> fills on live ticks, <b>--mainnet</b> when you mean it. It trades 25,000 of the account and stops 1,000 below its best. Every tick is recorded, so <b>backtest --ticks</b> replays the run.',
+    caption: 'Testnet by default, <b>--paper</b> fills on live ticks, <b>--mainnet</b> when you say yes, never when an agent asks. It trades 25,000 of the account and stops 1,000 below its best. Every tick is recorded, so <b>backtest --ticks</b> replays the run.',
     hold: 3600,
     async run() {
       await press('Enter');
       pop('');
       status = '<span class="g">● live zscore</span>';
-      tabs(3, ['1 BTC-USD 1h', '2 #7 zscore', '3 live'], 2);
+      title(3, '3 Live');
+      actions(3, ['e Edit', '↵ Start', 's Stop', 'b Bots', 'w Save as bot']);
       const log = [
         '<span class="m">09:41:07</span> warming up on 1,000 bars of 1m',
         '<span class="m">09:41:08</span> binance feed: BTCUSDT quotes and trades',
