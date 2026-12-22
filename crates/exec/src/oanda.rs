@@ -32,6 +32,8 @@ use quantika_data::oanda::{Client, Env, number, parse_time};
 use quantika_engine::{Account, Venue};
 use serde_json::{Value, json};
 
+use crate::portfolio::{Holding, Holdings, number as amount};
+
 /// Units left this close to none fill the order: they're decimals.
 const NONE_LEFT: f64 = 1e-9;
 
@@ -624,6 +626,49 @@ fn updates(
         _ => {}
     }
     events
+}
+
+/// The practice account's balance and open positions, or the live one's, read once.
+pub fn holdings(live: bool) -> Result<Holdings, String> {
+    let client = Client::of(if live { Env::Live } else { Env::Practice })?;
+    let ask = |path: &str| client.call("GET", &client.path(path, &[])?, &[], None);
+    let summary = ask("/v3/accounts/{account}/summary")?;
+    Ok(oanda_holdings(
+        &summary,
+        &ask("/v3/accounts/{account}/openPositions")?,
+    ))
+}
+
+/// The balance, then each position, long less short; the account is worth its NAV.
+pub(crate) fn oanda_holdings(summary: &Value, positions: &Value) -> Holdings {
+    let account = &summary["account"];
+    let currency = account["currency"].as_str().unwrap_or("USD").to_owned();
+    let balance = amount(&account["balance"]);
+    let mut holdings = Holdings::default();
+    holdings.rows.push(Holding {
+        name: currency.clone(),
+        qty: balance,
+        value: Some(balance),
+        gain: None,
+        currency: currency.clone(),
+    });
+    for position in positions["positions"].as_array().into_iter().flatten() {
+        let units = amount(&position["long"]["units"]) + amount(&position["short"]["units"]);
+        if units != 0.0 {
+            holdings.rows.push(Holding {
+                name: position["instrument"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                qty: units,
+                value: None,
+                gain: Some(amount(&position["unrealizedPL"])),
+                currency: currency.clone(),
+            });
+        }
+    }
+    holdings.add(&currency, amount(&account["NAV"]));
+    holdings
 }
 
 #[cfg(test)]

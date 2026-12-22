@@ -10,6 +10,7 @@ license.workspace = true
 quantika-core.workspace = true
 quantika-data.workspace = true
 quantika-engine.workspace = true
+quantika-exec.workspace = true
 quantika-run.workspace = true
 crossterm.workspace = true
 portable-pty.workspace = true
