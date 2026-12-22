@@ -4,6 +4,13 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.23.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.3...v0.23.0-dev.4) (2026-12-22)
+
+### Features
+
+* **cli:** a Portfolio pane, and quantika-cli portfolio ([b270e97](https://github.com/nexow-ai/quantika/commit/b270e97874790d9556ca9e2524014dfdb0047c42))
+* **exec:** read what each venue's account holds, once ([7e7c12e](https://github.com/nexow-ai/quantika/commit/7e7c12ead9f59cfa0a22f211ad0a7414fdef5631))
+
 ## [0.23.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.23.0-dev.2...v0.23.0-dev.3) (2026-12-22)
 
 ### Features
