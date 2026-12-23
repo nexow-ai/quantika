@@ -12,6 +12,7 @@ mod job;
 mod live;
 mod markets;
 mod monte_carlo;
+mod news;
 mod options;
 mod pictures;
 mod portfolio;
@@ -120,6 +121,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h6l6 12h6"/><path d="M14 6h7"/>"#,
         glyph: "⌥",
         open: |_, saved| Ok(Box::new(options::Options::open(saved))),
+    },
+    Kind {
+        key: "news",
+        name: "News",
+        about: "Headlines of the world, a country or a symbol",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>"#,
+        glyph: "¶",
+        open: |_, saved| Ok(Box::new(news::News::open(saved))),
     },
     Kind {
         key: "tape",

@@ -219,6 +219,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "surface", "symbol": "curve:US"}),
         json!({"pane": "surface", "symbol": "SPY"}),
         json!({"pane": "options", "symbol": "SPY"}),
+        json!({"pane": "news", "topic": "JP"}),
     ]);
     states
 }
@@ -902,6 +903,57 @@ fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_select
         rig.rows(&mut pane, width, height);
     }
     assert_eq!(pane.saved(&rig.shared)["symbol"], "deribit:BTC");
+}
+
+#[test]
+fn the_news_marks_the_new_stories_and_searches_and_opens_none_offline() {
+    use quantika_core::time::MINUTE;
+    use quantika_data::news::Story;
+    let mut rig = Rig::new("news");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "news"}));
+    assert_eq!(pane.title(&rig.shared), "News, World");
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let now = quantika_core::time::now();
+    let story = |title: &str, minutes: i64| Story {
+        title: title.into(),
+        link: format!("https://example.com/{title}"),
+        source: "Reuters".into(),
+        at: now - minutes * MINUTE,
+    };
+    let stories = vec![story("Stocks rise", 5), story("Oil slips", 90)];
+    pane.is_mut::<news::News>().unwrap().take(Ok(stories));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("5 min  Stocks rise  Reuters"), "{rows}");
+    assert!(!rows.contains("• "), "{rows}");
+    // Asked again: what it hadn't is marked.
+    let stories = vec![story("Fed holds", 1), story("Stocks rise", 6)];
+    pane.is_mut::<news::News>().unwrap().take(Ok(stories));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    let line = |title: &str| rows.lines().find(|line| line.contains(title)).unwrap();
+    assert!(line("Fed holds").contains("• "), "{rows}");
+    assert!(!line("Stocks rise").contains("• "), "{rows}");
+    let Cmd::Say(said) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("nothing said");
+    };
+    assert!(said.contains("Offline"), "{said}");
+
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(pane.title(&rig.shared), "News, 🇺🇸 United States");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    for c in "fed rates".chars() {
+        rig.press(&mut pane, KeyCode::Char(c));
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert_eq!(pane.saved(&rig.shared)["topic"], "search:fed rates");
+    assert!(
+        rig.rows(&mut pane, 120, 30)
+            .join("\n")
+            .contains("fed rates")
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
 }
 
 #[test]

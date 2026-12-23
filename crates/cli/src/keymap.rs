@@ -166,6 +166,7 @@ const CORRELATION: Place = Kind("correlation");
 const MARKETS: Place = Kind("markets");
 const SURFACE: Place = Kind("surface");
 const OPTIONS: Place = Kind("options");
+const NEWS: Place = Kind("news");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
@@ -222,6 +223,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the markets: every one, by kind and country", "markets"),
     open("Open a surface: volatility or yields in 3D", "surface"),
     open("Open an options chain, with its greeks and smile", "options"),
+    open("Open the news", "news"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
@@ -333,6 +335,9 @@ pub const COMMANDS: &[Command] = &[
     keys("Options: their volatility in 3D", "s", OPTIONS, &[(Char('s'), NONE)]),
     keys("Options: another symbol's", "/", OPTIONS, &[(Char('/'), NONE)]),
     keys("Options: ask for them again", "r", OPTIONS, &[(Char('r'), NONE)]),
+    keys("News: open the story selected", "Enter", NEWS, &[(Enter, NONE)]),
+    keys("News: the next tab or the previous", "] [", NEWS, &[(Char(']'), NONE)]),
+    keys("News: search it", "/", NEWS, &[(Char('/'), NONE)]),
     keys("Replay: play, or pause", "Space", REPLAY, &[(Char(' '), NONE)]),
     keys("Replay: on a bar (PgDn 20, End to the last)", "→", REPLAY, &[(Right, NONE)]),
     keys("Replay: back a bar (PgUp 20, Home to the first)", "←", REPLAY, &[(Left, NONE)]),
