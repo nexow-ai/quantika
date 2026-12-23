@@ -26,7 +26,7 @@ use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
-use ratatui::buffer::Buffer as ScreenBuffer;
+use ratatui::buffer::{Buffer as ScreenBuffer, CellDiffOption};
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -45,6 +45,7 @@ use crate::grid::{self, Grid};
 use crate::keymap::{self, Action, Command, Place, Popover};
 use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
+use crate::media;
 use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
 use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
@@ -486,6 +487,8 @@ pub struct App {
     footer: Vec<(&'static Command, Rect)>,
     /// Where the open popup is and its rows (positions in `shown`), from the last draw.
     modal_area: Rect,
+    /// Where the popup was last drawn, if one was.
+    modal_was: Rect,
     modal_hits: TabHits,
     /// The button the open popup came from, for the popup to open by it, as do any it leads to.
     /// `None` centers it.
@@ -590,6 +593,7 @@ impl App {
             themed: false,
             footer: Vec::new(),
             modal_area: Rect::default(),
+            modal_was: Rect::default(),
             modal_hits: TabHits::default(),
             anchor: None,
             previewing: false,
@@ -3948,6 +3952,27 @@ impl App {
             };
             (self.modal_area, self.modal_hits, self.modal_tabs) =
                 draw_modal(frame, modal, self.anchor, &is_set, tabs, tiles);
+        }
+        // Over a picture, the Quantika window has the picture's marks under the popup, which
+        // its blank cells wouldn't cover once all is drawn again from clear: each is written.
+        if media::pixels() && self.modal.is_some() {
+            let buffer = frame.buffer_mut();
+            for position in self.modal_area.positions() {
+                if let Some(cell) = buffer.cell_mut(position) {
+                    cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                }
+            }
+        }
+        // A picture's cells are left as they are, so a popup that shrinks or closes over one
+        // stays drawn there until all is drawn again.
+        let now = if self.modal.is_some() {
+            self.modal_area
+        } else {
+            Rect::default()
+        };
+        let was = std::mem::replace(&mut self.modal_was, now);
+        if media::pixels() && !was.is_empty() && was.intersection(now) != was {
+            self.needs_clear = true;
         }
     }
 

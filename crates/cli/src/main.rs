@@ -591,7 +591,8 @@ fn event_loop(
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;
             }
-            app.needs_draw = false;
+            // Again, all of it, when the draw asked.
+            app.needs_draw = app.needs_clear;
             next_frame = Instant::now() + FRAME;
         }
     }
