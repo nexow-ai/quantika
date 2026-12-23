@@ -165,6 +165,7 @@ const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
 const MARKETS: Place = Kind("markets");
 const SURFACE: Place = Kind("surface");
+const OPTIONS: Place = Kind("options");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
@@ -220,6 +221,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the watchlist", "watchlist"),
     open("Open the markets: every one, by kind and country", "markets"),
     open("Open a surface: volatility or yields in 3D", "surface"),
+    open("Open an options chain, with its greeks and smile", "options"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
@@ -324,6 +326,13 @@ pub const COMMANDS: &[Command] = &[
     keys("Surface: the next or the previous", "] [", SURFACE, &[(Char(']'), NONE)]),
     keys("Surface: another symbol's options, or curve: and a country", "/", SURFACE, &[(Char('/'), NONE)]),
     keys("Surface: ask for it again", "r", SURFACE, &[(Char('r'), NONE)]),
+    keys("Options: the strike above or below", "↑ ↓", OPTIONS, &[(Up, NONE)]),
+    keys("Options: the call or the put", "← →", OPTIONS, &[(Left, NONE)]),
+    keys("Options: the next expiry or the previous", "] [", OPTIONS, &[(Char(']'), NONE)]),
+    keys("Options: chart the contract selected", "Enter", OPTIONS, &[(Enter, NONE)]),
+    keys("Options: their volatility in 3D", "s", OPTIONS, &[(Char('s'), NONE)]),
+    keys("Options: another symbol's", "/", OPTIONS, &[(Char('/'), NONE)]),
+    keys("Options: ask for them again", "r", OPTIONS, &[(Char('r'), NONE)]),
     keys("Replay: play, or pause", "Space", REPLAY, &[(Char(' '), NONE)]),
     keys("Replay: on a bar (PgDn 20, End to the last)", "→", REPLAY, &[(Right, NONE)]),
     keys("Replay: back a bar (PgUp 20, Home to the first)", "←", REPLAY, &[(Left, NONE)]),

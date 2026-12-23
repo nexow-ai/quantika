@@ -218,6 +218,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "correlation", "days": 120, "category": "indices", "region": "US"}),
         json!({"pane": "surface", "symbol": "curve:US"}),
         json!({"pane": "surface", "symbol": "SPY"}),
+        json!({"pane": "options", "symbol": "SPY"}),
     ]);
     states
 }
@@ -813,6 +814,94 @@ fn a_sweep_maps_two_parameters_and_backtests_a_cell() {
     }
     rig.press(&mut pane, KeyCode::Char('3'));
     assert!(rig.rows(&mut pane, 100, 24).join("\n").contains("fast ↓"));
+}
+
+#[test]
+fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_selected() {
+    use quantika_data::options::{Chain, Contract};
+    let mut rig = Rig::new("options");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "options", "symbol": "deribit:BTC"}));
+    assert_eq!(pane.title(&rig.shared), "Options, deribit:BTC");
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+
+    let now = quantika_core::time::now();
+    let contract = |days: i64, strike: f64, call: bool, iv: f64| Contract {
+        symbol: format!(
+            "deribit:BTC-{days}d-{strike}-{}",
+            if call { "C" } else { "P" }
+        ),
+        expiry: now + days * DAY,
+        strike,
+        call,
+        bid: Some(strike / 100.0),
+        ask: Some(strike / 100.0 + 1.0),
+        last: None,
+        mark: None,
+        iv: Some(iv),
+        volume: Some(12.0),
+        open_interest: Some(1500.0),
+        underlying: 100.0,
+        greeks: None,
+    };
+    let mut contracts = Vec::new();
+    for (strike, iv) in [
+        (80.0, 0.6),
+        (90.0, 0.55),
+        (100.0, 0.5),
+        (110.0, 0.52),
+        (120.0, 0.58),
+    ] {
+        for (days, call) in [(30, true), (30, false), (90, true), (90, false)] {
+            contracts.push(contract(days, strike, call, iv));
+        }
+    }
+    let mut chain = Chain::new(100.0, "USD", contracts);
+    chain.fill_greeks(0.0, now);
+    let greeks = "greeks Black's, off each expiry's future".to_owned();
+    let made = options::Made { chain, greeks };
+    pane.is_mut::<options::Options>().unwrap().take(Ok(made));
+    let rows = rig.rows(&mut pane, 200, 40).join("\n");
+    for shown in [
+        "calls",
+        "puts",
+        "strike",
+        "volume",
+        "price",
+        "IV at the money 50.0%",
+        "greeks Black's",
+        // The call at the money, and its put.
+        "0.529",
+        "-0.471",
+        "■ calls  ■ puts  │ 100",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+
+    // The strike at the money is selected, its call: Enter charts it. The arrows pick another.
+    let charted = |rig: &mut Rig, pane: &mut Pane| match rig.press(pane, KeyCode::Enter) {
+        Cmd::Chart(symbol, None, true) => symbol,
+        _ => panic!("no chart"),
+    };
+    assert_eq!(charted(&mut rig, &mut pane), "deribit:BTC-30d-100-C");
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Up);
+    assert_eq!(charted(&mut rig, &mut pane), "deribit:BTC-30d-90-P");
+    // The next expiry, which it has already, at the money again.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(charted(&mut rig, &mut pane), "deribit:BTC-90d-100-P");
+    let Cmd::Show(surface) = rig.press(&mut pane, KeyCode::Char('s')) else {
+        panic!("no surface");
+    };
+    assert_eq!(surface, json!({"pane": "surface", "symbol": "deribit:BTC"}));
+
+    // Narrower, fewer columns: the volatility before the volume.
+    let rows = rig.rows(&mut pane, 50, 12).join("\n");
+    assert!(rows.contains("IV") && !rows.contains("volume"), "{rows}");
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+    assert_eq!(pane.saved(&rig.shared)["symbol"], "deribit:BTC");
 }
 
 #[test]

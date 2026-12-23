@@ -12,6 +12,7 @@ mod job;
 mod live;
 mod markets;
 mod monte_carlo;
+mod options;
 mod pictures;
 mod portfolio;
 mod program;
@@ -111,6 +112,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 15c3-7 5-9 8-4s5 5 10-3"/><path d="M3 15l4 5h14l0-8"/><path d="M7 20c2-4 4-5 6-2s4 2 8-6"/>"#,
         glyph: "◭",
         open: |_, saved| Ok(Box::new(surface::Surface::open(saved))),
+    },
+    Kind {
+        key: "options",
+        name: "Options",
+        about: "A chain's prices, volatility and greeks",
+        icon: r#"<path d="M3 6h6l6 12h6"/><path d="M14 6h7"/>"#,
+        glyph: "⌥",
+        open: |_, saved| Ok(Box::new(options::Options::open(saved))),
     },
     Kind {
         key: "tape",
