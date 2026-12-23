@@ -311,6 +311,24 @@ fn the_actions_that_fit_are_clicked_and_the_rest_are_behind_the_dots() {
 }
 
 #[test]
+fn no_market_icon_is_a_pane_s() {
+    use quantika_data::library::{self, Category};
+    let panes: Vec<&str> = KINDS.iter().map(|kind| kind.glyph).collect();
+    for category in Category::ALL {
+        let regions = library::regions(category).into_iter();
+        let icons = [category.title().0.to_owned()]
+            .into_iter()
+            .chain(regions.map(|code| library::region(code).0));
+        for icon in icons {
+            assert!(
+                !panes.contains(&icon.as_str()),
+                "{category:?}'s {icon} is a pane's"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_watchlist_titles_its_groups_and_never_selects_a_title() {
     let mut rig = Rig::new("groups");
     let mut pane = rig.open(json!({"pane": "watchlist"}));

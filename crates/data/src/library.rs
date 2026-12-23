@@ -224,7 +224,7 @@ const REGIONS: [(&str, &str, &str); 95] = [
     ("rates", "%", "Rate futures"),
     ("currency", "↔", "Currency futures"),
     ("crypto", "₿", "Crypto futures"),
-    ("binance", "◈", "Binance"),
+    ("binance", "❖", "Binance"),
     ("binance-usdm", "◇", "Binance perpetuals"),
     ("hyperliquid", "◍", "Hyperliquid"),
     ("deribit", "◐", "Deribit"),
