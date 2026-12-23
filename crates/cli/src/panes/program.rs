@@ -31,7 +31,7 @@ impl Program {
         let dir = saved["cwd"].as_str().map(Path::new);
         let number = match dir.filter(|dir| kind == Kind::Shell && dir.is_dir()) {
             Some(dir) => shared.terms.start_in(dir),
-            None => shared.terms.start(kind, saved["session"].as_str()),
+            None => (shared.terms).start(kind, saved["session"].as_str(), saved["prompt"].as_str()),
         }
         .map_err(|err| format!("Can't start {}: {err}", kind.label()))?;
         Ok(Box::new(Program { number, kind }))

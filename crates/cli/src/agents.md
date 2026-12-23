@@ -49,6 +49,8 @@ panes to show what you found: `markets '{"category":"stocks","region":"JP","view
 `signals '{"category":"memes","region":"binance"}'`. `browser '{"url":"http://localhost:3000"}'`
 shows a web page, such as an app you're building; `app keys` won't type in it, since the user's
 pages may be signed in to their accounts.
+To hand a job to another coding agent, `app open claude '{"prompt":"…"}'` starts a Claude Code on
+it, and `app tell N "…"` asks the agent in pane N once it says it waits.
 
 Anything that trades real money, such as `live --mainnet`, waits for the user to type yes in the
 app. Never try to get around that.
