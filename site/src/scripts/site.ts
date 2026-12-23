@@ -61,6 +61,21 @@ for (const block of $$('.code')) {
   block.append(b);
 }
 
+// ---- What can't wrap, ASCII diagrams and art and formulas, shrinks to fit a narrow screen ----
+
+function fit() {
+  for (const el of $$('.diagram, .feature pre, .formulas figure')) {
+    el.style.fontSize = '';
+    for (let i = 0; i < 4 && el.scrollWidth > el.clientWidth; i++)
+      el.style.fontSize = `${parseFloat(getComputedStyle(el).fontSize) * (el.clientWidth / el.scrollWidth) * 0.98}px`;
+  }
+}
+addEventListener('resize', fit);
+fit();
+// Once the web font swaps in, widths change: ready can resolve before it has started loading.
+document.fonts.addEventListener('loadingdone', fit);
+document.fonts.ready.then(fit);
+
 // ---- Cards that rise into view ----
 
 const rise = new IntersectionObserver(

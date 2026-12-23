@@ -2,18 +2,20 @@
 import type { ImageMetadata } from 'astro';
 import { Image } from 'astro:assets';
 import Base from '../layouts/Base.astro';
-import macro from '../assets/app-macro.webp';
+import markets from '../assets/app-markets.webp';
 import widget from '../assets/app-widget.webp';
+import research from '../assets/app-research.webp';
 import backtest from '../assets/app-backtest.webp';
-import signals from '../assets/app-signals.webp';
+import crypto from '../assets/app-crypto.webp';
+import memeCoins from '../assets/app-meme-coins.webp';
 import options from '../assets/app-options.webp';
 import correlation from '../assets/app-correlation.webp';
+import whatsapp from '../assets/app-whatsapp.webp';
 import theme from '../assets/app-theme.webp';
 import rates from '../assets/app-rates.webp';
 import tape from '../assets/app-tape.webp';
-import chart from '../assets/app-chart.webp';
+import fx from '../assets/app-fx.webp';
 import globe from '../assets/app-globe.webp';
-import macroDesk from '../assets/app-macro-desk.webp';
 import optionsDesk from '../assets/app-options-desk.webp';
 import logo from '../../../assets/brand/logo-dark.svg?url';
 import logoLight from '../../../assets/brand/logo-light.svg?url';
@@ -78,16 +80,18 @@ const FEATURES: [string, Icon, string, string, string][] = [
 
 /** The app's screenshots under the capabilities: [picture, alt text, caption]. */
 const SHOTS: [ImageMetadata, string, string][] = [
-  [chart, 'The S&P 500’s daily chart over a year with its 200-day low-pass line, euro area government bond yields as a 3D surface, a correlation matrix of world indices over 60 days, and the watchlist’s signals.', 'The S&P 500 over a year beside euro area yields, what moves together and the signals.'],
-  [signals, 'A list of signals across the watchlist, such as golden crosses, 52-week highs and volume spikes, beside German government bond yields as a 3D surface.', 'Signals across the watchlist, beside two years of German yields.'],
+  [crypto, 'Crypto Desk, one of the example projects, in the Neon Tokyo theme: Binance’s spot markets by volume and Hyperliquid’s perpetuals in lists, BTCUSDT’s hourly candles, its live tape of trades, signals across the crypto markets and the live run’s form.', 'Crypto Desk: Binance and Hyperliquid side by side, BTCUSDT’s candles and its tape, live.'],
   [options, 'SPY’s options chain with prices, volume and greeks for calls and puts, above a chart of implied volatility by strike.', 'SPY’s options chain with its greeks, and the smile under it.'],
+  [memeCoins, 'Meme Coins, an example project, in the Ultraviolet theme: Binance’s meme coins in a list and Hyperliquid’s as a heat map sized by volume, PEPEUSDT’s hourly candles and live trades, signals such as volume spikes and crosses, and crypto news.', 'Meme coins on two venues, a heat map by volume, PEPE’s tape and the day’s signals.'],
   [correlation, 'A correlation matrix of indices, volatility, yields and currencies, beside a daily candlestick chart of the CAC 40 with a low-pass line and volume.', 'What moves together over 120 days, beside the CAC 40’s candles.'],
+  [whatsapp, 'The WhatsApp pane with made-up chats: a list of chats beside a desk’s group chat with a chart sent as a photo, a reply with a reaction, a voice message’s waveform and a PDF’s first page, beside TLT’s daily candles and the economic calendar.', 'WhatsApp in a pane, linked by its QR code: photos, voice messages, documents and reactions, beside the charts.'],
   [tape, 'BTCUSDT’s live tape of trades with the best bid and ask, beside a 30-minute chart of the Hang Seng China Enterprises index and European market news.', 'Binance’s BTCUSDT tape, live, beside a chart and the news.'],
-  [globe, 'A widget’s 3D globe on Sentinel-2 satellite imagery, centered on the western Pacific: each of the week’s 96 earthquakes of magnitude 4.5 or more stands as a column as tall as its magnitude, around the Pacific’s rim from Japan and Kamchatka to Indonesia and Tonga.', 'A widget’s globe: any GeoJSON in 3D on satellite, street, terrain or night maps. Here, the week’s earthquakes.'],
+  [fx, 'FX & Commodities, an example project, in the Ember Glow theme: euro crosses’ returns over six periods, heat maps of metals and energy, EURUSD’s daily candles, the calendar and a correlation matrix of euro crosses.', 'Currencies over six periods, metals and energy, EURUSD’s candles and what moves together.'],
   [optionsDesk, 'SPY’s options chains for two expiries, with prices, deltas and implied volatility for calls and puts around the money, beside SPY’s daily candles and a widget charting the US dollar index against its 50-day average, with a heat map of currencies’ returns over a day, a week and a month.', 'Two of SPY’s expiries side by side, its candles, and a dollar index widget.'],
+  [globe, 'A widget’s 3D globe on Sentinel-2 satellite imagery, centered on the western Pacific: each of the week’s 96 earthquakes of magnitude 4.5 or more stands as a column as tall as its magnitude, around the Pacific’s rim from Japan and Kamchatka to Indonesia and Tonga.', 'A widget’s globe: any GeoJSON in 3D on satellite, street, terrain or night maps. Here, the week’s earthquakes.'],
   [rates, 'Countries’ economies in a table, US Treasury yields as a 3D surface, the yield curve now, a month and a year ago, the 10-year yield’s chart, the calendar and a list of bonds and rates.', 'Rates & Macro, one of the example projects: economies, yields and the curve.'],
-  [macroDesk, 'Quantika with seven panes in the Rates & Macro project: countries’ inflation, jobless rates, 10-year yields and growth in a table, the world’s market news, US Treasury yields as a 3D surface, the economic calendar, SPY’s weekly chart over two years, the US yield curve now, a month and a year ago, and US bills and bonds with their day’s change.', 'Rates & Macro on one screen: economies, the news, US yields as a surface and a curve, the calendar, SPY and US bonds.'],
-  [theme, 'The look popover open on its Accent tab with magenta chosen, over the signals list and a yield surface.', 'Themes, accents and backgrounds, previewed as you pick.'],
+  [backtest, 'A finished backtest in Quantika: sma_cross on BTCUSDT with its metrics, buys and sells on the price, equity against holding, drawdown and fills, beside the economy and calendar panes.', 'A backtest on real BTCUSDT days: every metric, fill and drawdown, against simply holding.'],
+  [theme, 'The look popover open on its Theme tab, Solar Flare chosen from 36 themes, over countries’ economies, Japan’s news, a heat map of Japanese stocks, USD/JPY’s candles, US yields’ changes and Japan’s yield curves, on the built-in background.', 'Themes, accents and backgrounds, previewed as you pick.'],
 ];
 
 const EVENTS: [string, string, string][] = [
@@ -164,9 +168,18 @@ const footer = facts.footer.join('|');
     <p class="caption" id="caption" aria-live="polite"></p>
   </div>
   <figure class="shot" data-reveal>
-    <a href={macro.src} aria-label="Open the screenshot full size"><Image src={macro} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quantika with six panes open: a US dollar index widget, SPY’s options chain, a correlation matrix of stock indices, the economic calendar, a table of countries’ economies, and SPY’s implied volatility as a 3D surface." /></a>
-    <figcaption>The app itself, v0.29: options, correlations, the calendar, economies and SPY’s volatility surface, on one screen.</figcaption>
+    <a href={markets.src} aria-label="Open the screenshot full size"><Image src={markets} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quantika with six panes open in the World Markets example project: US stock indices with their day’s change and a sparkline each, the S&amp;P 500’s daily candles, the world’s news, the economic calendar, US stocks as a heat map sized by market value, and a correlation matrix of indices over 120 days." /></a>
+    <figcaption>The app itself, v0.32: indices, the S&amp;P 500’s candles, the news, the calendar, a heat map of stocks and what moves together, on one screen.</figcaption>
   </figure>
+  {/* On a phone the replay is too small to read: the tour is the screenshots, and the grid under the capabilities goes. */}
+  <div class="shots tourshots">
+    {SHOTS.map(([src, alt, caption]) => (
+      <figure class="shot">
+        <a href={src.src} aria-label="Open the screenshot full size"><Image src={src} widths={[640, 960, 1280]} sizes="(max-width: 820px) 94vw, 560px" quality={90} alt={alt} /></a>
+        <figcaption>{caption}</figcaption>
+      </figure>
+    ))}
+  </div>
 </section>
 
 <section class="block" id="engine">
@@ -255,8 +268,8 @@ const footer = facts.footer.join('|');
     </div>
   </div>
   <figure class="shot" data-reveal>
-    <a href={backtest.src} aria-label="Open the screenshot full size"><Image src={backtest} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="A finished backtest in Quantika: sma_cross on BTCUSDT with its metrics, buys and sells on the price, equity against holding, drawdown and fills, beside the economy and calendar panes." /></a>
-    <figcaption>The same strategy in the app, on real BTCUSDT days: every metric, fill and drawdown, against simply holding.</figcaption>
+    <a href={research.src} aria-label="Open the screenshot full size"><Image src={research} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quant Lab, an example project, in the Amethyst Glass theme: a backtest of sma_cross on SPY and QQQ with its metrics, trades on the price, equity against holding and drawdown; a sweep of 25 parameter pairs as a heat map of Sharpe ratios; a Monte Carlo of its 72 trades drawn 2,000 times as a fan of paths; and the list of runs." /></a>
+    <figcaption>The same questions in the app: sma_cross on SPY and QQQ, its 25-pair sweep, and how much of its return 2,000 reshuffles of its trades keep.</figcaption>
   </figure>
   <div class="formulas">
     <figure><figcaption>sharpe · annualized</figcaption><math display="block"><mrow><mi>SR</mi><mo>=</mo><mfrac><mover><mi>r</mi><mo>‾</mo></mover><msub><mi>σ</mi><mi>r</mi></msub></mfrac><msqrt><msub><mi>N</mi><mi>y</mi></msub></msqrt></mrow></math></figure>
@@ -305,8 +318,8 @@ const footer = facts.footer.join('|');
     </div>
   </div>
   <figure class="shot" data-reveal>
-    <a href={widget.src} aria-label="Open the screenshot full size"><Image src={widget} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quantika with a custom widget as its largest pane: a US dollar index charted against its 50-day average, beside a heat map of currency returns, with options, correlation, calendar, economy, markets and volatility surface panes around it." /></a>
-    <figcaption>Top left, a widget: a script in the project draws a dollar index, its 50-day average and a heat map of returns, in a pane like any other.</figcaption>
+    <a href={widget.src} aria-label="Open the screenshot full size"><Image src={widget} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quantika with four widgets an agent wrote for a project, in the Cyan Reactor theme: prices of four coins with their day’s change, bars of twelve coins’ change and volume over 24 hours, a heat map of their returns over six periods, a line chart of five coins over six months from the same start, and a table of volatility and drawdowns, beside SOLUSDT’s 4-hour candles." /></a>
+    <figcaption>Four widgets, each a short Python script in the project reading Binance’s public prices: the day, returns by period, a six-month race and risk, beside a chart.</figcaption>
   </figure>
   <ul class="pillars">
     <li data-reveal><b><Fragment set:html={icon('terminal')} />in your project</b>Strategies are Rust files in its <code>strategies/</code> folder, compiled as they run, so agents write and test them without touching Quantika.</li>

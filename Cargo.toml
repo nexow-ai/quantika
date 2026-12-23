@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "desktop"]
 
 [workspace.package]
-version = "0.32.0"
+version = "0.33.0-dev.2"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -34,6 +34,8 @@ miniz_oxide = "0.9"
 portable-pty = "0.9"
 # Without underline-color, which Quantika doesn't use and locks the crates of every other backend.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+# The QR code WhatsApp's pane shows to link a phone; drawn as a picture of its own.
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 # Real pixels in the Quantika window, kitty, iTerm2 and sixel terminals, half blocks elsewhere.
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 # SVG and 2D drawing (its tiny-skia). Without text: the logo has none, and labels are cells.
