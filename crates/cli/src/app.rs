@@ -183,6 +183,8 @@ pub enum Event {
     Acted(Env, Result<String, String>),
     /// What `quantika-cli app` asks, from a terminal, and where to answer.
     Control(Value, control::Answer),
+    /// What a source's thread ran into, such as a country's curve that didn't come.
+    Note(String),
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -1625,6 +1627,10 @@ impl App {
                 }
                 self.needs_draw = true;
             }
+            Event::Note(text) => {
+                self.message = Some(text);
+                self.needs_draw = true;
+            }
         }
         if input {
             self.tend();
@@ -2162,6 +2168,16 @@ impl App {
             }
             Cmd::OpenRun(id) => {
                 self.show(json!({"pane": "backtest", "run": id}), true);
+            }
+            Cmd::Show(saved) => {
+                self.show(saved, true);
+            }
+            Cmd::Watch(watch) => {
+                self.message = Some(match self.shared.catalog.add_watch(&watch) {
+                    Ok(()) => format!("Watching {}", watch.label),
+                    Err(err) => err.to_string(),
+                });
+                self.watchlist_changed();
             }
             Cmd::Account(env) => {
                 self.show(json!({"pane": "account", "env": env.name()}), true);

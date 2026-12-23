@@ -531,6 +531,9 @@ fn event_loop(
     )?;
     let _ = std::env::set_current_dir(&root);
     let mut app = App::new(root, catalog, tx.clone());
+    // Not on the screen, which they'd scroll: in the footer.
+    let notes = tx.clone();
+    quantika_data::send_notes(move |text| drop(notes.send(Event::Note(text))));
     // For the agents in its terminals: `quantika-cli app`.
     let _listening = match control::listen(tx.clone()) {
         Ok(listening) => Some(listening),
@@ -573,7 +576,10 @@ fn event_loop(
             if std::mem::take(&mut app.needs_clear) {
                 forget(terminal)?;
             }
-            let frame = terminal.draw(|frame| app.draw(frame))?;
+            let frame = terminal.draw(|frame| {
+                app.draw(frame);
+                ui::mark_flags(frame.buffer_mut());
+            })?;
             app.answer(frame.buffer);
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;

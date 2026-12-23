@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 
 use quantika_core::time::DAY;
 use quantika_core::{Bar, Price, Qty};
+use quantika_data::library::Category;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -82,8 +83,11 @@ impl Rig {
         let account = json!({"id": "101", "positions": [{"instrument": "EUR_USD",
             "unrealizedPL": "12.3", "long": {"units": "1000", "averagePrice": "1.08500"},
             "short": {"units": "0"}}]});
-        for watch in shared.catalog.watchlist().unwrap() {
-            let key = (watch.symbol, Interval::D1);
+        let group = quantika_data::library::search(Some(Category::Indices), Some("US"), "");
+        let group = group.map(|market| market.symbol.to_owned()).take(20);
+        let watched = shared.catalog.watchlist().unwrap().into_iter();
+        for symbol in watched.map(|watch| watch.symbol).chain(group) {
+            let key = (symbol, Interval::D1);
             shared.bars.on_bars(key, Ok((bars(300, Interval::D1), 2)));
         }
         for alert in shared.catalog.alerts().unwrap() {
@@ -207,6 +211,11 @@ fn states() -> Vec<Value> {
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
         json!({"pane": "portfolio", "live": true}),
+        json!({"pane": "markets", "category": "stocks", "region": "JP", "view": "list"}),
+        json!({"pane": "markets", "category": "indices", "region": "US", "view": "deltas"}),
+        json!({"pane": "markets", "category": "memes", "region": "binance", "view": "map"}),
+        json!({"pane": "markets", "category": "forex", "region": "EU", "find": "yen"}),
+        json!({"pane": "correlation", "days": 120, "category": "indices", "region": "US"}),
     ]);
     states
 }
@@ -1400,6 +1409,145 @@ fn a_correlation_shows_each_pair_of_the_watchlist_and_says_what_is_missing() {
     }
     let shown = rig.rows(&mut pane, 30, 20).join("\n");
     assert!(shown.contains("2 of 4 across"), "{shown}");
+}
+
+#[test]
+fn markets_show_a_category_by_region_as_a_list_a_heat_map_and_a_map() {
+    let mut rig = Rig::new("markets");
+    let mut pane = rig.open(json!({"pane": "markets", "category": "indices", "region": "US"}));
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.contains("Indices") && title.contains("United States"),
+        "{title}"
+    );
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    for part in ["Indices", "Stocks", " US", " CA", "SP500", "S&P 500", "DOW"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts the market selected");
+    };
+    assert_eq!(symbol, "^GSPC");
+    rig.press(&mut pane, KeyCode::Down);
+    let Cmd::Watch(watch) = rig.press(&mut pane, KeyCode::Char('a')) else {
+        panic!("a watches it");
+    };
+    assert_eq!(
+        (watch.symbol.as_str(), watch.label.as_str()),
+        ("^DJI", "DOW")
+    );
+    let Cmd::Show(saved) = rig.press(&mut pane, KeyCode::Char('c')) else {
+        panic!("c shows the group's correlation");
+    };
+    assert_eq!(
+        saved,
+        json!({"pane": "correlation", "category": "indices", "region": "US"})
+    );
+
+    // The heat map, from the daily bars there are, and the map.
+    let key = ("^GSPC".to_owned(), Interval::D1);
+    rig.shared
+        .bars
+        .on_bars(key, Ok((bars(300, Interval::D1), 2)));
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.saved(&rig.shared)["view"], "deltas");
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    for part in [
+        "1d",
+        "1w",
+        "YTD",
+        "1y",
+        "SP500",
+        "%",
+        "…",
+        "each span on its own scale",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Char('v'));
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(
+        shown.contains("SP500") && shown.contains("NASDAQ"),
+        "{shown}"
+    );
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.saved(&rig.shared)["view"], "list");
+
+    // The next category keeps the country, and the arrows go through the countries.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (saved["category"].as_str(), saved["region"].as_str()),
+        (Some("stocks"), Some("US"))
+    );
+    rig.press(&mut pane, KeyCode::Right);
+    assert_ne!(pane.saved(&rig.shared)["region"], "US");
+    rig.press(&mut pane, KeyCode::Char('['));
+    rig.press(&mut pane, KeyCode::Char('['));
+    assert_eq!(
+        pane.saved(&rig.shared)["category"],
+        "economy",
+        "round to the last"
+    );
+
+    // A search goes through the whole library, and charts what it hasn't as a symbol.
+    for code in "/toyota".chars().map(KeyCode::Char) {
+        rig.press(&mut pane, code);
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert!(pane.title(&rig.shared).contains("toyota"));
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(
+        shown.contains("Toyota") && shown.contains("found"),
+        "{shown}"
+    );
+    let Cmd::Chart(symbol, ..) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts what's found");
+    };
+    // Its American shares come first.
+    assert_eq!(symbol, "TM");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    rig.press(&mut pane, KeyCode::Esc);
+    for code in "/zzqx1".chars().map(KeyCode::Char) {
+        rig.press(&mut pane, code);
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(shown.contains("nothing in the library"), "{shown}");
+    let Cmd::Chart(symbol, ..) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts a symbol the library hasn't");
+    };
+    assert_eq!(symbol, "ZZQX1");
+
+    // A venue's market isn't Yahoo's, which the watchlist takes.
+    let mut pane = rig.open(json!({"pane": "markets", "category": "crypto"}));
+    let Cmd::Say(said) = rig.press(&mut pane, KeyCode::Char('a')) else {
+        panic!("a says why it doesn't");
+    };
+    assert!(said.contains("Yahoo's symbols"), "{said}");
+}
+
+#[test]
+fn a_correlation_of_a_library_group_is_of_its_first_markets() {
+    let mut rig = Rig::new("group");
+    let saved = json!({"pane": "correlation", "category": "indices", "region": "US"});
+    let mut pane = rig.open(saved.clone());
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.contains("Indices") && title.contains("United States"),
+        "{title}"
+    );
+    let shown = rig.rows(&mut pane, 160, 30).join("\n");
+    assert!(shown.contains("SP500") && shown.contains("DOW"), "{shown}");
+    assert!(pane.view.shows(&saved));
+    assert!(!pane.view.shows(&json!({"pane": "correlation"})));
+    let watchlist = rig.open(json!({"pane": "correlation"}));
+    assert!(
+        watchlist
+            .view
+            .shows(&json!({"pane": "correlation", "days": 60}))
+    );
+    assert_eq!(watchlist.title(&rig.shared), "Correlation");
 }
 
 #[test]
