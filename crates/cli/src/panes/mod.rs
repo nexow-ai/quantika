@@ -22,6 +22,7 @@ mod program;
 mod replay;
 mod run;
 mod runs;
+mod signals;
 mod strategies;
 mod surface;
 mod sweep;
@@ -147,6 +148,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>"#,
         glyph: "¶",
         open: |_, saved| Ok(Box::new(news::News::open(saved))),
+    },
+    Kind {
+        key: "signals",
+        name: "Signals",
+        about: "Crosses, breakouts and spikes",
+        icon: r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
+        glyph: "↯",
+        open: |_, saved| Ok(Box::new(signals::Signals::open(saved))),
     },
     Kind {
         key: "tape",
