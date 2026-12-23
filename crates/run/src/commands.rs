@@ -10,7 +10,7 @@ use quantika_core::{AssetClass, Bar, Event, Instrument, InstrumentId, Interval, 
 use quantika_data::binance::{self, Market};
 use quantika_data::oanda::{self, Env};
 use quantika_data::ticks::{self, Ticks};
-use quantika_data::{Catalog, History, NewRun, Series, yahoo};
+use quantika_data::{Catalog, History, NewRun, Series, store, yahoo};
 use quantika_data::{alpaca, binance_options, curves, deribit, dex, economy, hyperliquid, ibkr};
 use quantika_engine::{Config, Ctx, Fees, Limits, Live, Replay, Report, Setup, Venue, stats};
 use quantika_exec::alpaca::Alpaca;
@@ -80,8 +80,8 @@ pub fn history(given: &str, interval: Interval, from: Ts, to: Ts) -> Result<Hist
 /// Brings `given`'s `interval` bars into the catalog, from Yahoo or a venue. Yahoo's
 /// daily and weekly series are fetched whole, from `from` or the start, and replace what was
 /// there, as a dividend adjusts all the bars before it. Other series are added to from where they
-/// end, or from `from`: the venues' intraday ones from 30 days back the first time. Returns what
-/// it did.
+/// end, or from `from`: the venues' intraday ones from 30 days back the first time. One whose
+/// volumes an older version cut is mended, from the first of those on. Returns what it did.
 pub fn fetch(
     catalog: &Catalog,
     given: &str,
@@ -103,14 +103,28 @@ pub fn fetch(
         true => now() - 30 * DAY,
         false => 0,
     };
-    let history = history(given, interval, from.or(last).unwrap_or(first), now())?;
+    let old = match &known {
+        Some((id, _)) if !whole => Some(catalog.open_series(*id, interval).map_err(text)?),
+        _ => None,
+    };
+    let old = old.as_ref().map_or(&[][..], |series| series.bars());
+    let cut = store::cut(old);
+    let from = from.or(last).unwrap_or(first);
+    let history = history(
+        given,
+        interval,
+        cut.map_or(from, |cut| cut.min(from)),
+        now(),
+    )?;
     let id = catalog.put_instrument(&history.instrument).map_err(text)?;
     if history.bars.is_empty() {
         return Ok(format!("{given} {}: no new bars", interval.name()));
     }
-    let count = catalog
-        .save_bars(id, interval, &history.bars, venue, whole)
-        .map_err(text)?;
+    let count = match cut {
+        Some(_) => catalog.save_bars(id, interval, &mended(old, &history.bars), venue, true),
+        None => catalog.save_bars(id, interval, &history.bars, venue, whole),
+    }
+    .map_err(text)?;
     let series = catalog
         .series_of(id, interval)
         .map_err(text)?
@@ -122,6 +136,16 @@ pub fn fetch(
         fmt_date(series.first),
         fmt_date(series.last)
     ))
+}
+
+/// `old` bars with those of the time `new` covers replaced by it.
+fn mended(old: &[Bar], new: &[Bar]) -> Vec<Bar> {
+    let (Some(first), Some(last)) = (new.first(), new.last()) else {
+        return old.to_vec();
+    };
+    let before = &old[..old.partition_point(|bar| bar.ts < first.ts)];
+    let after = &old[old.partition_point(|bar| bar.ts <= last.ts)..];
+    [before, new, after].concat()
 }
 
 /// How long a series fetched is up to date, for [`fetch_many`].
@@ -2003,6 +2027,21 @@ mod tests {
                 .starts_with("no venue kraken")
         );
         assert_eq!(yahoo::fx_symbol("USDT", "USD"), "USDT-USD");
+    }
+
+    #[test]
+    fn bars_fetched_again_replace_those_of_their_time() {
+        let bar = |ts, volume| Bar {
+            ts,
+            volume: Qty::from_f64(volume),
+            ..Bar::default()
+        };
+        let old = [bar(1, 1.0), bar(2, 9.0), bar(4, 9.0), bar(5, 5.0)];
+        let mended = mended(&old, &[bar(2, 2e13), bar(3, 3.0), bar(4, 4.0)]);
+        let volumes: Vec<_> = (mended.iter())
+            .map(|bar| (bar.ts, bar.volume.to_f64()))
+            .collect();
+        assert_eq!(volumes, [(1, 1.0), (2, 2e13), (3, 3.0), (4, 4.0), (5, 5.0)]);
     }
 
     #[test]

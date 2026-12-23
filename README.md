@@ -56,9 +56,9 @@ curl -fsSL https://quantika.trade/install.sh | sh
 
 | | |
 |---|---|
-| **HFT-grade core** | One event loop for backtests, tick replays and live runs. Memory-mapped bar files read zero-copy, fixed-point prices and sizes (`i64` × 10⁻⁹, money in `i128`), nanosecond UTC timestamps, and binaries compiled for the exact CPU they run on. No floats are ever matched, so every run reproduces to the last digit. |
+| **HFT-grade core** | One event loop for backtests, tick replays and live runs. Memory-mapped bar files read zero-copy, fixed-point prices (`i64` × 10⁻⁹), sizes and money (`i128` × 10⁻⁹), nanosecond UTC timestamps, and binaries compiled for the exact CPU they run on. No floats are ever matched, so every run reproduces to the last digit. |
 | **Market making** | Strategies see every quote and trade (`on_quote`, `on_trade`), rest limit orders, cancel and requote. The simulator works your limit order like the exchange would: it arrives after the latency you choose, takes the touch if it crosses, otherwise waits behind the size already showing; trades at its price eat the queue ahead, and it fills when its turn comes or the market trades or quotes through it. |
-| **Order book and tick data** | Every live run records best bid, best offer and trades as 56-byte records, one file per symbol per UTC day. `backtest --ticks` replays them on your own receive clock, with `--latency-ms`, so a paper run and its replay match fill for fill. `fetch --ticks` adds years of Binance's archived trades to replay. |
+| **Order book and tick data** | Every live run records best bid, best offer and trades as 72-byte records, one file per symbol per UTC day. `backtest --ticks` replays them on your own receive clock, with `--latency-ms`, so a paper run and its replay match fill for fill. `fetch --ticks` adds years of Binance's archived trades to replay. |
 | **Quant research** | Fifteen metrics on every run: `total_return`, `cagr`, `volatility`, `sharpe`, `sortino`, `max_drawdown` and its length in days, `calmar`, `trades`, `win_rate`, `profit_factor`, `exposure`, `turnover`, `fees` and `final_equity`. Every run, its equity curve and its fills are kept in a SQLite catalog. Decisions are made on a bar's close and filled at the next open: there is no look-ahead to opt out of. `sweep` backtests every combination of a strategy's parameters on every core, `walk` tests the best of each training span on the span after it, and `mc` redraws a run's trades at random to show how much of its result was luck. |
 | **Portfolio management** | Many instruments in one run: `target_weight` takes each position to a share of equity. One base currency, with instruments priced in others valued through FX rates; shorts and leverage when you allow them. |
 | **Risk limits** | Every order is checked before any venue sees it: lot and tick rounding, no price yet, shorting, gross leverage, maximum order value, warm-up. A run trades within its `--budget`, and once equity falls `--max-drawdown` below its best it closes what it holds and stops. A live run refuses an account already holding more than its limits allow. |
@@ -302,10 +302,10 @@ venues' keys in `~/.config/quantika/keys`, outside every project.
 
 | File | Header | Record |
 |---|---|---|
-| Bars | 64 bytes, `QKBARS01` | 48 bytes: `ts`, `open`, `high`, `low`, `close`, `volume` |
-| Ticks | 64 bytes, `QKTICK01` | 56 bytes: `received`, `ts`, `kind`, `price`, `qty`, `ask`, `ask_qty` |
+| Bars | 64 bytes, `QKBARS01` | 56 bytes: `ts`, `open`, `high`, `low`, `close`, `volume` |
+| Ticks | 64 bytes, `QKTICK01` | 72 bytes: `received`, `ts`, `kind`, `price`, `qty`, `ask`, `ask_qty` |
 
-Timestamps are nanoseconds since the epoch, UTC; prices and sizes are `i64` × 10⁻⁹.
+Timestamps are nanoseconds since the epoch, UTC; prices are `i64` × 10⁻⁹ and sizes `i128` × 10⁻⁹.
 [Data](./docs/data.md) has the formats in full.
 
 ## Documentation
