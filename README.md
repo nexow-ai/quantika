@@ -317,6 +317,8 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 
 | Document | Contents |
 |---|---|
+| [The app](./docs/app.md) | The window and the terminal, projects, the split layout and its keys, every pane, WhatsApp, the footer, themes and backgrounds, alerts, and `quantika-cli app` for agents |
+| [Widgets](./docs/widgets.md) | The widget file and its program, every chart type with an example, the 3D globe and its maps |
 | [Architecture](./docs/architecture.md) | The crates, the one engine loop, events, the simulated venue, risk, metrics |
 | [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, the symbols, the library of markets, options, figures, curves, the calendar and news, what `fetch` does per source |
 | [Strategies](./docs/strategies.md) | Writing one, registering it, its indicators, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
