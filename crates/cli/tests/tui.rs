@@ -58,7 +58,7 @@ fn resize(side: char) -> String {
 }
 
 /// Answers as Yahoo does, from the files next to it, notes every URL asked for, and is offline to
-/// any other.
+/// any other. Claude streams what's next to it too.
 const CURL: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 for url; do :; done
@@ -66,6 +66,9 @@ echo "$url" >> "$here/asked"
 case "$url" in
   *finance.yahoo.com/v7/finance/spark*) cat "$here/spark.json" ;;
   *finance.yahoo.com/v8/finance/chart/*) cat "$here/chart.json" ;;
+  # A request in a config on stdin, as Kwami's to Claude: the replies next to it, in turn.
+  -) turn=$(( $(cat "$here/turns" 2>/dev/null || echo 0) + 1 )); echo $turn > "$here/turns"
+     cat > "$here/sent-$turn"; cat "$here/claude-$turn.sse" ;;
   *) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
 esac
 "#;
@@ -848,6 +851,63 @@ fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
     tui.send("clear; unset QUANTIKA_SOCKET; $q app state")
         .send(ENTER);
     tui.sees("QUANTIKA_SOCKET isn't set");
+    tui.quit();
+}
+
+#[test]
+fn kwami_answers_what_is_written_to_it_and_shows_what_it_talks_about() {
+    let desk = Desk::new("kwami");
+    // Claude's two replies: a chart opened, then the answer.
+    let events = |events: &[Value]| {
+        let lines: Vec<String> = events
+            .iter()
+            .map(|event| format!("data: {event}\n"))
+            .collect();
+        lines.concat()
+    };
+    let args = ["app", "open", "chart", r#"{"symbol":"^GSPC"}"#];
+    let call = json!({"args": args}).to_string();
+    let opens = events(&[
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "tool_use", "id": "toolu_1", "name": "quantika", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "input_json_delta", "partial_json": call}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let answers = events(&[
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "text_delta", "text": "The S&P 500 is at 299."}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    fs::write(desk.bin().join("claude-1.sse"), opens).unwrap();
+    fs::write(desk.bin().join("claude-2.sse"), answers).unwrap();
+
+    let tui = desk.start();
+    tui.send(&split(RIGHT)).pick("Kwami");
+    tui.sees("Ask Kwami about markets");
+    // Not signed in to Claude: it says how.
+    tui.send("How's the S&P?")
+        .send(ENTER)
+        .sees("ant auth login");
+    let ant = desk.bin().join("ant");
+    fs::write(&ant, "#!/bin/sh\necho token-for-tests\n").unwrap();
+    fs::set_permissions(&ant, fs::Permissions::from_mode(0o755)).unwrap();
+    tui.send("And now?").send(ENTER);
+    tui.sees("The S&P 500 is at 299.")
+        .sees("^GSPC · 1d")
+        .sees("› quantika-cli app open chart");
+    // What the chart opening said went back to Claude, and the sign-in never was on curl's line.
+    let sent = fs::read_to_string(desk.bin().join("sent-2")).unwrap();
+    assert!(
+        sent.contains("tool_result") && sent.contains("token-for-tests"),
+        "{sent}"
+    );
+    assert!(!desk.asked().contains("token"));
     tui.quit();
 }
 

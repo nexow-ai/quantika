@@ -359,11 +359,7 @@ fn cut(text: &str) -> String {
 /// Claude's answer to `body`, through curl, with the credentials on its stdin, where `ps`
 /// doesn't show them: an API key from `ANTHROPIC_API_KEY`, else the sign-in of `ant auth login`.
 fn ask(body: &str) -> Result<String, String> {
-    let auth = match std::env::var("ANTHROPIC_API_KEY") {
-        Ok(key) if !key.is_empty() => format!("x-api-key: {key}"),
-        _ => format!("Authorization: Bearer {}", token()?),
-    };
-    let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+    let auth = auth()?;
     let config = format!(
         "header = \"{}\"\nheader = \"anthropic-version: 2026-10-21\"\n\
          header = \"anthropic-beta: server-side-fallback-2026-07-01\"\n\
@@ -387,6 +383,20 @@ fn ask(body: &str) -> Result<String, String> {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The header that signs a request to Claude: an API key from `ANTHROPIC_API_KEY`, else the
+/// sign-in of `ant auth login`.
+pub fn auth() -> Result<String, String> {
+    match std::env::var("ANTHROPIC_API_KEY") {
+        Ok(key) if !key.is_empty() => Ok(format!("x-api-key: {key}")),
+        _ => Ok(format!("Authorization: Bearer {}", token()?)),
+    }
+}
+
+/// `text` as a quoted value in a curl config file.
+pub fn quoted(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// A short-lived token for the account `ant auth login` signed in to.
