@@ -76,9 +76,11 @@ echo "$*" >> "$(dirname "$0")/notified"
 "#;
 
 /// Says what it was started with, keeps the conversation where Claude Code does, and stays open.
+/// A first prompt starting `ask:` is said too.
 const CLAUDE: &str = r#"#!/bin/sh
 while [ $# -gt 0 ]; do
   case "$1" in
+    ask:*) echo "claude asked: ${1#ask:}" ;;
     --session-id|--resume)
       folder="$HOME/.claude/projects/$(printf %s "$PWD" | sed 's/[^a-zA-Z0-9]/-/g')"
       mkdir -p "$folder" && echo "{}" >> "$folder/$2.jsonl"
@@ -829,6 +831,12 @@ fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
     tui.sees(r#"[{"symbol":"SPY","interval":"1"#);
     tui.send("$q bars ^GSPC --json | cut -c1-48").send(ENTER);
     tui.sees(r#"{"symbol":"^GSPC","interval":"1d","bars":[[1"#);
+    // A job handed to a Claude Code of its own, which is asked it first. Below the runs, so
+    // the terminal keeps its width.
+    let ask = r#"'{"prompt":"ask:write tests"}' --beside 1 --side down"#;
+    tui.send(&format!("$q app open claude {ask} >/dev/null"))
+        .send(ENTER);
+    tui.sees("claude asked: write tests");
 
     // Real money, asked for there: the user's yes, in the app, lets it run.
     let live = "$q live sma_cross --symbols binance:BTCUSDT --mainnet --budget 10";

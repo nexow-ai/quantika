@@ -2571,7 +2571,12 @@ impl App {
                         let pane = Pane::open(&mut self.shared, &saved)?;
                         self.split_off(at, side, pane, false)
                     }
-                    None if request["new"].as_bool() == Some(true) => self.open_new(&saved, false),
+                    // A first prompt starts a program of its own.
+                    None if request["new"].as_bool() == Some(true)
+                        || !saved["prompt"].is_null() =>
+                    {
+                        self.open_new(&saved, false)
+                    }
                     None => self.show(saved, false),
                 };
                 if opened.is_none() {
@@ -2588,6 +2593,15 @@ impl App {
             "close" => {
                 let id = self.pane_numbered(number("pane"))?;
                 self.remove(id);
+            }
+            "tell" => {
+                let id = self.pane_numbered(number("pane"))?;
+                let program = (self.panes[&id]
+                    .is::<Program>()
+                    .map(|program| program.number))
+                .and_then(|number| self.shared.terms.get_mut(number))
+                .ok_or("that pane runs no coding agent")?;
+                program.tell(request["text"].as_str().unwrap_or_default())?;
             }
             "zoom" => {
                 let id = self.pane_numbered(number("pane"))?;

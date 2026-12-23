@@ -47,6 +47,8 @@ Quantika: `app state` lists its panes by number, `app screen` shows their text, 
 panes to show what you found: `markets '{"category":"stocks","region":"JP","view":"map"}'`,
 `surface '{"symbol":"SPY"}'`, `options`, `economy`, `calendar`, `news '{"topic":"crypto"}'` and
 `signals '{"category":"memes","region":"binance"}'`.
+To hand a job to another coding agent, `app open claude '{"prompt":"…"}'` starts a Claude Code on
+it, and `app tell N "…"` asks the agent in pane N once it says it waits.
 
 Anything that trades real money, such as `live --mainnet`, waits for the user to type yes in the
 app. Never try to get around that.
