@@ -362,10 +362,12 @@ fn data_rows_chart_at_their_interval_and_prefill_a_backtest() {
         matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None),
         "Yahoo has no account"
     );
-    // IBKR is last, OANDA's live account before it.
+    // The economies are last, after the curves, IBKR and OANDA's live account.
     rig.press(&mut pane, KeyCode::End);
-    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
-    rig.press(&mut pane, KeyCode::Up);
+    for _ in 0..3 {
+        assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
+        rig.press(&mut pane, KeyCode::Up);
+    }
     assert!(matches!(
         rig.press(&mut pane, KeyCode::Enter),
         Cmd::Account(Env::Live)

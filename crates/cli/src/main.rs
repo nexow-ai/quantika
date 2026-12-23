@@ -87,7 +87,7 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 19] = [
+const COMMANDS: [&str; 25] = [
     "app",
     "bars",
     "fetch",
@@ -105,6 +105,12 @@ const COMMANDS: [&str; 19] = [
     "library",
     "tickers",
     "options",
+    "quote",
+    "search",
+    "economy",
+    "curves",
+    "news",
+    "calendar",
     "portfolio",
     "widget",
 ];
@@ -135,7 +141,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help" | "help") => {
             println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
                 commands::BACKTEST_USAGE,
                 commands::SWEEP_USAGE,
                 commands::WALK_USAGE,
@@ -144,6 +150,12 @@ fn main() -> ExitCode {
                 quantika_run::library::USAGE,
                 quantika_run::listings::TICKERS_USAGE,
                 quantika_run::listings::OPTIONS_USAGE,
+                quantika_run::listings::QUOTE_USAGE,
+                quantika_run::listings::SEARCH_USAGE,
+                quantika_run::world::ECONOMY_USAGE,
+                quantika_run::world::CURVES_USAGE,
+                quantika_run::world::NEWS_USAGE,
+                quantika_run::world::CALENDAR_USAGE,
                 quantika_run::tape::USAGE,
                 oanda::USAGE,
                 control::USAGE,
@@ -246,6 +258,12 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "library" => quantika_run::library::run(args),
         "tickers" => quantika_run::listings::run_tickers(args),
         "options" => quantika_run::listings::run_options(args),
+        "quote" => quantika_run::listings::run_quote(args),
+        "search" => quantika_run::listings::run_search(args),
+        "economy" => quantika_run::world::run_economy(args),
+        "curves" => quantika_run::world::run_curves(args),
+        "news" => quantika_run::world::run_news(args),
+        "calendar" => quantika_run::world::run_calendar(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {

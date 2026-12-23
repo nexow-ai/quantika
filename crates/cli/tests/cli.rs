@@ -279,6 +279,24 @@ fn what_a_venue_does_not_have_is_said_without_asking_it() {
         (&["options"], "usage: quantika-cli options SYMBOL"),
         (&["options", "ibkr:SPY"], "options are on Deribit's coins"),
         (&["bars", "dex:solana"], "a pool is dex:CHAIN:ADDRESS"),
+        (&["bars", "curve:US"], "like curve:US10Y"),
+        (
+            &["bars", "curve:US10Y", "--interval", "1h"],
+            "--interval 1d",
+        ),
+        (&["bars", "econ:US.GOLD"], "there are RATE, CPI"),
+        (&["bars", "econ:XX.CPI"], "no country XX"),
+        (&["quote"], "usage: quantika-cli quote SYMBOL"),
+        (&["quote", "binance:BTCUSDT"], "quotes are Yahoo's"),
+        (&["search", "--soon"], "search has no option --soon"),
+        (&["economy", "XX"], "no country XX"),
+        (&["curves", "US", "JP"], "usage: quantika-cli curves"),
+        (
+            &["news", "SPY", "--region", "US"],
+            "usage: quantika-cli news",
+        ),
+        (&["news", "--region", "XX"], "no region XX"),
+        (&["calendar", "--impact", "huge"], "low, medium or high"),
     ] {
         let err = stderr(&cli(&home, args));
         assert!(err.contains(why), "{args:?}: {err}");

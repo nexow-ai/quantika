@@ -11,7 +11,7 @@ use quantika_data::binance::{self, Market};
 use quantika_data::oanda::{self, Env};
 use quantika_data::ticks::{self, Ticks};
 use quantika_data::{Catalog, History, NewRun, Series, yahoo};
-use quantika_data::{alpaca, binance_options, deribit, dex, hyperliquid, ibkr};
+use quantika_data::{alpaca, binance_options, curves, deribit, dex, economy, hyperliquid, ibkr};
 use quantika_engine::{Config, Ctx, Fees, Limits, Live, Replay, Report, Setup, Venue, stats};
 use quantika_exec::alpaca::Alpaca;
 use quantika_exec::binance::{Binance, Keys};
@@ -32,11 +32,13 @@ fn text<E: ToString>(err: E) -> String {
 /// Binance's futures, `binance-options:BTC-270326-82000-C` for its options, `hyperliquid:BTC` for
 /// Hyperliquid's, `deribit:BTC-PERPETUAL` for Deribit's, `dex:solana:POOL` for a pool of a
 /// decentralized exchange, `alpaca:SPY` or `ibkr:SPY` for a US stock at Alpaca or Interactive
-/// Brokers, `oanda:EUR_USD` for OANDA's, or plain `SPY` for Yahoo.
+/// Brokers, `oanda:EUR_USD` for OANDA's, `curve:US10Y` for a government bond's yield,
+/// `econ:US.CPI` for a country's figures, or plain `SPY` for Yahoo.
 pub fn split_symbol(text: &str) -> Result<(&str, &str), String> {
     let mut venues: Vec<_> = Market::ALL.iter().map(|m| m.venue()).collect();
     venues.extend([binance_options::VENUE, hyperliquid::VENUE, deribit::VENUE]);
     venues.extend([dex::VENUE, alpaca::VENUE, oanda::VENUE, ibkr::VENUE]);
+    venues.extend([curves::VENUE, economy::VENUE]);
     match text.split_once(':') {
         None => Ok((yahoo::VENUE, text)),
         Some((venue, symbol)) if venues.contains(&venue) => Ok((venue, symbol)),
@@ -69,6 +71,8 @@ pub fn history(given: &str, interval: Interval, from: Ts, to: Ts) -> Result<Hist
         None if venue == alpaca::VENUE => alpaca::history(symbol, interval, from, to),
         None if venue == oanda::VENUE => oanda::history(symbol, interval, from, to),
         None if venue == ibkr::VENUE => ibkr::history(symbol, interval, from, to),
+        None if venue == curves::VENUE => curves::history(symbol, interval, from, to),
+        None if venue == economy::VENUE => economy::history(symbol, interval, from, to),
         None => yahoo::history(symbol, interval, from, to),
     }
 }
