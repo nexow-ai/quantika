@@ -4,6 +4,18 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.4...v0.29.0-dev.5) (2026-12-23)
+
+### Features
+
+* **cli:** add the Options pane, a chain with its greeks and smile ([e545fd8](https://github.com/nexow-ai/quantika/commit/e545fd87f0a452aa6606692f3055facfa4fad12c))
+* **data:** value options and their greeks by Black-Scholes ([1937a18](https://github.com/nexow-ai/quantika/commit/1937a18c9f7aa413793af6166092c8da69e91e30))
+
+### Bug Fixes
+
+* **cli:** space a line chart's labels by the widest of them ([fb70959](https://github.com/nexow-ai/quantika/commit/fb709593195e41616204d1589273556b6fc38482))
+* **data:** imply Yahoo's options' volatility from their last trades out of hours ([3ee8987](https://github.com/nexow-ai/quantika/commit/3ee8987de36b11087b8f1b7759734e091e0382be))
+
 ## [0.29.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.3...v0.29.0-dev.4) (2026-12-23)
 
 ### Features
