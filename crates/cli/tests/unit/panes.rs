@@ -216,6 +216,8 @@ fn states() -> Vec<Value> {
         json!({"pane": "markets", "category": "memes", "region": "binance", "view": "map"}),
         json!({"pane": "markets", "category": "forex", "region": "EU", "find": "yen"}),
         json!({"pane": "correlation", "days": 120, "category": "indices", "region": "US"}),
+        json!({"pane": "surface", "symbol": "curve:US"}),
+        json!({"pane": "surface", "symbol": "SPY"}),
     ]);
     states
 }
@@ -787,6 +789,69 @@ fn a_sweep_maps_two_parameters_and_backtests_a_cell() {
         panic!("a click on the selected cell backtests it");
     };
     assert!(clicked.contains("fast=5"), "{clicked}");
+}
+
+#[test]
+fn a_surface_shows_its_mesh_and_turns_and_spins() {
+    use quantika_data::curves::Tenor;
+    let mut rig = Rig::new("surface");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "surface", "symbol": "curve:US"}));
+    assert!(pane.title(&rig.shared).contains("United States yields"));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in ["BTC IV", "yields", "Offline"] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    let day = quantika_core::time::DAY;
+    let tenor = |name: &str, base: f64| Tenor {
+        name: name.into(),
+        yields: (0..60)
+            .map(|at| (at * day, base + at as f64 / 100.0))
+            .collect(),
+    };
+    let tenors = [tenor("3M", 4.0), tenor("2Y", 4.2), tenor("10Y", 4.5)];
+    let made = surface::curve("US", &tenors).unwrap();
+    pane.is_mut::<surface::Surface>().unwrap().take(Ok(made));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "United States: government bond yields by maturity",
+        "yield  4.03% ",
+        " 5.09%",
+        "maturity → 3M … 10Y   week ↗ 1970-01-04 … 1970-03-01",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    assert!(
+        pane.view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "space Spin")
+    );
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Right);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("week ↑"), "{rows}");
+    // Space spins it, on as time goes, and again stops it.
+    assert!(!pane.view.tend(&mut rig.shared), "still");
+    rig.press(&mut pane, KeyCode::Char(' '));
+    thread::sleep(std::time::Duration::from_millis(50));
+    assert!(pane.view.tend(&mut rig.shared));
+    rig.press(&mut pane, KeyCode::Char(' '));
+    assert!(!pane.view.tend(&mut rig.shared));
+    for (width, height) in [(1, 1), (18, 4), (30, 9), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    // ] goes on to the next, and / asks for any symbol's options.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(pane.saved(&rig.shared)["symbol"], "curve:EU");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    for c in "aapl".chars() {
+        rig.press(&mut pane, KeyCode::Char(c));
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert_eq!(pane.title(&rig.shared), "Surface, AAPL options' volatility");
+    let rows = rig.rows(&mut pane, 160, 30).join("\n");
+    assert!(rows.contains("AAPL IV"), "a tab of its own:\n{rows}");
 }
 
 #[test]
