@@ -161,6 +161,7 @@ A pane shows one of these:
 | Account | An OANDA account's positions and orders |
 | Portfolio | What the accounts the project connects hold, venue by venue, read only |
 | WhatsApp | Your WhatsApp chats, read and written here once your phone links Quantika by the QR code it shows: search them, start one with a number, see read receipts and reactions, see photos, stickers and video stills in the chat, play voice messages, open documents, send a file by its path or by dropping it on the window, and get a desktop notice for new messages; Ctrl+O twice signs out. It needs Node.js 20 or newer, and speaks WhatsApp Web's protocol through [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial library; the link and the chats stay in `~/.config/quantika/whatsapp`, which only you open |
+| Browser | Any web page or app, drawn by the Chrome, Chromium, Brave or Edge you have, with the mouse and keys: still signed in, on the same page, when the project opens again. Each project keeps its own sign-ins, outside its folder. `F9` opens the page in a Chrome window for what needs one, such as a Google sign-in. It needs the Quantika window or a terminal that draws pictures |
 | Terminal, Claude Code, Other agent | A shell, or a coding agent: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid, each in its own pty. Each shows what its agent is doing: ● working, ? waiting on you, ✓ done, ✗ failed. Quantika never sees your agents' credentials |
 | Widget | Charts an agent made for the project, live: see below |
 | System | What the machine and Quantika are using |
@@ -188,7 +189,9 @@ heat map, table, stat, text, 3D surface, SVG and PNG charts are drawn, and a **3
 GeoJSON (points standing as columns of their values, paths, areas, at their heights) over a
 satellite, street, terrain or night map that zooms from the whole Earth to a city's streets, its
 tiles from EOX::Maps with no key and kept on disk. `quantika-cli widget --help` has the format. The first time a project's widgets would run, Quantika asks you; an agent can't
-answer for you.
+answer for you. An agent can show a web app it's building, `app open browser
+'{"url":"http://localhost:3000"}'`, but can't type in a browser pane, which may be signed in to
+your accounts.
 
 Anything that trades real money waits for you: a `live --mainnet` run, or a change to a live
 OANDA account, asked for in a terminal pane opens a prompt in the app, and runs only once you type
