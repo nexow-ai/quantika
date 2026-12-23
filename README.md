@@ -171,11 +171,11 @@ the rest under More options. Enter runs it once the command line's own parser ta
 mistake stays in the form, under the field it's about.
 
 The footer is the app's menu: Project, Keys, Runs (new backtest, live run, all runs to compare,
-every past run), Claude (the model and effort new tabs start with), Skills, Layout, Theme (21
-themes, Quantika Steel until another is picked) and Stats (what the project's data holds on disk,
-ticks included, and what the machine and Quantika use), then the project's git branch and
+every past run), Claude (the model and effort new Claude Code panes start with), Skills, Layout,
+Theme (36 themes, Quantika Steel until another is picked) and Stats (what the project's data holds
+on disk, ticks included, and what the machine and Quantika use), then the project's git branch and
 changes. `F1` lists every command and its keys. Terminal panes show the git branch after the
-directory in zsh and bash prompts.
+directory in zsh and bash prompts. [The app](./docs/app.md) has every pane, key and setting.
 
 ### Agents drive it, and build its charts
 
@@ -211,8 +211,8 @@ than one tab, quantika-cli draws the window's tabs on its top row, each with wha
 doing. Right-click one for its menu, drag it to move it, middle-click it to close it, or use
 Ctrl+Shift+T/R/D/W (new, reopen the last closed, duplicate, close) and Alt+R to rename. The window
 keeps its tabs: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one tab or
-all of them. AltGr tapped then 1–9 or ←/→ switches tabs. The window opens filling the screen, and
-Alt+Enter brings it down to a smaller window and back.
+all of them. AltGr held with ←/→, or tapped then 1–9, switches tabs. The window opens filling the
+screen, and Alt+Enter brings it down to a smaller window and back.
 
 ## Venues and data
 
@@ -332,9 +332,9 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 ```text
 crates/
   core/         shared types: fixed-point numbers, time, instruments, bars, orders, fills
-  data/         storage (mmap bar files, SQLite catalog) and inbound connectors (Yahoo, Binance)
+  data/         storage (mmap bar files, SQLite catalog) and inbound connectors (Yahoo, the venues)
   engine/       the event loop: replay, simulated venue, portfolio, risk, metrics
-  exec/         outbound connectors: live order entry (Binance)
+  exec/         outbound connectors: live order entry (Binance, Hyperliquid, Alpaca, OANDA, IBKR)
   strategies/   the strategies that ship, and their registry; yours go in your project
   run/          the commands, and building and running a project's own strategies
   cli/          quantika-cli: the terminal app; tests/cli.rs is the end-to-end lane
