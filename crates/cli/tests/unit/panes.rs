@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 
 use quantika_core::time::DAY;
 use quantika_core::{Bar, Price, Qty};
+use quantika_data::library::Category;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -82,8 +83,11 @@ impl Rig {
         let account = json!({"id": "101", "positions": [{"instrument": "EUR_USD",
             "unrealizedPL": "12.3", "long": {"units": "1000", "averagePrice": "1.08500"},
             "short": {"units": "0"}}]});
-        for watch in shared.catalog.watchlist().unwrap() {
-            let key = (watch.symbol, Interval::D1);
+        let group = quantika_data::library::search(Some(Category::Indices), Some("US"), "");
+        let group = group.map(|market| market.symbol.to_owned()).take(20);
+        let watched = shared.catalog.watchlist().unwrap().into_iter();
+        for symbol in watched.map(|watch| watch.symbol).chain(group) {
+            let key = (symbol, Interval::D1);
             shared.bars.on_bars(key, Ok((bars(300, Interval::D1), 2)));
         }
         for alert in shared.catalog.alerts().unwrap() {
@@ -207,6 +211,19 @@ fn states() -> Vec<Value> {
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
         json!({"pane": "portfolio", "live": true}),
+        json!({"pane": "markets", "category": "stocks", "region": "JP", "view": "list"}),
+        json!({"pane": "markets", "category": "indices", "region": "US", "view": "deltas"}),
+        json!({"pane": "markets", "category": "memes", "region": "binance", "view": "map"}),
+        json!({"pane": "markets", "category": "forex", "region": "EU", "find": "yen"}),
+        json!({"pane": "correlation", "days": 120, "category": "indices", "region": "US"}),
+        json!({"pane": "surface", "symbol": "curve:US"}),
+        json!({"pane": "surface", "symbol": "SPY"}),
+        json!({"pane": "options", "symbol": "SPY"}),
+        json!({"pane": "economy", "view": "table", "country": "US"}),
+        json!({"pane": "economy", "view": "curves", "country": "JP"}),
+        json!({"pane": "calendar", "region": "all", "impact": "medium"}),
+        json!({"pane": "news", "topic": "JP"}),
+        json!({"pane": "signals", "category": "indices", "region": "US", "kind": "52-week"}),
     ]);
     states
 }
@@ -311,6 +328,24 @@ fn the_actions_that_fit_are_clicked_and_the_rest_are_behind_the_dots() {
 }
 
 #[test]
+fn no_market_icon_is_a_pane_s() {
+    use quantika_data::library::{self, Category};
+    let panes: Vec<&str> = KINDS.iter().map(|kind| kind.glyph).collect();
+    for category in Category::ALL {
+        let regions = library::regions(category).into_iter();
+        let icons = [category.title().0.to_owned()]
+            .into_iter()
+            .chain(regions.map(|code| library::region(code).0));
+        for icon in icons {
+            assert!(
+                !panes.contains(&icon.as_str()),
+                "{category:?}'s {icon} is a pane's"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_watchlist_titles_its_groups_and_never_selects_a_title() {
     let mut rig = Rig::new("groups");
     let mut pane = rig.open(json!({"pane": "watchlist"}));
@@ -362,10 +397,12 @@ fn data_rows_chart_at_their_interval_and_prefill_a_backtest() {
         matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None),
         "Yahoo has no account"
     );
-    // IBKR is last, OANDA's live account before it.
+    // The economies are last, after the curves, IBKR and OANDA's live account.
     rig.press(&mut pane, KeyCode::End);
-    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
-    rig.press(&mut pane, KeyCode::Up);
+    for _ in 0..3 {
+        assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
+        rig.press(&mut pane, KeyCode::Up);
+    }
     assert!(matches!(
         rig.press(&mut pane, KeyCode::Enter),
         Cmd::Account(Env::Live)
@@ -758,6 +795,463 @@ fn a_sweep_maps_two_parameters_and_backtests_a_cell() {
         panic!("a click on the selected cell backtests it");
     };
     assert!(clicked.contains("fast=5"), "{clicked}");
+
+    // In 3D: the metric is the height, and the arrows turn it, not move the cell.
+    rig.press(&mut pane, KeyCode::Char('3'));
+    assert!(
+        pane.view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "3 Flat")
+    );
+    let rows = rig.rows(&mut pane, 100, 24).join("\n");
+    for shown in ["max drawdown", "size → 1 … 2   fast ↗ 5 … 10"] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Right);
+    let rows = rig.rows(&mut pane, 100, 24).join("\n");
+    assert!(rows.contains("fast ↑ 5 … 10"), "{rows}");
+    assert_eq!(backtest(&mut rig, &mut pane), Some(clicked));
+    assert_eq!(pane.saved(&rig.shared)["3d"], true);
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+    rig.press(&mut pane, KeyCode::Char('3'));
+    assert!(rig.rows(&mut pane, 100, 24).join("\n").contains("fast ↓"));
+}
+
+#[test]
+fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_selected() {
+    use quantika_data::options::{Chain, Contract};
+    let mut rig = Rig::new("options");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "options", "symbol": "deribit:BTC"}));
+    assert_eq!(pane.title(&rig.shared), "Options, deribit:BTC");
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+
+    let now = quantika_core::time::now();
+    let contract = |days: i64, strike: f64, call: bool, iv: f64| Contract {
+        symbol: format!(
+            "deribit:BTC-{days}d-{strike}-{}",
+            if call { "C" } else { "P" }
+        ),
+        expiry: now + days * DAY,
+        strike,
+        call,
+        bid: Some(strike / 100.0),
+        ask: Some(strike / 100.0 + 1.0),
+        last: None,
+        mark: None,
+        iv: Some(iv),
+        volume: Some(12.0),
+        open_interest: Some(1500.0),
+        underlying: 100.0,
+        greeks: None,
+    };
+    let mut contracts = Vec::new();
+    for (strike, iv) in [
+        (80.0, 0.6),
+        (90.0, 0.55),
+        (100.0, 0.5),
+        (110.0, 0.52),
+        (120.0, 0.58),
+    ] {
+        for (days, call) in [(30, true), (30, false), (90, true), (90, false)] {
+            contracts.push(contract(days, strike, call, iv));
+        }
+    }
+    let mut chain = Chain::new(100.0, "USD", contracts);
+    chain.fill_greeks(0.0, now);
+    let greeks = "greeks Black's, off each expiry's future".to_owned();
+    let made = options::Made { chain, greeks };
+    pane.is_mut::<options::Options>().unwrap().take(Ok(made));
+    let rows = rig.rows(&mut pane, 200, 40).join("\n");
+    for shown in [
+        "calls",
+        "puts",
+        "strike",
+        "volume",
+        "price",
+        "IV at the money 50.0%",
+        "greeks Black's",
+        // The call at the money, and its put.
+        "0.529",
+        "-0.471",
+        "■ calls  ■ puts  │ 100",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+
+    // The strike at the money is selected, its call: Enter charts it. The arrows pick another.
+    let charted = |rig: &mut Rig, pane: &mut Pane| match rig.press(pane, KeyCode::Enter) {
+        Cmd::Chart(symbol, None, true) => symbol,
+        _ => panic!("no chart"),
+    };
+    assert_eq!(charted(&mut rig, &mut pane), "deribit:BTC-30d-100-C");
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Up);
+    assert_eq!(charted(&mut rig, &mut pane), "deribit:BTC-30d-90-P");
+    // The next expiry, which it has already, at the money again.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(charted(&mut rig, &mut pane), "deribit:BTC-90d-100-P");
+    let Cmd::Show(surface) = rig.press(&mut pane, KeyCode::Char('s')) else {
+        panic!("no surface");
+    };
+    assert_eq!(surface, json!({"pane": "surface", "symbol": "deribit:BTC"}));
+
+    // Narrower, fewer columns: the volatility before the volume.
+    let rows = rig.rows(&mut pane, 50, 12).join("\n");
+    assert!(rows.contains("IV") && !rows.contains("volume"), "{rows}");
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+    assert_eq!(pane.saved(&rig.shared)["symbol"], "deribit:BTC");
+}
+
+#[test]
+fn the_economy_shows_each_country_s_figures_and_curves_and_charts_one() {
+    use quantika_data::curves::Tenor;
+    use quantika_data::economy::Reading;
+    let mut rig = Rig::new("economy");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "economy"}));
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let reading = |country, indicator, value, year_ago| Reading {
+        country,
+        indicator,
+        value,
+        at: 20_773 * DAY,
+        year_ago,
+    };
+    let readings = vec![
+        reading("JP", "RATE", 0.5, None),
+        reading("JP", "CPI", -0.2, Some(1.1)),
+        reading("US", "RATE", 4.3, None),
+        reading("US", "CPI", 2.9, Some(3.4)),
+    ];
+    pane.is_mut::<economy::Economy>().unwrap().take(readings);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    // The library's order: the United States first. Its policy rate selected.
+    for shown in [
+        "Rate",
+        "Inflation",
+        "United States",
+        "Japan",
+        "-0.2",
+        "4.3 in 2026-11",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    assert!(rows.find("United States") < rows.find("Japan"), "{rows}");
+    rig.press(&mut pane, KeyCode::Right);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("Inflation, % in a year: -2.9 "), "{rows}");
+    assert!(rows.contains("2.9 in 2026-11, 3.4 a year before"), "{rows}");
+    rig.press(&mut pane, KeyCode::Down);
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no chart");
+    };
+    assert_eq!(symbol, "econ:JP.CPI");
+
+    // Its curves: now, a month ago and a year ago, and the spread now.
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.title(&rig.shared), "Economy, 🇺🇸 United States yields");
+    let tenor = |name: &str, base: f64| Tenor {
+        name: name.into(),
+        yields: (0..400)
+            .map(|day| (day * DAY, base + day as f64 / 1000.0))
+            .collect(),
+    };
+    let tenors = vec![tenor("3M", 4.0), tenor("2Y", 3.8), tenor("10Y", 4.1)];
+    let economy = pane.is_mut::<economy::Economy>().unwrap();
+    economy.take_yields("US", Ok(tenors));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "■ now",
+        "■ a year ago",
+        "10Y 4.50% less 2Y 4.20%: +0.30",
+        "the US Treasury",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["view"], &saved["country"]),
+        (&json!("curves"), &json!("EU"))
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn the_calendar_counts_down_to_the_next_release_and_keeps_to_a_country_s() {
+    use quantika_core::time::{HOUR, MINUTE};
+    use quantika_data::calendar::{Event as Release, Impact};
+    let mut rig = Rig::new("calendar");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "calendar"}));
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let now = quantika_core::time::now();
+    let release = |at, region, currency: &str, title: &str, impact| Release {
+        at,
+        region,
+        currency: currency.into(),
+        title: title.into(),
+        impact,
+        forecast: "0.3%".into(),
+        previous: "0.2%".into(),
+    };
+    let week = vec![
+        release(now - HOUR, "US", "USD", "Core PCE m/m", Impact::High),
+        release(
+            now + 2 * HOUR + 30 * MINUTE,
+            "EU",
+            "EUR",
+            "ECB rate",
+            Impact::High,
+        ),
+        release(now + 30 * HOUR, "JP", "JPY", "Tankan", Impact::Low),
+    ];
+    pane.is_mut::<calendar::Calendar>().unwrap().take(Ok(week));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "times UTC",
+        "ECB rate in 2h",
+        "Core PCE m/m",
+        "est 0.3%",
+        "was 0.2%",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    // The next is selected: Enter shows its news.
+    let Cmd::Show(news) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no news");
+    };
+    assert_eq!(
+        news,
+        json!({"pane": "news", "topic": "search:EUR ECB rate"})
+    );
+    // Those that move markets more, then one country's.
+    rig.press(&mut pane, KeyCode::Char('i'));
+    assert!(!rig.rows(&mut pane, 120, 30).join("\n").contains("Tankan"));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(
+        rows.contains("Core PCE") && !rows.contains("ECB rate in"),
+        "{rows}"
+    );
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["region"], &saved["impact"]),
+        (&json!("US"), &json!("medium"))
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn the_news_marks_the_new_stories_and_searches_and_opens_none_offline() {
+    use quantika_core::time::MINUTE;
+    use quantika_data::news::Story;
+    let mut rig = Rig::new("news");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "news"}));
+    assert_eq!(pane.title(&rig.shared), "News, World");
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let now = quantika_core::time::now();
+    let story = |title: &str, minutes: i64| Story {
+        title: title.into(),
+        link: format!("https://example.com/{title}"),
+        source: "Reuters".into(),
+        at: now - minutes * MINUTE,
+    };
+    let stories = vec![story("Stocks rise", 5), story("Oil slips", 90)];
+    pane.is_mut::<news::News>().unwrap().take(Ok(stories));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("5 min  Stocks rise  Reuters"), "{rows}");
+    assert!(!rows.contains("• "), "{rows}");
+    // Asked again: what it hadn't is marked.
+    let stories = vec![story("Fed holds", 1), story("Stocks rise", 6)];
+    pane.is_mut::<news::News>().unwrap().take(Ok(stories));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    let line = |title: &str| rows.lines().find(|line| line.contains(title)).unwrap();
+    assert!(line("Fed holds").contains("• "), "{rows}");
+    assert!(!line("Stocks rise").contains("• "), "{rows}");
+    let Cmd::Say(said) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("nothing said");
+    };
+    assert!(said.contains("Offline"), "{said}");
+
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(pane.title(&rig.shared), "News, 🇺🇸 United States");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    for c in "fed rates".chars() {
+        rig.press(&mut pane, KeyCode::Char(c));
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert_eq!(pane.saved(&rig.shared)["topic"], "search:fed rates");
+    assert!(
+        rig.rows(&mut pane, 120, 30)
+            .join("\n")
+            .contains("fed rates")
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn signals_list_what_each_market_did_lately_and_chart_one_daily() {
+    let mut rig = Rig::new("signals");
+    let today = quantika_core::time::now().div_euclid(DAY) * DAY;
+    // Daily bars to today, each a range of 2 around its close.
+    let daily = |closes: &[f64], volume: &dyn Fn(usize) -> f64| -> Vec<Bar> {
+        let first = today - (closes.len() as i64 - 1) * DAY;
+        (closes.iter().enumerate())
+            .map(|(at, &close)| Bar {
+                ts: first + at as i64 * DAY,
+                open: Price::from_f64(close),
+                high: Price::from_f64(close + 1.0),
+                low: Price::from_f64(close - 1.0),
+                close: Price::from_f64(close),
+                volume: Qty::from_f64(volume(at)),
+            })
+            .collect()
+    };
+    // A long fall, then a climb to a year's high; and a jump out of a range on volume.
+    let mut climb: Vec<f64> = (0..400).map(|day| 200.0 - day as f64 / 4.0).collect();
+    climb.extend((1..=60).map(|day| 100.0 + day as f64 * 2.0));
+    let mut jump: Vec<f64> = (0..80).map(|day| [99.0, 101.0][day % 2]).collect();
+    jump.push(108.0);
+    let spike = |at| if at == 80 { 5000.0 } else { 1000.0 };
+    for (symbol, bars) in [
+        ("CLIMB", daily(&climb, &|_| 1000.0)),
+        ("JUMP", daily(&jump, &spike)),
+    ] {
+        let watch = quantika_data::Watch {
+            symbol: symbol.into(),
+            label: symbol.into(),
+            name: format!("{symbol} Inc."),
+        };
+        rig.shared.catalog.add_watch(&watch).unwrap();
+        let key = (symbol.to_owned(), Interval::D1);
+        rig.shared.bars.on_bars(key, Ok((bars, 2)));
+    }
+    let mut pane = rig.open(json!({"pane": "signals"}));
+    let watched = rig.shared.catalog.watchlist().unwrap().len();
+    assert_eq!(pane.title(&rig.shared), "Signals, the watchlist");
+    let rows = rig.rows(&mut pane, 120, 20).join("\n");
+    let read = format!("{watched} of {watched} markets read");
+    assert!(rows.contains(&read), "{rows}");
+    for shown in [
+        "CLIMB      RSI 100",
+        "CLIMB      52-week high",
+        "JUMP       5.0× volume",
+        "today",
+        "220.00   +0.9%   CLIMB Inc.",
+        "108.00   +6.9%   JUMP Inc.",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    // Only the RSI's, and Enter charts it, daily.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let rows = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(
+        rows.contains("RSI 1") && !rows.contains("volume  "),
+        "{rows}"
+    );
+    let Cmd::Chart(symbol, Some(timeframe), true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no chart");
+    };
+    assert_eq!((symbol.as_str(), TIMEFRAMES[timeframe].0), ("CLIMB", "1d"));
+    assert_eq!(pane.saved(&rig.shared)["kind"], "RSI");
+
+    // One that couldn't be had is counted.
+    let watch = quantika_data::Watch {
+        symbol: "NOPE".into(),
+        label: "NOPE".into(),
+        name: "NOPE".into(),
+    };
+    rig.shared.catalog.add_watch(&watch).unwrap();
+    let key = ("NOPE".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Err("no such symbol".into()));
+    let rows = rig.rows(&mut pane, 120, 20).join("\n");
+    let read = format!("{watched} of {} markets read", watched + 1);
+    assert!(
+        rows.contains(&read) && rows.contains("1 couldn't be had"),
+        "{rows}"
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn a_surface_shows_its_mesh_and_turns_and_spins() {
+    use quantika_data::curves::Tenor;
+    let mut rig = Rig::new("surface");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "surface", "symbol": "curve:US"}));
+    assert!(pane.title(&rig.shared).contains("United States yields"));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in ["BTC IV", "yields", "Offline"] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    let day = quantika_core::time::DAY;
+    let tenor = |name: &str, base: f64| Tenor {
+        name: name.into(),
+        yields: (0..60)
+            .map(|at| (at * day, base + at as f64 / 100.0))
+            .collect(),
+    };
+    let tenors = [tenor("3M", 4.0), tenor("2Y", 4.2), tenor("10Y", 4.5)];
+    let made = surface::curve("US", &tenors).unwrap();
+    pane.is_mut::<surface::Surface>().unwrap().take(Ok(made));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "United States: government bond yields by maturity",
+        "yield  4.03% ",
+        " 5.09%",
+        "maturity → 3M … 10Y   week ↗ 1970-01-04 … 1970-03-01",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    assert!(
+        pane.view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "space Spin")
+    );
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Right);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("week ↑"), "{rows}");
+    // Space spins it, on as time goes, and again stops it.
+    assert!(!pane.view.tend(&mut rig.shared), "still");
+    rig.press(&mut pane, KeyCode::Char(' '));
+    thread::sleep(std::time::Duration::from_millis(50));
+    assert!(pane.view.tend(&mut rig.shared));
+    rig.press(&mut pane, KeyCode::Char(' '));
+    assert!(!pane.view.tend(&mut rig.shared));
+    for (width, height) in [(1, 1), (18, 4), (30, 9), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    // ] goes on to the next, and / asks for any symbol's options.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(pane.saved(&rig.shared)["symbol"], "curve:EU");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    for c in "aapl".chars() {
+        rig.press(&mut pane, KeyCode::Char(c));
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert_eq!(pane.title(&rig.shared), "Surface, AAPL options' volatility");
+    let rows = rig.rows(&mut pane, 160, 30).join("\n");
+    assert!(rows.contains("AAPL IV"), "a tab of its own:\n{rows}");
 }
 
 #[test]
@@ -1383,6 +1877,145 @@ fn a_correlation_shows_each_pair_of_the_watchlist_and_says_what_is_missing() {
 }
 
 #[test]
+fn markets_show_a_category_by_region_as_a_list_a_heat_map_and_a_map() {
+    let mut rig = Rig::new("markets");
+    let mut pane = rig.open(json!({"pane": "markets", "category": "indices", "region": "US"}));
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.contains("Indices") && title.contains("United States"),
+        "{title}"
+    );
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    for part in ["Indices", "Stocks", " US", " CA", "SP500", "S&P 500", "DOW"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts the market selected");
+    };
+    assert_eq!(symbol, "^GSPC");
+    rig.press(&mut pane, KeyCode::Down);
+    let Cmd::Watch(watch) = rig.press(&mut pane, KeyCode::Char('a')) else {
+        panic!("a watches it");
+    };
+    assert_eq!(
+        (watch.symbol.as_str(), watch.label.as_str()),
+        ("^DJI", "DOW")
+    );
+    let Cmd::Show(saved) = rig.press(&mut pane, KeyCode::Char('c')) else {
+        panic!("c shows the group's correlation");
+    };
+    assert_eq!(
+        saved,
+        json!({"pane": "correlation", "category": "indices", "region": "US"})
+    );
+
+    // The heat map, from the daily bars there are, and the map.
+    let key = ("^GSPC".to_owned(), Interval::D1);
+    rig.shared
+        .bars
+        .on_bars(key, Ok((bars(300, Interval::D1), 2)));
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.saved(&rig.shared)["view"], "deltas");
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    for part in [
+        "1d",
+        "1w",
+        "YTD",
+        "1y",
+        "SP500",
+        "%",
+        "…",
+        "each span on its own scale",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Char('v'));
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(
+        shown.contains("SP500") && shown.contains("NASDAQ"),
+        "{shown}"
+    );
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.saved(&rig.shared)["view"], "list");
+
+    // The next category keeps the country, and the arrows go through the countries.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (saved["category"].as_str(), saved["region"].as_str()),
+        (Some("stocks"), Some("US"))
+    );
+    rig.press(&mut pane, KeyCode::Right);
+    assert_ne!(pane.saved(&rig.shared)["region"], "US");
+    rig.press(&mut pane, KeyCode::Char('['));
+    rig.press(&mut pane, KeyCode::Char('['));
+    assert_eq!(
+        pane.saved(&rig.shared)["category"],
+        "economy",
+        "round to the last"
+    );
+
+    // A search goes through the whole library, and charts what it hasn't as a symbol.
+    for code in "/toyota".chars().map(KeyCode::Char) {
+        rig.press(&mut pane, code);
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert!(pane.title(&rig.shared).contains("toyota"));
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(
+        shown.contains("Toyota") && shown.contains("found"),
+        "{shown}"
+    );
+    let Cmd::Chart(symbol, ..) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts what's found");
+    };
+    // Its American shares come first.
+    assert_eq!(symbol, "TM");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    rig.press(&mut pane, KeyCode::Esc);
+    for code in "/zzqx1".chars().map(KeyCode::Char) {
+        rig.press(&mut pane, code);
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    let shown = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(shown.contains("nothing in the library"), "{shown}");
+    let Cmd::Chart(symbol, ..) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("Enter charts a symbol the library hasn't");
+    };
+    assert_eq!(symbol, "ZZQX1");
+
+    // A venue's market isn't Yahoo's, which the watchlist takes.
+    let mut pane = rig.open(json!({"pane": "markets", "category": "crypto"}));
+    let Cmd::Say(said) = rig.press(&mut pane, KeyCode::Char('a')) else {
+        panic!("a says why it doesn't");
+    };
+    assert!(said.contains("Yahoo's symbols"), "{said}");
+}
+
+#[test]
+fn a_correlation_of_a_library_group_is_of_its_first_markets() {
+    let mut rig = Rig::new("group");
+    let saved = json!({"pane": "correlation", "category": "indices", "region": "US"});
+    let mut pane = rig.open(saved.clone());
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.contains("Indices") && title.contains("United States"),
+        "{title}"
+    );
+    let shown = rig.rows(&mut pane, 160, 30).join("\n");
+    assert!(shown.contains("SP500") && shown.contains("DOW"), "{shown}");
+    assert!(pane.view.shows(&saved));
+    assert!(!pane.view.shows(&json!({"pane": "correlation"})));
+    let watchlist = rig.open(json!({"pane": "correlation"}));
+    assert!(
+        watchlist
+            .view
+            .shows(&json!({"pane": "correlation", "days": 60}))
+    );
+    assert_eq!(watchlist.title(&rig.shared), "Correlation");
+}
+
+#[test]
 fn alerts_show_how_far_their_prices_are_and_when_they_fired() {
     let mut rig = Rig::new("alerts");
     let catalog = &rig.shared.catalog;
@@ -1552,12 +2185,23 @@ fn a_widget_asks_first_then_draws_every_chart_and_runs_again_when_its_files_chan
     assert!(screen(&mut rig, &mut pane).contains("hello from the widget"));
 
     // Its program changed: it runs again, the old one ended. This one fails, and says why.
-    let second = r#"{"charts": [{"type": "text", "lines": ["second run"]}]}"#;
+    let second = r#"{"charts": [{"type": "text", "lines": ["second run"]},
+        {"type": "surface", "format": "percent", "x": [1, 2, 3], "y": [10, 20],
+         "values": [[0.5, 0.4, 0.45], [0.45, 0.4, null]], "names": ["strike", "days"]}]}"#;
+    let second = second.replace('\n', " ");
     let script = format!("printf '%s\\n' '{second}'\necho 'no data for BTC' >&2\nexit 4\n");
     fs::write(folder.join("markets.sh"), script).unwrap();
     until("run again", || {
         screen(&mut rig, &mut pane).contains("second run")
     });
+    // Its surface, which the arrows turn: it has no heat map for them to move in.
+    let shown = screen(&mut rig, &mut pane);
+    for part in ["+40.00% ", " +50.00%", "strike → 1 … 3   days ↗ 10 … 20"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Right);
+    assert!(screen(&mut rig, &mut pane).contains("days ↑ 10 … 20"));
     until("the first ended", || !runs(&rig, "started"));
     until("failed", || {
         screen(&mut rig, &mut pane).contains("It failed: no data for BTC")

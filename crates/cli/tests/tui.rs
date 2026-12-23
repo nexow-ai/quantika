@@ -246,6 +246,11 @@ impl Drop for Tui {
 
 impl Tui {
     fn open(desk: &Desk, cols: u16, rows: u16) -> Tui {
+        Tui::open_in(desk, &desk.project(), cols, rows)
+    }
+
+    /// The app in the folder `project`.
+    fn open_in(desk: &Desk, project: &Path, cols: u16, rows: u16) -> Tui {
         let size = PtySize {
             rows,
             cols,
@@ -254,8 +259,8 @@ impl Tui {
         };
         let pty = native_pty_system().openpty(size).unwrap();
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_quantika-cli"));
-        command.arg(desk.project());
-        command.cwd(desk.project());
+        command.arg(project);
+        command.cwd(project);
         // Nothing of the user's: not their settings, their keys nor their coding agents.
         command.env_clear();
         let path = std::env::join_paths(
@@ -1091,4 +1096,60 @@ fn the_mouse_picks_drags_and_clicks() {
     tui.click("Theme ▴").sees("Quantika Steel").send(ESC);
     tui.loses("Quantika Steel");
     tui.quit();
+}
+
+#[test]
+fn an_install_with_projects_gets_the_examples_once_and_they_open_full() {
+    let desk = Desk::new("examples");
+    let projects = desk.0.join("projects");
+    let config = desk.0.join("config/quantika/config.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, json!({"projects": projects}).to_string()).unwrap();
+    // Made the first time this version starts, before its first frame.
+    let tui = desk.open();
+    tui.sees(GRID).send(ESC).loses(GRID);
+    tui.quit();
+    let examples = projects.join("Examples");
+    let mut made: Vec<String> = (fs::read_dir(&examples).unwrap())
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    made.sort();
+    let names = [
+        "Crypto Desk",
+        "FX & Commodities",
+        "Meme Coins",
+        "Options & Volatility",
+        "Quant Lab",
+        "Rates & Macro",
+        "World Markets",
+    ];
+    assert_eq!(made, names);
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(
+        saved["examples"], 1,
+        "made once: one deleted isn't made again"
+    );
+
+    // Each opens as its dashboard.
+    let tui = Tui::open_in(&desk, &examples.join("World Markets"), 160, 40);
+    for title in [
+        "^GSPC 1d",
+        "News, World",
+        "Calendar",
+        "Correlation",
+        "Markets, ",
+    ] {
+        tui.sees(title);
+    }
+    tui.quit();
+    // Quant Lab fetches its bars the first time, backtests them, and its sweep and Monte Carlo
+    // run on them: the canned bars only climb, so it closes no trade for the Monte Carlo.
+    let tui = Tui::open_in(&desk, &examples.join("Quant Lab"), 160, 40);
+    tui.sees("Run #1: return")
+        .sees("25 backtests in")
+        .sees("it closed no trades to draw from");
+    tui.quit();
+    assert!(desk.asked().contains("/chart/SPY?"), "{}", desk.asked());
+    let session = fs::read_to_string(examples.join("Quant Lab/.quantika/layout.json")).unwrap();
+    assert!(!session.contains("\"first\""), "run once: {session}");
 }

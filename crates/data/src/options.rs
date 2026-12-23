@@ -1,7 +1,10 @@
-//! Options chains, in the shape every venue's are given here: Deribit's and Binance's.
+//! Options chains, in the shape every venue's are given here: Deribit's, Binance's and
+//! Yahoo's, and greeks by Black-Scholes for those a venue gives none of.
+
+use std::f64::consts::{PI, SQRT_2};
 
 use quantika_core::Ts;
-use quantika_core::time::{DAY, HOUR, days_from_civil};
+use quantika_core::time::{DAY, HOUR, YEAR, days_from_civil};
 
 /// How an option's value moves, per unit of the underlying.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,6 +15,95 @@ pub struct Greeks {
     pub vega: f64,
     /// For one day.
     pub theta: f64,
+}
+
+impl Greeks {
+    /// An option's greeks by Black-Scholes: valued off `underlying`, `years` from its expiry, at
+    /// `vol` a year (0.6 for 60%) and `rate` a year, continuously, with no dividends. Off a
+    /// future's price at a rate of 0, they're Black's. None for a price, time or volatility
+    /// that isn't over 0.
+    pub fn black_scholes(
+        call: bool,
+        underlying: f64,
+        strike: f64,
+        years: f64,
+        vol: f64,
+        rate: f64,
+    ) -> Option<Greeks> {
+        if !(underlying > 0.0 && strike > 0.0 && years > 0.0 && vol > 0.0) {
+            return None;
+        }
+        let root = vol * years.sqrt();
+        let d1 = ((underlying / strike).ln() + (rate + vol * vol / 2.0) * years) / root;
+        let d2 = d1 - root;
+        let density = (-d1 * d1 / 2.0).exp() / (2.0 * PI).sqrt();
+        let owed = rate * strike * (-rate * years).exp();
+        let decay = -underlying * density * vol / (2.0 * years.sqrt());
+        let (delta, theta) = match call {
+            true => (normal(d1), decay - owed * normal(d2)),
+            false => (normal(d1) - 1.0, decay + owed * normal(-d2)),
+        };
+        Some(Greeks {
+            delta,
+            gamma: density / (underlying * root),
+            vega: underlying * density * years.sqrt() / 100.0,
+            theta: theta / 365.0,
+        })
+    }
+}
+
+/// What an option is worth by Black-Scholes, valued as for [`Greeks::black_scholes`].
+pub fn value(call: bool, underlying: f64, strike: f64, years: f64, vol: f64, rate: f64) -> f64 {
+    let root = vol * years.sqrt();
+    let d1 = ((underlying / strike).ln() + (rate + vol * vol / 2.0) * years) / root;
+    let owed = strike * (-rate * years).exp();
+    match call {
+        true => underlying * normal(d1) - owed * normal(d1 - root),
+        false => owed * normal(root - d1) - underlying * normal(-d1),
+    }
+}
+
+/// The volatility a year at which an option is worth `price` by [`value`], between 0.1% and
+/// 500%: none for a price out of what those give, or a price, time or strike not over 0.
+pub fn implied(
+    call: bool,
+    underlying: f64,
+    strike: f64,
+    years: f64,
+    rate: f64,
+    price: f64,
+) -> Option<f64> {
+    if !(underlying > 0.0 && strike > 0.0 && years > 0.0) {
+        return None;
+    }
+    let worth = |vol: f64| value(call, underlying, strike, years, vol, rate);
+    let (mut low, mut high) = (0.001, 5.0);
+    if !(worth(low) < price && price < worth(high)) {
+        return None;
+    }
+    // It's worth more the more volatile: halve the gap till it's a hundredth of a point.
+    while high - low > 1e-4 {
+        let mid = (low + high) / 2.0;
+        if worth(mid) < price {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    Some((low + high) / 2.0)
+}
+
+/// The chance a standard normal is under `x`.
+fn normal(x: f64) -> f64 {
+    // Abramowitz and Stegun's 7.1.26 for erf: within 1.5e-7.
+    let z = x.abs() / SQRT_2;
+    let t = 1.0 / (1.0 + 0.327_591_1 * z);
+    let poly = t
+        * (0.254_829_592
+            + t * (-0.284_496_736
+                + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+    let erf = 1.0 - poly * (-z * z).exp();
+    0.5 * (1.0 + erf.copysign(x))
 }
 
 /// An option, its prices in the chain's currency.
@@ -78,13 +170,36 @@ impl Chain {
 
     /// The strikes of the contracts, in their order: an expiry's from the lowest up.
     pub fn strikes(&self) -> Vec<Strike<'_>> {
-        (self.contracts)
-            .chunk_by(|a, b| (a.expiry, a.strike) == (b.expiry, b.strike))
-            .map(|pair| {
-                let side = |call: bool| pair.iter().find(|c| c.call == call);
-                (pair[0].strike, side(true), side(false))
-            })
-            .collect()
+        strikes(&self.contracts)
+    }
+
+    /// The strikes of the contracts that end at `expiry`, from the lowest up.
+    pub fn strikes_at(&self, expiry: Ts) -> Vec<Strike<'_>> {
+        strikes(self.expiring(expiry))
+    }
+
+    /// Gives the contracts with no bid or ask the volatility of their last price, by
+    /// [`implied`] at `rate` as of `now`, or none: a venue's, with no market, is noise.
+    pub fn imply(&mut self, rate: f64, now: Ts) {
+        let shut = |c: &&mut Contract| c.bid.is_none() && c.ask.is_none();
+        for c in self.contracts.iter_mut().filter(shut) {
+            let years = (c.expiry - now) as f64 / YEAR as f64;
+            c.iv = (c.last)
+                .and_then(|last| implied(c.call, c.underlying, c.strike, years, rate, last));
+        }
+    }
+
+    /// Gives the contracts the venue said no greeks of the greeks of their volatility, by
+    /// [`Greeks::black_scholes`] at `rate` as of `now`. Returns whether the venue gave any.
+    pub fn fill_greeks(&mut self, rate: f64, now: Ts) -> bool {
+        let given = self.contracts.iter().any(|c| c.greeks.is_some());
+        for c in self.contracts.iter_mut().filter(|c| c.greeks.is_none()) {
+            let years = (c.expiry - now) as f64 / YEAR as f64;
+            c.greeks = (c.iv).and_then(|iv| {
+                Greeks::black_scholes(c.call, c.underlying, c.strike, years, iv, rate)
+            });
+        }
+        given
     }
 
     /// The volatility at `expiry` of the strike nearest the price it's valued from: its call's and
@@ -107,6 +222,16 @@ impl Chain {
         }
         self
     }
+}
+
+fn strikes(contracts: &[Contract]) -> Vec<Strike<'_>> {
+    contracts
+        .chunk_by(|a, b| (a.expiry, a.strike) == (b.expiry, b.strike))
+        .map(|pair| {
+            let side = |call: bool| pair.iter().find(|c| c.call == call);
+            (pair[0].strike, side(true), side(false))
+        })
+        .collect()
 }
 
 /// When the options of a date expire: 8:00 UTC, on Deribit and Binance.
@@ -186,5 +311,81 @@ mod tests {
         let chain = Chain::new(100.0, "USD", contracts);
         assert_eq!(chain.at_the_money(1), Some(0.625));
         assert_eq!(chain.at_the_money(2), None);
+    }
+
+    #[test]
+    fn greeks_by_black_scholes_are_hull_s_and_fill_only_what_a_venue_left_out() {
+        // A year at the money, 20% volatility, 5% a year.
+        let near = |a: f64, b: f64| (a - b).abs() < 2e-5;
+        let call = Greeks::black_scholes(true, 100.0, 100.0, 1.0, 0.2, 0.05).unwrap();
+        assert!(near(call.delta, 0.636_831), "{call:?}");
+        assert!(near(call.gamma, 0.018_762) && near(call.vega, 0.375_240));
+        assert!(near(call.theta, -6.414_028 / 365.0), "{call:?}");
+        let put = Greeks::black_scholes(false, 100.0, 100.0, 1.0, 0.2, 0.05).unwrap();
+        assert!(near(put.delta, -0.363_169) && near(put.gamma, call.gamma));
+        assert!(near(put.theta, -1.657_880 / 365.0), "{put:?}");
+        assert_eq!(
+            Greeks::black_scholes(true, 100.0, 100.0, 0.0, 0.2, 0.0),
+            None
+        );
+        assert!(near(normal(0.0), 0.5) && near(normal(-1.96), 0.024_998));
+
+        let given = Greeks {
+            delta: 0.1,
+            gamma: 0.0,
+            vega: 0.0,
+            theta: 0.0,
+        };
+        let year = YEAR;
+        let contracts = vec![
+            Contract {
+                iv: Some(0.2),
+                ..contract(year, 100.0, true)
+            },
+            Contract {
+                greeks: Some(given),
+                ..contract(year, 110.0, true)
+            },
+            contract(year, 120.0, true),
+        ];
+        let mut chain = Chain::new(100.0, "USD", contracts);
+        assert!(chain.fill_greeks(0.0, 0));
+        let filled: Vec<_> = chain.contracts.iter().map(|c| c.greeks).collect();
+        assert!(near(filled[0].unwrap().delta, normal(0.1)), "{filled:?}");
+        assert_eq!((filled[1], filled[2]), (Some(given), None));
+        assert_eq!(chain.strikes_at(year).len(), 3);
+        assert!(chain.strikes_at(1).is_empty());
+    }
+
+    #[test]
+    fn the_volatility_a_price_implies_is_the_one_that_values_it_so() {
+        // Hull's: a year at the money, 20% volatility, 5% a year.
+        assert!((value(true, 100.0, 100.0, 1.0, 0.2, 0.05) - 10.450_584).abs() < 2e-5);
+        assert!((value(false, 100.0, 100.0, 1.0, 0.2, 0.05) - 5.573_526).abs() < 2e-5);
+        for (call, strike, vol) in [(true, 120.0, 0.35), (false, 80.0, 0.6), (true, 95.0, 0.12)] {
+            let price = value(call, 100.0, strike, 0.25, vol, 0.04);
+            let found = implied(call, 100.0, strike, 0.25, 0.04, price).unwrap();
+            assert!((found - vol).abs() < 1e-4, "{found} for {vol}");
+        }
+        // Worth less than nothing, or more than the underlying.
+        assert_eq!(implied(true, 100.0, 100.0, 1.0, 0.0, 0.0), None);
+        assert_eq!(implied(true, 100.0, 100.0, 1.0, 0.0, 101.0), None);
+
+        // With no market, a contract's volatility is its last price's.
+        let shut = Contract {
+            last: Some(value(true, 100.0, 100.0, 1.0, 0.3, 0.0)),
+            iv: Some(0.00001),
+            ..contract(YEAR, 100.0, true)
+        };
+        let open = Contract {
+            bid: Some(1.0),
+            iv: Some(0.5),
+            ..contract(YEAR, 100.0, false)
+        };
+        let mut chain = Chain::new(100.0, "USD", vec![shut, open, contract(YEAR, 90.0, true)]);
+        chain.imply(0.0, 0);
+        let ivs: Vec<_> = chain.contracts.iter().map(|c| c.iv).collect();
+        assert_eq!((ivs[0], ivs[2]), (None, Some(0.5)));
+        assert!((ivs[1].unwrap() - 0.3).abs() < 1e-4, "{ivs:?}");
     }
 }

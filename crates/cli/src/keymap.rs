@@ -163,6 +163,13 @@ const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
 const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
+const MARKETS: Place = Kind("markets");
+const SURFACE: Place = Kind("surface");
+const OPTIONS: Place = Kind("options");
+const ECONOMY: Place = Kind("economy");
+const CALENDAR: Place = Kind("calendar");
+const NEWS: Place = Kind("news");
+const SIGNALS: Place = Kind("signals");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
@@ -216,6 +223,13 @@ pub const COMMANDS: &[Command] = &[
 
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
+    open("Open the markets: every one, by kind and country", "markets"),
+    open("Open a surface: volatility or yields in 3D", "surface"),
+    open("Open an options chain, with its greeks and smile", "options"),
+    open("Open the economies: every country's figures and curves", "economy"),
+    open("Open this week's economic calendar", "calendar"),
+    open("Open the news", "news"),
+    open("Open the signals: crosses, breakouts, spikes", "signals"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
@@ -290,6 +304,16 @@ pub const COMMANDS: &[Command] = &[
     keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
     keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
     keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),
+    keys("Markets: chart the one selected", "Enter", MARKETS, &[(Enter, NONE)]),
+    keys("Markets: a list, a heat map of moves or a map", "v", MARKETS, &[(Char('v'), NONE)]),
+    keys("Markets: the next or the previous kind", "] [", MARKETS, &[(Char(']'), NONE)]),
+    keys("Markets: the next or the previous country", "→ ←", MARKETS, &[(Right, NONE)]),
+    keys("Markets: find one in the whole library", "/", MARKETS, &[(Char('/'), NONE)]),
+    keys("Markets: watch the one selected", "a", MARKETS, &[(Char('a'), NONE)]),
+    keys("Markets: fetch its daily bars", "f", MARKETS, &[(Char('f'), NONE)]),
+    keys("Markets: fetch all theirs, or stop", "F", MARKETS, &[(Char('F'), NONE)]),
+    keys("Markets: how they move together", "c", MARKETS, &[(Char('c'), NONE)]),
+    keys("Markets: their signals", "s", MARKETS, &[(Char('s'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
     keys("Backtest: a Monte Carlo of the run's trades", "m", RUN, &[(Char('m'), NONE)]),
@@ -303,6 +327,33 @@ pub const COMMANDS: &[Command] = &[
     keys("Sweep map: edit it and run it again", "e", SWEEP, &[(Char('e'), NONE)]),
     keys("Sweep map: run it again", "r", SWEEP, &[(Char('r'), NONE)]),
     keys("Sweep map: stop the sweep", "s", SWEEP, &[(Char('s'), NONE)]),
+    keys("Sweep map: in 3D, or flat again", "3", SWEEP, &[(Char('3'), NONE)]),
+    keys("Surface: turn it", "← →", SURFACE, &[(Left, NONE)]),
+    keys("Surface: tip it", "↑ ↓", SURFACE, &[(Up, NONE)]),
+    keys("Surface: spin it, or stop", "Space", SURFACE, &[(Char(' '), NONE)]),
+    keys("Surface: zoom in or out", "+ -", SURFACE, &[(Char('+'), NONE)]),
+    keys("Surface: the next or the previous", "] [", SURFACE, &[(Char(']'), NONE)]),
+    keys("Surface: another symbol's options, or curve: and a country", "/", SURFACE, &[(Char('/'), NONE)]),
+    keys("Surface: ask for it again", "r", SURFACE, &[(Char('r'), NONE)]),
+    keys("Options: the strike above or below", "↑ ↓", OPTIONS, &[(Up, NONE)]),
+    keys("Options: the call or the put", "← →", OPTIONS, &[(Left, NONE)]),
+    keys("Options: the next expiry or the previous", "] [", OPTIONS, &[(Char(']'), NONE)]),
+    keys("Options: chart the contract selected", "Enter", OPTIONS, &[(Enter, NONE)]),
+    keys("Options: their volatility in 3D", "s", OPTIONS, &[(Char('s'), NONE)]),
+    keys("Options: another symbol's", "/", OPTIONS, &[(Char('/'), NONE)]),
+    keys("Options: ask for them again", "r", OPTIONS, &[(Char('r'), NONE)]),
+    keys("Economy: chart the figure selected", "Enter", ECONOMY, &[(Enter, NONE)]),
+    keys("Economy: countries' yield curves, or the table", "v", ECONOMY, &[(Char('v'), NONE)]),
+    keys("Economy: the next country's curves or the previous", "] [", ECONOMY, &[(Char(']'), NONE)]),
+    keys("Calendar: the news of the release selected", "Enter", CALENDAR, &[(Enter, NONE)]),
+    keys("Calendar: one country's, or the next's", "] [", CALENDAR, &[(Char(']'), NONE)]),
+    keys("Calendar: those that move markets more, or all", "i", CALENDAR, &[(Char('i'), NONE)]),
+    keys("News: open the story selected", "Enter", NEWS, &[(Enter, NONE)]),
+    keys("News: the next tab or the previous", "] [", NEWS, &[(Char(']'), NONE)]),
+    keys("News: search it", "/", NEWS, &[(Char('/'), NONE)]),
+    keys("Signals: chart the market selected", "Enter", SIGNALS, &[(Enter, NONE)]),
+    keys("Signals: the next kind or the previous", "] [", SIGNALS, &[(Char(']'), NONE)]),
+    keys("Signals: get the bars again", "r", SIGNALS, &[(Char('r'), NONE)]),
     keys("Replay: play, or pause", "Space", REPLAY, &[(Char(' '), NONE)]),
     keys("Replay: on a bar (PgDn 20, End to the last)", "→", REPLAY, &[(Right, NONE)]),
     keys("Replay: back a bar (PgUp 20, Home to the first)", "←", REPLAY, &[(Left, NONE)]),

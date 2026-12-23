@@ -133,13 +133,21 @@ fn the_first_time_it_asks_where_projects_go_and_new_ones_go_there() {
     assert_eq!(welcome.handle(key(KeyCode::Enter)), Continue(()));
     assert!(welcome.asking && welcome.message.is_some());
 
+    // The examples are made there, and the first opens.
     welcome.input = LineInput::new("~/Documentos/quantika");
-    assert_eq!(welcome.handle(key(KeyCode::Enter)), Continue(()));
     let folder = home.join("Documentos/quantika");
-    assert!(!welcome.asking && folder.is_dir());
+    let world = folder.join("Examples/World Markets");
+    assert_eq!(
+        welcome.handle(key(KeyCode::Enter)),
+        Break(Some(world.clone()))
+    );
+    assert!(!welcome.asking && world.join("AGENTS.md").is_file());
     let saved = session::load_config(&config);
     assert_eq!(saved[PROJECTS], json!(folder));
     assert_eq!(saved["theme"], "Netrunner", "the other settings stay");
+    // Asked again, it doesn't make them again.
+    welcome.ask();
+    assert_eq!(welcome.handle(key(KeyCode::Enter)), Continue(()));
 
     // A name that isn't a project's starts one, and a path or a hidden name doesn't.
     for (text, starts) in [
@@ -169,19 +177,58 @@ fn the_first_time_it_asks_where_projects_go_and_new_ones_go_there() {
     assert!(Path::new(example).is_file(), "{example}");
     let claude = fs::read_to_string(folder.join("my algo/CLAUDE.md")).unwrap();
     assert_eq!(claude, "@AGENTS.md\n");
+    // Not one empty pane: the markets, a chart and the news.
+    let session = fs::read(session::file(&config, &folder.join("my algo"))).unwrap();
+    let session: serde_json::Value = serde_json::from_slice(&session).unwrap();
+    assert_eq!(session["layout"], examples::dashboard());
 
-    // The next time it doesn't ask, and lists it.
-    let mut welcome = Welcome::new(home.clone(), config, Some(folder.clone()));
-    assert!(!welcome.asking);
+    // The next time it doesn't ask, and lists it, then the examples.
+    // Typed, an example matches by its name, not its folder's path.
+    let mut welcome = Welcome::new(home.clone(), config.clone(), Some(folder.clone()));
+    welcome.input = LineInput::new("my desk");
+    welcome.refilter();
+    assert_eq!(welcome.rows, [Row::New(folder.join("my desk"))]);
+    welcome.input = LineInput::new("cdesk");
+    welcome.refilter();
+    let desk = folder.join("Examples/Crypto Desk");
     assert_eq!(
         welcome.rows,
-        [Row::Folder(folder.join("my algo"), "project")]
+        [Row::Folder(desk, "example"), Row::New(folder.join("cdesk"))]
     );
+
+    let examples = || (examples::EXAMPLES.iter()).map(|example| examples::path(&folder, example));
+    let mut welcome = Welcome::new(home.clone(), config.clone(), Some(folder.clone()));
+    assert!(!welcome.asking);
+    let mut rows = vec![Row::Folder(folder.join("my algo"), "recent")];
+    rows.extend(examples().map(|path| Row::Folder(path, "example")));
+    assert_eq!(welcome.rows, rows);
     let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
     let _ = welcome.handle(Event::Key(ctrl_p));
     assert!(welcome.asking, "Ctrl+P asks again");
     assert_eq!(welcome.handle(key(KeyCode::Esc)), Continue(()));
     assert!(!welcome.asking);
+
+    // One deleted is listed last of them, and Enter twice makes it again.
+    let memes = folder.join("Examples/Meme Coins");
+    fs::remove_dir_all(&memes).unwrap();
+    let mut welcome = Welcome::new(home.clone(), config, Some(folder.clone()));
+    let at = welcome.rows.len() - 1;
+    assert_eq!(welcome.rows[at], Row::Folder(memes.clone(), "removed"));
+    welcome.list.select(Some(at));
+    assert_eq!(welcome.handle(key(KeyCode::Enter)), Continue(()));
+    assert!(
+        welcome
+            .message
+            .as_ref()
+            .unwrap()
+            .contains("Meme Coins was deleted")
+    );
+    assert!(!memes.exists(), "not until it's asked twice");
+    assert_eq!(
+        welcome.handle(key(KeyCode::Enter)),
+        Break(Some(memes.clone()))
+    );
+    assert!(memes.join("AGENTS.md").is_file());
     fs::remove_dir_all(&home).unwrap();
 }
 

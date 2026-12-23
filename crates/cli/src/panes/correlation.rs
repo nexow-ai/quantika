@@ -1,9 +1,11 @@
-//! Correlation: how much the watchlist's symbols moved together, day by day.
+//! Correlation: how much the watchlist's symbols moved together, day by day, or the first of a
+//! library group's, such as Japan's stocks.
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::time::{DAY, HOUR};
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::Watch;
+use quantika_data::library::{self, Category};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -19,6 +21,8 @@ use crate::ui;
 
 /// The last how many days in common it looks at, which `d` goes through.
 const DAYS: [usize; 3] = [60, 120, 250];
+/// The most of a library group it looks at: its most important.
+const GROUP: usize = 20;
 /// The fewest that say anything.
 const LEAST: usize = 20;
 /// The most downloads at once: a watchlist is some twenty symbols.
@@ -107,6 +111,8 @@ fn key(watch: &Watch) -> Key {
 pub struct Correlation {
     /// Which of [`DAYS`].
     days: usize,
+    /// A category of the library and a region of it, else the watchlist.
+    group: Option<(Category, &'static str)>,
     watch: Vec<Watch>,
     /// Each symbol with each, row by row, and what they were counted from: the days, and each
     /// symbol's bars, by how many there are and the last.
@@ -121,8 +127,15 @@ impl Correlation {
     pub fn open(saved: &Value) -> Correlation {
         let days = saved["days"].as_u64();
         let days = DAYS.iter().position(|&count| Some(count as u64) == days);
+        let category = saved["category"].as_str().and_then(Category::from_key);
+        let group = category.and_then(|category| {
+            let regions = library::regions(category);
+            let region = regions.into_iter().find(|r| saved["region"] == *r);
+            Some((category, region?))
+        });
         Correlation {
             days: days.unwrap_or(1),
+            group,
             watch: Vec::new(),
             pairs: Vec::new(),
             from: Default::default(),
@@ -132,9 +145,19 @@ impl Correlation {
         }
     }
 
-    /// Reads the watchlist, and counts again what changed.
+    /// Reads the watchlist or the group, and counts again what changed.
     fn load(&mut self, shared: &Shared) {
-        self.watch = shared.catalog.watchlist().unwrap_or_default();
+        self.watch = match self.group {
+            Some((category, region)) => (library::search(Some(category), Some(region), ""))
+                .take(GROUP)
+                .map(|market| Watch {
+                    symbol: market.symbol.into(),
+                    label: market.label.into(),
+                    name: market.name.into(),
+                })
+                .collect(),
+            None => shared.catalog.watchlist().unwrap_or_default(),
+        };
         let last = self.watch.len().saturating_sub(1);
         self.at = (self.at.0.min(last), self.at.1.min(last));
         let bars = |watch: &Watch| shared.bars.get(&key(watch)).map(|bars| &bars.bars[..]);
@@ -240,8 +263,28 @@ impl View for Correlation {
         (shared.bars).tend_some(keys, DOWNLOADS, &shared.catalog, &shared.tx)
     }
 
+    fn title(&self, _: &Shared) -> String {
+        let Some((category, region)) = self.group else {
+            return "Correlation".into();
+        };
+        let ((icon, of), (flag, name)) = (category.title(), library::region(region));
+        format!("Correlation, {icon} {of}, {flag} {name}")
+    }
+
     fn saved(&self, _: &Shared) -> Value {
-        json!({"days": DAYS[self.days]})
+        match self.group {
+            Some((category, region)) => {
+                json!({"days": DAYS[self.days], "category": category.key(), "region": region})
+            }
+            None => json!({"days": DAYS[self.days]}),
+        }
+    }
+
+    fn shows(&self, saved: &Value) -> bool {
+        let group = self
+            .group
+            .map(|(category, region)| (category.key(), region));
+        (saved["category"].as_str()).zip(saved["region"].as_str()) == group
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {

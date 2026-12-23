@@ -1,5 +1,5 @@
 //! A sweep: a strategy backtested with every mix of its parameters' values, as a map of two of
-//! them, each cell the color of a metric.
+//! them, each cell the color of a metric, or as a surface in 3D, the metric its height.
 
 use std::collections::HashMap;
 
@@ -13,10 +13,13 @@ use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
 use super::job::Wait;
+use super::pictures::Pictures;
 use super::run::{KEY, key_number};
+use super::surface::{self, Shape};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::commands;
 use crate::heat::{Grid, Placed, Scale, legend as legend_of};
+use crate::surface::{Mesh, Turning};
 use crate::theme::{FALL, MUTED};
 use crate::ui;
 
@@ -225,6 +228,10 @@ pub struct Sweep {
     at: (usize, usize),
     /// Where its cells were drawn, for clicks.
     placed: Placed,
+    /// Whether it shows a surface, not a map, how it's turned, and its picture.
+    three: bool,
+    turning: Turning,
+    pictures: Pictures,
 }
 
 impl Sweep {
@@ -236,6 +243,7 @@ impl Sweep {
             across: text("across"),
             down: text("down"),
             by: text("by"),
+            three: saved["3d"] == true,
             ..Sweep::default()
         }
     }
@@ -295,6 +303,12 @@ impl Sweep {
             .map_or(Cmd::None, Cmd::Backtest)
     }
 
+    /// Whether it shows a surface: asked to, and with two parameters to show it over.
+    fn in_3d(&self) -> bool {
+        let two = |(_, map): &(Swept, Map)| map.across.is_some() && map.down.is_some();
+        self.three && self.swept.as_ref().is_some_and(two)
+    }
+
     fn step(&mut self, columns: isize, rows: isize) {
         if let Some((_, map)) = &self.swept {
             let (column, row) = self.at;
@@ -319,9 +333,31 @@ impl View for Sweep {
     }
 
     fn actions(&self) -> &'static [Action] {
-        use KeyCode::{Char, Enter};
+        use KeyCode::{Char, Enter, Left};
         match (self.wait.is_running(), &self.swept) {
             (true, _) => &[("s Stop", Char('s'))],
+            (false, Some(_)) if self.in_3d() => &[
+                ("↵ Backtest", Enter),
+                ("3 Flat", Char('3')),
+                ("← → Turn", Left),
+                ("space Spin", Char(' ')),
+                ("m Metric", Char('m')),
+                ("x Across", Char('x')),
+                ("y Down", Char('y')),
+                ("b Best", Char('b')),
+                ("e Edit", Char('e')),
+                ("r Run again", Char('r')),
+            ],
+            (false, Some((_, map))) if map.across.is_some() && map.down.is_some() => &[
+                ("↵ Backtest", Enter),
+                ("3 In 3D", Char('3')),
+                ("m Metric", Char('m')),
+                ("x Across", Char('x')),
+                ("y Down", Char('y')),
+                ("b Best", Char('b')),
+                ("e Edit", Char('e')),
+                ("r Run again", Char('r')),
+            ],
             (false, Some(_)) => &[
                 ("↵ Backtest", Enter),
                 ("m Metric", Char('m')),
@@ -356,7 +392,11 @@ impl View for Sweep {
                 _ => Cmd::None,
             };
         }
+        if self.in_3d() && self.turning.on_key(key.code, &shared.tx) {
+            return Cmd::None;
+        }
         match key.code {
+            KeyCode::Char('3') => self.three = !self.three,
             KeyCode::Char('e') => return Cmd::AskSweep(Some(self.spec.clone())),
             KeyCode::Char('r') => self.start(shared),
             KeyCode::Enter if self.swept.is_none() => self.start(shared),
@@ -395,8 +435,13 @@ impl View for Sweep {
         Cmd::None
     }
 
-    /// A click selects a cell, and a click on the one selected backtests it.
+    /// A click selects a cell, and a click on the one selected backtests it. A drag turns a
+    /// surface.
     fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
+        if self.in_3d() {
+            self.turning.on_mouse(mouse);
+            return Cmd::None;
+        }
         match mouse.kind {
             MouseEventKind::ScrollUp => self.step(0, -1),
             MouseEventKind::ScrollDown => self.step(0, 1),
@@ -418,11 +463,12 @@ impl View for Sweep {
         if let Some(swept) = self.wait.poll() {
             self.take(swept);
         }
-        running // It shows for how long, else what came of it.
+        running | self.turning.tend() // It shows for how long, else what came of it.
     }
 
     fn saved(&self, _: &Shared) -> Value {
-        json!({"spec": self.spec, "across": self.across, "down": self.down, "by": self.by})
+        json!({"spec": self.spec, "across": self.across, "down": self.down, "by": self.by,
+            "3d": self.three})
     }
 
     fn shows(&self, saved: &Value) -> bool {
@@ -509,6 +555,40 @@ impl View for Sweep {
         .areas(area);
         frame.render_widget(Paragraph::new(swept.about.as_str()).style(muted), about);
         frame.render_widget(Paragraph::new(picked), key);
+        if let (true, Some(across), Some(down)) = (self.three, map.across, map.down) {
+            let [xs, ys] = [across, down].map(|axis| swept.axes[axis].values.clone());
+            let zs = (0..map.rows)
+                .flat_map(|row| (0..map.columns).map(move |column| (column, row)))
+                .map(|at| {
+                    map.run(at)
+                        .map_or(f64::NAN, |run| swept.runs[run].metrics[map.by])
+                })
+                .collect();
+            let mesh = Mesh { xs, ys, zs };
+            let ends = |axis: usize| {
+                let values = &swept.axes[axis].values;
+                [values[0], values[values.len() - 1]].map(|value| value.to_string())
+            };
+            let ([x0, x1], [y0, y1]) = (ends(across), ends(down));
+            let read = |value: f64| stats::format(&metric.name, value);
+            let z = metric.name.replace('_', " ");
+            let shape = Shape {
+                mesh: &mesh,
+                x: [&swept.axes[across].name, &x0, &x1],
+                y: [&swept.axes[down].name, &y0, &y1],
+                z: &z,
+                read: &read,
+                scale: map.scale,
+            };
+            let rest = Rect {
+                y: legend.y,
+                height: area.bottom().saturating_sub(legend.y),
+                ..area
+            };
+            let drawn = format!("{} {across} {down} {}", swept.about, map.by);
+            let angle = self.turning.angle;
+            return surface::draw(frame, rest, &mut self.pictures, (0, &drawn), &shape, angle);
+        }
 
         let cell = |at: (usize, usize)| {
             let run = map.run(at);

@@ -4,6 +4,106 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.8...v0.29.0-dev.9) (2026-12-23)
+
+### Features
+
+* **site:** every market in the capabilities and three new tour chapters ([2e0b7de](https://github.com/nexow-ai/quantika/commit/2e0b7deb199f5b0c7beae61909a11ffc2c73154b))
+
+### Bug Fixes
+
+* **site:** name the tour's rates group as the app does ([6d688e4](https://github.com/nexow-ai/quantika/commit/6d688e480fbfcb739c538ca9807fd7d9448d43fc))
+
+### Documentation
+
+* **cli:** tell a project's agents of the data commands and new panes ([866b410](https://github.com/nexow-ai/quantika/commit/866b41013d3396a522bb5115441112bbcf81f6c7))
+* **strategies:** the engine's indicators a strategy can use ([17d868a](https://github.com/nexow-ai/quantika/commit/17d868ad243e546bb45ab9cba9913a87074301c2))
+* the market library, its new venues, panes and commands ([8856662](https://github.com/nexow-ai/quantika/commit/885666291e535034774665a148bb6828d12ef0f6))
+
+## [0.29.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.7...v0.29.0-dev.8) (2026-12-23)
+
+### Features
+
+* **cli:** open a project started from the welcome on the markets, a chart and the news ([50d142d](https://github.com/nexow-ai/quantika/commit/50d142d86fb84d37a6b5286fff70ef31f62a7456))
+* **cli:** seven example projects full of data, made once in the projects folder ([7752a8a](https://github.com/nexow-ai/quantika/commit/7752a8a13386a2ff221c05a0c9f3d42542749ccc))
+
+## [0.29.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.6...v0.29.0-dev.7) (2026-12-23)
+
+### Features
+
+* **cli:** add the Signals pane, what markets did lately from their daily bars ([5527103](https://github.com/nexow-ai/quantika/commit/552710373910eb75c135b93fbbcfd0060157ead9))
+* **cli:** open a group's signals from the Markets pane with s ([3a351c5](https://github.com/nexow-ai/quantika/commit/3a351c582791a0e94cc81621891e31a4e6017f9b))
+* **engine:** add RSI, z-score and ATR indicators ([3649f54](https://github.com/nexow-ai/quantika/commit/3649f5462e7b9efae87cc429af65924ca148720e))
+
+## [0.29.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.5...v0.29.0-dev.6) (2026-12-23)
+
+### Features
+
+* **cli:** add the Calendar pane, this week's economic releases ([dadc3c9](https://github.com/nexow-ai/quantika/commit/dadc3c902a01afab3e119bc9816251666b18ae87))
+* **cli:** add the Economy pane, every country's figures and yield curves ([d9137b0](https://github.com/nexow-ai/quantika/commit/d9137b02e6cc6974f20ce3bfd073865e1de7e62f))
+* **cli:** add the News pane, headlines by country, symbol or search ([3cc7483](https://github.com/nexow-ai/quantika/commit/3cc748315fd505146ef04058ec1082a6f7c28c07))
+* **data:** keep a news search to the last week unless it names a span ([2a1997c](https://github.com/nexow-ai/quantika/commit/2a1997c819b060423b3bd71343bdc79d04d17d7a))
+
+### Bug Fixes
+
+* **cli:** chart an economy's figures weekly and as a line ([cc679ec](https://github.com/nexow-ai/quantika/commit/cc679ec65fb26df6579cc97768e5c6fbda5171ad))
+
+## [0.29.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.4...v0.29.0-dev.5) (2026-12-23)
+
+### Features
+
+* **cli:** add the Options pane, a chain with its greeks and smile ([e545fd8](https://github.com/nexow-ai/quantika/commit/e545fd87f0a452aa6606692f3055facfa4fad12c))
+* **data:** value options and their greeks by Black-Scholes ([1937a18](https://github.com/nexow-ai/quantika/commit/1937a18c9f7aa413793af6166092c8da69e91e30))
+
+### Bug Fixes
+
+* **cli:** space a line chart's labels by the widest of them ([fb70959](https://github.com/nexow-ai/quantika/commit/fb709593195e41616204d1589273556b6fc38482))
+* **data:** imply Yahoo's options' volatility from their last trades out of hours ([3ee8987](https://github.com/nexow-ai/quantika/commit/3ee8987de36b11087b8f1b7759734e091e0382be))
+
+## [0.29.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.3...v0.29.0-dev.4) (2026-12-23)
+
+### Features
+
+* **cli:** add the Surface pane, volatility and yields in 3D ([97ec8e2](https://github.com/nexow-ai/quantika/commit/97ec8e2eb18fefe8a7b5b04f74678cdea66ecda1))
+* **cli:** let a widget draw a surface in 3D ([b0d4365](https://github.com/nexow-ai/quantika/commit/b0d4365b2890b06dd18632cd2ae6c9dc98385248))
+* **cli:** show a sweep's map as a surface in 3D ([c8a5c79](https://github.com/nexow-ai/quantika/commit/c8a5c79711405f484f685e2c5c5e421b065c5bdc))
+
+## [0.29.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.2...v0.29.0-dev.3) (2026-12-23)
+
+### Features
+
+* **cli:** add the Markets pane, the library as a list, a heat map and a map ([fe3a578](https://github.com/nexow-ai/quantika/commit/fe3a578e8473218c560e26483d6e41d1441b9db1))
+* **cli:** correlate a library group as well as the watchlist ([9dcbfe9](https://github.com/nexow-ai/quantika/commit/9dcbfe92be825d1e5b4c993bfd6199c3729733f9))
+
+### Bug Fixes
+
+* **cli:** send a flag's second cell again once the flag is gone ([c5f765d](https://github.com/nexow-ai/quantika/commit/c5f765dc98d5e753cda3fcc0ee50161f31928419))
+* **cli:** show what a source's thread runs into in the footer ([8e0ab1f](https://github.com/nexow-ai/quantika/commit/8e0ab1fca105b86fe7d210d4f6e6f2f406d4ba81))
+
+## [0.29.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.1...v0.29.0-dev.2) (2026-12-23)
+
+### Bug Fixes
+
+* **data:** give Binance an icon of its own ([e1409d7](https://github.com/nexow-ai/quantika/commit/e1409d765a4c3ab85a558cf4b15200bc7fc9bd5e))
+
+### Tests
+
+* **cli:** check that no market icon is a pane's ([914978b](https://github.com/nexow-ai/quantika/commit/914978b20386975c03d03c2391baf106c82642aa))
+
+## [0.29.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.28.0...v0.29.0-dev.1) (2026-12-23)
+
+### Features
+
+* **cli:** add economy, curves, news, calendar, quote and search commands ([94662f9](https://github.com/nexow-ai/quantika/commit/94662f91be3c9d796f052eb3873dd4581502fa86))
+* **cli:** fetch a library category or region, four at a time ([8a4d0c6](https://github.com/nexow-ai/quantika/commit/8a4d0c6e90d5e25efac4e262fd572ae1845e5119))
+* **data:** add bond yields, US options and economies to the library ([30b6e9d](https://github.com/nexow-ai/quantika/commit/30b6e9da087cca85025d61e05817ff5846a14032))
+* **data:** get quotes, options chains and searches from Yahoo ([e7996e5](https://github.com/nexow-ai/quantika/commit/e7996e59d51acc05bde65cd9ff6a7a3f8ba5c079))
+* **data:** read yield curves, economies, headlines and the calendar ([07364ed](https://github.com/nexow-ai/quantika/commit/07364ed9193d7949609c3d0e6f32c92b0674a6d8))
+
+### Chores
+
+* merge main into dev ([f8e71d4](https://github.com/nexow-ai/quantika/commit/f8e71d439792bec80841c94084d540c0717ae6e9))
+
 ## [0.28.0](https://github.com/nexow-ai/quantika/compare/v0.27.1...v0.28.0) (2026-12-23)
 
 ### Features

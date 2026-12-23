@@ -63,7 +63,8 @@ curl -fsSL https://quantika.trade/install.sh | sh
 | **Portfolio management** | Many instruments in one run: `target_weight` takes each position to a share of equity. One base currency, with instruments priced in others valued through FX rates; shorts and leverage when you allow them. |
 | **Risk limits** | Every order is checked before any venue sees it: lot and tick rounding, no price yet, shorting, gross leverage, maximum order value, warm-up. A run trades within its `--budget`, and once equity falls `--max-drawdown` below its best it closes what it holds and stops. A live run refuses an account already holding more than its limits allow. |
 | **Live execution** | Binance spot and USDⓈ-M futures, testnet by default, with Ed25519 API keys; Hyperliquid perpetuals; Alpaca and Interactive Brokers US stocks; OANDA FX, metals and CFDs, on a practice account by default. Keys are kept outside every project, which names those it uses, and a project's bots are its live runs, kept by name. `--paper` trades on live prices, and `--mainnet` with real money when you mean it. A run starts from the account's balances and positions, fetches the bars it missed, and reconciles after every reconnect. It runs as a daemon of its own that outlives the terminal app. |
-| **Derivatives** | Perpetual futures today: USDⓈ-M contracts with leverage and shorts, live and in backtests, through the same engine. Options chains, Greeks and volatility surfaces are next. |
+| **Every market** | A library of some 7,400 markets in fourteen categories, from indices, stocks, ETFs and bonds to commodities, futures, options, crypto, crypto futures, crypto options and meme coins, each split by region with its flag. Quotes, daily candles with volume, options chains with their greeks, every country's economic figures and yield curves, this week's economic calendar and the news, all from free sources that need no key. |
+| **Derivatives** | Perpetual futures: USDⓈ-M contracts with leverage and shorts, live and in backtests, through the same engine. Options chains from Deribit, Binance and Yahoo with implied volatility and Greeks, by Black-Scholes where a venue gives none, and volatility surfaces in 3D. Trading options is next. |
 | **Agentic trading** | Claude Code, Codex and ten other coding agents run in a pane, inside your project, beside the charts and runs: they write strategies in its `strategies/` folder, test them and run backtests, and Quantika compiles them as they run. They drive the app itself through `quantika-cli app`, and build its dashboard: ask one for a chart and it writes a widget, a live pane of the project's. Real money still waits for your yes in the app. The repo ships quant skills that teach them the traps: overfitting and the deflated Sharpe ratio, look-ahead and survivorship bias, cost models, position sizing. The `agent` strategy has Claude trade through the engine itself: at each bar it sets each symbol's share of equity, and every answer is cached by its request, so a backtest run again asks nothing twice and comes out the same. |
 
 ## Performance
@@ -111,6 +112,8 @@ quantika-cli sweep sma_cross --symbols SPY,QQQ fast=5..50:5 slow=50..300:25   # 
 quantika-cli walk sma_cross --symbols SPY,QQQ fast=5..50:5 slow=50..300:25 --train 3y --test 1y
 quantika-cli mc sma_cross --symbols SPY,QQQ fast=20 slow=100                  # how much was luck
 quantika-cli live sma_cross --symbols binance:BTCUSDT --interval 1m --paper --budget 5000 --max-drawdown 500
+quantika-cli library stocks --region JP                      # Japan's largest stocks, of 7,400 markets
+quantika-cli options SPY                                     # its expiries, implied volatility and open interest
 quantika-cli                                                 # the terminal app
 quantika                                                     # the same, in a window of its own
 ```
@@ -125,19 +128,32 @@ reopens it. `Alt+M` moves the focused pane: each arrow swaps it with the one on 
 turns its split between side by side and stacked. Dragging a pane's title onto another swaps the
 two. The layout is kept with the project and comes back when you reopen it.
 
+It doesn't start empty: seven example projects come with it, made in your projects folder's
+`Examples` the first time, each a dashboard full of data: **World Markets**, **Crypto Desk**,
+**Options & Volatility**, **Rates & Macro**, **Meme Coins**, **FX & Commodities** and **Quant
+Lab**, where Claude Code sits beside a sweep in 3D and its Monte Carlo. Each has prompts to try in
+its `AGENTS.md`. A project you start opens on the markets, a chart and the news.
+
 A pane shows one of these:
 
 | Pane | What it shows |
 |---|---|
 | Chart | A symbol's price in candles or a line, 1-minute bars to weekly, in real pixels where the terminal draws pictures: `[`/`]` change the timeframe, `l` draws a low-pass filter, `!` sets an alert |
 | Watchlist | Live prices of the symbols you follow |
+| Markets | Every market in the library by category and region, with flags: a list with sparklines, a heat map of returns over a day to a year, or a map sized by market value or trading |
+| Surface | Implied volatility by strike and expiry, or a yield curve's history, in 3D: arrows turn it, space spins it |
+| Options | An options chain: calls and puts by strike with implied volatility and Greeks, and the smile |
+| Economy | Every country's rate, inflation, unemployment, 10-year yield, house prices and growth, colored by column, and yield curves now, a month and a year ago |
+| Calendar | This week's economic releases by day, with their impact, forecast and the time to the next |
+| News | The headlines of the world, a country or crypto |
+| Signals | What a group's markets did lately, from their daily bars: moving-average crosses, RSI extremes, 52-week highs and lows, stretches, volume spikes and turns |
 | Tape | A symbol's live quotes and trades |
-| Correlation | How the watchlist's symbols moved together |
+| Correlation | How the watchlist's symbols, or a library group's, moved together |
 | Strategies | Quantika's and the project's, ready to backtest |
 | Data | The bars in the catalog, and the venues they come from |
 | Backtest | A run's metrics, its prices with every fill, its equity, drawdown and fills |
 | Replay | A run, or a chart, unfolding bar by bar |
-| Sweep map | Every mix of two of a strategy's parameters, as a heat map |
+| Sweep map | Every mix of two of a strategy's parameters, as a heat map or a surface in 3D |
 | Monte Carlo | How much of a backtest was luck: its trades redrawn into many paths |
 | Runs | Every backtest, to sort and compare |
 | Live | The live run: its account, orders and log, and the project's bots |
@@ -167,8 +183,8 @@ An agent in a terminal pane, such as Claude Code, can drive the Quantika it runs
 `F1` command, `app open` shows a pane and `app keys` presses keys. Ask it for a chart, a heat map
 or a dashboard, and it writes a **widget**: `widgets/NAME.json` names a program of the project's
 that prints what to draw, a JSON frame a line, and a pane shows it live. Line, area, candles, bars,
-heat map, table, stat, text, SVG and PNG charts are drawn, and `quantika-cli widget --help` has
-the format. The first time a project's widgets would run, Quantika asks you; an agent can't
+heat map, table, stat, text, 3D surface, SVG and PNG charts are drawn, and `quantika-cli widget
+--help` has the format. The first time a project's widgets would run, Quantika asks you; an agent can't
 answer for you.
 
 Anything that trades real money waits for you: a `live --mainnet` run, or a change to a live
@@ -202,15 +218,22 @@ A symbol names its venue: `SPY` is Yahoo's, `binance:BTCUSDT` Binance spot, and
 
 | Venue | Symbols | What it does | Status |
 |---|---|---|---|
-| Yahoo Finance | `SPY`, `^GSPC`, `EURUSD=X`, `GC=F`… | Stocks, ETFs, indices, FX and futures: quotes and bars | Live |
+| Yahoo Finance | `SPY`, `^GSPC`, `EURUSD=X`, `GC=F`… | Stocks, ETFs, indices, bonds, FX and futures in every region: quotes, bars, options chains, search and trending | Live |
 | Binance spot | `binance:SYMBOL` | Bars, live feed, orders | Live |
 | Binance USDⓈ-M | `binance-usdm:SYMBOL` | Bars, live feed, orders, leverage and shorts | Live |
-| Hyperliquid | `hyperliquid:COIN` | Perpetuals: bars, live feed, orders | Live |
+| Binance options | `binance-options:NAME` | Bars, chains with implied volatility and Greeks | Live |
+| Hyperliquid | `hyperliquid:COIN` | Perpetuals: bars, live feed, orders, funding and open interest | Live |
+| Deribit | `deribit:NAME` | Perpetuals, futures and options: bars, chains, the DVOL volatility indices | Live |
+| DEX pools | `dex:CHAIN:POOL` | The pools trending on each chain, by GeckoTerminal: bars | Live |
 | Alpaca | `alpaca:SYMBOL` | US stocks and ETFs on paper and live accounts: bars, live feed, orders | Live |
 | OANDA | `oanda:INSTRUMENT` | FX, metals and CFDs on practice and live accounts: bars, live feed, orders, the Account pane, and every v20 endpoint through `quantika-cli oanda` | Live |
 | Interactive Brokers | `ibkr:SYMBOL` | US stocks through TWS or IB Gateway, on paper and live accounts: bars, live feed, orders | Live |
 
-Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`.
+Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`. Every country's economic figures
+are symbols too, `econ:US.CPI`, from the BIS, the OECD and the IMF, and so are government bond
+yields, `curve:US10Y`, from nine treasuries and central banks: charts, `bars` and backtests take
+them like any other. The calendar is ForexFactory's, and the news Google's and Yahoo's. See
+[Data](./docs/data.md).
 
 ## Commands
 
@@ -220,7 +243,15 @@ Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`.
 | `fetch SYMBOL… [--interval 1d] [--from YYYY-MM-DD]` | Brings bars into the catalog |
 | `fetch SYMBOL… --ticks --from YYYY-MM-DD [--to YYYY-MM-DD]` | Brings a Binance symbol's trades, a day at a time from its archive, to replay with `backtest --ticks` |
 | `ls [--json]` | The catalog's series: symbol, interval, bar count, first and last date |
+| `fetch --library CATEGORY [--region R] [--interval 1d]` | Brings a library category's daily bars, or a region's, four at a time |
 | `bars SYMBOL [--interval 1d] [--from] [--to] [--json]` | A symbol's bars from any venue, printed and not stored: what a widget's program reads |
+| `library [CATEGORY] [--region R] [--find TEXT] [--json]` | The markets Quantika knows, by category and region; `library check` says which don't answer |
+| `tickers VENUE [--json]` | All a venue trades, the busiest first, with funding and open interest for perpetuals |
+| `quote SYMBOL… [--json]`, `search [TEXT] [--region R] [--json]` | Where Yahoo's symbols are now; symbols by name, or those trending in a country |
+| `options SYMBOL [--expiry YYYY-MM-DD] [--json]` | An options chain's expiries, or with `--expiry` its contracts with implied volatility and Greeks |
+| `economy [COUNTRY…] [--json]`, `curves [COUNTRY] [--json]` | Every country's latest figures; government bond yields by maturity |
+| `calendar [--impact low\|medium\|high] [--region R] [--json]` | This week's economic releases, times in UTC |
+| `news [SYMBOL] [--region R] [--find TEXT] [--json]` | The latest business headlines: the world's, a country's, a symbol's or a search's |
 | `strategies [--json]` | Quantika's strategies and the project's, and their parameters |
 | `backtest NAME --symbols A,B [options] [param=value…]` | Runs a strategy over stored bars, or with `--ticks` over the ticks live runs recorded, prints its metrics and keeps the run |
 | `sweep NAME --symbols A,B [options] param=5,10 param=50..200:50 … [--by sharpe] [--top 20] [--json]` | Backtests every combination of the parameters' values on every core, and lists the best by any metric: see [Tuning one](./docs/strategies.md#tuning-one) |
@@ -284,8 +315,8 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 | Document | Contents |
 |---|---|
 | [Architecture](./docs/architecture.md) | The crates, the one engine loop, events, the simulated venue, risk, metrics |
-| [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, what `fetch` does per source |
-| [Strategies](./docs/strategies.md) | Writing one, registering it, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
+| [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, the symbols, the library of markets, options, figures, curves, the calendar and news, what `fetch` does per source |
+| [Strategies](./docs/strategies.md) | Writing one, registering it, its indicators, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
 | [Live trading](./docs/live.md) | Testnet, paper and mainnet; keys and a project's connections; bots; OANDA practice and live accounts and the `oanda` command; replaying a run's ticks; the live daemon and its socket |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Branches, Conventional Commits, the test lanes, CI, releases |
 | [SECURITY.md](./SECURITY.md) | Reporting a vulnerability, and handling exchange keys |

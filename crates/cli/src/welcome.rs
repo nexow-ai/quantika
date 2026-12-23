@@ -1,7 +1,8 @@
 //! The welcome: what quantika-cli shows when the app's icon starts it with no project to reopen,
 //! and after Alt+O. It opens a project: a recent one, one in the projects folder, a git repository
 //! found in the home folder, or any folder typed in. A new name starts a project in the projects
-//! folder, which it asks for the first time. From kalipso's welcome.rs, adapted: no links to
+//! folder, which it asks for the first time, and makes the example projects then. It lists them,
+//! and makes one that was deleted again if asked twice. From kalipso's welcome.rs, adapted: no links to
 //! kalipso.sh, and a `LineInput` for the field.
 
 use std::env;
@@ -32,7 +33,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::media::{self, Shown};
 use crate::modal::{self, LineInput};
-use crate::{session, theme};
+use crate::{examples, session, theme};
 
 /// Set to show the welcome whatever the folder: how Alt+O reopens quantika-cli.
 pub const VAR: &str = "QUANTIKA_WELCOME";
@@ -47,7 +48,8 @@ const FOLDER_ROWS: usize = 14;
 /// One line of the list. `More` is never selected.
 #[derive(Debug, PartialEq)]
 enum Row {
-    /// A folder to open, and what it is: "recent", "project", "git" or "".
+    /// A folder to open, and what it is: "recent", "project", "example", "git" or "". Or an
+    /// example that was deleted, "removed", to make again.
     Folder(PathBuf, &'static str),
     /// A project to start, in a folder that isn't there yet.
     New(PathBuf),
@@ -67,6 +69,8 @@ struct Welcome {
     asking: bool,
     /// What went wrong, until the next key.
     message: Option<String>,
+    /// The removed example Enter was pressed on, to make again if it's pressed again.
+    confirm: Option<PathBuf>,
     /// Recent projects, then those in `folder`, then the repositories found in `home`.
     projects: Vec<(PathBuf, &'static str)>,
     input: LineInput,
@@ -187,7 +191,7 @@ const AGENTS: &str = include_str!("agents.md");
 
 /// Creates the project `path`, with a folder for its strategies, and the rules its agents read:
 /// `AGENTS.md`, which Claude Code gets to through `CLAUDE.md`.
-fn start_project(path: &Path) -> io::Result<()> {
+pub fn start_project(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path.join(project::FOLDER))?;
     let source = project::source().display().to_string();
     fs::write(path.join("AGENTS.md"), AGENTS.replace("{SOURCE}", &source))?;
@@ -205,16 +209,28 @@ fn find_projects(
         .flatten()
         .flatten()
         .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter(|entry| entry.file_name() != examples::FOLDER)
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect();
     inside.sort();
+    let shown = (folder.into_iter()).flat_map(|folder| {
+        (examples::EXAMPLES.iter()).map(move |example| examples::path(folder, example))
+    });
+    let (kept, removed): (Vec<PathBuf>, Vec<PathBuf>) = shown.partition(|path| path.is_dir());
     let mut repos = Vec::new();
     find_repos(home, DEPTH, &mut repos);
     repos.sort();
     let recent = session::recent(config);
     let mut projects: Vec<(PathBuf, &'static str)> = Vec::new();
-    for (tag, found) in [("recent", recent), ("project", inside), ("git", repos)] {
+    let found = [
+        ("recent", recent),
+        ("project", inside),
+        ("example", kept),
+        ("removed", removed),
+        ("git", repos),
+    ];
+    for (tag, found) in found {
         for path in found {
             if !projects.iter().any(|(root, _)| *root == path) {
                 projects.push((path, tag));
@@ -264,7 +280,12 @@ fn candidates(
         return projects.to_vec();
     }
     if !(text.starts_with('/') || text == "~" || text.starts_with("~/")) {
-        let names: Vec<String> = projects.iter().map(|(path, _)| tilde(path, home)).collect();
+        // An example by its name: their folders' path would match most of what's typed.
+        let name = |(path, _): &(PathBuf, &str)| match examples::of(path) {
+            Some(example) => example.name.to_owned(),
+            None => tilde(path, home),
+        };
+        let names: Vec<String> = projects.iter().map(name).collect();
         // Words in order, as "aurea web" for aurea-web: the letters only have to come in order.
         return (modal::rank(&names, &text.replace(' ', "")).into_iter())
             .map(|index| projects[index].clone())
@@ -310,6 +331,7 @@ impl Welcome {
             config,
             asking: false,
             message: None,
+            confirm: None,
             folder,
             input: LineInput::default(),
             rows: Vec::new(),
@@ -333,8 +355,9 @@ impl Welcome {
         self.rows.clear();
     }
 
-    /// Takes the answer: creates the folder, saves it, and goes on to the projects.
-    fn answer(&mut self) -> Result<(), String> {
+    /// Takes the answer: creates the folder, saves it, and goes on to the projects. The first
+    /// time, it makes the examples there too, and returns the first, to open.
+    fn answer(&mut self) -> Result<Option<PathBuf>, String> {
         let text = self.input.text().trim();
         if text.is_empty() {
             return Err("Type the folder your projects go in".into());
@@ -346,10 +369,12 @@ impl Welcome {
         let mut settings = session::load_config(&self.config);
         settings[PROJECTS] = json!(folder);
         session::save_config(&self.config, &settings)?;
+        let first = examples::create_all(&self.config, &folder)
+            .map_err(|err| format!("The example projects couldn't be made: {err}"));
         self.projects = find_projects(&self.home, &self.config, Some(&folder));
         self.folder = Some(folder);
         self.start_over();
-        Ok(())
+        first
     }
 
     /// Back to an empty field, and every project.
@@ -390,6 +415,9 @@ impl Welcome {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 self.message = None;
+                if key.code != KeyCode::Enter {
+                    self.confirm = None;
+                }
                 let page = self.list_area.height.max(2) as isize - 1;
                 match key.code {
                     KeyCode::Esc if self.asking && self.folder.is_some() => self.start_over(),
@@ -400,7 +428,11 @@ impl Welcome {
                     KeyCode::Char('q' | 'c') if key.modifiers == KeyModifiers::CONTROL => {
                         return Break(None);
                     }
-                    KeyCode::Enter if self.asking => self.message = self.answer().err(),
+                    KeyCode::Enter if self.asking => match self.answer() {
+                        Ok(Some(first)) => return Break(Some(first)),
+                        Ok(None) => {}
+                        Err(err) => self.message = Some(err),
+                    },
                     KeyCode::Enter => return self.open(),
                     KeyCode::Char('p') if key.modifiers == KeyModifiers::CONTROL => self.ask(),
                     // The rest of the keys but the field's are the list's, which isn't there.
@@ -458,18 +490,44 @@ impl Welcome {
         Some(index)
     }
 
-    /// Opens the selected row: a folder, or a new project's once it's created, ends the welcome.
+    /// Opens the selected row: a folder, or a new project's or a removed example's once it's
+    /// made, ends the welcome.
     fn open(&mut self) -> ControlFlow<Option<PathBuf>> {
-        match &self.rows[self.list.selected().unwrap_or(0)] {
-            Row::Folder(path, _) => Break(Some(path.clone())),
-            Row::New(path) => match start_project(path) {
-                Ok(()) => Break(Some(path.clone())),
-                Err(err) => {
-                    self.message = Some(format!("{}: {err}", tilde(path, &self.home)));
-                    Continue(())
+        let made = match &self.rows[self.list.selected().unwrap_or(0)] {
+            Row::Folder(path, "removed") => {
+                let path = path.clone();
+                if self.confirm.replace(path.clone()).as_ref() != Some(&path) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    self.message = Some(format!("{name} was deleted: Enter makes it again"));
+                    return Continue(());
                 }
-            },
-            Row::Nothing | Row::More(_) => Continue(()),
+                let made = (self.folder.as_deref()).zip(examples::of(&path));
+                let made =
+                    made.map(|(folder, example)| examples::create(&self.config, folder, example));
+                (
+                    path,
+                    made.unwrap_or_else(|| Err(io::ErrorKind::NotFound.into()))
+                        .map(drop),
+                )
+            }
+            Row::Folder(path, _) => return Break(Some(path.clone())),
+            Row::New(path) => {
+                let started = start_project(path).and_then(|()| {
+                    // Not one empty pane: the markets, a chart and the news.
+                    let root = path.canonicalize()?;
+                    let dashboard = examples::session_of(&root, examples::dashboard());
+                    session::save(&self.config, &root, &dashboard)
+                });
+                (path.clone(), started)
+            }
+            Row::Nothing | Row::More(_) => return Continue(()),
+        };
+        match made {
+            (path, Ok(())) => Break(Some(path)),
+            (path, Err(err)) => {
+                self.message = Some(format!("{}: {err}", tilde(&path, &self.home)));
+                Continue(())
+            }
         }
     }
 
@@ -589,7 +647,7 @@ impl Welcome {
         }
 
         if self.asking {
-            let what = "Where your projects are saved: each new one gets a folder of its own in it. It's created if it isn't there.";
+            let what = "Where your projects are saved: each new one gets a folder of its own in it, and seven examples full of data go in its Examples folder. It's created if it isn't there.";
             let what = Paragraph::new(Span::styled(what, muted)).wrap(Wrap { trim: true });
             frame.render_widget(what, list);
         }
@@ -632,7 +690,25 @@ impl Welcome {
     fn row_line(&self, row: &Row, width: usize) -> Line<'static> {
         let muted = Style::new().fg(theme::MUTED);
         let (left, right) = match row {
-            Row::Folder(path, tag) => (Span::raw(tilde(path, &self.home)), *tag),
+            Row::Folder(path, tag) => match examples::of(path) {
+                // An example by its name and what it shows, as much as fits.
+                Some(example) => {
+                    let room = width.saturating_sub(example.name.width() + 3 + tag.width() + 2);
+                    let mut about: String = example.about.chars().take(room).collect();
+                    if about.len() < example.about.len() {
+                        about.pop();
+                        about.push('…');
+                    }
+                    let text = format!("{} · {about}", example.name);
+                    let style = if *tag == "removed" {
+                        muted
+                    } else {
+                        Style::new()
+                    };
+                    (Span::styled(text, style), *tag)
+                }
+                None => (Span::raw(tilde(path, &self.home)), *tag),
+            },
             Row::New(path) => (
                 Span::raw(format!("New project: {}", tilde(path, &self.home))),
                 "new",
@@ -655,6 +731,7 @@ impl Welcome {
             "recent" => theme::accent(),
             "git" => theme::BRANCH,
             "new" => theme::RISE,
+            "example" => theme::NOTE,
             _ => theme::MUTED,
         };
         let tag = right.to_uppercase();

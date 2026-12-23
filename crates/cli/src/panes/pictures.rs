@@ -103,7 +103,11 @@ impl Pictures {
             (None, true) => fmt_ts(ts as Ts),
             (None, false) => fmt_date(ts as Ts),
         };
-        let spacing = (when(first).len().max(when(last).len()) + 3) as u16;
+        // As far apart as the widest of them, sampled: those between the ends can be wider.
+        let widest = (0..=8)
+            .map(|step| when(first + f64::from(step) / 8.0 * (last - first)).len())
+            .max();
+        let spacing = (widest.unwrap_or(0) + 3) as u16;
         let mut column = 0;
         while column + spacing <= picture.width {
             let ts = first + f64::from(column) / f64::from(picture.width) * (last - first);

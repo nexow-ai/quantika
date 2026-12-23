@@ -5,19 +5,26 @@
 mod account;
 mod alerts;
 mod bars;
+mod calendar;
 mod chart;
 mod correlation;
 mod data;
+mod economy;
 mod job;
 mod live;
+mod markets;
 mod monte_carlo;
+mod news;
+mod options;
 mod pictures;
 mod portfolio;
 mod program;
 mod replay;
 mod run;
 mod runs;
+mod signals;
 mod strategies;
+mod surface;
 mod sweep;
 mod system;
 mod tape;
@@ -34,7 +41,7 @@ use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKin
 use quantika_core::{Interval, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{LastPrice, Quote};
-use quantika_data::{Catalog, RunInfo, SeriesInfo};
+use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -93,6 +100,62 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#,
         glyph: "◉",
         open: |_, _| Ok(Box::new(watchlist::Watchlist::default())),
+    },
+    Kind {
+        key: "markets",
+        name: "Markets",
+        about: "Every market, by kind and country",
+        icon: r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.800 2.500 4 5.500 4 9s-1.200 6.500-4 9c-2.800-2.500-4-5.500-4-9s1.200-6.500 4-9z"/>"#,
+        glyph: "⊕",
+        open: |_, saved| Ok(Box::new(markets::Markets::open(saved))),
+    },
+    Kind {
+        key: "surface",
+        name: "Surface",
+        about: "Volatility and yields in 3D",
+        icon: r#"<path d="M3 15c3-7 5-9 8-4s5 5 10-3"/><path d="M3 15l4 5h14l0-8"/><path d="M7 20c2-4 4-5 6-2s4 2 8-6"/>"#,
+        glyph: "◭",
+        open: |_, saved| Ok(Box::new(surface::Surface::open(saved))),
+    },
+    Kind {
+        key: "options",
+        name: "Options",
+        about: "A chain's prices, volatility and greeks",
+        icon: r#"<path d="M3 6h6l6 12h6"/><path d="M14 6h7"/>"#,
+        glyph: "⌥",
+        open: |_, saved| Ok(Box::new(options::Options::open(saved))),
+    },
+    Kind {
+        key: "economy",
+        name: "Economy",
+        about: "Every country's figures and curves",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>"#,
+        glyph: "⊞",
+        open: |_, saved| Ok(Box::new(economy::Economy::open(saved))),
+    },
+    Kind {
+        key: "calendar",
+        name: "Calendar",
+        about: "This week's economic releases",
+        icon: r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="2"/>"#,
+        glyph: "◷",
+        open: |_, saved| Ok(Box::new(calendar::Calendar::open(saved))),
+    },
+    Kind {
+        key: "news",
+        name: "News",
+        about: "Headlines of the world, a country or a symbol",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>"#,
+        glyph: "¶",
+        open: |_, saved| Ok(Box::new(news::News::open(saved))),
+    },
+    Kind {
+        key: "signals",
+        name: "Signals",
+        about: "Crosses, breakouts and spikes",
+        icon: r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
+        glyph: "↯",
+        open: |_, saved| Ok(Box::new(signals::Signals::open(saved))),
     },
     Kind {
         key: "tape",
@@ -370,6 +433,10 @@ pub enum Cmd {
     More,
     /// Asks the user whether the project's widgets may run its programs.
     Trust,
+    /// Adds this to the watchlist.
+    Watch(Watch),
+    /// Shows a pane of this, as saved: one that shows it already, or else a new one.
+    Show(Value),
     /// Asks which of the project's bots runs next, and the name to keep the next run by.
     Bots,
     SaveBot,

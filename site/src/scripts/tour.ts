@@ -64,7 +64,7 @@ async function type(set: (text: string) => void, text: string, ms = 40) {
 const WATCH: (string | [string, string, number])[] = [
   '∑ Indices', ['SP500', '6,912.40', 0.0041], ['NASDAQ', '23,118.7', 0.0072], ['DAX', '24,301.5', -0.0008], ['NIKKEI', '49,870.1', 0.0153],
   '≋ Volatility', ['VIX', '15.82', -0.0412],
-  '% Rates', ['US10Y', '4.1320', -0.0062],
+  '% Bonds & rates', ['US10Y', '4.1320', -0.0062],
   '↔ Currencies', ['EURUSD', '1.1712', -0.0021], ['USDJPY', '149.870', 0.0034],
   '◆ Metals', ['GOLD', '4,182.30', -0.0091],
   'ϟ Energy', ['WTI', '66.840', 0.0117],
@@ -174,6 +174,108 @@ function heat(moved = 0) {
   });
   return ` <span class="m">each column on a scale of its own</span>\n${head}\n${rows.join('\n')}`;
 }
+
+// ---- Every market, volatility in 3D, the economy ----
+
+const MARKETS = Number(screen.dataset.markets ?? 0).toLocaleString('en-US');
+/** What Alt+T asks, with `on` picked. */
+const PICK = ['Chart', 'Watchlist', 'Markets', 'Surface', 'Options', 'Economy', 'Calendar', 'News', 'Signals'];
+const picker = (on: string) => `\n ${PICK.map((k) => (k === on ? `<span class="sel"> ${k} </span>` : ` ${k} `)).join(' ')}\n`;
+const CATEGORIES = ['∑ Indices', '⌂ Stocks', '∴ ETFs', '% Bonds & rates', '↔ Forex', '◆ Commodities', '₿ Crypto', '☻ Meme coins'];
+const REGIONS: [string, string, string][] = [['US', '🇺🇸', 'United States'], ['GB', '🇬🇧', 'United Kingdom'], ['DE', '🇩🇪', 'Germany'], ['JP', '🇯🇵', 'Japan'], ['CN', '🇨🇳', 'China'], ['IN', '🇮🇳', 'India'], ['TW', '🇹🇼', 'Taiwan'], ['AU', '🇦🇺', 'Australia'], ['NZ', '🇳🇿', 'New Zealand']];
+const INDICES: Record<string, [string, string, string, number][]> = {
+  US: [['SP500', 'S&P 500', '6,912.40', 0.0041], ['NASDAQ', 'Nasdaq Composite', '23,118.70', 0.0072], ['DOW', 'Dow Jones', '48,722.19', 0.0018], ['RUSSELL', 'Russell 2000', '2,641.07', -0.0034], ['VIX', 'CBOE volatility', '15.82', -0.0412]],
+  GB: [['FTSE100', 'FTSE 100', '10,869.17', 0.0062], ['FTSE250', 'FTSE 250', '22,410.33', 0.0021], ['FTSEAS', 'FTSE All-Share', '5,602.88', 0.0049]],
+  DE: [['DAX', 'DAX 40', '24,301.50', -0.0008], ['MDAX', 'MDAX', '30,118.42', 0.0035], ['TECDAX', 'TecDAX', '3,902.17', 0.0011], ['SDAX', 'SDAX', '16,840.05', -0.0019]],
+  JP: [['NIKKEI', 'Nikkei 225', '49,870.10', 0.0153], ['TOPIX', 'TOPIX', '3,412.64', 0.0097]],
+};
+const regionTabs = (on: string) => ' ' + REGIONS.slice(0, 7).map(([c, f]) => (c === on ? `<span class="sel">${f} ${c}</span>` : `${f} ${c}`)).join('  ') + ' …';
+const pct = (c: number) => `<span class="${c < 0 ? 'r' : 'g'}">${c < 0 ? '▼' : '▲'}${Math.abs(c * 100).toFixed(2)}%</span>`;
+function marketsList(region: string) {
+  const [, flag] = REGIONS.find(([c]) => c === region)!;
+  const rows = INDICES[region].map(([s, n, p, c], i) => {
+    const line = `${flag} ${s.padEnd(9)}${n.padEnd(17)}${p.padStart(11)}  ${pct(c)}`;
+    return i === 0 ? `<span class="sel">${line.replace(/<[^>]+>/g, '')}</span>` : line;
+  });
+  return ` ${CATEGORIES.slice(0, 5).map((c, i) => (i === 0 ? `<span class="sel">${c}</span>` : c)).join('  ')} …\n${regionTabs(region)}\n\n${' '.repeat(35)}<span class="m">price</span>      <span class="m">1d</span>\n${rows.join('\n')}`;
+}
+/** Japan's largest stocks as a map: a block each, sized by its value and colored by its day. */
+function stocksMap() {
+  const blocks: [string, number, number][] = [['TOYOTA', 30, 0.012], ['SONY', 18, 0.024], ['MUFG', 16, -0.008], ['HITACHI', 14, 0.031], ['KEYENCE', 11, -0.015], ['SOFTBANK', 11, 0.042], ['RECRUIT', 8, -0.004], ['TOKYO EL', 8, 0.019], ['NINTENDO', 7, -0.021], ['FAST RET', 7, 0.006]];
+  const level = (c: number) => (c <= -0.012 ? 'h-2' : c < 0 ? 'h-1' : c < 0.004 ? 'h0' : c < 0.02 ? 'h1' : 'h2');
+  const cell = ([s, w, c]: [string, number, number], h: number, sum: number) => {
+    const width = Math.round((55 * w) / sum);
+    const text = [s, `${c < 0 ? '▼' : '▲'}${Math.abs(c * 100).toFixed(1)}%`];
+    return Array.from({ length: h }, (_, y) => `<span class="${level(c)}">${(' ' + (text[y] ?? '')).padEnd(width)}</span>`);
+  };
+  const band = (items: [string, number, number][], h: number) => {
+    const sum = items.reduce((a, [, w]) => a + w, 0);
+    const cols = items.map((b) => cell(b, h, sum));
+    return Array.from({ length: h }, (_, y) => cols.map((c) => c[y]).join('')).join('\n');
+  };
+  const legend = ` <span class="m">-2%</span> <span class="h-2">  </span><span class="h-1">  </span><span class="h0">  </span><span class="h1">  </span><span class="h2">  </span> <span class="m">+2%   sized by market value</span>`;
+  return `${legend}\n${band(blocks.slice(0, 3), 6)}\n${band(blocks.slice(3, 6), 4)}\n${band(blocks.slice(6), 3)}`;
+}
+/** Bitcoin options' implied volatility by strike and expiry, a smile flattening further out, as a
+ *  mesh turned `turn` radians and drawn back to front, one hue from least to most. */
+function surface(turn: number) {
+  const [N, M, W, H] = [15, 9, 520, 300];
+  const iv = (i: number, j: number) => {
+    const k = (i / (N - 1)) * 2 - 1;
+    const t = j / (M - 1);
+    return 0.42 + 0.34 * k * k * (1 - 0.65 * t) + 0.05 * k * (1 - t) - 0.04 * t;
+  };
+  const [lo, hi] = [0.38, 0.8];
+  const at = (i: number, j: number) => {
+    const x = (i / (N - 1)) * 2 - 1;
+    const y = (j / (M - 1)) * 2 - 1;
+    const z = (iv(i, j) - lo) / (hi - lo);
+    const [xr, yr] = [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)];
+    return { px: W / 2 + xr * 190, py: H * 0.7 + yr * 60 - z * 140, depth: yr };
+  };
+  const quads: { d: number; pts: string; v: number }[] = [];
+  for (let i = 0; i < N - 1; i++)
+    for (let j = 0; j < M - 1; j++) {
+      const c = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      quads.push({ d: c.reduce((a, p) => a + p.depth, 0), pts: c.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' '), v: (iv(i, j) + iv(i + 1, j + 1)) / 2 });
+    }
+  quads.sort((a, b) => a.d - b.d);
+  const fill = (v: number) => `color-mix(in oklab, var(--accent) ${Math.round(18 + ((v - lo) / (hi - lo)) * 72)}%, #161a22)`;
+  const polys = quads.map((q) => `<polygon points="${q.pts}" fill="${fill(q.v)}" stroke="#0c0f14" stroke-width=".6"/>`).join('');
+  const ramp = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span style="background:${fill(lo + f * (hi - lo))}">  </span>`).join('');
+  return ` <span class="m">BTC 46,861: 9 expiries, 7 days to 9 months</span>\n<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Implied volatility by strike and expiry">${polys}</svg>\n <span class="m">volatility</span> 38% ${ramp} 80%  <span class="m">strike →  expiry ↗</span>`;
+}
+const ECONOMY: [string, string, number[]][] = [
+  ['🇺🇸', 'United States', [3.75, 2.9, 4.4, 4.13, 1.9]], ['🇪🇺', 'Euro area', [2.0, 2.1, 6.3, 2.71, 1.2]], ['🇬🇧', 'United Kingdom', [3.75, 3.6, 5.0, 4.52, 1.3]],
+  ['🇯🇵', 'Japan', [0.75, 2.9, 2.6, 1.95, 0.7]], ['🇨🇳', 'China', [3.0, -0.3, 5.1, 1.84, 4.5]], ['🇮🇳', 'India', [5.5, 1.5, 5.2, 6.5, 6.6]],
+  ['🇹🇼', 'Taiwan', [2.0, 1.4, 3.3, 1.45, 4.8]], ['🇦🇺', 'Australia', [3.6, 3.2, 4.3, 4.42, 1.8]], ['🇳🇿', 'New Zealand', [2.25, 3.0, 5.3, 4.47, 1.0]],
+];
+/** The Economy pane: each column from least, plain, to most, bright, a number in every cell. */
+function economy() {
+  const names = ['Rate', 'Infl.', 'Jobless', '10Y'];
+  const cols = names.map((_, j) => ECONOMY.map(([, , v]) => v[j]));
+  const level = (v: number, j: number) => {
+    const [a, b] = [Math.min(...cols[j]), Math.max(...cols[j])];
+    const f = (v - a) / (b - a || 1);
+    return f < 0.34 ? 'h0' : f < 0.67 ? 'h1' : 'h2';
+  };
+  const head = `${' '.repeat(18)}${names.map((n) => n.padStart(8)).join('')}`;
+  const rows = ECONOMY.map(([f, n, v]) => `${f} ${n.padEnd(15)}${v.slice(0, names.length).map((x, j) => `<span class="${level(x, j)}">${x.toFixed(1).padStart(7)} </span>`).join('')}`);
+  return ` <span class="m">least</span> <span class="h0">  </span><span class="h1">  </span><span class="h2">  </span> <span class="m">most, each column on its own</span>\n${head}\n${rows.join('\n')}`;
+}
+const calendar = () =>
+  [
+    '<span class="m">Next</span> <span class="r">●</span> GDP <span class="m">in 2h 45m</span>',
+    '<b class="a">Wed Dec 23</b> <span class="m">today</span>',
+    '13:30 🇺🇸 <span class="r">●</span> GDP',
+    '13:30 🇺🇸 <span class="r">●</span> Core PCE',
+    '15:00 🇺🇸 <span class="y">●</span> New homes',
+    '<b class="a">Thu Dec 24</b>',
+    '01:05 🇯🇵 <span class="y">●</span> BOJ speaks',
+    '23:30 🇯🇵 <span class="y">●</span> Tokyo CPI',
+    '<b class="a">Fri Dec 25</b>',
+    '<span class="m">a holiday: nothing out</span>',
+  ].join('\n');
 
 type Step = { chapter?: string; caption: string; hold: number; run: () => Promise<void> | void };
 const STEPS: Step[] = [
@@ -388,6 +490,94 @@ const STEPS: Step[] = [
         foot();
         await wait(600);
       }
+    },
+  },
+  {
+    chapter: 'markets',
+    caption: `<b>Alt+T</b> asks what a pane shows. <b>Markets</b> has ${MARKETS} of them, from indices, stocks and bonds to options, crypto and meme coins, each kind split by region with its flag.`,
+    hold: 1800,
+    async run() {
+      status = '';
+      await press('Alt+T');
+      pop('What should this pane show?', picker('Markets'), true);
+      await press('Enter');
+      pop('');
+      title(3, '3 Markets, ∑ Indices, 🇺🇸 United States');
+      actions(3, ['↵ Chart', 'v View', '] Category', '→ Region', '/ Find']);
+      body(3, marketsList('US'));
+      focus(3);
+    },
+  },
+  {
+    caption: '<b>→</b> goes from country to country, each market quoted as it moves, free and with no key; <b>Enter</b> charts one.',
+    hold: 1200,
+    async run() {
+      for (const [region, , name] of REGIONS.slice(1, 4)) {
+        await press('→');
+        title(3, `3 Markets, ∑ Indices, ${REGIONS.find(([c]) => c === region)![1]} ${name}`);
+        body(3, marketsList(region));
+      }
+    },
+  },
+  {
+    caption: '<b>]</b> goes on to stocks, and <b>v</b> shows them as deltas over a day to a year, or as a map: a block each, sized by its value and colored by its day.',
+    hold: 2600,
+    async run() {
+      await press(']');
+      await press('v');
+      await press('v');
+      title(3, '3 Markets, ⌂ Stocks, 🇯🇵 Japan');
+      body(3, stocksMap());
+    },
+  },
+  {
+    chapter: 'surface',
+    caption: '<b>Surface</b> draws options\' implied volatility by strike and expiry in 3D, from Deribit, Binance or Yahoo, or a yield curve\'s history. The arrows turn it, and <b>space</b> spins it.',
+    hold: 600,
+    async run() {
+      await press('Alt+T');
+      pop('What should this pane show?', picker('Surface'), true);
+      await press('Enter');
+      pop('');
+      title(3, '3 Surface, BTC options\' volatility');
+      actions(3, ['← → Turn', '↑ ↓ Tip', 'space Spin', '] Next', '/ Symbol']);
+      body(3, surface(-0.5));
+    },
+  },
+  {
+    caption: 'Near expiries smile deepest: the wings cost more when the next weeks are uncertain.',
+    hold: 1400,
+    async run() {
+      await press('space');
+      for (let i = 1; i <= 24; i++) {
+        body(3, surface(-0.5 + i * 0.045));
+        await wait(60);
+      }
+    },
+  },
+  {
+    chapter: 'macro',
+    caption: '<b>Economy</b> lines up every country\'s rate, inflation, unemployment and 10-year yield, and more, from the BIS, the OECD and the IMF; <b>Enter</b> charts one\'s history.',
+    hold: 2400,
+    async run() {
+      await press('Alt+T');
+      pop('What should this pane show?', picker('Economy'), true);
+      await press('Enter');
+      pop('');
+      title(3, '3 Economy');
+      actions(3, ['↵ Chart', 'v Curves', 'r Refresh']);
+      body(3, economy());
+    },
+  },
+  {
+    caption: '<b>Calendar</b> is the week\'s releases by day, with their impact and the time to the next. Seven example projects open full of panes like these, from World Markets to Quant Lab.',
+    hold: 3200,
+    async run() {
+      await press('Alt+1');
+      focus(1);
+      title(1, '1 Calendar');
+      actions(1, ['↵ News', 'i Impact']);
+      body(1, calendar());
     },
   },
 ];

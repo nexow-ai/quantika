@@ -12,7 +12,7 @@ use quantika_data::{Ticker, Watch, yahoo};
 use serde_json::{Value, json};
 
 use crate::commands::split_symbol;
-use crate::listings::{chain, tickers};
+use crate::listings::{expiries, tickers};
 use crate::say;
 
 pub const USAGE: &str = "library [CATEGORY] [--region R] [--find TEXT] [--json]
@@ -106,20 +106,26 @@ fn listed(markets: &[&Market]) -> String {
 
 /// Prints what's wrong with `markets`. An error if any don't answer.
 fn checked(markets: &[&'static Market]) -> Result<(), String> {
-    let (yahoos, venues): (Vec<&Market>, Vec<&Market>) =
-        (markets.iter().copied()).partition(|market| !market.symbol.contains(':'));
+    let options =
+        |market: &&Market| matches!(market.category, Category::Options | Category::CryptoOptions);
+    let (yahoos, venues): (Vec<&Market>, Vec<&Market>) = (markets.iter().copied())
+        .partition(|market| !market.symbol.contains(':') && !options(market));
     let mut wrong = check_yahoo(&yahoos)?;
     let mut trading: HashMap<&str, HashSet<String>> = HashMap::new();
     for market in venues {
-        if market.category == Category::CryptoOptions {
+        if options(&market) {
             // As with Yahoo, asked for this many a venue is busy now and then.
-            let found = chain(market.symbol, None).or_else(|_| {
+            let found = expiries(market.symbol).or_else(|_| {
                 thread::sleep(Duration::from_secs(3));
-                chain(market.symbol, None)
+                expiries(market.symbol)
             });
-            if let Err(err) = found {
-                eprintln!("{err}");
-                wrong.push((market, Wrong::NoOptions));
+            match found {
+                Ok(expiries) if !expiries.is_empty() => {}
+                Ok(_) => wrong.push((market, Wrong::NoOptions)),
+                Err(err) => {
+                    eprintln!("{err}");
+                    wrong.push((market, Wrong::NoOptions));
+                }
             }
             continue;
         }

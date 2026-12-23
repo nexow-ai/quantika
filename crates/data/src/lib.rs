@@ -3,12 +3,16 @@
 pub mod alpaca;
 pub mod binance;
 pub mod binance_options;
+pub mod calendar;
 pub mod catalog;
+pub mod curves;
 pub mod deribit;
 pub mod dex;
+pub mod economy;
 pub mod hyperliquid;
 pub mod ibkr;
 pub mod library;
+pub mod news;
 pub mod oanda;
 pub mod options;
 pub mod store;
@@ -122,6 +126,18 @@ fn post(url: &str, body: &str, from: &str) -> std::result::Result<Value, String>
 }
 
 fn curl(args: &[&str], from: &str) -> std::result::Result<Value, String> {
+    let out = curl_out(args)?;
+    serde_json::from_slice(&out).map_err(|_| {
+        let body = String::from_utf8_lossy(&out);
+        format!(
+            "{from} answered: {}",
+            body.chars().take(120).collect::<String>().trim()
+        )
+    })
+}
+
+/// What curl writes for `args`, run as every request here is.
+fn curl_out(args: &[&str]) -> std::result::Result<Vec<u8>, String> {
     // Yahoo answers 429 to curl's own user agent, and now and then 500 to a request that works
     // a second later: curl tries twice more. No -f, so JSON errors come through.
     let out = Command::new("curl")
@@ -130,16 +146,143 @@ fn curl(args: &[&str], from: &str) -> std::result::Result<Value, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|err| format!("couldn't run curl: {err}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    match out.status.success() {
+        true => Ok(out.stdout),
+        // Its last try's.
+        false => Err((String::from_utf8_lossy(&out.stderr).lines().rev())
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("curl failed")
+            .trim()
+            .to_owned()),
     }
-    serde_json::from_slice(&out.stdout).map_err(|_| {
-        let body = String::from_utf8_lossy(&out.stdout);
-        format!(
-            "{from} answered: {}",
-            body.chars().take(120).collect::<String>().trim()
-        )
-    })
+}
+
+/// How much `to` is up from `from`, in percent of how far `from` is from zero: what's below
+/// zero rises as it nears it. 0 from 0.
+fn percent(from: f64, to: f64) -> f64 {
+    let change = (to - from) / from.abs() * 100.0;
+    if change.is_finite() { change } else { 0.0 }
+}
+
+/// A user agent for those that turn away a browser's that has none of their cookies: the RBA's
+/// and the IMF's. Put before a URL, it takes the place of the usual one.
+const PLAIN: [&str; 2] = ["-A", "curl/8"];
+
+/// The text of the URL `args` end with, after any redirects: an error for any answer but 200.
+fn text(args: &[&str], from: &str) -> std::result::Result<String, String> {
+    let out = curl_out(&[&["-fL", "--compressed"], args].concat())
+        .map_err(|err| format!("{from}: {err}"))?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `text`'s rows of fields, split at `sep`: a quoted field may hold it, a line break, or `""` for
+/// a quote.
+fn csv(text: &str, sep: char) -> Vec<Vec<String>> {
+    let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), String::new());
+    let mut quoted = false;
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                field.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            '\r' if !quoted => {}
+            '\n' if !quoted => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+            }
+            c if c == sep && !quoted => row.push(std::mem::take(&mut field)),
+            c => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+/// The observations of a table of SDMX's, a row each, as central banks and the BIS and the OECD
+/// give them: its `key` column's, when its period starts, and its value. Those with none are left
+/// out.
+fn observations<'a>(table: &'a [Vec<String>], key: &str) -> Vec<(&'a str, Ts, f64)> {
+    let Some((header, rows)) = table.split_first() else {
+        return Vec::new();
+    };
+    let column = |name: &str| header.iter().position(|field| field == name);
+    let (Some(k), Some(t), Some(v)) = (column(key), column("TIME_PERIOD"), column("OBS_VALUE"))
+    else {
+        return Vec::new();
+    };
+    (rows.iter())
+        .filter_map(|row| {
+            let value: f64 = row.get(v)?.parse().ok()?;
+            let when = period(row.get(t)?)?;
+            value
+                .is_finite()
+                .then_some((row.get(k)?.as_str(), when, value))
+        })
+        .collect()
+}
+
+/// When the day or the period that `text` names starts, as the sources write them: `2026-12-22`,
+/// `2026/12/2`, `12/22/2026`, `22 Dec 2026`, `22-Dec-2026`, `2026-12-22 00:00:00`, or a month
+/// `2026-12`, a quarter `2026-Q4` or a year `2026`.
+fn period(text: &str) -> Option<Ts> {
+    let text = text.trim();
+    let text = match text.split_once(' ') {
+        Some((day, _)) if day.len() == 10 => day,
+        _ => text,
+    };
+    let number = |text: &str| text.parse::<u32>().ok();
+    let parts: Vec<&str> = text.split(['-', '/', ' ']).collect();
+    let (year, month, day) = match parts[..] {
+        [year] => (number(year)?, 1, 1),
+        [year, quarter] if quarter.starts_with('Q') => (
+            number(year)?,
+            number(&quarter[1..])?.checked_sub(1)? * 3 + 1,
+            1,
+        ),
+        [year, month] => (number(year)?, number(month)?, 1),
+        [year, month, day] if year.len() == 4 => (number(year)?, number(month)?, number(day)?),
+        [first, second, year] if year.len() == 4 => match number(second) {
+            Some(day) => (number(year)?, number(first)?, day),
+            None => (number(year)?, month_named(second)?, number(first)?),
+        },
+        _ => return None,
+    };
+    // A number that isn't a year, and one that would be out of a Ts's range.
+    if !(1900..=2200).contains(&year) {
+        return None;
+    }
+    quantika_core::time::parse_date(&format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// The month a name starts with, in any case: 12 for `Dec` or `DECEMBER`.
+fn month_named(name: &str) -> Option<u32> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let start = name.get(..3)?.to_lowercase();
+    MONTHS
+        .iter()
+        .position(|month| *month == start)
+        .map(|at| at as u32 + 1)
+}
+
+/// `text` as a URL takes it: `^GSPC`, `GC=F` and `M&M.NS` have characters that mean something
+/// there.
+fn escape(text: &str) -> String {
+    (text.bytes())
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 /// `url`'s body, or None if it answers 404, fetched with curl. Busy answers are tried again:
@@ -219,6 +362,77 @@ pub(crate) fn next_poll(now: Ts, period: Ts, after: [Ts; 2]) -> Ts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_source_s_dates_are_read() {
+        use quantika_core::time::parse_date;
+        let day = |text: &str| parse_date(text).unwrap();
+        let dates = [
+            "2026-12-22",
+            "2026/12/22",
+            "12/22/2026",
+            "22 Dec 2026",
+            "22-DEC-2026",
+            "2026-12-22 00:00:00",
+        ];
+        assert!(
+            dates
+                .iter()
+                .all(|text| period(text) == Some(day("2026-12-22")))
+        );
+        assert_eq!(period("2026-12"), Some(day("2026-12-01")));
+        assert_eq!(period("2026-Q4"), Some(day("2026-10-01")));
+        assert_eq!(period("2026"), Some(day("2026-01-01")));
+        for not in [
+            "Date",
+            "3.28",
+            "1",
+            "",
+            "2026-Q0",
+            "31/12/2026",
+            "Interest Rate (2026)",
+        ] {
+            assert_eq!(period(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_change_is_up_or_down_whichever_side_of_zero() {
+        assert_eq!(
+            [percent(4.0, 5.0), percent(-4.0, -3.0), percent(-4.0, -5.0)],
+            [25.0, 25.0, -25.0]
+        );
+        assert_eq!(percent(0.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn csv_fields_may_be_quoted() {
+        let text = "\u{feff}A,\"B, b\",C\r\n1,\"say \"\"hi\"\"\",\n2;x";
+        let rows = csv(text, ',');
+        assert_eq!(rows[0], ["A", "B, b", "C"]);
+        assert_eq!(rows[1], ["1", "say \"hi\"", ""]);
+        assert_eq!(rows[2], ["2;x"]);
+        assert_eq!(csv("2;x", ';'), [["2", "x"]]);
+    }
+
+    #[test]
+    fn observations_are_read_by_their_columns_names() {
+        let table = csv(
+            "KEY,TIME_PERIOD,OBS_VALUE\nUS,2026-10,3.5\nUS,2026-11,NaN\nGB,2026-Q3,\nJP,2026,1\n",
+            ',',
+        );
+        let got: Vec<_> = (observations(&table, "KEY").into_iter())
+            .map(|(key, at, value)| (key, quantika_core::time::fmt_date(at), value))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("US", "2026-10-01".into(), 3.5),
+                ("JP", "2026-01-01".into(), 1.0)
+            ]
+        );
+        assert!(observations(&table, "REF_AREA").is_empty());
+    }
+
     #[test]
     fn a_price_shows_digits_that_say_something() {
         let decimals = |price| {
