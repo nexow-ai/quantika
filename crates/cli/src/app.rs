@@ -2431,8 +2431,11 @@ impl App {
         };
         const ALT_SHIFT: KeyModifiers = KeyModifiers::ALT.union(KeyModifiers::SHIFT);
         const CTRL_SHIFT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::SHIFT);
+        const CTRL_ALT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::ALT);
         match (key.modifiers, side) {
             (KeyModifiers::ALT, Some(side)) => self.go(side),
+            (CTRL_ALT, Some(Side::Left)) => self.cycle(-1),
+            (CTRL_ALT, Some(Side::Right)) => self.cycle(1),
             (ALT_SHIFT, Some(side)) => self.split(side),
             (CTRL_SHIFT, Some(side)) => {
                 let step = match side {
@@ -2453,7 +2456,9 @@ impl App {
                 KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
+                KeyCode::Char('-') => self.split(Side::Down),
                 KeyCode::Char('w') => self.remove(self.focus),
+                KeyCode::Char('u') => self.reopen(),
                 KeyCode::Char('o') => self.leave(Then::Switch(None)),
                 KeyCode::Char('r') if self.in_window => {
                     self.window_command("rename", self.window_pane);
