@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, sync_channel};
 
 use quantika_core::time::DAY;
 use quantika_core::{Bar, Price, Qty};
+use quantika_data::library::Category;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -82,8 +83,11 @@ impl Rig {
         let account = json!({"id": "101", "positions": [{"instrument": "EUR_USD",
             "unrealizedPL": "12.3", "long": {"units": "1000", "averagePrice": "1.08500"},
             "short": {"units": "0"}}]});
-        for watch in shared.catalog.watchlist().unwrap() {
-            let key = (watch.symbol, Interval::D1);
+        let group = quantika_data::library::search(Some(Category::Indices), Some("US"), "");
+        let group = group.map(|market| market.symbol.to_owned()).take(20);
+        let watched = shared.catalog.watchlist().unwrap().into_iter();
+        for symbol in watched.map(|watch| watch.symbol).chain(group) {
+            let key = (symbol, Interval::D1);
             shared.bars.on_bars(key, Ok((bars(300, Interval::D1), 2)));
         }
         for alert in shared.catalog.alerts().unwrap() {
@@ -207,6 +211,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
         json!({"pane": "portfolio", "live": true}),
+        json!({"pane": "correlation", "days": 120, "category": "indices", "region": "US"}),
     ]);
     states
 }
@@ -1400,6 +1405,29 @@ fn a_correlation_shows_each_pair_of_the_watchlist_and_says_what_is_missing() {
     }
     let shown = rig.rows(&mut pane, 30, 20).join("\n");
     assert!(shown.contains("2 of 4 across"), "{shown}");
+}
+
+#[test]
+fn a_correlation_of_a_library_group_is_of_its_first_markets() {
+    let mut rig = Rig::new("group");
+    let saved = json!({"pane": "correlation", "category": "indices", "region": "US"});
+    let mut pane = rig.open(saved.clone());
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.contains("Indices") && title.contains("United States"),
+        "{title}"
+    );
+    let shown = rig.rows(&mut pane, 160, 30).join("\n");
+    assert!(shown.contains("SP500") && shown.contains("DOW"), "{shown}");
+    assert!(pane.view.shows(&saved));
+    assert!(!pane.view.shows(&json!({"pane": "correlation"})));
+    let watchlist = rig.open(json!({"pane": "correlation"}));
+    assert!(
+        watchlist
+            .view
+            .shows(&json!({"pane": "correlation", "days": 60}))
+    );
+    assert_eq!(watchlist.title(&rig.shared), "Correlation");
 }
 
 #[test]
