@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.1...v0.29.0-dev.2) (2026-12-23)
+
+### Bug Fixes
+
+* **data:** give Binance an icon of its own ([e1409d7](https://github.com/nexow-ai/quantika/commit/e1409d765a4c3ab85a558cf4b15200bc7fc9bd5e))
+
+### Tests
+
+* **cli:** check that no market icon is a pane's ([914978b](https://github.com/nexow-ai/quantika/commit/914978b20386975c03d03c2391baf106c82642aa))
+
 ## [0.29.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.28.0...v0.29.0-dev.1) (2026-12-23)
 
 ### Features
