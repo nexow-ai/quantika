@@ -1,6 +1,7 @@
 // What every page does: the footer's live quotes and feed state, the latest release, copy buttons,
 // cards that rise into view, and the search palette.
 import { SYMBOLS, feed, money } from './feed.ts';
+import './theme.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel);
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => [...root.querySelectorAll<T>(sel)];

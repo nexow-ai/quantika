@@ -3,6 +3,7 @@
 // bids toward cyan and asks toward red. The mid is a cyan trail, trades are prints on it, sized by
 // quantity. Pointing at a cell reads its price and size.
 import { feed, money, type Trade } from './feed.ts';
+import { rgb, tone } from './theme.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -21,6 +22,8 @@ let ramp = [...' .·:-=≡▒▓█'];
 let clear = new Uint8Array(0);
 let bidColors: string[] = [];
 let askColors: string[] = [];
+/** The theme's colors for the rest: the mid, buys, sells, the axis, and the ground's. */
+let ink = { mid: '', buy: '', sell: '', axis: '', bg: '', ground: '' };
 
 /** A column of the field: size by price bucket from `base` up, the mid, and the trades since the last. */
 type Column = { base: number; qty: Float32Array; bid: number; ask: number; prints: Trade[] };
@@ -36,7 +39,8 @@ function mix(a: number[], b: number[], t: number) {
   return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(' ')})`;
 }
 function paint() {
-  const [bg, steel, cyan, red] = [[11, 14, 20], [168, 172, 177], [91, 233, 245], [242, 102, 122]];
+  const [bg, steel, cyan, red] = ['bg', 'steel-2', 'accent', 'red'].map(rgb);
+  ink = { mid: tone('accent'), buy: tone('fg'), sell: tone('red'), axis: tone('muted'), bg: tone('bg'), ground: bg.join(' ') };
   const lv = ramp.length;
   bidColors = ramp.map((_, i) => (i < lv / 2 ? mix(bg, steel, 0.15 + (i / lv) * 0.9) : mix(steel, cyan, (i - lv / 2) / (lv / 2))));
   askColors = ramp.map((_, i) => (i < lv / 2 ? mix(bg, steel, 0.15 + (i / lv) * 0.9) : mix(steel, red, (i - lv / 2) / (lv / 2))));
@@ -139,7 +143,7 @@ function draw() {
       }
   }
   // The mid's trail, then the trades on it.
-  pen.fillStyle = '#5be9f5';
+  pen.fillStyle = ink.mid;
   for (let x = Math.max(0, offset); x < cols - axis; x++) {
     const c = history[x - offset];
     const y = Math.round(top - (c.bid + c.ask) / 2 / bucket);
@@ -149,28 +153,28 @@ function draw() {
     for (const t of history[x - offset].prints) {
       const y = Math.round(top - t.p / bucket);
       if (y < 0 || y >= rows || clear[y * cols + x] || t.q < 0.02) continue;
-      pen.fillStyle = t.sell ? '#f2667a' : '#e6e9ef';
+      pen.fillStyle = t.sell ? ink.sell : ink.buy;
       pen.fillText(t.q > 1 ? '●' : t.q > 0.2 ? '•' : '·', x * cw, y * ch);
     }
   // The backfilled columns fade out to the left.
   if (ghosts > 0) {
     const fade = pen.createLinearGradient(0, 0, (offset + ghosts) * cw, 0);
-    fade.addColorStop(0, 'rgb(11 14 20 / .85)');
-    fade.addColorStop(1, 'rgb(11 14 20 / 0)');
+    fade.addColorStop(0, `rgb(${ink.ground} / .85)`);
+    fade.addColorStop(1, `rgb(${ink.ground} / 0)`);
     pen.fillStyle = fade;
     pen.fillRect(0, 0, (offset + ghosts) * cw, rows * ch);
   }
   // Price ticks down the right edge, and the mid's.
   if (!axis) return;
-  pen.fillStyle = '#8a90a2';
+  pen.fillStyle = ink.axis;
   pen.textAlign = 'right';
   const x = cols * cw - 8;
   for (let y = 2; y < rows - 1; y += 4) pen.fillText(money((top - y) * bucket), x, y * ch);
   const last = history[history.length - 1];
   const my = Math.round(top - (last.bid + last.ask) / 2 / bucket);
-  pen.fillStyle = '#5be9f5';
+  pen.fillStyle = ink.mid;
   pen.fillRect(x - 10 * cw, my * ch - 1, 10 * cw + 4, ch + 1);
-  pen.fillStyle = '#0b0e14';
+  pen.fillStyle = ink.bg;
   pen.fillText(money((last.bid + last.ask) / 2), x, my * ch);
   pen.textAlign = 'left';
 }
@@ -195,6 +199,7 @@ new IntersectionObserver(([e]) => {
 // With reduced motion: one still frame once the book is in.
 if (calm) feed.addEventListener('book', () => history.length < 2 && (capture(), capture(), draw(), readout()));
 new ResizeObserver(resize).observe(hero);
+document.addEventListener('theme', () => (paint(), draw()));
 document.fonts.ready.then(resize);
 
 // The tape over the field: what this is, and the touch.

@@ -37,6 +37,7 @@ const cols: [string, [string, string][]][] = [
 <title>{title}</title>
 <meta name="description" content={desc}>
 <meta name="theme-color" content="#0b0e14">
+<script is:inline src="/theme.js"></script>
 <link rel="canonical" href={canonical}>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Quantika">
@@ -59,6 +60,7 @@ const cols: [string, [string, string][]][] = [
   </nav>
   <span class="grow"></span>
   <button class="search" data-cmd="find" aria-label="Search the docs"><span>search</span><kbd>Ctrl</kbd><kbd>K</kbd></button>
+  <button class="mode" id="mode" aria-label="Switch to the light theme"><Fragment set:html={ic('sun')} /><Fragment set:html={ic('moon')} /></button>
   <a class="gh" href={GITHUB}><Fragment set:html={ic('github')} />github ↗</a>
 </header>
 <slot />
