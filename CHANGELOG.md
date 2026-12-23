@@ -4,6 +4,30 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.33.0](https://github.com/nexow-ai/quantika/compare/v0.32.0...v0.33.0) (2026-12-23)
+
+### Features
+
+* **cli:** add a WhatsApp pane, linked by its QR code ([077dab9](https://github.com/nexow-ai/quantika/commit/077dab961b5c15456ee9a8a3f03ee1f10ffd9d14))
+* **cli:** paste into the focused pane ([abe40d3](https://github.com/nexow-ai/quantika/commit/abe40d35577b7039b2c2a65993f7d6f8414356d5))
+* **desktop:** paste the path of a file dropped on the window ([b22e626](https://github.com/nexow-ai/quantika/commit/b22e6262b0b3025c804f6d01c25a238d03c5e8cf))
+* **site:** show new dashboards instead of repeated yield surfaces ([9d0bb12](https://github.com/nexow-ai/quantika/commit/9d0bb12bf8fa236a507346eb676b3fd0504f1dac))
+* **site:** show the screenshots as the tour on phones ([917329b](https://github.com/nexow-ai/quantika/commit/917329b17be2688a959e33d11e6c9a4419e146bb))
+
+### Bug Fixes
+
+* **site:** stop the pages scrolling sideways on narrow screens ([a1204ec](https://github.com/nexow-ai/quantika/commit/a1204ec6bfa09ad880b5883949684db3b7fa726e))
+
+### Code Refactoring
+
+* **cli:** fit pictures and title notices apart from drawing them ([c5a6d56](https://github.com/nexow-ai/quantika/commit/c5a6d561788f608c95f78997db0226119bdf8306))
+
+### Documentation
+
+* add guides to the app and to writing widgets ([89d4607](https://github.com/nexow-ai/quantika/commit/89d46073c39d71680c601c6cdb1790da19bd7497))
+* correct the README's theme count, tab keys and connectors ([a2f2f5b](https://github.com/nexow-ai/quantika/commit/a2f2f5bd2ed71d8f8a2e9ba95587fdd79164b325))
+* **site:** list the app and widget guides ([93abda5](https://github.com/nexow-ai/quantika/commit/93abda53065f5da21412c12ba05de789a1cd6cee))
+
 ## [0.33.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.33.0-dev.1...v0.33.0-dev.2) (2026-12-23)
 
 ### Features
