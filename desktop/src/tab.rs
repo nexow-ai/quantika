@@ -134,6 +134,8 @@ pub struct Said {
     pub asks: Vec<String>,
     pub copied: Option<String>,
     reply: Vec<u8>,
+    /// Whether it asked for the mouse in pixels, for its browser panes.
+    pub pixel_mouse: bool,
 }
 
 impl Said {
@@ -296,12 +298,16 @@ impl vt100::Callbacks for Said {
         _: &mut vt100::Screen,
         mark: Option<u8>,
         _: Option<u8>,
-        _: &[&[u16]],
+        params: &[&[u16]],
         end: char,
     ) {
         match (mark, end) {
             (Some(b'?'), 'u') => self.reply.extend(b"\x1b[?0u"),
             (None, 'c') => self.reply.extend(b"\x1b[?62;22c"),
+            // SGR's mouse reports in pixels, not cells.
+            (Some(b'?'), 'h' | 'l') if params.first() == Some(&&[1016][..]) => {
+                self.pixel_mouse = end == 'h';
+            }
             _ => {}
         }
     }
@@ -374,6 +380,8 @@ fn command(start: &Start, pane: u64) -> CommandBuilder {
         Start::Last => command.cwd(&home),
     }
     command.env("QUANTIKA_APP", "1");
+    // It says where the mouse is in pixels, when asked.
+    command.env("QUANTIKA_PIXEL_MOUSE", "1");
     command.env("QUANTIKA_PANE", pane.to_string());
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
