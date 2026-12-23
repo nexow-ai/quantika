@@ -17,6 +17,7 @@ pub mod oanda;
 pub mod options;
 pub mod store;
 pub mod ticks;
+pub mod tiles;
 pub mod ws;
 pub mod yahoo;
 
