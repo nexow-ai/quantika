@@ -191,7 +191,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `terminal` | Terminal | A shell in the project's folder |
 | `claude` | Claude Code | Anthropic's coding agent, on this project |
-| `agent` | Other agent | Other coding agents' CLIs |
+| `agent` | Other agent | Codex, OpenCode and more coding agents |
 | `widget` | Widget | Charts an agent makes for this project |
 | `system` | System | What the machine and Quantika are using |
 
