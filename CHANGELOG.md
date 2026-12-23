@@ -4,6 +4,18 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.2...v0.29.0-dev.3) (2026-12-23)
+
+### Features
+
+* **cli:** add the Markets pane, the library as a list, a heat map and a map ([fe3a578](https://github.com/nexow-ai/quantika/commit/fe3a578e8473218c560e26483d6e41d1441b9db1))
+* **cli:** correlate a library group as well as the watchlist ([9dcbfe9](https://github.com/nexow-ai/quantika/commit/9dcbfe92be825d1e5b4c993bfd6199c3729733f9))
+
+### Bug Fixes
+
+* **cli:** send a flag's second cell again once the flag is gone ([c5f765d](https://github.com/nexow-ai/quantika/commit/c5f765dc98d5e753cda3fcc0ee50161f31928419))
+* **cli:** show what a source's thread runs into in the footer ([8e0ab1f](https://github.com/nexow-ai/quantika/commit/8e0ab1fca105b86fe7d210d4f6e6f2f406d4ba81))
+
 ## [0.29.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.1...v0.29.0-dev.2) (2026-12-23)
 
 ### Bug Fixes
