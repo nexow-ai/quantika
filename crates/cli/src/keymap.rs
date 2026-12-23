@@ -72,6 +72,11 @@ pub struct Command {
 }
 
 impl Command {
+    /// The same command, shown with these keys.
+    const fn keyed(self, keys: &'static str) -> Command {
+        Command { keys, ..self }
+    }
+
     /// The command as the F1 list and the popovers show it.
     pub fn item(&self) -> String {
         row(self.name, self.keys)
@@ -247,9 +252,9 @@ pub const COMMANDS: &[Command] = &[
     open("Open the live run", "live"),
     open("Open an OANDA account", "account"),
     open("Open the portfolio: what the accounts hold", "portfolio"),
-    open("New terminal", "terminal"),
-    open("New Claude Code", "claude"),
-    open("New coding agent: pick one", "agent"),
+    open("New terminal", "terminal").keyed("Alt+T 1"),
+    open("New Claude Code", "claude").keyed("Alt+T 2"),
+    open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
 
