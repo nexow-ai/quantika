@@ -6,9 +6,13 @@ use quantika_core::time::{DAY, SECOND};
 use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use serde_json::Value;
 
-use crate::History;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+
 use crate::catalog::Watch;
 use crate::library::{self, Category};
+use crate::options::{Chain, Contract};
+use crate::{History, escape};
 
 /// The watchlist's groups, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -207,6 +211,9 @@ pub fn group(symbol: &str) -> Group {
             (Category::Commodities, "energy") => Group::Energy,
             (Category::Commodities, _) => Group::Agriculture,
             (Category::Futures, _) => Group::Futures,
+            (Category::Options, _) if symbol.starts_with('^') => Group::Indices,
+            (Category::Options, _) => Group::Stocks,
+            (Category::Economy, _) => Group::Rates,
             (Category::Crypto | Category::CryptoFutures, _) => Group::Crypto,
             (Category::CryptoOptions | Category::Memes, _) => Group::Crypto,
             (Category::Stocks | Category::Etfs, _) => Group::Stocks,
@@ -240,18 +247,6 @@ pub fn fx_symbol(from: &str, to: &str) -> String {
 
 fn get(url: &str) -> Result<Value, String> {
     crate::get(url, "Yahoo")
-}
-
-/// `symbol` as a URL takes it: `^GSPC`, `GC=F` and `M&M.NS` have characters that mean something there.
-fn escape(symbol: &str) -> String {
-    (symbol.bytes())
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => {
-                char::from(byte).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
 }
 
 // --- History ---
@@ -634,6 +629,300 @@ fn parse_spark(json: &Value, watch: &[Watch], now: u64, timeframe: usize) -> Vec
         .collect()
 }
 
+// --- With a crumb: quotes, options, search ---
+
+/// Yahoo's cookies and the crumb that goes with them, for what it answers only with both.
+static SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+fn session() -> Result<(String, String), String> {
+    // Held while one is asked for, so threads wanting one at once ask once.
+    let mut held = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(session) = held.as_ref() {
+        return Ok(session.clone());
+    }
+    let jar = crate::curl_out(&["-c", "-", "-o", "/dev/null", "https://fc.yahoo.com/"])
+        .map_err(|err| format!("Yahoo: {err}"))?;
+    let cookie = cookies(&String::from_utf8_lossy(&jar)).ok_or("Yahoo gave no cookie")?;
+    let header = format!("Cookie: {cookie}");
+    let crumb = crate::curl_out(&[
+        "-H",
+        &header,
+        "https://query1.finance.yahoo.com/v1/test/getcrumb",
+    ])
+    .map_err(|err| format!("Yahoo: {err}"))?;
+    let crumb = String::from_utf8_lossy(&crumb).trim().to_owned();
+    if crumb.is_empty() || crumb.len() > 64 || crumb.contains(['<', '{', ' ']) {
+        let said: String = crumb.chars().take(80).collect();
+        return Err(format!("Yahoo gave no crumb: {said}"));
+    }
+    *held = Some((cookie, crumb));
+    Ok(held.clone().unwrap_or_default())
+}
+
+/// The cookies of a jar as curl writes it, as a request sends them: `A3=…; B=…`.
+fn cookies(jar: &str) -> Option<String> {
+    let all: Vec<String> = (jar.lines())
+        .filter_map(|line| {
+            // HttpOnly cookies' lines start like comments.
+            let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                [_, _, _, _, _, name, value] if !line.starts_with('#') => {
+                    Some(format!("{name}={value}"))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    (!all.is_empty()).then(|| all.join("; "))
+}
+
+/// Whether Yahoo turned the crumb away, under whichever of its answers' names.
+fn unauthorized(json: &Value) -> bool {
+    let objects = json
+        .as_object()
+        .into_iter()
+        .flat_map(|object| object.values());
+    objects
+        .into_iter()
+        .any(|answer| answer["error"]["code"] == "Unauthorized")
+}
+
+/// `url`'s answer, asked with a crumb: a new one if Yahoo turns the one it has away.
+fn crumbed(url: &str) -> Result<Value, String> {
+    for _ in 0..2 {
+        let (cookie, crumb) = session()?;
+        let joined = if url.contains('?') { '&' } else { '?' };
+        let url = format!("{url}{joined}crumb={}", escape(&crumb));
+        let json = crate::curl(&["-H", &format!("Cookie: {cookie}"), &url], "Yahoo")?;
+        if !unauthorized(&json) {
+            return Ok(json);
+        }
+        *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+    Err("Yahoo turned away a new crumb too".into())
+}
+
+/// Where a symbol is now, as Yahoo's quotes have it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub symbol: String,
+    pub name: String,
+    /// Its prices': `GBp` is pence.
+    pub currency: String,
+    pub price: f64,
+    /// Since the last close, in percent.
+    pub change: f64,
+    pub decimals: usize,
+    /// Today's, in units.
+    pub volume: Option<f64>,
+    /// What all its shares are worth, in its currency's units.
+    pub market_cap: Option<f64>,
+    pub year_low: Option<f64>,
+    pub year_high: Option<f64>,
+    /// Its price over its last year's earnings.
+    pub pe: Option<f64>,
+    /// `EQUITY`, `ETF`, `INDEX`, `CURRENCY`, `FUTURE`, `CRYPTOCURRENCY`…
+    pub kind: String,
+    pub exchange: String,
+}
+
+/// What Yahoo has now of each of `symbols` it knows, in their order.
+pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
+    let mut all = Vec::with_capacity(symbols.len());
+    for chunk in symbols.chunks(50) {
+        let escaped: Vec<String> = chunk.iter().map(|symbol| escape(symbol)).collect();
+        let url = format!(
+            "https://query1.finance.yahoo.com/v7/finance/quote?symbols={}",
+            escaped.join(",")
+        );
+        let found = parse_quote(&crumbed(&url)?);
+        all.extend(
+            chunk
+                .iter()
+                .filter_map(|s| found.iter().find(|f| f.symbol == *s).cloned()),
+        );
+    }
+    Ok(all)
+}
+
+fn parse_quote(json: &Value) -> Vec<Snapshot> {
+    let number = |row: &Value, key: &str| row[key].as_f64().filter(|n| n.is_finite());
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_owned();
+    (crate::rows(&json["quoteResponse"]["result"]).iter())
+        .filter_map(|row| {
+            Some(Snapshot {
+                symbol: row["symbol"].as_str()?.to_owned(),
+                name: (row["longName"].as_str().or(row["shortName"].as_str()))
+                    .unwrap_or("")
+                    .to_owned(),
+                currency: text(row, "currency"),
+                price: number(row, "regularMarketPrice")?,
+                change: number(row, "regularMarketChangePercent").unwrap_or(0.0),
+                decimals: row["priceHint"].as_u64().unwrap_or(2).min(6) as usize,
+                volume: number(row, "regularMarketVolume"),
+                market_cap: number(row, "marketCap"),
+                year_low: number(row, "fiftyTwoWeekLow"),
+                year_high: number(row, "fiftyTwoWeekHigh"),
+                pe: number(row, "trailingPE"),
+                kind: text(row, "quoteType"),
+                exchange: text(row, "fullExchangeName"),
+            })
+        })
+        .collect()
+}
+
+/// When the options of a day Yahoo names by its midnight expire.
+// ponytail: 4pm in New York in winter, an hour late in summer; a time zone table if it matters.
+const CLOSE: Ts = 21 * 3600 * SECOND;
+
+/// The days `symbol`'s options expire, the soonest first: none if it has none.
+pub fn expiries(symbol: &str) -> Result<Vec<Ts>, String> {
+    Ok(page(symbol, None)?.1)
+}
+
+/// The options on `symbol`: of `expiry` only, or of every expiry, asked for four at a time.
+pub fn chain(symbol: &str, expiry: Option<Ts>) -> Result<Chain, String> {
+    let (first, expiries) = match expiry {
+        Some(expiry) => page(symbol, Some(expiry))?,
+        None => page(symbol, None)?,
+    };
+    let mut contracts = first.contracts;
+    if expiry.is_none() {
+        let rest: Vec<Ts> = (expiries.iter().copied())
+            .filter(|at| !contracts.iter().any(|c| c.expiry == *at))
+            .collect();
+        for four in rest.chunks(4) {
+            let pages = thread::scope(|scope| {
+                let asked: Vec<_> = (four.iter())
+                    .map(|&at| scope.spawn(move || page(symbol, Some(at))))
+                    .collect();
+                (asked.into_iter())
+                    .map(|asked| {
+                        asked
+                            .join()
+                            .unwrap_or_else(|_| Err("its thread failed".into()))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for page in pages {
+                contracts.extend(page?.0.contracts);
+            }
+        }
+    }
+    if contracts.is_empty() && expiries.is_empty() {
+        return Err(format!("Yahoo has no options on {symbol}"));
+    }
+    let mut chain = Chain::new(first.price, &first.currency, contracts);
+    // Every expiry, not only those asked for.
+    chain.expiries = expiries;
+    Ok(chain.only(expiry))
+}
+
+/// The options of one of `symbol`'s expiries, the soonest's with none, and when they all are.
+fn page(symbol: &str, expiry: Option<Ts>) -> Result<(Chain, Vec<Ts>), String> {
+    let date = expiry.map_or(String::new(), |at| {
+        format!("?date={}", at.div_euclid(DAY) * DAY / SECOND)
+    });
+    let url = format!(
+        "https://query2.finance.yahoo.com/v7/finance/options/{}{date}",
+        escape(symbol)
+    );
+    let json = crumbed(&url)?;
+    let result = &json["optionChain"]["result"][0];
+    if result.is_null() {
+        let said = json["optionChain"]["error"]["description"].as_str();
+        return Err(format!("Yahoo: {}", said.unwrap_or("no such symbol")));
+    }
+    Ok(parse_page(result))
+}
+
+fn parse_page(result: &Value) -> (Chain, Vec<Ts>) {
+    let quote = &result["quote"];
+    let price = quote["regularMarketPrice"].as_f64().unwrap_or(0.0);
+    let currency = quote["currency"].as_str().unwrap_or("USD");
+    let expiries: Vec<Ts> = (crate::rows(&result["expirationDates"]).iter())
+        .filter_map(|at| Some(at.as_i64()? * SECOND + CLOSE))
+        .collect();
+    let options = &result["options"][0];
+    let number = |row: &Value, key: &str| row[key].as_f64().filter(|n| n.is_finite());
+    let contracts = [("calls", true), ("puts", false)]
+        .into_iter()
+        .flat_map(|(side, call)| {
+            (crate::rows(&options[side]).iter()).filter_map(move |row| {
+                let at = row["expiration"].as_i64()?;
+                Some(Contract {
+                    symbol: row["contractSymbol"].as_str()?.to_owned(),
+                    expiry: at.div_euclid(86_400) * DAY + CLOSE,
+                    strike: number(row, "strike")?,
+                    call,
+                    // None bid is 0.
+                    bid: number(row, "bid").filter(|bid| *bid > 0.0),
+                    ask: number(row, "ask").filter(|ask| *ask > 0.0),
+                    last: number(row, "lastPrice").filter(|last| *last > 0.0),
+                    mark: None,
+                    iv: number(row, "impliedVolatility").filter(|iv| *iv > 0.0),
+                    volume: number(row, "volume"),
+                    open_interest: number(row, "openInterest"),
+                    underlying: price,
+                    greeks: None,
+                })
+            })
+        });
+    let chain = Chain::new(price, currency, contracts.collect());
+    (chain, expiries)
+}
+
+/// A symbol Yahoo found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub symbol: String,
+    pub name: String,
+    /// `EQUITY`, `ETF`, `INDEX`…
+    pub kind: String,
+    pub exchange: String,
+    pub sector: String,
+}
+
+/// What Yahoo finds for `text`: symbols and names.
+pub fn search(text: &str) -> Result<Vec<Found>, String> {
+    let url = format!(
+        "https://query1.finance.yahoo.com/v1/finance/search?q={}&quotesCount=20&newsCount=0",
+        escape(text)
+    );
+    Ok(parse_search(&get(&url)?))
+}
+
+fn parse_search(json: &Value) -> Vec<Found> {
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_owned();
+    (crate::rows(&json["quotes"]).iter())
+        .filter_map(|row| {
+            Some(Found {
+                symbol: row["symbol"].as_str()?.to_owned(),
+                name: (row["longname"].as_str().or(row["shortname"].as_str()))
+                    .unwrap_or("")
+                    .to_owned(),
+                kind: text(row, "quoteType"),
+                exchange: text(row, "exchDisp"),
+                sector: text(row, "sector"),
+            })
+        })
+        .collect()
+}
+
+/// The symbols trending in a country, as Yahoo has them: `US`, `GB`, `JP`.
+pub fn trending(country: &str) -> Result<Vec<String>, String> {
+    let url = format!(
+        "https://query1.finance.yahoo.com/v1/finance/trending/{}?count=25",
+        escape(country)
+    );
+    let json = get(&url)?;
+    let quotes = &json["finance"]["result"][0]["quotes"];
+    Ok((crate::rows(quotes).iter())
+        .filter_map(|row| Some(row["symbol"].as_str()?.to_owned()))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -648,6 +937,94 @@ mod tests {
                 name: name.into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_jar_s_cookies_are_sent_back_http_only_too() {
+        let jar = "# Netscape HTTP Cookie File\n\n#HttpOnly_.yahoo.com\tTRUE\t/\tTRUE\t1798000000\tA3\td=AQAB\n\
+                   .yahoo.com\tTRUE\t/\tFALSE\t0\tB\tx1\n";
+        assert_eq!(cookies(jar).unwrap(), "A3=d=AQAB; B=x1");
+        assert_eq!(cookies("# Netscape HTTP Cookie File\n"), None);
+    }
+
+    #[test]
+    fn a_crumb_turned_away_is_seen_under_any_answer() {
+        let error = json!({"code": "Unauthorized", "description": "Invalid Crumb"});
+        assert!(unauthorized(
+            &json!({"finance": {"result": null, "error": error}})
+        ));
+        assert!(unauthorized(
+            &json!({"optionChain": {"result": [], "error": error}})
+        ));
+        assert!(!unauthorized(
+            &json!({"quoteResponse": {"result": [], "error": null}})
+        ));
+    }
+
+    #[test]
+    fn quotes_have_their_market_s_size_and_range() {
+        let json = json!({"quoteResponse": {"result": [
+            {"symbol": "SHEL.L", "currency": "GBp", "regularMarketPrice": 2741.5,
+                "regularMarketChangePercent": -0.4, "regularMarketVolume": 9.1e6,
+                "marketCap": 1.6e11, "fiftyTwoWeekLow": 2300.0, "fiftyTwoWeekHigh": 2950.0,
+                "shortName": "SHELL PLC", "longName": "Shell plc", "priceHint": 2,
+                "quoteType": "EQUITY", "fullExchangeName": "LSE"},
+            {"symbol": "NOPRICE"}]}});
+        let got = parse_quote(&json);
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].name.as_str(), got[0].currency.as_str()),
+            ("Shell plc", "GBp")
+        );
+        assert_eq!(
+            (got[0].market_cap, got[0].pe, got[0].year_high),
+            (Some(1.6e11), None, Some(2950.0))
+        );
+    }
+
+    #[test]
+    fn an_options_page_is_its_expiry_s_contracts_and_every_expiry() {
+        let json = json!({"underlyingSymbol": "SPY", "expirationDates": [1798070400, 1798243200],
+            "quote": {"regularMarketPrice": 719.5, "currency": "USD"},
+            "options": [{"expirationDate": 1798070400,
+                "calls": [{"contractSymbol": "SPY261224C00719000", "strike": 719.0, "lastPrice": 2.1,
+                    "bid": 2.0, "ask": 2.2, "volume": 900, "openInterest": 4000,
+                    "impliedVolatility": 0.12, "expiration": 1798070400}],
+                "puts": [{"contractSymbol": "SPY261224P00719000", "strike": 719.0, "lastPrice": 0,
+                    "bid": 0, "ask": 1.5, "impliedVolatility": 0.00001, "expiration": 1798070400}]}]});
+        let (chain, expiries) = parse_page(&json);
+        assert_eq!(expiries.len(), 2);
+        assert_eq!(quantika_core::time::fmt_ts(expiries[0]), "2026-12-24 21:00");
+        assert_eq!(chain.expiries, expiries[..1]);
+        let [call, put] = &chain.contracts[..] else {
+            panic!("{chain:?}")
+        };
+        assert!(call.call && !put.call);
+        assert_eq!(
+            (call.bid, call.iv, call.underlying),
+            (Some(2.0), Some(0.12), 719.5)
+        );
+        assert_eq!((put.bid, put.last, put.ask), (None, None, Some(1.5)));
+        // Implied volatility of nothing is none.
+        assert!(put.iv.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn found_symbols_have_their_names_and_kinds() {
+        let json = json!({"quotes": [{"symbol": "RHM.DE", "shortname": "RHEINMETALL AG",
+            "longname": "Rheinmetall AG", "exchDisp": "XETRA", "quoteType": "EQUITY",
+            "sector": "Industrials"}, {"index": "quotes"}]});
+        let got = parse_search(&json);
+        assert_eq!(
+            got,
+            [Found {
+                symbol: "RHM.DE".into(),
+                name: "Rheinmetall AG".into(),
+                kind: "EQUITY".into(),
+                exchange: "XETRA".into(),
+                sector: "Industrials".into(),
+            }]
+        );
     }
 
     #[test]

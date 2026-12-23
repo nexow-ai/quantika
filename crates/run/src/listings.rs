@@ -7,7 +7,8 @@ use quantika_core::time::{DAY, fmt_date, now, parse_date};
 use quantika_data::binance::{self, Market};
 use quantika_data::options::{Chain, Contract};
 use quantika_data::yahoo::format_price;
-use quantika_data::{Ticker, binance_options, deribit, dex, hyperliquid};
+use quantika_data::yahoo::{self, Found, Snapshot};
+use quantika_data::{Ticker, binance_options, curves, deribit, dex, economy, hyperliquid};
 use serde_json::{Value, json};
 
 use crate::commands::split_symbol;
@@ -16,10 +17,19 @@ use crate::{json_or_text, say};
 pub const TICKERS_USAGE: &str = "tickers VENUE [--json]
          All a venue trades, the busiest first: price, change and dollars traded in 24 hours, and
          perpetuals' funding a year and open interest. binance, binance-usdm, hyperliquid,
-         deribit, or dex for the pools trending on every chain (dex:solana for one's).";
+         deribit, or dex for the pools trending on every chain (dex:solana for one's); curve
+         for every government bond yield and its change in a day, econ for every country's
+         figures and their change in a year.";
 pub const OPTIONS_USAGE: &str = "options SYMBOL [--expiry YYYY-MM-DD] [--json]
          The options on SYMBOL: each expiry's implied volatility and open interest, or with
-         --expiry its contracts. binance:BTCUSDT has Binance's, deribit:BTC-PERPETUAL Deribit's.";
+         --expiry its contracts. binance:BTCUSDT has Binance's, deribit:BTC-PERPETUAL Deribit's,
+         and Yahoo has US stocks', funds' and indices': SPY, ^SPX.";
+pub const QUOTE_USAGE: &str = "quote SYMBOL… [--json]
+         Where Yahoo's symbols are now: price, change today, volume, market value, the year's
+         range and price to earnings.";
+pub const SEARCH_USAGE: &str = "search [TEXT] [--region US] [--json]
+         The symbols Yahoo finds for TEXT, a name or a symbol, or with none those trending in a
+         country.";
 
 /// Everything `venue` trades, or `dex:solana`'s trending pools.
 pub fn tickers(venue: &str) -> Result<Vec<Ticker>, String> {
@@ -29,6 +39,8 @@ pub fn tickers(venue: &str) -> Result<Vec<Ticker>, String> {
     match venue.split_once(':').unwrap_or((venue, "")) {
         (hyperliquid::VENUE, "") => hyperliquid::tickers(),
         (deribit::VENUE, "") => deribit::tickers(),
+        (curves::VENUE, "") => curves::tickers(),
+        (economy::VENUE, "") => economy::tickers(),
         (dex::VENUE, "") => {
             let mut all = Vec::new();
             for (chain, _) in dex::CHAINS {
@@ -46,7 +58,7 @@ pub fn tickers(venue: &str) -> Result<Vec<Ticker>, String> {
 }
 
 /// The options on what `given` names, a coin of Deribit's or a pair of Binance's by any of their
-/// contracts: of `expiry` only, or of all.
+/// contracts, or a symbol of Yahoo's: of `expiry` only, or of all.
 pub fn chain(given: &str, expiry: Option<Ts>) -> Result<Chain, String> {
     let (venue, symbol) = split_symbol(given)?;
     let base = symbol.split('-').next().unwrap_or(symbol);
@@ -56,10 +68,20 @@ pub fn chain(given: &str, expiry: Option<Ts>) -> Result<Chain, String> {
             binance_options::chain(&format!("{base}USDT"), expiry)
         }
         None if venue == deribit::VENUE => deribit::chain(base, expiry),
+        None if venue == yahoo::VENUE => yahoo::chain(symbol, expiry),
         None => Err(format!(
-            "{given}: options are on Deribit's coins, like deribit:BTC-PERPETUAL, and Binance's \
-             pairs, like binance:BTCUSDT"
+            "{given}: options are on Deribit's coins, like deribit:BTC-PERPETUAL, Binance's \
+             pairs, like binance:BTCUSDT, and Yahoo's symbols, like SPY"
         )),
+    }
+}
+
+/// When the options on what `given` names expire, the soonest first: from one request where
+/// Yahoo's are asked for one at a time.
+pub fn expiries(given: &str) -> Result<Vec<Ts>, String> {
+    match split_symbol(given)? {
+        (yahoo::VENUE, symbol) => yahoo::expiries(symbol),
+        _ => Ok(chain(given, None)?.expiries),
     }
 }
 
@@ -120,16 +142,19 @@ pub fn run_options(args: &[String]) -> Result<(), String> {
         }
         _ => return Err(format!("usage: quantika-cli {OPTIONS_USAGE}")),
     };
-    let mut chain = chain(symbol, None)?;
-    if let Some(day) = expiry {
-        // Named by its date, as people do: it's at an hour of it.
-        let at = (chain.expiries.iter().copied()).find(|at| fmt_date(*at) == fmt_date(day));
-        let at = at.ok_or_else(|| {
-            let dates: Vec<_> = chain.expiries.iter().map(|at| fmt_date(*at)).collect();
-            format!("nothing expires then: {}", dates.join(", "))
-        })?;
-        chain = self::chain(symbol, Some(at))?;
-    }
+    let chain = match expiry {
+        None => chain(symbol, None)?,
+        Some(day) => {
+            let expiries = expiries(symbol)?;
+            // Named by its date, as people do: it's at an hour of it.
+            let at = (expiries.iter().copied()).find(|at| fmt_date(*at) == fmt_date(day));
+            let at = at.ok_or_else(|| {
+                let dates: Vec<_> = expiries.iter().map(|at| fmt_date(*at)).collect();
+                format!("nothing expires then: {}", dates.join(", "))
+            })?;
+            self::chain(symbol, Some(at))?
+        }
+    };
     match (as_json, expiry) {
         (true, _) => say(chain_json(symbol, &chain)),
         (false, None) => say(expiries_text(&chain).trim_end()),
@@ -219,6 +244,141 @@ fn contracts_text(chain: &Chain) -> String {
         text += &format!("{} {strike:>10} {}\n", side(call), side(put));
     }
     text
+}
+
+pub fn run_quote(args: &[String]) -> Result<(), String> {
+    let (as_json, symbols) = json_or_text(args);
+    if symbols.is_empty() || symbols.iter().any(|s| s.starts_with("--")) {
+        return Err(format!("usage: quantika-cli {QUOTE_USAGE}"));
+    }
+    for symbol in &symbols {
+        if split_symbol(symbol)?.0 != yahoo::VENUE {
+            return Err(format!(
+                "{symbol}: quotes are Yahoo's; tickers lists a venue's"
+            ));
+        }
+    }
+    let symbols: Vec<&str> = symbols.iter().map(String::as_str).collect();
+    let found = yahoo::quote(&symbols)?;
+    let missing: Vec<_> = (symbols.iter())
+        .filter(|s| !found.iter().any(|f| f.symbol == **s))
+        .collect();
+    if found.is_empty() {
+        return Err(format!("Yahoo has no quote of {}", symbols.join(", ")));
+    }
+    match as_json {
+        true => say(quotes_json(&found))?,
+        false => say(quotes_text(&found).trim_end())?,
+    }
+    match missing.is_empty() {
+        true => Ok(()),
+        false => {
+            let missing: Vec<_> = missing.iter().map(|s| s.to_string()).collect();
+            Err(format!("Yahoo has no quote of {}", missing.join(", ")))
+        }
+    }
+}
+
+fn quotes_json(found: &[Snapshot]) -> Value {
+    (found.iter())
+        .map(|q| {
+            json!({"symbol": q.symbol, "name": q.name, "currency": q.currency, "price": q.price,
+                "change": q.change, "volume": q.volume, "market_cap": q.market_cap,
+                "year_low": q.year_low, "year_high": q.year_high, "pe": q.pe, "kind": q.kind,
+                "exchange": q.exchange})
+        })
+        .collect()
+}
+
+fn quotes_text(found: &[Snapshot]) -> String {
+    let width = (found.iter().map(|q| q.symbol.chars().count()).max())
+        .unwrap_or(0)
+        .max(6);
+    let mut text = format!(
+        "{:<width$} {:>12} {:<4} {:>8} {:>8} {:>8} {:>23} {:>6}\n",
+        "symbol", "price", "ccy", "today", "volume", "value", "year's range", "p/e"
+    );
+    for q in found {
+        let price = |p: Option<f64>| p.map_or("".into(), |p| format_price(p, q.decimals));
+        let range = match (q.year_low, q.year_high) {
+            (None, None) => String::new(),
+            (low, high) => format!("{} - {}", price(low), price(high)),
+        };
+        let line = format!(
+            "{:<width$} {:>12} {:<4} {:>+7.2}% {:>8} {:>8} {:>23} {:>6} {}",
+            q.symbol,
+            format_price(q.price, q.decimals),
+            q.currency,
+            q.change,
+            q.volume.map_or("".into(), compact),
+            q.market_cap.map_or("".into(), compact),
+            range,
+            q.pe.map_or("".into(), |pe| format!("{pe:.1}")),
+            q.name
+        );
+        text += line.trim_end();
+        text.push('\n');
+    }
+    text
+}
+
+pub fn run_search(args: &[String]) -> Result<(), String> {
+    let (as_json, rest) = json_or_text(args);
+    let (mut country, mut words) = ("US".to_owned(), Vec::new());
+    let mut rest = rest.into_iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--region" => country = rest.next().ok_or("--region what?")?.to_uppercase(),
+            flag if flag.starts_with("--") => return Err(format!("search has no option {flag}")),
+            _ => words.push(word),
+        }
+    }
+    let found = match words.is_empty() {
+        true => {
+            let symbols = yahoo::trending(&country)?;
+            let symbols: Vec<&str> = symbols.iter().map(String::as_str).collect();
+            let quoted = yahoo::quote(&symbols)?;
+            (quoted.into_iter())
+                .map(|q| Found {
+                    symbol: q.symbol,
+                    name: q.name,
+                    kind: q.kind,
+                    exchange: q.exchange,
+                    sector: String::new(),
+                })
+                .collect()
+        }
+        false => yahoo::search(&words.join(" "))?,
+    };
+    if found.is_empty() {
+        return Err(match words.is_empty() {
+            true => format!("nothing trends in {country} on Yahoo now"),
+            false => format!("Yahoo finds nothing for {}", words.join(" ")),
+        });
+    }
+    match as_json {
+        true => say(Value::from_iter(found.iter().map(|f| {
+            json!({"symbol": f.symbol, "name": f.name, "kind": f.kind, "exchange": f.exchange,
+                "sector": f.sector})
+        }))),
+        false => {
+            let width = (found.iter().map(|f| f.symbol.chars().count()).max()).unwrap_or(0);
+            let lines: Vec<String> = (found.iter())
+                .map(|f| {
+                    let line = format!(
+                        "{:<width$}  {:<14} {:<12} {} {}",
+                        f.symbol,
+                        f.kind.to_lowercase(),
+                        f.exchange,
+                        f.name,
+                        f.sector
+                    );
+                    line.trim_end().to_owned()
+                })
+                .collect();
+            say(lines.join("\n"))
+        }
+    }
 }
 
 #[cfg(test)]

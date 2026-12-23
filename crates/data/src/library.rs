@@ -14,16 +14,20 @@ pub enum Category {
     Forex,
     Commodities,
     Futures,
+    /// Options on stocks, funds and indices: each with its underlying's symbol.
+    Options,
     Volatility,
     Crypto,
     CryptoFutures,
     /// Coins, and what else there is on their exchanges, with options: each by what they're on.
     CryptoOptions,
     Memes,
+    /// Each country's figures: its rate, inflation, jobs, growth and debt.
+    Economy,
 }
 
 impl Category {
-    pub const ALL: [Category; 12] = [
+    pub const ALL: [Category; 14] = [
         Category::Indices,
         Category::Stocks,
         Category::Etfs,
@@ -31,11 +35,13 @@ impl Category {
         Category::Forex,
         Category::Commodities,
         Category::Futures,
+        Category::Options,
         Category::Volatility,
         Category::Crypto,
         Category::CryptoFutures,
         Category::CryptoOptions,
         Category::Memes,
+        Category::Economy,
     ];
 
     /// What the table and the command line call it.
@@ -48,11 +54,13 @@ impl Category {
             Category::Forex => "forex",
             Category::Commodities => "commodities",
             Category::Futures => "futures",
+            Category::Options => "options",
             Category::Volatility => "volatility",
             Category::Crypto => "crypto",
             Category::CryptoFutures => "crypto-futures",
             Category::CryptoOptions => "crypto-options",
             Category::Memes => "memes",
+            Category::Economy => "economy",
         }
     }
 
@@ -70,11 +78,13 @@ impl Category {
             Category::Forex => ("↔", "Forex"),
             Category::Commodities => ("◆", "Commodities"),
             Category::Futures => ("◎", "Futures"),
+            Category::Options => ("Δ", "Options"),
             Category::Volatility => ("≋", "Volatility"),
             Category::Crypto => ("₿", "Crypto"),
             Category::CryptoFutures => ("∞", "Crypto futures"),
             Category::CryptoOptions => ("Θ", "Crypto options"),
             Category::Memes => ("☻", "Meme coins"),
+            Category::Economy => ("¤", "Economy"),
         }
     }
 }
@@ -123,7 +133,7 @@ impl Market {
 
 /// The regions, in the order they're shown: a country's code, which its flag comes from, or a
 /// kind or a venue with an icon of its own; then its name.
-const REGIONS: [(&str, &str, &str); 84] = [
+const REGIONS: [(&str, &str, &str); 95] = [
     ("world", "🌐", "World"),
     ("US", "", "United States"),
     ("GB", "", "United Kingdom"),
@@ -163,6 +173,15 @@ const REGIONS: [(&str, &str, &str); 84] = [
     ("EE", "", "Estonia"),
     ("LV", "", "Latvia"),
     ("LT", "", "Lithuania"),
+    ("BG", "", "Bulgaria"),
+    ("HR", "", "Croatia"),
+    ("SI", "", "Slovenia"),
+    ("SK", "", "Slovakia"),
+    ("RS", "", "Serbia"),
+    ("MK", "", "North Macedonia"),
+    ("LU", "", "Luxembourg"),
+    ("CY", "", "Cyprus"),
+    ("MT", "", "Malta"),
     ("UA", "", "Ukraine"),
     ("RU", "", "Russia"),
     ("KZ", "", "Kazakhstan"),
@@ -188,12 +207,14 @@ const REGIONS: [(&str, &str, &str); 84] = [
     ("NG", "", "Nigeria"),
     ("KE", "", "Kenya"),
     ("MA", "", "Morocco"),
+    ("DZ", "", "Algeria"),
     ("GH", "", "Ghana"),
     ("AR", "", "Argentina"),
     ("CL", "", "Chile"),
     ("CO", "", "Colombia"),
     ("PE", "", "Peru"),
     ("UY", "", "Uruguay"),
+    ("CR", "", "Costa Rica"),
     ("metals", "◆", "Metals"),
     ("energy", "ϟ", "Energy"),
     ("grains", "♣", "Grains"),
@@ -209,6 +230,13 @@ const REGIONS: [(&str, &str, &str); 84] = [
     ("deribit", "◐", "Deribit"),
     ("dex", "◌", "DEX"),
 ];
+
+/// The countries' codes, and the euro area's, `EU`: the regions with a flag.
+pub fn countries() -> impl Iterator<Item = &'static str> {
+    (REGIONS.iter())
+        .filter(|(_, icon, _)| icon.is_empty())
+        .map(|(code, _, _)| *code)
+}
 
 /// A region's icon, a country's flag, and its name. One not known is its own name.
 pub fn region(code: &str) -> (String, &str) {
