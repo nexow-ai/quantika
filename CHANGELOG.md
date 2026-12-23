@@ -4,35 +4,18 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
-## [0.34.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.34.0-dev.2...v0.34.0-dev.3) (2026-12-23)
+## [0.34.0](https://github.com/nexow-ai/quantika/compare/v0.33.0...v0.34.0) (2026-12-23)
 
 ### Features
 
-* **cli:** add Kwami, an AI that knows and works Quantika ([425958d](https://github.com/nexow-ai/quantika/commit/425958dd55d277a55fb609ae621b9c2e1f361b13))
+* **cli:** add kalipso's pane keys ([96fa7a0](https://github.com/nexow-ai/quantika/commit/96fa7a0737cf38791a0c1db4756ecea66f157c15))
+* **cli:** pick a terminal, Claude Code or an agent by number in the grid ([c1be0a6](https://github.com/nexow-ai/quantika/commit/c1be0a6d172e27224dac9b182e4059dce9970327))
+* **desktop:** add kalipso's window keys ([df780ab](https://github.com/nexow-ai/quantika/commit/df780abad3fb0f091a9f4d2cbab565dfae68b842))
 
-### Bug Fixes
+### Chores
 
-* **cli:** fit five cards a row and keep the tabs in sight above the grid ([4ae574a](https://github.com/nexow-ai/quantika/commit/4ae574aada2148795b9703f34a08f199bc46d037))
-
-### Code Refactoring
-
-* **agents:** share the Claude sign-in and the curl config quoting ([9cb6225](https://github.com/nexow-ai/quantika/commit/9cb62250611ff15e3824ceb81d4414c0567e3f87))
-* **cli:** build quantika-cli's help in a function ([869e137](https://github.com/nexow-ai/quantika/commit/869e137492ed3a8a9eb3fb21078d57c44bdd00f0))
-* **data:** let ws::connect take a request with headers ([bb48576](https://github.com/nexow-ai/quantika/commit/bb48576ee0708451820be63266d602a14a98ae7d))
-
-### Documentation
-
-* add Kwami to the README's pane table ([ceac0a8](https://github.com/nexow-ai/quantika/commit/ceac0a8b823066b7c34b7057e224061f89fc5bc6))
-
-## [0.34.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.34.0-dev.1...v0.34.0-dev.2) (2026-12-23)
-
-### Features
-
-* **cli:** hand jobs to coding agents with app tell and a first prompt ([a520fb2](https://github.com/nexow-ai/quantika/commit/a520fb2581ea14c2100def8f19dd3de2fda10441))
-
-### Bug Fixes
-
-* **cli:** stop an agent's answer at a real-money prompt it opens ([dc9269b](https://github.com/nexow-ai/quantika/commit/dc9269bcfd9b0c6df5641b16c4618e49c7225f11))
+* merge dev into feat/kalipso-keys ([0f96528](https://github.com/nexow-ai/quantika/commit/0f96528c436dd6a0809bfebdacb49c65418d9b5b))
+* merge main into dev ([bd24d3b](https://github.com/nexow-ai/quantika/commit/bd24d3b0c65817798c08e86dcf2296ca53cef139))
 
 ## [0.34.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.33.0...v0.34.0-dev.1) (2026-12-23)
 
