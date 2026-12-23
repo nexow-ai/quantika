@@ -4,6 +4,19 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.5...v0.29.0-dev.6) (2026-12-23)
+
+### Features
+
+* **cli:** add the Calendar pane, this week's economic releases ([dadc3c9](https://github.com/nexow-ai/quantika/commit/dadc3c902a01afab3e119bc9816251666b18ae87))
+* **cli:** add the Economy pane, every country's figures and yield curves ([d9137b0](https://github.com/nexow-ai/quantika/commit/d9137b02e6cc6974f20ce3bfd073865e1de7e62f))
+* **cli:** add the News pane, headlines by country, symbol or search ([3cc7483](https://github.com/nexow-ai/quantika/commit/3cc748315fd505146ef04058ec1082a6f7c28c07))
+* **data:** keep a news search to the last week unless it names a span ([2a1997c](https://github.com/nexow-ai/quantika/commit/2a1997c819b060423b3bd71343bdc79d04d17d7a))
+
+### Bug Fixes
+
+* **cli:** chart an economy's figures weekly and as a line ([cc679ec](https://github.com/nexow-ai/quantika/commit/cc679ec65fb26df6579cc97768e5c6fbda5171ad))
+
 ## [0.29.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.4...v0.29.0-dev.5) (2026-12-23)
 
 ### Features
