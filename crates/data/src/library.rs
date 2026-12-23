@@ -123,7 +123,7 @@ impl Market {
 
 /// The regions, in the order they're shown: a country's code, which its flag comes from, or a
 /// kind or a venue with an icon of its own; then its name.
-const REGIONS: [(&str, &str, &str); 84] = [
+const REGIONS: [(&str, &str, &str); 95] = [
     ("world", "🌐", "World"),
     ("US", "", "United States"),
     ("GB", "", "United Kingdom"),
@@ -173,6 +173,15 @@ const REGIONS: [(&str, &str, &str); 84] = [
     ("PH", "", "Philippines"),
     ("VN", "", "Vietnam"),
     ("PK", "", "Pakistan"),
+    ("BG", "", "Bulgaria"),
+    ("HR", "", "Croatia"),
+    ("SI", "", "Slovenia"),
+    ("SK", "", "Slovakia"),
+    ("RS", "", "Serbia"),
+    ("MK", "", "North Macedonia"),
+    ("LU", "", "Luxembourg"),
+    ("CY", "", "Cyprus"),
+    ("MT", "", "Malta"),
     ("BD", "", "Bangladesh"),
     ("LK", "", "Sri Lanka"),
     ("IL", "", "Israel"),
@@ -198,12 +207,14 @@ const REGIONS: [(&str, &str, &str); 84] = [
     ("energy", "ϟ", "Energy"),
     ("grains", "♣", "Grains"),
     ("softs", "♠", "Softs"),
+    ("DZ", "", "Algeria"),
     ("livestock", "♞", "Livestock"),
     ("index", "∑", "Index futures"),
     ("rates", "%", "Rate futures"),
     ("currency", "↔", "Currency futures"),
     ("crypto", "₿", "Crypto futures"),
     ("binance", "◈", "Binance"),
+    ("CR", "", "Costa Rica"),
     ("binance-usdm", "◇", "Binance perpetuals"),
     ("hyperliquid", "◍", "Hyperliquid"),
     ("deribit", "◐", "Deribit"),
@@ -220,6 +231,13 @@ pub fn region(code: &str) -> (String, &str) {
 }
 
 /// A country's flag, by its two-letter code: two letters of the emoji alphabet flags are made of.
+/// The countries' codes, and the euro area's, `EU`: the regions with a flag.
+pub fn countries() -> impl Iterator<Item = &'static str> {
+    (REGIONS.iter())
+        .filter(|(_, icon, _)| icon.is_empty())
+        .map(|(code, _, _)| *code)
+}
+
 fn flag(code: &str) -> String {
     (code.bytes())
         .filter_map(|letter| char::from_u32(0x1F1E6 + u32::from(letter.checked_sub(b'A')?)))
