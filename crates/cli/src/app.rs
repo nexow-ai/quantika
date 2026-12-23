@@ -2545,10 +2545,7 @@ impl App {
                         .collect::<Result<_, _>>()?,
                 };
                 for key in keys {
-                    if let Some(title) = self.money_prompt() {
-                        return Err(format!("stopped at {title:?}, which only the user answers"));
-                    }
-                    self.press(key);
+                    self.press_asked(key)?;
                 }
             }
             "open" => {
@@ -2647,17 +2644,25 @@ impl App {
             Some(Modal::Confirm { .. }) => {
                 let yes = matches!(text.trim().to_lowercase().as_str(), "y" | "yes");
                 let key = KeyCode::Char(if yes { 'y' } else { 'n' });
-                self.press(KeyEvent::new(key, KeyModifiers::NONE));
-                return Ok(());
+                return self.press_asked(KeyEvent::new(key, KeyModifiers::NONE));
             }
             Some(Modal::Pick { .. } | Modal::Grid(_)) => {
                 for key in text.chars().map(typed) {
-                    self.press(key);
+                    self.press_asked(key)?;
                 }
             }
             _ => return Err("it asked nothing to answer".into()),
         }
-        self.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        self.press_asked(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    }
+
+    /// Presses `key` for a request through the socket, unless a prompt only the user answers is
+    /// open: an earlier key may have opened one, as Enter on a mainnet bot does.
+    fn press_asked(&mut self, key: KeyEvent) -> Result<(), String> {
+        if let Some(title) = self.money_prompt() {
+            return Err(format!("stopped at {title:?}, which only the user answers"));
+        }
+        self.press(key);
         Ok(())
     }
 
@@ -5008,6 +5013,27 @@ mod tests {
         );
         assert!(
             matches!(&rig.app.modal, Some(Modal::Input { input, .. }) if input.text().is_empty())
+        );
+    }
+
+    #[test]
+    fn an_answer_stops_at_a_prompt_for_real_money_that_it_opened() {
+        let mut rig = Rig::new("answered");
+        rig.show(json!({ "pane": "live" }));
+        let spec = rig.app.shared.live.spec.replace("--paper", "");
+        let mainnet = format!("{spec} --mainnet --budget 100 --max-drawdown 10");
+        bots::save(&rig.app.shared.root, "trend", &mainnet).unwrap();
+        // One answer picks the bot, starts it with Enter, and types into the prompt that opens.
+        // "no", not "yes", so that code letting it through starts no run here.
+        let pick = "Live: pick one of the project's bots to run";
+        let answer = json!({"verb": "do", "name": pick, "answer": "trend\n\nno"});
+        let refused = ask(&mut rig, answer);
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("only the user answers"), "{refused}");
+        assert!(
+            matches!(&rig.app.modal, Some(Modal::Input { then: Then::Mainnet, input, .. })
+                if input.text().is_empty()),
+            "the prompt waits, empty"
         );
     }
 
