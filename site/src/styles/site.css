@@ -496,6 +496,7 @@ math[display='block'] { margin: .2rem 0; }
 
 /* ---- Capabilities ---- */
 .fgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.4rem 1.6rem; }
+@media (min-width: 1101px) { .fgrid .feature:last-child:nth-child(3n+1) { grid-column: 1 / -1; } }
 .feature { position: relative; padding: 1.7rem 1.8ch 1.4rem; border: 1px solid var(--line); transition: border-color .15s; }
 .feature:hover { border-color: var(--accent-2); }
 .feature:hover .ptitle { color: var(--accent); }

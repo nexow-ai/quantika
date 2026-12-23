@@ -12,6 +12,7 @@ if (missing.length) throw new Error(`crates/engine/src/stats.rs no longer has ${
 
 /** The coding agents besides Claude Code, not counting the plain terminal. */
 const AGENTS = facts.agents.length - 2;
+const MARKETS = facts.library.markets.toLocaleString('en-US');
 const desc = 'Quantika: a local-first, low-latency engine for algorithmic and agentic trading, in Rust. One event loop for research, backtests, tick replay and live execution on Binance spot and USDⓈ-M, and OANDA.';
 
 /** The capabilities: [box title, icon, heading, text, ASCII art]. */
@@ -45,10 +46,14 @@ const FEATURES: [string, Icon, string, string, string][] = [
 <i>account</i>  synced from the venue
 <i>feed</i>     reconnected · 2 bars refilled
 <b class="g">✓</b> no fill counted twice`],
-  ['derivatives', 'options', 'Derivatives', 'Perpetual futures today: USDⓈ-M contracts with leverage and shorts, live and in backtests, through the same engine. Options chains, Greeks and volatility surfaces are next.', `<b class="a">binance-usdm:</b>BTCUSDT  <i>perp</i>
+  ['markets', 'chart', 'Every market', `A library of ${MARKETS} markets in ${facts.library.categories} categories, from indices, stocks, ETFs and bonds to commodities, options, crypto and meme coins, each split by region with its flag. Quotes, daily candles with volume, options chains, every country's figures and yield curves, the calendar and the news, from free sources with no key.`, `<i>library</i>  <b class="a">${MARKETS}</b> markets · ${facts.library.regions} regions
+🇺🇸 🇬🇧 🇩🇪 🇯🇵 🇨🇳 🇮🇳 🇹🇼 🇦🇺 🇳🇿
+<i>econ:</i>US.CPI  <i>curve:</i>US10Y
+<b class="g">✓</b> no key, no account`],
+  ['derivatives', 'options', 'Derivatives', 'Perpetual futures with leverage and shorts, live and in backtests, through the same engine. Options chains from Deribit, Binance and Yahoo with implied volatility and Greeks, and volatility surfaces in 3D.', `<b class="a">binance-usdm:</b>BTCUSDT  <i>perp</i>
 <i>position</i>  <b class="r">-0.250</b> @ 46,902.10
-<i>--leverage</i> 3 <i>--short</i>
-<i>next:</i> options · greeks · vol surface`],
+<b class="a">deribit:</b>BTC  <i>iv</i> 48.2%  <i>delta</i> 0.52
+<b class="g">✓</b> greeks by Black-Scholes where none come`],
   ['agents', 'sparkle', 'Agentic trading', `Claude Code and ${AGENTS} more coding agents work beside your charts: they write strategies, test them and run backtests. And the agent strategy has Claude trade through the engine itself, with every answer cached so its backtests stay deterministic.`, `<i>&gt;</i> write a zscore strategy…
 <b class="g">●</b> Wrote zscore.rs <b class="g">+71</b>
 <b class="g">●</b> Ran backtest #7 <i>sharpe 0.63</i>
@@ -112,9 +117,9 @@ const footer = facts.footer.join('|');
 
 <section class="block" id="tour">
   <b class="ptitle"><span>01</span>tour</b>
-  <header class="head"><h2>From a chart<br>to a <em>live run</em>.</h2><p>One real flow, replayed: chart a market, have Claude write a strategy, backtest it, have it build a live heat map, and run the strategy live on paper. Panes you split as you like, one terminal; every key on screen is the real one.</p></header>
+  <header class="head"><h2>From a chart<br>to a <em>live run</em>.</h2><p>One real flow, replayed: chart a market, have Claude write a strategy, backtest it, have it build a live heat map, run the strategy live on paper, then browse every market, turn a volatility surface and read the economy. Panes you split as you like, one terminal; every key on screen is the real one.</p></header>
   <div class="demo">
-    <div class="screen" id="screen" data-footer={footer}>
+    <div class="screen" id="screen" data-footer={footer} data-markets={facts.library.markets}>
       <div class="dp"><b class="dt">1 Watchlist</b><div class="dtabs"></div><pre class="dbody"></pre></div>
       <div class="dp"><b class="dt">2 Claude Code</b><b class="dname">quantika</b><div class="dtabs"></div><pre class="dbody"></pre></div>
       <div class="dp"><b class="dt">3 Chart</b><div class="dtabs"></div><pre class="dbody"></pre></div>

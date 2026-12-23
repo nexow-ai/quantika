@@ -126,6 +126,23 @@ a live bar that a newer one has replaced, as when the feed catches up after a re
 Each entry runs its own `Engine<ThatStrategy>`: the strategy is a concrete type, and nothing is
 dynamically dispatched per event.
 
+### Indicators
+
+`quantika_engine::indicators` has the usual ones, each fed a bar at a time with `update` and read
+with `value`, which is `None` until it has seen enough:
+
+| Type | `update` takes | `value` |
+|---|---|---|
+| `Sma::new(n)` | a value | The mean of the last `n` |
+| `Ema::new(n)` | a value | An exponential average, smoothed by 2 / (n + 1) |
+| `LowPass::new(period)` | a value | Ehlers' Super Smoother: cycles longer than `period` bars, with less lag than an average |
+| `Rsi::new(n)` | a value | Wilder's relative strength index, 0 to 100, of the last `n` changes |
+| `ZScore::new(n)` | a value | How many standard deviations the last value is from the mean of the last `n` |
+| `Atr::new(n)` | a bar's high, low and close | Wilder's average true range of the last `n` bars, gaps included |
+
+The Signals pane uses the same ones to say where each market of a group has crossed, run hot or
+cold, broken out, stretched or turned.
+
 ## Testing one
 
 Build a `Setup` over bars made in the test, run the entry's `backtest`, and assert on the

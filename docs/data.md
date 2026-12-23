@@ -24,6 +24,9 @@ own way from then on. `quantika-cli` run in any folder of a project uses its dat
 `.quantika/` up from where it runs, short of the home folder. Outside a project it uses the shared
 data, which is where the compiled strategies are kept too, in `build/`.
 
+The example projects are the exception: each starts with data of its own, empty, and fetches what
+its panes show.
+
 Point `QUANTIKA_HOME` somewhere else to use that folder instead, as the end-to-end tests do.
 
 The terminal app's settings are not data, and live apart from it, in
@@ -133,6 +136,50 @@ Markets close hours apart, so Tokyo's stocks seem to follow New York's less than
 | `alpaca:SYMBOL` | Alpaca: US stocks and ETFs | `alpaca:SPY` |
 | `oanda:INSTRUMENT` | OANDA: FX, metals and CFDs | `oanda:EUR_USD`, `oanda:XAU_USD` |
 | `ibkr:SYMBOL` | Interactive Brokers: US stocks | `ibkr:SPY` |
+| `deribit:NAME` | Deribit: perpetuals, futures, options and the DVOL indices | `deribit:BTC-PERPETUAL`, `deribit:BTC-DVOL` |
+| `binance-options:NAME` | Binance's options | `binance-options:BTC-261225-85000-C` |
+| `dex:CHAIN:POOL` | A decentralized exchange's pool, by GeckoTerminal | `dex:solana:…` |
+| `econ:COUNTRY.FIGURE` | A country's figure, a value a bar | `econ:US.CPI`, `econ:JP.JOBLESS` |
+| `curve:COUNTRYMATURITY` | A government bond's yield, a value a bar | `curve:US10Y`, `curve:DE2Y` |
+
+## The library
+
+`quantika-cli library` lists some 7,400 markets Quantika knows, in fourteen categories: indices,
+stocks, ETFs, bonds and rates, forex, commodities, futures, options, volatility, crypto, crypto
+futures, crypto options, meme coins and the economy. Each is split by region: a country, with its
+flag, or for commodities and futures a kind (metals, energy…), and for crypto a venue (Binance,
+Hyperliquid, Deribit). Stocks are each country's largest; the venues' lists hold their busiest.
+`--region`, `--find` and `--json` narrow it, and `library check` asks Yahoo and the venues for each
+and says which don't answer. Every command takes their symbols, and any other.
+
+`quantika-cli fetch --library CATEGORY [--region R]` brings a whole category's daily bars, or a
+region's, four at a time, skipping those fetched in the last six hours. The Markets pane shows the
+library by category and region as a list, a heat map of returns over a day to a year, or a map
+sized by market value or trading. `quote`, `search` and `tickers VENUE` give prices now, symbols by
+name, and all a venue trades with its funding and open interest.
+
+## Options, figures, curves, the calendar and news
+
+None of these needs a key.
+
+- **Options**: `quantika-cli options SYMBOL` gives a chain's expiries, with implied volatility and
+  open interest, and with `--expiry` its contracts and their greeks: Deribit's for
+  `deribit:BTC-PERPETUAL`, Binance's for `binance:BTCUSDT`, and Yahoo's for US stocks, funds and
+  indices. Where a venue gives no greeks they're worked out by Black-Scholes. The Options pane
+  shows a chain with its smile, and the Surface pane the implied volatility by strike and expiry
+  in 3D.
+- **Figures**: `quantika-cli economy` gives each country's central bank rate, inflation and house
+  prices from the BIS, unemployment and 10-year yield from the OECD, and growth, debt and current
+  account from the IMF. `econ:US.CPI` is one figure's history, which `fetch`, `bars` and charts
+  take like any symbol.
+- **Curves**: `quantika-cli curves` gives government bond yields by maturity, from the US Treasury,
+  the ECB, the Bank of England, the Bundesbank, Japan's Ministry of Finance, China's interbank
+  market, the Bank of Canada, the Reserve Bank of Australia and Norges Bank. `curve:US10Y` is one
+  yield's history, and the Surface pane draws a curve's history in 3D.
+- **The calendar**: `quantika-cli calendar` is this week's releases, ForexFactory's, times in UTC,
+  kept on disk for an hour, as it turns away those who ask more often.
+- **News**: `quantika-cli news` gives headlines from Google News, the world's business, a
+  country's or a search's from the last week, or Yahoo's for a symbol.
 
 ## What `fetch` does
 
