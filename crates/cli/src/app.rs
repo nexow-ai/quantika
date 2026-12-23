@@ -234,8 +234,16 @@ fn trusts(config: &Value, root: &std::path::Path) -> bool {
 fn text_of(buffer: &ScreenBuffer, area: Rect) -> String {
     let area = area.intersection(buffer.area);
     let rows = (area.top()..area.bottom()).map(|y| {
+        // Not a picture's escape, which isn't text: a chart's, or a browser pane's page.
         let row: String = (area.left()..area.right())
             .map(|x| buffer[(x, y)].symbol())
+            .map(|symbol| {
+                if symbol.starts_with('\x1b') {
+                    " "
+                } else {
+                    symbol
+                }
+            })
             .collect();
         row.trim_end().to_owned()
     });
@@ -5279,6 +5287,16 @@ mod tests {
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);
         assert_eq!(opacity_in("Window opacity: 70% (default)"), Some(70));
+    }
+
+    #[test]
+    fn a_picture_s_escape_is_not_read_as_text() {
+        let rect = Rect::new(0, 0, 8, 1);
+        let mut buffer = ScreenBuffer::empty(rect);
+        buffer.set_string(0, 0, "ab", Style::new());
+        buffer[(2, 0)].set_symbol("\x1b]1337;File=inline=1:iVBORw0KGgo=\x07");
+        buffer.set_string(3, 0, "cd", Style::new());
+        assert_eq!(text_of(&buffer, rect), "ab cd");
     }
 
     #[test]
