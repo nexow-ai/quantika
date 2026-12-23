@@ -32,7 +32,7 @@ use window::{OnBar, Win};
 
 /// How many closed tabs Ctrl+Shift+R can bring back.
 const CLOSED: usize = 20;
-/// How long after a tap of AltGr a number goes to that tab.
+/// How long after a tap of AltGr a number goes to that tab, or of Alt an arrow to a pane.
 const TAP: Duration = Duration::from_millis(1500);
 /// Asked to close again within this, the window closes without quantika-cli's say.
 const INSIST: Duration = Duration::from_secs(5);
@@ -61,6 +61,8 @@ struct App {
     mods: ModifiersState,
     /// When AltGr last went down, until another key, and whether it's down still.
     altgr: Option<(Instant, bool)>,
+    /// The same for the left Alt, which tapped readies ← and → for one jump to a pane.
+    alt: Option<(Instant, bool)>,
     /// Where the tabs are kept for the next start, and what was last written there.
     record: PathBuf,
     written: String,
@@ -324,16 +326,19 @@ impl App {
             let pane = win.tabs.get(number).map(|tab| tab.pane);
             pane.map_or(String::new(), |pane| format!("activate {pane}"))
         };
-        // AltGr held with ← or →, or tapped before a number: held, it types the number's sign.
+        // AltGr held with ← or →, or tapped before them or a number: held, it types the number's
+        // sign. Tapped, it readies one switch.
         if let Some((at, held)) = self.altgr.take() {
+            let tapped = !held && at.elapsed() < TAP;
             match &key.logical_key {
-                Key::Named(NamedKey::ArrowLeft) if held => {
-                    self.altgr = Some((at, held));
-                    return Some("previous".into());
-                }
-                Key::Named(NamedKey::ArrowRight) if held => {
-                    self.altgr = Some((at, held));
-                    return Some("next".into());
+                Key::Named(side @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
+                    if held || tapped =>
+                {
+                    if held {
+                        self.altgr = Some((at, held));
+                    }
+                    let next = *side == NamedKey::ArrowRight;
+                    return Some(if next { "next" } else { "previous" }.into());
                 }
                 _ if !held && at.elapsed() < TAP && !(ctrl || alt || shift) => {
                     if let Some(number) = number {
@@ -343,12 +348,14 @@ impl App {
                 _ => {}
             }
         }
+        // Ctrl+Shift+9 goes to the last tab, as in a browser.
         if ctrl
             && shift
             && !alt
             && let Some(number) = number
         {
-            return Some(go_to(number));
+            let last = win.tabs.len().saturating_sub(1);
+            return Some(go_to(if number == 8 { last } else { number }));
         }
         let base = key.key_without_modifiers();
         let what = match (ctrl, alt, shift, &base) {
@@ -398,10 +405,25 @@ impl App {
             };
             return;
         }
+        if key.physical_key == PhysicalKey::Code(KeyCode::AltLeft) {
+            self.alt = match (pressed, self.alt) {
+                (true, _) => Some((Instant::now(), true)),
+                (false, alt) => alt.map(|(at, _)| (at, false)),
+            };
+            return;
+        }
         if !pressed || self.mods.super_key() {
             return;
         }
-        let what = self.shortcut(window, key);
+        // Alt tapped, then ← or →: quantika-cli's Ctrl+Alt+← or →, the previous or next pane.
+        let tapped = (self.alt.take()).is_some_and(|(at, held)| !held && at.elapsed() < TAP);
+        let jump = tapped
+            && self.mods.is_empty()
+            && matches!(
+                key.logical_key,
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
+            );
+        let what = (!jump).then(|| self.shortcut(window, key)).flatten();
         let Some(tab) = self.windows[window].front() else {
             return;
         };
@@ -412,11 +434,15 @@ impl App {
             }
             None => {
                 let base = key.key_without_modifiers();
+                let mods = match jump {
+                    true => ModifiersState::CONTROL | ModifiersState::ALT,
+                    false => self.mods,
+                };
                 tab.send(keys::encode(
                     &key.logical_key,
                     &base,
                     key.text.as_deref(),
-                    self.mods,
+                    mods,
                 ));
             }
         }
@@ -648,6 +674,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         closed: Vec::new(),
         mods: ModifiersState::empty(),
         altgr: None,
+        alt: None,
         record: config.join("window.json"),
         written: String::new(),
         failed: None,
