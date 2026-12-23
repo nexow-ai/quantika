@@ -30,6 +30,7 @@ fn a_frame_of_every_type_reads() {
         {"type": "text", "lines": ["hello"]},
         {"type": "svg", "svg": "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/>"},
         {"type": "png", "path": "widgets/out.png"},
+        {"type": "surface", "x": [1, 2, 3], "y": [10, 20], "values": [[1, 2, null], [3, 4, 5]], "names": ["strike", "days"]},
     ]});
     let frame = frame(&line.to_string()).unwrap();
     assert_eq!(frame.title.as_deref(), Some("All"));
@@ -47,6 +48,13 @@ fn a_frame_of_every_type_reads() {
             "text: 1 lines",
         ]
     );
+    assert_eq!(said[10], "surface: 3 by 2");
+    let Kind::Surface { mesh, names } = &frame.charts[10].kind else {
+        panic!("surface");
+    };
+    assert_eq!(mesh.zs[..2], [1.0, 2.0]);
+    assert!(mesh.zs[2].is_nan());
+    assert_eq!(names, &["strike", "days"]);
     let formats: Vec<Format> = frame.charts.iter().map(|chart| chart.format).collect();
     assert_eq!(
         formats[..4],
@@ -165,6 +173,14 @@ fn a_wrong_frame_says_what_is_wrong_and_where() {
         (
             r#"{"charts": [{"type": "heatmap", "rows": [], "columns": [], "values": [], "by": "row"}]}"#,
             "no \"by\" \"row\": column or all",
+        ),
+        (
+            r#"{"charts": [{"type": "surface", "x": [2, 1], "y": [1, 2], "values": []}]}"#,
+            "x isn't two numbers or more, from the least up",
+        ),
+        (
+            r#"{"charts": [{"type": "surface", "x": [1, 2], "y": [1, 2], "values": [[1, 2], [3]]}]}"#,
+            "values[1] has 1 values, for 2 values of x",
         ),
         (
             r#"{"charts": [{"type": "table", "columns": ["a"], "rows": [[1, 2]]}]}"#,

@@ -12,6 +12,8 @@ use quantika_core::{Bar, Price, Qty};
 use quantika_run::project::{self, Asked};
 use serde_json::Value;
 
+use crate::surface::Mesh;
+
 /// The folder in a project with its widgets.
 pub const FOLDER: &str = "widgets";
 
@@ -57,6 +59,9 @@ shows as +5.20%), "price" (2 decimals) or "compact" (12.3K, 4.5M).
   stat        "items": [{"label": "BTC", "value": 61234.5, "change": 0.012}, …]: big numbers,
               each with its change as a fraction if you like
   text        "lines": ["…", …]
+  surface     "x": [number, …], "y": [number, …], "values": [[number or null, …], …], a row for
+              each y with a value for each x, both in order from the least: a surface in 3D,
+              which the arrows turn and space spins; "names": ["strike", "days"] for its axes
   svg         "svg": "<svg …>…</svg>": any chart drawn elsewhere, as with matplotlib
   png         "path": "widgets/out.png": a picture, in the project
 
@@ -229,6 +234,11 @@ pub enum Kind {
     Svg(String),
     /// A picture, in the project.
     Png(PathBuf),
+    /// A value over x and y, and what x and y are called.
+    Surface {
+        mesh: Mesh,
+        names: [String; 2],
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -265,7 +275,7 @@ pub fn frame(line: &str) -> Read<Frame> {
     Ok(Frame { title, charts })
 }
 
-const TYPES: &str = "line, area, candles, bars, heatmap, table, stat, text, svg or png";
+const TYPES: &str = "line, area, candles, bars, heatmap, surface, table, stat, text, svg or png";
 
 fn chart(json: &Value) -> Read<Chart> {
     let format = match json["format"].as_str() {
@@ -295,6 +305,7 @@ fn chart(json: &Value) -> Read<Chart> {
             Kind::Bars { labels, values }
         }
         Some("heatmap") => heatmap(json)?,
+        Some("surface") => surface(json)?,
         Some("table") => {
             let columns = strings(&json["columns"], "columns")?;
             let rows = (list(&json["rows"], "rows")?.iter().enumerate())
@@ -447,6 +458,43 @@ fn heatmap(json: &Value) -> Read<Kind> {
     })
 }
 
+fn surface(json: &Value) -> Read<Kind> {
+    let ordered = |what: &str| {
+        let values = numbers(&json[what], what, false)?;
+        match values.len() >= 2 && values.windows(2).all(|pair| pair[0] < pair[1]) {
+            true => Ok(values),
+            false => Err(format!(
+                "{what} isn't two numbers or more, from the least up"
+            )),
+        }
+    };
+    let (xs, ys) = (ordered("x")?, ordered("y")?);
+    let rows = list(&json["values"], "values")?;
+    if rows.len() != ys.len() {
+        let (rows, ys) = (rows.len(), ys.len());
+        return Err(format!("{rows} rows of values, for {ys} values of y"));
+    }
+    let mut zs = Vec::with_capacity(xs.len() * ys.len());
+    for (at, row) in rows.iter().enumerate() {
+        let what = format!("values[{at}]");
+        let row = numbers(row, &what, true)?;
+        if row.len() != xs.len() {
+            let (row, xs) = (row.len(), xs.len());
+            return Err(format!("{what} has {row} values, for {xs} values of x"));
+        }
+        zs.extend(row);
+    }
+    let names = match &json["names"] {
+        Value::Null => ["x".to_owned(), "y".to_owned()],
+        names => match &strings(names, "names")?[..] {
+            [x, y] => [x.clone(), y.clone()],
+            _ => return Err("names isn't two: [x's, y's]".into()),
+        },
+    };
+    let mesh = Mesh { xs, ys, zs };
+    Ok(Kind::Surface { mesh, names })
+}
+
 fn list<'a>(value: &'a Value, what: &str) -> Read<&'a Vec<Value>> {
     value
         .as_array()
@@ -511,6 +559,7 @@ pub fn describe(chart: &Chart) -> String {
         Kind::Text(lines) => format!("text: {} lines", lines.len()),
         Kind::Svg(svg) => format!("svg: {} bytes", svg.len()),
         Kind::Png(path) => format!("png: {}", path.display()),
+        Kind::Surface { mesh, .. } => format!("surface: {} by {}", mesh.xs.len(), mesh.ys.len()),
     };
     match &chart.title {
         Some(title) => format!("{what} ({title})"),

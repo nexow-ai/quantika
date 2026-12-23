@@ -19,6 +19,7 @@ mod replay;
 mod run;
 mod runs;
 mod strategies;
+mod surface;
 mod sweep;
 mod system;
 mod tape;
@@ -102,6 +103,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.800 2.500 4 5.500 4 9s-1.200 6.500-4 9c-2.800-2.500-4-5.500-4-9s1.200-6.500 4-9z"/>"#,
         glyph: "⊕",
         open: |_, saved| Ok(Box::new(markets::Markets::open(saved))),
+    },
+    Kind {
+        key: "surface",
+        name: "Surface",
+        about: "Volatility and yields in 3D",
+        icon: r#"<path d="M3 15c3-7 5-9 8-4s5 5 10-3"/><path d="M3 15l4 5h14l0-8"/><path d="M7 20c2-4 4-5 6-2s4 2 8-6"/>"#,
+        glyph: "◭",
+        open: |_, saved| Ok(Box::new(surface::Surface::open(saved))),
     },
     Kind {
         key: "tape",

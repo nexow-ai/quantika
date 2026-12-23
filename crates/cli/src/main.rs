@@ -21,6 +21,7 @@ mod portfolio;
 mod session;
 mod shell;
 mod skills;
+mod surface;
 mod term;
 mod theme;
 mod ui;

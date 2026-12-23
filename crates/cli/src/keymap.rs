@@ -164,6 +164,7 @@ const ACCOUNT: Place = Kind("account");
 const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
 const MARKETS: Place = Kind("markets");
+const SURFACE: Place = Kind("surface");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
@@ -218,6 +219,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
     open("Open the markets: every one, by kind and country", "markets"),
+    open("Open a surface: volatility or yields in 3D", "surface"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
@@ -314,6 +316,14 @@ pub const COMMANDS: &[Command] = &[
     keys("Sweep map: edit it and run it again", "e", SWEEP, &[(Char('e'), NONE)]),
     keys("Sweep map: run it again", "r", SWEEP, &[(Char('r'), NONE)]),
     keys("Sweep map: stop the sweep", "s", SWEEP, &[(Char('s'), NONE)]),
+    keys("Sweep map: in 3D, or flat again", "3", SWEEP, &[(Char('3'), NONE)]),
+    keys("Surface: turn it", "← →", SURFACE, &[(Left, NONE)]),
+    keys("Surface: tip it", "↑ ↓", SURFACE, &[(Up, NONE)]),
+    keys("Surface: spin it, or stop", "Space", SURFACE, &[(Char(' '), NONE)]),
+    keys("Surface: zoom in or out", "+ -", SURFACE, &[(Char('+'), NONE)]),
+    keys("Surface: the next or the previous", "] [", SURFACE, &[(Char(']'), NONE)]),
+    keys("Surface: another symbol's options, or curve: and a country", "/", SURFACE, &[(Char('/'), NONE)]),
+    keys("Surface: ask for it again", "r", SURFACE, &[(Char('r'), NONE)]),
     keys("Replay: play, or pause", "Space", REPLAY, &[(Char(' '), NONE)]),
     keys("Replay: on a bar (PgDn 20, End to the last)", "→", REPLAY, &[(Right, NONE)]),
     keys("Replay: back a bar (PgUp 20, Home to the first)", "←", REPLAY, &[(Left, NONE)]),
