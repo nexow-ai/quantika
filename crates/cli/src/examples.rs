@@ -232,7 +232,7 @@ pub const EXAMPLES: [Example; 7] = [
     },
     Example {
         name: "Meme Coins",
-        about: "Binance's meme coins and Hyperliquid's on a map, Dogecoin's hourly chart and live \
+        about: "Binance's meme coins and Hyperliquid's on a map, PEPE's hourly chart and live \
             trades, their signals and crypto's news.",
         layout: || {
             across(
@@ -246,12 +246,12 @@ pub const EXAMPLES: [Example; 7] = [
                     0.6,
                     down(
                         0.6,
-                        chart("binance:DOGEUSDT", "1h", true),
+                        chart("binance:PEPEUSDT", "1h", true),
                         pane("signals", json!({"category": "memes", "region": "binance"})),
                     ),
                     down(
                         0.5,
-                        pane("tape", json!({"symbol": "binance:DOGEUSDT"})),
+                        pane("tape", json!({"symbol": "binance:PEPEUSDT"})),
                         pane("news", json!({"topic": "crypto"})),
                     ),
                 ),
@@ -261,7 +261,7 @@ pub const EXAMPLES: [Example; 7] = [
         bots: &[],
         prompts: &[
             "Which meme coins had a spike in volume today, and did the price follow?",
-            "Write a strategy that buys a new 52-week high and backtest it on binance:DOGEUSDT.",
+            "Write a strategy that buys a new 52-week high and backtest it on binance:PEPEUSDT.",
             "Find meme coins trending on Solana's exchanges with dex: and chart the first.",
         ],
     },
