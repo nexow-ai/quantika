@@ -4,20 +4,31 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
-## [0.35.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.35.0-dev.1...v0.35.0-dev.2) (2026-12-23)
+## [0.35.0](https://github.com/nexow-ai/quantika/compare/v0.34.0...v0.35.0) (2026-12-23)
 
 ### Features
 
 * **cli:** add a browser pane, signed in per project ([dbc956f](https://github.com/nexow-ai/quantika/commit/dbc956f59a7b1bb5b938adb3110a013f67a21408))
+* **cli:** add Kwami, an AI that knows and works Quantika ([425958d](https://github.com/nexow-ai/quantika/commit/425958dd55d277a55fb609ae621b9c2e1f361b13))
+* **cli:** hand jobs to coding agents with app tell and a first prompt ([a520fb2](https://github.com/nexow-ai/quantika/commit/a520fb2581ea14c2100def8f19dd3de2fda10441))
 * **desktop:** report the mouse in pixels when the app asks ([b8a13d4](https://github.com/nexow-ai/quantika/commit/b8a13d4f552ab39eb7ac9bf49745aa3e54045e48))
 
 ### Bug Fixes
 
+* **cli:** fit five cards a row and keep the tabs in sight above the grid ([4ae574a](https://github.com/nexow-ai/quantika/commit/4ae574aada2148795b9703f34a08f199bc46d037))
 * **cli:** leave pictures out of the screen text agents read ([b495a88](https://github.com/nexow-ai/quantika/commit/b495a8855915a3560a0d245be4a10872b2e9b4c5))
 * **cli:** redraw what a popup over a picture leaves behind ([45a0ccf](https://github.com/nexow-ai/quantika/commit/45a0ccf3e7cf05f824d492d356ed4696310b8a74))
+* **cli:** stop an agent's answer at a real-money prompt it opens ([dc9269b](https://github.com/nexow-ai/quantika/commit/dc9269bcfd9b0c6df5641b16c4618e49c7225f11))
+
+### Code Refactoring
+
+* **agents:** share the Claude sign-in and the curl config quoting ([9cb6225](https://github.com/nexow-ai/quantika/commit/9cb62250611ff15e3824ceb81d4414c0567e3f87))
+* **cli:** build quantika-cli's help in a function ([869e137](https://github.com/nexow-ai/quantika/commit/869e137492ed3a8a9eb3fb21078d57c44bdd00f0))
+* **data:** let ws::connect take a request with headers ([bb48576](https://github.com/nexow-ai/quantika/commit/bb48576ee0708451820be63266d602a14a98ae7d))
 
 ### Documentation
 
+* add Kwami to the README's pane table ([ceac0a8](https://github.com/nexow-ai/quantika/commit/ceac0a8b823066b7c34b7057e224061f89fc5bc6))
 * add the browser pane to the README and the guides ([efd5f0f](https://github.com/nexow-ai/quantika/commit/efd5f0f755a1400d70eb97b5a9d958a6e5be497d))
 
 ### Chores
@@ -25,6 +36,7 @@ Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a b
 * merge dev into feat/pane-browser ([221b052](https://github.com/nexow-ai/quantika/commit/221b052738beebf98831dde5b730b754a941e405))
 * merge dev into feat/pane-browser ([6bf12d8](https://github.com/nexow-ai/quantika/commit/6bf12d8c43b3282e78df88daa67e4452ac87be7c))
 * merge dev into feat/pane-browser ([e7cba2a](https://github.com/nexow-ai/quantika/commit/e7cba2a1b5c001193667529fea3f66e73b5c9a3b))
+* merge main into dev ([dc18404](https://github.com/nexow-ai/quantika/commit/dc18404186f2e886b3dd5080b324a6eaca65005f))
 
 ## [0.35.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.34.0...v0.35.0-dev.1) (2026-12-23)
 
