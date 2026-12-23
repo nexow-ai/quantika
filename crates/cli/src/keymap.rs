@@ -313,6 +313,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Markets: fetch its daily bars", "f", MARKETS, &[(Char('f'), NONE)]),
     keys("Markets: fetch all theirs, or stop", "F", MARKETS, &[(Char('F'), NONE)]),
     keys("Markets: how they move together", "c", MARKETS, &[(Char('c'), NONE)]),
+    keys("Markets: their signals", "s", MARKETS, &[(Char('s'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
     keys("Backtest: a Monte Carlo of the run's trades", "m", RUN, &[(Char('m'), NONE)]),

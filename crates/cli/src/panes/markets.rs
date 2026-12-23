@@ -322,7 +322,10 @@ impl Markets {
             (KeyCode::Char('c'), _) if whole => Cmd::Show(json!({
                 "pane": "correlation", "category": self.category.key(), "region": self.region
             })),
-            (KeyCode::Char('c' | 'F'), _) => {
+            (KeyCode::Char('s'), _) if whole => Cmd::Show(json!({
+                "pane": "signals", "category": self.category.key(), "region": self.region
+            })),
+            (KeyCode::Char('c' | 'F' | 's'), _) => {
                 Cmd::Say("That takes a kind of a country's markets: Esc leaves the search".into())
             }
             _ => Cmd::None,
@@ -383,6 +386,7 @@ impl View for Markets {
             ("f Fetch", Char('f')),
             ("F Fetch all", Char('F')),
             ("c Correlation", Char('c')),
+            ("s Signals", Char('s')),
         ]
     }
 
