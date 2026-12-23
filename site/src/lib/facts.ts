@@ -34,6 +34,8 @@ function load() {
     .filter((m) => !!m)
     .map(([, name, about]) => ({ name, about }));
   const skills = Object.keys(JSON.parse(read('skills-lock.json')).skills ?? {});
+  const rows = read('crates/data/src/library.tsv').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split('\t'));
+  const library = { markets: rows.length, categories: new Set(rows.map((r) => r[0])).size, regions: new Set(rows.map((r) => r[1])).size };
   const problems = [
     !version && 'no version in Cargo.toml',
     venues.length < 3 && 'unreadable VENUE_ROWS in crates/cli/src/panes/data.rs',
@@ -42,9 +44,10 @@ function load() {
     metrics.length < 10 && 'unreadable metrics in crates/engine/src/stats.rs',
     !strategies.some((s) => s.name === 'sma_cross') && 'no sma_cross in crates/strategies/src',
     !skills.length && 'no skills in skills-lock.json',
+    (library.markets < 1000 || library.categories < 10) && `${library.markets} markets in ${library.categories} categories in crates/data/src/library.tsv, expected 1,000 in 10 or more`,
   ].filter(Boolean);
   if (problems.length) throw new Error(`site/src/lib/facts.ts can't read the code it describes: ${problems.join('; ')}`);
-  return { version, venues, footer, agents, metrics, strategies, skills };
+  return { version, venues, footer, agents, metrics, strategies, skills, library };
 }
 
 export const facts = load();
