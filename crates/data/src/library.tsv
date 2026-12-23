@@ -1,7 +1,8 @@
 # Every market Quantika knows from the start, most important first in each region.
 # category	region	symbol	label	name	sector
 # Made on 2026-12-22 out of Yahoo Finance's, Binance's, Hyperliquid's, Deribit's and CoinGecko's public
-# listings.
+# listings, and on 2026-12-23 of the yield curves of treasuries and central banks and the figures of the
+# BIS, the OECD and the IMF.
 # `quantika-cli library check` asks each source for every symbol and names those that no longer answer.
 indices	world	^990100-USD-STRD	MSCIWORLD	MSCI World
 indices	world	^892400-USD-STRD	MSCIACWI	MSCI All Country World
@@ -5496,6 +5497,19 @@ bonds	US	2YY=F	US2Y	US 2-year Treasury yield futures	yield
 bonds	US	^FVX	US5Y	US 5-year Treasury yield	yield
 bonds	US	^TNX	US10Y	US 10-year Treasury yield	yield
 bonds	US	^TYX	US30Y	US 30-year Treasury yield	yield
+bonds	US	curve:US1M	1M	United States 1-month government bond yield	yield
+bonds	US	curve:US2M	2M	United States 2-month government bond yield	yield
+bonds	US	curve:US3M	3M	United States 3-month government bond yield	yield
+bonds	US	curve:US4M	4M	United States 4-month government bond yield	yield
+bonds	US	curve:US6M	6M	United States 6-month government bond yield	yield
+bonds	US	curve:US1Y	1Y	United States 1-year government bond yield	yield
+bonds	US	curve:US2Y	2Y	United States 2-year government bond yield	yield
+bonds	US	curve:US3Y	3Y	United States 3-year government bond yield	yield
+bonds	US	curve:US5Y	5Y	United States 5-year government bond yield	yield
+bonds	US	curve:US7Y	7Y	United States 7-year government bond yield	yield
+bonds	US	curve:US10Y	10Y	United States 10-year government bond yield	yield
+bonds	US	curve:US20Y	20Y	United States 20-year government bond yield	yield
+bonds	US	curve:US30Y	30Y	United States 30-year government bond yield	yield
 bonds	KR	114260.KS	KTB3Y	Samsung KODEX 3-year Treasury Bond ETF
 bonds	KR	148070.KS	KTB10Y	Kiwoom KOSEF 10-year Treasury Bond ETF
 bonds	KR	439870.KS	KTB30Y	Samsung KODEX 30-year Treasury Bond Active ETF
@@ -5503,6 +5517,9 @@ bonds	KR	153130.KS	KODEXSHORT	Samsung KODEX Short-term Bond ETF
 bonds	KR	273130.KS	KODEXBOND	Samsung KODEX Composite Bond Active ETF
 bonds	KR	459580.KS	KODEXCD1Y	Samsung KODEX 1-year CD Rate Active ETF
 bonds	KR	305080.KS	TIGERUST10	Mirae Asset TIGER US 10-year Treasury Futures ETF
+bonds	GB	curve:GB5Y	5Y	United Kingdom 5-year government bond yield	yield
+bonds	GB	curve:GB10Y	10Y	United Kingdom 10-year government bond yield	yield
+bonds	GB	curve:GB20Y	20Y	United Kingdom 20-year government bond yield	yield
 bonds	GB	IGLT.L	IGLT	iShares Core UK Gilts UCITS ETF
 bonds	GB	VGOV.L	VGOV	Vanguard UK Gilt UCITS ETF
 bonds	GB	IGLS.L	IGLS	iShares UK Gilts 0-5yr UCITS ETF
@@ -5512,9 +5529,24 @@ bonds	GB	SLXX.L	SLXX	iShares Core £ Corp Bond UCITS ETF
 bonds	GB	IBTM.L	IBTM	iShares $ Treasury Bond 7-10yr UCITS ETF
 bonds	GB	DTLA.L	DTLA	iShares $ Treasury Bond 20+yr UCITS ETF
 bonds	GB	CSH2.L	CSH2	Amundi Smart Overnight Return UCITS ETF GBP
+bonds	DE	curve:DE1Y	1Y	Germany 1-year government bond yield	yield
+bonds	DE	curve:DE2Y	2Y	Germany 2-year government bond yield	yield
+bonds	DE	curve:DE3Y	3Y	Germany 3-year government bond yield	yield
+bonds	DE	curve:DE5Y	5Y	Germany 5-year government bond yield	yield
+bonds	DE	curve:DE7Y	7Y	Germany 7-year government bond yield	yield
+bonds	DE	curve:DE10Y	10Y	Germany 10-year government bond yield	yield
+bonds	DE	curve:DE15Y	15Y	Germany 15-year government bond yield	yield
+bonds	DE	curve:DE20Y	20Y	Germany 20-year government bond yield	yield
+bonds	DE	curve:DE30Y	30Y	Germany 30-year government bond yield	yield
 bonds	DE	EXX6.DE	EXX6	iShares eb.rexx Government Germany 10.5+yr UCITS ETF
 bonds	DE	EXHA.DE	EXHA	iShares eb.rexx Government Germany UCITS ETF
 bonds	DE	EXHD.DE	EXHD	iShares eb.rexx Government Germany 5.5-10.5yr UCITS ETF
+bonds	CA	curve:CA2Y	2Y	Canada 2-year government bond yield	yield
+bonds	CA	curve:CA3Y	3Y	Canada 3-year government bond yield	yield
+bonds	CA	curve:CA5Y	5Y	Canada 5-year government bond yield	yield
+bonds	CA	curve:CA7Y	7Y	Canada 7-year government bond yield	yield
+bonds	CA	curve:CA10Y	10Y	Canada 10-year government bond yield	yield
+bonds	CA	curve:CA30Y	30Y	Canada 30-year government bond yield	yield
 bonds	CA	XGB.TO	XGB	iShares Core Canadian Government Bond Index ETF
 bonds	IT	BTP10.MI	BTP10	Amundi BTP Government Bond 10Y UCITS ETF
 bonds	US	HYG	HYG	iShares iBoxx $ High Yield Corporate Bond ETF
@@ -5607,6 +5639,21 @@ bonds	US	SBIL	SBIL	Simplify Government Money Market ETF
 bonds	US	BLV	BLV	Vanguard Long-Term Bond ETF
 bonds	US	NEAR	NEAR	iShares Short Duration Bond Active ETF
 bonds	US	JMTG	JMTG	JPMorgan Mortgage-Backed Securities ETF
+bonds	JP	curve:JP1Y	1Y	Japan 1-year government bond yield	yield
+bonds	JP	curve:JP2Y	2Y	Japan 2-year government bond yield	yield
+bonds	JP	curve:JP3Y	3Y	Japan 3-year government bond yield	yield
+bonds	JP	curve:JP4Y	4Y	Japan 4-year government bond yield	yield
+bonds	JP	curve:JP5Y	5Y	Japan 5-year government bond yield	yield
+bonds	JP	curve:JP6Y	6Y	Japan 6-year government bond yield	yield
+bonds	JP	curve:JP7Y	7Y	Japan 7-year government bond yield	yield
+bonds	JP	curve:JP8Y	8Y	Japan 8-year government bond yield	yield
+bonds	JP	curve:JP9Y	9Y	Japan 9-year government bond yield	yield
+bonds	JP	curve:JP10Y	10Y	Japan 10-year government bond yield	yield
+bonds	JP	curve:JP15Y	15Y	Japan 15-year government bond yield	yield
+bonds	JP	curve:JP20Y	20Y	Japan 20-year government bond yield	yield
+bonds	JP	curve:JP25Y	25Y	Japan 25-year government bond yield	yield
+bonds	JP	curve:JP30Y	30Y	Japan 30-year government bond yield	yield
+bonds	JP	curve:JP40Y	40Y	Japan 40-year government bond yield	yield
 bonds	JP	2621.T	2621	iShares 20+ Year US Treasury Bond JPY Hedged ETF
 bonds	JP	2510.T	2510	NEXT FUNDS Japan Bond NOMURA-BPI ETF
 bonds	JP	1482.T	1482	iShares Core 7-10 Year US Treasury Bond JPY Hedged ETF
@@ -5770,6 +5817,10 @@ bonds	CA	CACB.TO	CACB	CIBC Active Investment Grade Corporate Bond ETF
 bonds	CA	CBIL-L.TO	CBIL-L	Global X 0-3 Month T-Bill ETF - Class L
 bonds	CA	ZCM.TO	ZCM	BMO Mid Corporate Bond Index ETF
 bonds	CA	ZCB.TO	ZCB	BMO Corporate Bond Index ETF
+bonds	AU	curve:AU2Y	2Y	Australia 2-year government bond yield	yield
+bonds	AU	curve:AU3Y	3Y	Australia 3-year government bond yield	yield
+bonds	AU	curve:AU5Y	5Y	Australia 5-year government bond yield	yield
+bonds	AU	curve:AU10Y	10Y	Australia 10-year government bond yield	yield
 bonds	AU	AAA.AX	AAA	BetaShares Australian High Interest Cash ETF
 bonds	AU	VBND.AX	VBND	Vanguard Global Aggregate Bond Index ETF
 bonds	AU	SUBD.AX	SUBD	VanEck Australian Subordinated Debt ETF
@@ -5855,6 +5906,10 @@ bonds	IN	GILT5YBEES.NS	GILT5YBEES	Nippon India ETF Nifty 5 yr Benchmark G-Sec
 bonds	IN	LTGILTBEES.NS	LTGILTBEES	Nippon India ETF Nifty 8-13 yr G-Sec
 bonds	IN	EBBETF0430.NS	EBBETF0430	Bharat Bond ETF April 2030
 bonds	IN	EBBETF0431.NS	EBBETF0431	Bharat Bond ETF April 2031
+bonds	CN	curve:CN2Y	2Y	China 2-year government bond yield	yield
+bonds	CN	curve:CN5Y	5Y	China 5-year government bond yield	yield
+bonds	CN	curve:CN10Y	10Y	China 10-year government bond yield	yield
+bonds	CN	curve:CN30Y	30Y	China 30-year government bond yield	yield
 bonds	CN	511010.SS	511010	Guotai 5-year Treasury Bond ETF
 bonds	CN	511260.SS	511260	Guotai 10-year Treasury Bond ETF
 bonds	CN	511090.SS	511090	Pengyang 30-year Treasury Bond ETF
@@ -5869,6 +5924,24 @@ bonds	ZA	STXILB.JO	STXILB	Satrix Inflation-Linked Bond
 bonds	NZ	NZB.NZ	NZB	Smartshares NZ Bond
 bonds	NZ	NZC.NZ	NZC	Smartshares NZ Cash
 bonds	NZ	GBF.NZ	GBF	Smartshares Global Aggregate Bond
+bonds	EU	curve:EU3M	3M	Euro area 3-month government bond yield	yield
+bonds	EU	curve:EU6M	6M	Euro area 6-month government bond yield	yield
+bonds	EU	curve:EU1Y	1Y	Euro area 1-year government bond yield	yield
+bonds	EU	curve:EU2Y	2Y	Euro area 2-year government bond yield	yield
+bonds	EU	curve:EU3Y	3Y	Euro area 3-year government bond yield	yield
+bonds	EU	curve:EU5Y	5Y	Euro area 5-year government bond yield	yield
+bonds	EU	curve:EU7Y	7Y	Euro area 7-year government bond yield	yield
+bonds	EU	curve:EU10Y	10Y	Euro area 10-year government bond yield	yield
+bonds	EU	curve:EU15Y	15Y	Euro area 15-year government bond yield	yield
+bonds	EU	curve:EU20Y	20Y	Euro area 20-year government bond yield	yield
+bonds	EU	curve:EU30Y	30Y	Euro area 30-year government bond yield	yield
+bonds	NO	curve:NO3M	3M	Norway 3-month government bond yield	yield
+bonds	NO	curve:NO6M	6M	Norway 6-month government bond yield	yield
+bonds	NO	curve:NO1Y	1Y	Norway 1-year government bond yield	yield
+bonds	NO	curve:NO3Y	3Y	Norway 3-year government bond yield	yield
+bonds	NO	curve:NO5Y	5Y	Norway 5-year government bond yield	yield
+bonds	NO	curve:NO7Y	7Y	Norway 7-year government bond yield	yield
+bonds	NO	curve:NO10Y	10Y	Norway 10-year government bond yield	yield
 forex	US	DX-Y.NYB	DXY	US dollar index
 forex	EU	EURUSD=X	EURUSD	EUR/USD: euro in US dollars
 forex	GB	GBPUSD=X	GBPUSD	GBP/USD: British pound in US dollars
@@ -6079,6 +6152,53 @@ futures	currency	RY=F	RY	EUR/JPY futures
 futures	currency	RF=F	RF	EUR/CHF futures
 futures	crypto	BTC=F	BTCF	Bitcoin futures
 futures	crypto	ETH=F	ETHF	Ether futures
+options	US	SPY	SPY	State Street SPDR S&P 500 ETF Trust options
+options	US	QQQ	QQQ	Invesco QQQ Trust options
+options	US	IWM	IWM	iShares Russell 2000 ETF options
+options	US	DIA	DIA	State Street SPDR Dow Jones Industrial Average ETF Trust options
+options	US	^SPX	SPX	S&P 500 options
+options	US	^NDX	NDX100	Nasdaq 100 options
+options	US	^RUT	RUSSELL	Russell 2000 options
+options	US	^VIX	VIX	CBOE Volatility Index options
+options	US	GLD	GLD	SPDR Gold Shares options
+options	US	SLV	SLV	iShares Silver Trust options
+options	US	TLT	TLT	iShares 20+ Year Treasury Bond ETF options
+options	US	HYG	HYG	iShares iBoxx $ High Yield Corporate Bond ETF options
+options	US	LQD	LQD	iShares iBoxx $ Investment Grade Corporate Bond ETF options
+options	US	XLF	XLF	State Street Financial Select Sector SPDR ETF options
+options	US	XLE	XLE	State Street Energy Select Sector SPDR ETF options
+options	US	XLK	XLK	State Street Technology Select Sector SPDR ETF options
+options	US	SMH	SMH	VanEck Semiconductor ETF options
+options	US	EEM	EEM	iShares MSCI Emerging Markets ETF options
+options	US	FXI	FXI	iShares China Large-Cap ETF options
+options	US	EWZ	EWZ	iShares MSCI Brazil ETF options
+options	US	USO	USO	United States Oil Fund, LP options
+options	US	UNG	UNG	United States Natural Gas Fund, LP options
+options	US	ARKK	ARKK	ARK Innovation ETF options
+options	US	IBIT	IBIT	iShares Bitcoin Trust ETF options
+options	US	ETHA	ETHA	iShares Ethereum Trust ETF options
+options	US	AAPL	AAPL	Apple options
+options	US	NVDA	NVDA	NVIDIA options
+options	US	TSLA	TSLA	Tesla options
+options	US	MSFT	MSFT	Microsoft options
+options	US	AMZN	AMZN	Amazon.com options
+options	US	META	META	Meta Platforms options
+options	US	GOOGL	GOOGL	Alphabet options
+options	US	AMD	AMD	Advanced Micro Devices options
+options	US	NFLX	NFLX	Netflix options
+options	US	AVGO	AVGO	Broadcom options
+options	US	PLTR	PLTR	Palantir Technologies options
+options	US	MSTR	MSTR	Strategy options
+options	US	COIN	COIN	Coinbase Global options
+options	US	JPM	JPM	JPMorgan Chase options
+options	US	BAC	BAC	Bank of America options
+options	US	XOM	XOM	ExxonMobil Holdings options
+options	US	BA	BA	Boeing options
+options	US	DIS	DIS	Walt Disney options
+options	US	UBER	UBER	Uber Technologies options
+options	US	INTC	INTC	Intel options
+options	US	SOFI	SOFI	SoFi Technologies options
+options	US	HOOD	HOOD	Robinhood Markets options
 volatility	US	^VIX	VIX	CBOE volatility index
 volatility	US	^VIX1D	VIX1D	CBOE 1-day volatility index
 volatility	US	^VIX9D	VIX9D	CBOE 9-day volatility index
@@ -6799,3 +6919,487 @@ memes	hyperliquid	hyperliquid:BRETT	BRETT	Brett perpetual
 memes	hyperliquid	hyperliquid:MOODENG	MOODENG	Moo Deng perpetual
 memes	hyperliquid	hyperliquid:PEOPLE	PEOPLE	ConstitutionDAO perpetual
 memes	hyperliquid	hyperliquid:kNEIRO	kNEIRO	1,000 Neiro perpetual
+economy	US	econ:US.RATE	RATE	United States policy rate
+economy	US	econ:US.CPI	CPI	United States inflation
+economy	US	econ:US.JOBLESS	JOBLESS	United States unemployment
+economy	US	econ:US.10Y	10Y	United States 10-year government bond yield
+economy	US	econ:US.HOMES	HOMES	United States house prices
+economy	US	econ:US.GDP	GDP	United States GDP growth
+economy	US	econ:US.DEBT	DEBT	United States government debt
+economy	US	econ:US.ACCOUNT	ACCOUNT	United States current account
+economy	GB	econ:GB.RATE	RATE	United Kingdom policy rate
+economy	GB	econ:GB.CPI	CPI	United Kingdom inflation
+economy	GB	econ:GB.JOBLESS	JOBLESS	United Kingdom unemployment
+economy	GB	econ:GB.10Y	10Y	United Kingdom 10-year government bond yield
+economy	GB	econ:GB.HOMES	HOMES	United Kingdom house prices
+economy	GB	econ:GB.GDP	GDP	United Kingdom GDP growth
+economy	GB	econ:GB.DEBT	DEBT	United Kingdom government debt
+economy	GB	econ:GB.ACCOUNT	ACCOUNT	United Kingdom current account
+economy	EU	econ:EU.RATE	RATE	Euro area policy rate
+economy	EU	econ:EU.CPI	CPI	Euro area inflation
+economy	EU	econ:EU.JOBLESS	JOBLESS	Euro area unemployment
+economy	EU	econ:EU.10Y	10Y	Euro area 10-year government bond yield
+economy	EU	econ:EU.HOMES	HOMES	Euro area house prices
+economy	EU	econ:EU.GDP	GDP	Euro area GDP growth
+economy	EU	econ:EU.DEBT	DEBT	Euro area government debt
+economy	EU	econ:EU.ACCOUNT	ACCOUNT	Euro area current account
+economy	DE	econ:DE.CPI	CPI	Germany inflation
+economy	DE	econ:DE.JOBLESS	JOBLESS	Germany unemployment
+economy	DE	econ:DE.10Y	10Y	Germany 10-year government bond yield
+economy	DE	econ:DE.HOMES	HOMES	Germany house prices
+economy	DE	econ:DE.GDP	GDP	Germany GDP growth
+economy	DE	econ:DE.DEBT	DEBT	Germany government debt
+economy	DE	econ:DE.ACCOUNT	ACCOUNT	Germany current account
+economy	FR	econ:FR.CPI	CPI	France inflation
+economy	FR	econ:FR.JOBLESS	JOBLESS	France unemployment
+economy	FR	econ:FR.10Y	10Y	France 10-year government bond yield
+economy	FR	econ:FR.HOMES	HOMES	France house prices
+economy	FR	econ:FR.GDP	GDP	France GDP growth
+economy	FR	econ:FR.DEBT	DEBT	France government debt
+economy	FR	econ:FR.ACCOUNT	ACCOUNT	France current account
+economy	JP	econ:JP.RATE	RATE	Japan policy rate
+economy	JP	econ:JP.CPI	CPI	Japan inflation
+economy	JP	econ:JP.JOBLESS	JOBLESS	Japan unemployment
+economy	JP	econ:JP.10Y	10Y	Japan 10-year government bond yield
+economy	JP	econ:JP.HOMES	HOMES	Japan house prices
+economy	JP	econ:JP.GDP	GDP	Japan GDP growth
+economy	JP	econ:JP.DEBT	DEBT	Japan government debt
+economy	JP	econ:JP.ACCOUNT	ACCOUNT	Japan current account
+economy	CN	econ:CN.RATE	RATE	China policy rate
+economy	CN	econ:CN.CPI	CPI	China inflation
+economy	CN	econ:CN.10Y	10Y	China 10-year government bond yield
+economy	CN	econ:CN.HOMES	HOMES	China house prices
+economy	CN	econ:CN.GDP	GDP	China GDP growth
+economy	CN	econ:CN.DEBT	DEBT	China government debt
+economy	CN	econ:CN.ACCOUNT	ACCOUNT	China current account
+economy	HK	econ:HK.RATE	RATE	Hong Kong policy rate
+economy	HK	econ:HK.CPI	CPI	Hong Kong inflation
+economy	HK	econ:HK.HOMES	HOMES	Hong Kong house prices
+economy	HK	econ:HK.GDP	GDP	Hong Kong GDP growth
+economy	HK	econ:HK.DEBT	DEBT	Hong Kong government debt
+economy	HK	econ:HK.ACCOUNT	ACCOUNT	Hong Kong current account
+economy	IN	econ:IN.RATE	RATE	India policy rate
+economy	IN	econ:IN.CPI	CPI	India inflation
+economy	IN	econ:IN.10Y	10Y	India 10-year government bond yield
+economy	IN	econ:IN.HOMES	HOMES	India house prices
+economy	IN	econ:IN.GDP	GDP	India GDP growth
+economy	IN	econ:IN.DEBT	DEBT	India government debt
+economy	IN	econ:IN.ACCOUNT	ACCOUNT	India current account
+economy	TW	econ:TW.GDP	GDP	Taiwan GDP growth
+economy	TW	econ:TW.DEBT	DEBT	Taiwan government debt
+economy	TW	econ:TW.ACCOUNT	ACCOUNT	Taiwan current account
+economy	KR	econ:KR.RATE	RATE	South Korea policy rate
+economy	KR	econ:KR.CPI	CPI	South Korea inflation
+economy	KR	econ:KR.JOBLESS	JOBLESS	South Korea unemployment
+economy	KR	econ:KR.10Y	10Y	South Korea 10-year government bond yield
+economy	KR	econ:KR.HOMES	HOMES	South Korea house prices
+economy	KR	econ:KR.GDP	GDP	South Korea GDP growth
+economy	KR	econ:KR.DEBT	DEBT	South Korea government debt
+economy	KR	econ:KR.ACCOUNT	ACCOUNT	South Korea current account
+economy	AU	econ:AU.RATE	RATE	Australia policy rate
+economy	AU	econ:AU.CPI	CPI	Australia inflation
+economy	AU	econ:AU.JOBLESS	JOBLESS	Australia unemployment
+economy	AU	econ:AU.10Y	10Y	Australia 10-year government bond yield
+economy	AU	econ:AU.HOMES	HOMES	Australia house prices
+economy	AU	econ:AU.GDP	GDP	Australia GDP growth
+economy	AU	econ:AU.DEBT	DEBT	Australia government debt
+economy	AU	econ:AU.ACCOUNT	ACCOUNT	Australia current account
+economy	NZ	econ:NZ.RATE	RATE	New Zealand policy rate
+economy	NZ	econ:NZ.CPI	CPI	New Zealand inflation
+economy	NZ	econ:NZ.10Y	10Y	New Zealand 10-year government bond yield
+economy	NZ	econ:NZ.HOMES	HOMES	New Zealand house prices
+economy	NZ	econ:NZ.GDP	GDP	New Zealand GDP growth
+economy	NZ	econ:NZ.DEBT	DEBT	New Zealand government debt
+economy	NZ	econ:NZ.ACCOUNT	ACCOUNT	New Zealand current account
+economy	CA	econ:CA.RATE	RATE	Canada policy rate
+economy	CA	econ:CA.CPI	CPI	Canada inflation
+economy	CA	econ:CA.JOBLESS	JOBLESS	Canada unemployment
+economy	CA	econ:CA.10Y	10Y	Canada 10-year government bond yield
+economy	CA	econ:CA.HOMES	HOMES	Canada house prices
+economy	CA	econ:CA.GDP	GDP	Canada GDP growth
+economy	CA	econ:CA.DEBT	DEBT	Canada government debt
+economy	CA	econ:CA.ACCOUNT	ACCOUNT	Canada current account
+economy	BR	econ:BR.RATE	RATE	Brazil policy rate
+economy	BR	econ:BR.CPI	CPI	Brazil inflation
+economy	BR	econ:BR.10Y	10Y	Brazil 10-year government bond yield
+economy	BR	econ:BR.HOMES	HOMES	Brazil house prices
+economy	BR	econ:BR.GDP	GDP	Brazil GDP growth
+economy	BR	econ:BR.DEBT	DEBT	Brazil government debt
+economy	BR	econ:BR.ACCOUNT	ACCOUNT	Brazil current account
+economy	MX	econ:MX.RATE	RATE	Mexico policy rate
+economy	MX	econ:MX.CPI	CPI	Mexico inflation
+economy	MX	econ:MX.JOBLESS	JOBLESS	Mexico unemployment
+economy	MX	econ:MX.10Y	10Y	Mexico 10-year government bond yield
+economy	MX	econ:MX.HOMES	HOMES	Mexico house prices
+economy	MX	econ:MX.GDP	GDP	Mexico GDP growth
+economy	MX	econ:MX.DEBT	DEBT	Mexico government debt
+economy	MX	econ:MX.ACCOUNT	ACCOUNT	Mexico current account
+economy	CH	econ:CH.RATE	RATE	Switzerland policy rate
+economy	CH	econ:CH.CPI	CPI	Switzerland inflation
+economy	CH	econ:CH.10Y	10Y	Switzerland 10-year government bond yield
+economy	CH	econ:CH.HOMES	HOMES	Switzerland house prices
+economy	CH	econ:CH.GDP	GDP	Switzerland GDP growth
+economy	CH	econ:CH.DEBT	DEBT	Switzerland government debt
+economy	CH	econ:CH.ACCOUNT	ACCOUNT	Switzerland current account
+economy	IT	econ:IT.CPI	CPI	Italy inflation
+economy	IT	econ:IT.JOBLESS	JOBLESS	Italy unemployment
+economy	IT	econ:IT.10Y	10Y	Italy 10-year government bond yield
+economy	IT	econ:IT.HOMES	HOMES	Italy house prices
+economy	IT	econ:IT.GDP	GDP	Italy GDP growth
+economy	IT	econ:IT.DEBT	DEBT	Italy government debt
+economy	IT	econ:IT.ACCOUNT	ACCOUNT	Italy current account
+economy	ES	econ:ES.CPI	CPI	Spain inflation
+economy	ES	econ:ES.JOBLESS	JOBLESS	Spain unemployment
+economy	ES	econ:ES.10Y	10Y	Spain 10-year government bond yield
+economy	ES	econ:ES.HOMES	HOMES	Spain house prices
+economy	ES	econ:ES.GDP	GDP	Spain GDP growth
+economy	ES	econ:ES.DEBT	DEBT	Spain government debt
+economy	ES	econ:ES.ACCOUNT	ACCOUNT	Spain current account
+economy	NL	econ:NL.CPI	CPI	Netherlands inflation
+economy	NL	econ:NL.JOBLESS	JOBLESS	Netherlands unemployment
+economy	NL	econ:NL.10Y	10Y	Netherlands 10-year government bond yield
+economy	NL	econ:NL.HOMES	HOMES	Netherlands house prices
+economy	NL	econ:NL.GDP	GDP	Netherlands GDP growth
+economy	NL	econ:NL.DEBT	DEBT	Netherlands government debt
+economy	NL	econ:NL.ACCOUNT	ACCOUNT	Netherlands current account
+economy	BE	econ:BE.CPI	CPI	Belgium inflation
+economy	BE	econ:BE.JOBLESS	JOBLESS	Belgium unemployment
+economy	BE	econ:BE.10Y	10Y	Belgium 10-year government bond yield
+economy	BE	econ:BE.HOMES	HOMES	Belgium house prices
+economy	BE	econ:BE.GDP	GDP	Belgium GDP growth
+economy	BE	econ:BE.DEBT	DEBT	Belgium government debt
+economy	BE	econ:BE.ACCOUNT	ACCOUNT	Belgium current account
+economy	AT	econ:AT.CPI	CPI	Austria inflation
+economy	AT	econ:AT.JOBLESS	JOBLESS	Austria unemployment
+economy	AT	econ:AT.10Y	10Y	Austria 10-year government bond yield
+economy	AT	econ:AT.HOMES	HOMES	Austria house prices
+economy	AT	econ:AT.GDP	GDP	Austria GDP growth
+economy	AT	econ:AT.DEBT	DEBT	Austria government debt
+economy	AT	econ:AT.ACCOUNT	ACCOUNT	Austria current account
+economy	PT	econ:PT.CPI	CPI	Portugal inflation
+economy	PT	econ:PT.JOBLESS	JOBLESS	Portugal unemployment
+economy	PT	econ:PT.10Y	10Y	Portugal 10-year government bond yield
+economy	PT	econ:PT.HOMES	HOMES	Portugal house prices
+economy	PT	econ:PT.GDP	GDP	Portugal GDP growth
+economy	PT	econ:PT.DEBT	DEBT	Portugal government debt
+economy	PT	econ:PT.ACCOUNT	ACCOUNT	Portugal current account
+economy	IE	econ:IE.CPI	CPI	Ireland inflation
+economy	IE	econ:IE.JOBLESS	JOBLESS	Ireland unemployment
+economy	IE	econ:IE.10Y	10Y	Ireland 10-year government bond yield
+economy	IE	econ:IE.HOMES	HOMES	Ireland house prices
+economy	IE	econ:IE.GDP	GDP	Ireland GDP growth
+economy	IE	econ:IE.DEBT	DEBT	Ireland government debt
+economy	IE	econ:IE.ACCOUNT	ACCOUNT	Ireland current account
+economy	SE	econ:SE.RATE	RATE	Sweden policy rate
+economy	SE	econ:SE.CPI	CPI	Sweden inflation
+economy	SE	econ:SE.JOBLESS	JOBLESS	Sweden unemployment
+economy	SE	econ:SE.10Y	10Y	Sweden 10-year government bond yield
+economy	SE	econ:SE.HOMES	HOMES	Sweden house prices
+economy	SE	econ:SE.GDP	GDP	Sweden GDP growth
+economy	SE	econ:SE.DEBT	DEBT	Sweden government debt
+economy	SE	econ:SE.ACCOUNT	ACCOUNT	Sweden current account
+economy	NO	econ:NO.RATE	RATE	Norway policy rate
+economy	NO	econ:NO.CPI	CPI	Norway inflation
+economy	NO	econ:NO.JOBLESS	JOBLESS	Norway unemployment
+economy	NO	econ:NO.10Y	10Y	Norway 10-year government bond yield
+economy	NO	econ:NO.HOMES	HOMES	Norway house prices
+economy	NO	econ:NO.GDP	GDP	Norway GDP growth
+economy	NO	econ:NO.DEBT	DEBT	Norway government debt
+economy	NO	econ:NO.ACCOUNT	ACCOUNT	Norway current account
+economy	DK	econ:DK.RATE	RATE	Denmark policy rate
+economy	DK	econ:DK.CPI	CPI	Denmark inflation
+economy	DK	econ:DK.JOBLESS	JOBLESS	Denmark unemployment
+economy	DK	econ:DK.10Y	10Y	Denmark 10-year government bond yield
+economy	DK	econ:DK.HOMES	HOMES	Denmark house prices
+economy	DK	econ:DK.GDP	GDP	Denmark GDP growth
+economy	DK	econ:DK.DEBT	DEBT	Denmark government debt
+economy	DK	econ:DK.ACCOUNT	ACCOUNT	Denmark current account
+economy	FI	econ:FI.CPI	CPI	Finland inflation
+economy	FI	econ:FI.JOBLESS	JOBLESS	Finland unemployment
+economy	FI	econ:FI.10Y	10Y	Finland 10-year government bond yield
+economy	FI	econ:FI.HOMES	HOMES	Finland house prices
+economy	FI	econ:FI.GDP	GDP	Finland GDP growth
+economy	FI	econ:FI.DEBT	DEBT	Finland government debt
+economy	FI	econ:FI.ACCOUNT	ACCOUNT	Finland current account
+economy	IS	econ:IS.RATE	RATE	Iceland policy rate
+economy	IS	econ:IS.CPI	CPI	Iceland inflation
+economy	IS	econ:IS.JOBLESS	JOBLESS	Iceland unemployment
+economy	IS	econ:IS.HOMES	HOMES	Iceland house prices
+economy	IS	econ:IS.GDP	GDP	Iceland GDP growth
+economy	IS	econ:IS.DEBT	DEBT	Iceland government debt
+economy	IS	econ:IS.ACCOUNT	ACCOUNT	Iceland current account
+economy	PL	econ:PL.RATE	RATE	Poland policy rate
+economy	PL	econ:PL.CPI	CPI	Poland inflation
+economy	PL	econ:PL.JOBLESS	JOBLESS	Poland unemployment
+economy	PL	econ:PL.10Y	10Y	Poland 10-year government bond yield
+economy	PL	econ:PL.HOMES	HOMES	Poland house prices
+economy	PL	econ:PL.GDP	GDP	Poland GDP growth
+economy	PL	econ:PL.DEBT	DEBT	Poland government debt
+economy	PL	econ:PL.ACCOUNT	ACCOUNT	Poland current account
+economy	CZ	econ:CZ.RATE	RATE	Czechia policy rate
+economy	CZ	econ:CZ.CPI	CPI	Czechia inflation
+economy	CZ	econ:CZ.JOBLESS	JOBLESS	Czechia unemployment
+economy	CZ	econ:CZ.10Y	10Y	Czechia 10-year government bond yield
+economy	CZ	econ:CZ.HOMES	HOMES	Czechia house prices
+economy	CZ	econ:CZ.GDP	GDP	Czechia GDP growth
+economy	CZ	econ:CZ.DEBT	DEBT	Czechia government debt
+economy	CZ	econ:CZ.ACCOUNT	ACCOUNT	Czechia current account
+economy	HU	econ:HU.RATE	RATE	Hungary policy rate
+economy	HU	econ:HU.CPI	CPI	Hungary inflation
+economy	HU	econ:HU.JOBLESS	JOBLESS	Hungary unemployment
+economy	HU	econ:HU.10Y	10Y	Hungary 10-year government bond yield
+economy	HU	econ:HU.HOMES	HOMES	Hungary house prices
+economy	HU	econ:HU.GDP	GDP	Hungary GDP growth
+economy	HU	econ:HU.DEBT	DEBT	Hungary government debt
+economy	HU	econ:HU.ACCOUNT	ACCOUNT	Hungary current account
+economy	RO	econ:RO.RATE	RATE	Romania policy rate
+economy	RO	econ:RO.CPI	CPI	Romania inflation
+economy	RO	econ:RO.JOBLESS	JOBLESS	Romania unemployment
+economy	RO	econ:RO.10Y	10Y	Romania 10-year government bond yield
+economy	RO	econ:RO.HOMES	HOMES	Romania house prices
+economy	RO	econ:RO.GDP	GDP	Romania GDP growth
+economy	RO	econ:RO.DEBT	DEBT	Romania government debt
+economy	RO	econ:RO.ACCOUNT	ACCOUNT	Romania current account
+economy	GR	econ:GR.CPI	CPI	Greece inflation
+economy	GR	econ:GR.JOBLESS	JOBLESS	Greece unemployment
+economy	GR	econ:GR.10Y	10Y	Greece 10-year government bond yield
+economy	GR	econ:GR.HOMES	HOMES	Greece house prices
+economy	GR	econ:GR.GDP	GDP	Greece GDP growth
+economy	GR	econ:GR.DEBT	DEBT	Greece government debt
+economy	GR	econ:GR.ACCOUNT	ACCOUNT	Greece current account
+economy	TR	econ:TR.RATE	RATE	Türkiye policy rate
+economy	TR	econ:TR.CPI	CPI	Türkiye inflation
+economy	TR	econ:TR.JOBLESS	JOBLESS	Türkiye unemployment
+economy	TR	econ:TR.HOMES	HOMES	Türkiye house prices
+economy	TR	econ:TR.GDP	GDP	Türkiye GDP growth
+economy	TR	econ:TR.DEBT	DEBT	Türkiye government debt
+economy	TR	econ:TR.ACCOUNT	ACCOUNT	Türkiye current account
+economy	EE	econ:EE.CPI	CPI	Estonia inflation
+economy	EE	econ:EE.JOBLESS	JOBLESS	Estonia unemployment
+economy	EE	econ:EE.10Y	10Y	Estonia 10-year government bond yield
+economy	EE	econ:EE.HOMES	HOMES	Estonia house prices
+economy	EE	econ:EE.GDP	GDP	Estonia GDP growth
+economy	EE	econ:EE.DEBT	DEBT	Estonia government debt
+economy	EE	econ:EE.ACCOUNT	ACCOUNT	Estonia current account
+economy	LV	econ:LV.CPI	CPI	Latvia inflation
+economy	LV	econ:LV.JOBLESS	JOBLESS	Latvia unemployment
+economy	LV	econ:LV.10Y	10Y	Latvia 10-year government bond yield
+economy	LV	econ:LV.HOMES	HOMES	Latvia house prices
+economy	LV	econ:LV.GDP	GDP	Latvia GDP growth
+economy	LV	econ:LV.DEBT	DEBT	Latvia government debt
+economy	LV	econ:LV.ACCOUNT	ACCOUNT	Latvia current account
+economy	LT	econ:LT.CPI	CPI	Lithuania inflation
+economy	LT	econ:LT.JOBLESS	JOBLESS	Lithuania unemployment
+economy	LT	econ:LT.10Y	10Y	Lithuania 10-year government bond yield
+economy	LT	econ:LT.HOMES	HOMES	Lithuania house prices
+economy	LT	econ:LT.GDP	GDP	Lithuania GDP growth
+economy	LT	econ:LT.DEBT	DEBT	Lithuania government debt
+economy	LT	econ:LT.ACCOUNT	ACCOUNT	Lithuania current account
+economy	BG	econ:BG.CPI	CPI	Bulgaria inflation
+economy	BG	econ:BG.JOBLESS	JOBLESS	Bulgaria unemployment
+economy	BG	econ:BG.10Y	10Y	Bulgaria 10-year government bond yield
+economy	BG	econ:BG.HOMES	HOMES	Bulgaria house prices
+economy	BG	econ:BG.GDP	GDP	Bulgaria GDP growth
+economy	BG	econ:BG.DEBT	DEBT	Bulgaria government debt
+economy	BG	econ:BG.ACCOUNT	ACCOUNT	Bulgaria current account
+economy	HR	econ:HR.CPI	CPI	Croatia inflation
+economy	HR	econ:HR.JOBLESS	JOBLESS	Croatia unemployment
+economy	HR	econ:HR.10Y	10Y	Croatia 10-year government bond yield
+economy	HR	econ:HR.HOMES	HOMES	Croatia house prices
+economy	HR	econ:HR.GDP	GDP	Croatia GDP growth
+economy	HR	econ:HR.DEBT	DEBT	Croatia government debt
+economy	HR	econ:HR.ACCOUNT	ACCOUNT	Croatia current account
+economy	SI	econ:SI.CPI	CPI	Slovenia inflation
+economy	SI	econ:SI.JOBLESS	JOBLESS	Slovenia unemployment
+economy	SI	econ:SI.10Y	10Y	Slovenia 10-year government bond yield
+economy	SI	econ:SI.HOMES	HOMES	Slovenia house prices
+economy	SI	econ:SI.GDP	GDP	Slovenia GDP growth
+economy	SI	econ:SI.DEBT	DEBT	Slovenia government debt
+economy	SI	econ:SI.ACCOUNT	ACCOUNT	Slovenia current account
+economy	SK	econ:SK.CPI	CPI	Slovakia inflation
+economy	SK	econ:SK.JOBLESS	JOBLESS	Slovakia unemployment
+economy	SK	econ:SK.10Y	10Y	Slovakia 10-year government bond yield
+economy	SK	econ:SK.HOMES	HOMES	Slovakia house prices
+economy	SK	econ:SK.GDP	GDP	Slovakia GDP growth
+economy	SK	econ:SK.DEBT	DEBT	Slovakia government debt
+economy	SK	econ:SK.ACCOUNT	ACCOUNT	Slovakia current account
+economy	RS	econ:RS.RATE	RATE	Serbia policy rate
+economy	RS	econ:RS.CPI	CPI	Serbia inflation
+economy	RS	econ:RS.HOMES	HOMES	Serbia house prices
+economy	RS	econ:RS.GDP	GDP	Serbia GDP growth
+economy	RS	econ:RS.DEBT	DEBT	Serbia government debt
+economy	RS	econ:RS.ACCOUNT	ACCOUNT	Serbia current account
+economy	MK	econ:MK.RATE	RATE	North Macedonia policy rate
+economy	MK	econ:MK.CPI	CPI	North Macedonia inflation
+economy	MK	econ:MK.HOMES	HOMES	North Macedonia house prices
+economy	MK	econ:MK.GDP	GDP	North Macedonia GDP growth
+economy	MK	econ:MK.DEBT	DEBT	North Macedonia government debt
+economy	MK	econ:MK.ACCOUNT	ACCOUNT	North Macedonia current account
+economy	LU	econ:LU.CPI	CPI	Luxembourg inflation
+economy	LU	econ:LU.JOBLESS	JOBLESS	Luxembourg unemployment
+economy	LU	econ:LU.10Y	10Y	Luxembourg 10-year government bond yield
+economy	LU	econ:LU.HOMES	HOMES	Luxembourg house prices
+economy	LU	econ:LU.GDP	GDP	Luxembourg GDP growth
+economy	LU	econ:LU.DEBT	DEBT	Luxembourg government debt
+economy	LU	econ:LU.ACCOUNT	ACCOUNT	Luxembourg current account
+economy	CY	econ:CY.CPI	CPI	Cyprus inflation
+economy	CY	econ:CY.HOMES	HOMES	Cyprus house prices
+economy	CY	econ:CY.GDP	GDP	Cyprus GDP growth
+economy	CY	econ:CY.DEBT	DEBT	Cyprus government debt
+economy	CY	econ:CY.ACCOUNT	ACCOUNT	Cyprus current account
+economy	MT	econ:MT.CPI	CPI	Malta inflation
+economy	MT	econ:MT.HOMES	HOMES	Malta house prices
+economy	MT	econ:MT.GDP	GDP	Malta GDP growth
+economy	MT	econ:MT.DEBT	DEBT	Malta government debt
+economy	MT	econ:MT.ACCOUNT	ACCOUNT	Malta current account
+economy	UA	econ:UA.GDP	GDP	Ukraine GDP growth
+economy	UA	econ:UA.DEBT	DEBT	Ukraine government debt
+economy	UA	econ:UA.ACCOUNT	ACCOUNT	Ukraine current account
+economy	RU	econ:RU.RATE	RATE	Russia policy rate
+economy	RU	econ:RU.CPI	CPI	Russia inflation
+economy	RU	econ:RU.HOMES	HOMES	Russia house prices
+economy	RU	econ:RU.GDP	GDP	Russia GDP growth
+economy	RU	econ:RU.DEBT	DEBT	Russia government debt
+economy	RU	econ:RU.ACCOUNT	ACCOUNT	Russia current account
+economy	KZ	econ:KZ.GDP	GDP	Kazakhstan GDP growth
+economy	KZ	econ:KZ.DEBT	DEBT	Kazakhstan government debt
+economy	KZ	econ:KZ.ACCOUNT	ACCOUNT	Kazakhstan current account
+economy	SG	econ:SG.CPI	CPI	Singapore inflation
+economy	SG	econ:SG.HOMES	HOMES	Singapore house prices
+economy	SG	econ:SG.GDP	GDP	Singapore GDP growth
+economy	SG	econ:SG.DEBT	DEBT	Singapore government debt
+economy	SG	econ:SG.ACCOUNT	ACCOUNT	Singapore current account
+economy	MY	econ:MY.RATE	RATE	Malaysia policy rate
+economy	MY	econ:MY.CPI	CPI	Malaysia inflation
+economy	MY	econ:MY.HOMES	HOMES	Malaysia house prices
+economy	MY	econ:MY.GDP	GDP	Malaysia GDP growth
+economy	MY	econ:MY.DEBT	DEBT	Malaysia government debt
+economy	MY	econ:MY.ACCOUNT	ACCOUNT	Malaysia current account
+economy	TH	econ:TH.RATE	RATE	Thailand policy rate
+economy	TH	econ:TH.CPI	CPI	Thailand inflation
+economy	TH	econ:TH.HOMES	HOMES	Thailand house prices
+economy	TH	econ:TH.GDP	GDP	Thailand GDP growth
+economy	TH	econ:TH.DEBT	DEBT	Thailand government debt
+economy	TH	econ:TH.ACCOUNT	ACCOUNT	Thailand current account
+economy	ID	econ:ID.RATE	RATE	Indonesia policy rate
+economy	ID	econ:ID.CPI	CPI	Indonesia inflation
+economy	ID	econ:ID.HOMES	HOMES	Indonesia house prices
+economy	ID	econ:ID.GDP	GDP	Indonesia GDP growth
+economy	ID	econ:ID.DEBT	DEBT	Indonesia government debt
+economy	ID	econ:ID.ACCOUNT	ACCOUNT	Indonesia current account
+economy	PH	econ:PH.RATE	RATE	Philippines policy rate
+economy	PH	econ:PH.CPI	CPI	Philippines inflation
+economy	PH	econ:PH.HOMES	HOMES	Philippines house prices
+economy	PH	econ:PH.GDP	GDP	Philippines GDP growth
+economy	PH	econ:PH.DEBT	DEBT	Philippines government debt
+economy	PH	econ:PH.ACCOUNT	ACCOUNT	Philippines current account
+economy	VN	econ:VN.GDP	GDP	Vietnam GDP growth
+economy	VN	econ:VN.DEBT	DEBT	Vietnam government debt
+economy	VN	econ:VN.ACCOUNT	ACCOUNT	Vietnam current account
+economy	PK	econ:PK.GDP	GDP	Pakistan GDP growth
+economy	PK	econ:PK.DEBT	DEBT	Pakistan government debt
+economy	PK	econ:PK.ACCOUNT	ACCOUNT	Pakistan current account
+economy	BD	econ:BD.GDP	GDP	Bangladesh GDP growth
+economy	BD	econ:BD.DEBT	DEBT	Bangladesh government debt
+economy	BD	econ:BD.ACCOUNT	ACCOUNT	Bangladesh current account
+economy	LK	econ:LK.GDP	GDP	Sri Lanka GDP growth
+economy	LK	econ:LK.DEBT	DEBT	Sri Lanka government debt
+economy	LK	econ:LK.ACCOUNT	ACCOUNT	Sri Lanka current account
+economy	IL	econ:IL.RATE	RATE	Israel policy rate
+economy	IL	econ:IL.CPI	CPI	Israel inflation
+economy	IL	econ:IL.JOBLESS	JOBLESS	Israel unemployment
+economy	IL	econ:IL.10Y	10Y	Israel 10-year government bond yield
+economy	IL	econ:IL.HOMES	HOMES	Israel house prices
+economy	IL	econ:IL.GDP	GDP	Israel GDP growth
+economy	IL	econ:IL.DEBT	DEBT	Israel government debt
+economy	IL	econ:IL.ACCOUNT	ACCOUNT	Israel current account
+economy	SA	econ:SA.RATE	RATE	Saudi Arabia policy rate
+economy	SA	econ:SA.CPI	CPI	Saudi Arabia inflation
+economy	SA	econ:SA.GDP	GDP	Saudi Arabia GDP growth
+economy	SA	econ:SA.DEBT	DEBT	Saudi Arabia government debt
+economy	SA	econ:SA.ACCOUNT	ACCOUNT	Saudi Arabia current account
+economy	AE	econ:AE.CPI	CPI	UAE inflation
+economy	AE	econ:AE.GDP	GDP	UAE GDP growth
+economy	AE	econ:AE.DEBT	DEBT	UAE government debt
+economy	AE	econ:AE.ACCOUNT	ACCOUNT	UAE current account
+economy	QA	econ:QA.GDP	GDP	Qatar GDP growth
+economy	QA	econ:QA.DEBT	DEBT	Qatar government debt
+economy	QA	econ:QA.ACCOUNT	ACCOUNT	Qatar current account
+economy	KW	econ:KW.RATE	RATE	Kuwait policy rate
+economy	KW	econ:KW.CPI	CPI	Kuwait inflation
+economy	KW	econ:KW.GDP	GDP	Kuwait GDP growth
+economy	KW	econ:KW.DEBT	DEBT	Kuwait government debt
+economy	KW	econ:KW.ACCOUNT	ACCOUNT	Kuwait current account
+economy	BH	econ:BH.GDP	GDP	Bahrain GDP growth
+economy	BH	econ:BH.DEBT	DEBT	Bahrain government debt
+economy	BH	econ:BH.ACCOUNT	ACCOUNT	Bahrain current account
+economy	OM	econ:OM.GDP	GDP	Oman GDP growth
+economy	OM	econ:OM.DEBT	DEBT	Oman government debt
+economy	OM	econ:OM.ACCOUNT	ACCOUNT	Oman current account
+economy	JO	econ:JO.GDP	GDP	Jordan GDP growth
+economy	JO	econ:JO.DEBT	DEBT	Jordan government debt
+economy	JO	econ:JO.ACCOUNT	ACCOUNT	Jordan current account
+economy	ZA	econ:ZA.RATE	RATE	South Africa policy rate
+economy	ZA	econ:ZA.CPI	CPI	South Africa inflation
+economy	ZA	econ:ZA.10Y	10Y	South Africa 10-year government bond yield
+economy	ZA	econ:ZA.HOMES	HOMES	South Africa house prices
+economy	ZA	econ:ZA.GDP	GDP	South Africa GDP growth
+economy	ZA	econ:ZA.DEBT	DEBT	South Africa government debt
+economy	ZA	econ:ZA.ACCOUNT	ACCOUNT	South Africa current account
+economy	EG	econ:EG.GDP	GDP	Egypt GDP growth
+economy	EG	econ:EG.DEBT	DEBT	Egypt government debt
+economy	EG	econ:EG.ACCOUNT	ACCOUNT	Egypt current account
+economy	NG	econ:NG.GDP	GDP	Nigeria GDP growth
+economy	NG	econ:NG.DEBT	DEBT	Nigeria government debt
+economy	NG	econ:NG.ACCOUNT	ACCOUNT	Nigeria current account
+economy	KE	econ:KE.GDP	GDP	Kenya GDP growth
+economy	KE	econ:KE.DEBT	DEBT	Kenya government debt
+economy	KE	econ:KE.ACCOUNT	ACCOUNT	Kenya current account
+economy	MA	econ:MA.RATE	RATE	Morocco policy rate
+economy	MA	econ:MA.CPI	CPI	Morocco inflation
+economy	MA	econ:MA.HOMES	HOMES	Morocco house prices
+economy	MA	econ:MA.GDP	GDP	Morocco GDP growth
+economy	MA	econ:MA.DEBT	DEBT	Morocco government debt
+economy	MA	econ:MA.ACCOUNT	ACCOUNT	Morocco current account
+economy	DZ	econ:DZ.CPI	CPI	Algeria inflation
+economy	DZ	econ:DZ.GDP	GDP	Algeria GDP growth
+economy	DZ	econ:DZ.DEBT	DEBT	Algeria government debt
+economy	DZ	econ:DZ.ACCOUNT	ACCOUNT	Algeria current account
+economy	GH	econ:GH.GDP	GDP	Ghana GDP growth
+economy	GH	econ:GH.DEBT	DEBT	Ghana government debt
+economy	GH	econ:GH.ACCOUNT	ACCOUNT	Ghana current account
+economy	AR	econ:AR.RATE	RATE	Argentina policy rate
+economy	AR	econ:AR.CPI	CPI	Argentina inflation
+economy	AR	econ:AR.GDP	GDP	Argentina GDP growth
+economy	AR	econ:AR.DEBT	DEBT	Argentina government debt
+economy	AR	econ:AR.ACCOUNT	ACCOUNT	Argentina current account
+economy	CL	econ:CL.RATE	RATE	Chile policy rate
+economy	CL	econ:CL.CPI	CPI	Chile inflation
+economy	CL	econ:CL.JOBLESS	JOBLESS	Chile unemployment
+economy	CL	econ:CL.10Y	10Y	Chile 10-year government bond yield
+economy	CL	econ:CL.HOMES	HOMES	Chile house prices
+economy	CL	econ:CL.GDP	GDP	Chile GDP growth
+economy	CL	econ:CL.DEBT	DEBT	Chile government debt
+economy	CL	econ:CL.ACCOUNT	ACCOUNT	Chile current account
+economy	CO	econ:CO.RATE	RATE	Colombia policy rate
+economy	CO	econ:CO.CPI	CPI	Colombia inflation
+economy	CO	econ:CO.JOBLESS	JOBLESS	Colombia unemployment
+economy	CO	econ:CO.10Y	10Y	Colombia 10-year government bond yield
+economy	CO	econ:CO.HOMES	HOMES	Colombia house prices
+economy	CO	econ:CO.GDP	GDP	Colombia GDP growth
+economy	CO	econ:CO.DEBT	DEBT	Colombia government debt
+economy	CO	econ:CO.ACCOUNT	ACCOUNT	Colombia current account
+economy	PE	econ:PE.RATE	RATE	Peru policy rate
+economy	PE	econ:PE.CPI	CPI	Peru inflation
+economy	PE	econ:PE.HOMES	HOMES	Peru house prices
+economy	PE	econ:PE.GDP	GDP	Peru GDP growth
+economy	PE	econ:PE.DEBT	DEBT	Peru government debt
+economy	PE	econ:PE.ACCOUNT	ACCOUNT	Peru current account
+economy	UY	econ:UY.GDP	GDP	Uruguay GDP growth
+economy	UY	econ:UY.DEBT	DEBT	Uruguay government debt
+economy	UY	econ:UY.ACCOUNT	ACCOUNT	Uruguay current account
+economy	CR	econ:CR.JOBLESS	JOBLESS	Costa Rica unemployment
+economy	CR	econ:CR.10Y	10Y	Costa Rica 10-year government bond yield
+economy	CR	econ:CR.GDP	GDP	Costa Rica GDP growth
+economy	CR	econ:CR.DEBT	DEBT	Costa Rica government debt
+economy	CR	econ:CR.ACCOUNT	ACCOUNT	Costa Rica current account

@@ -211,6 +211,9 @@ pub fn group(symbol: &str) -> Group {
             (Category::CryptoOptions | Category::Memes, _) => Group::Crypto,
             (Category::Stocks | Category::Etfs, _) => Group::Stocks,
         };
+            (Category::Options, _) if symbol.starts_with('^') => Group::Indices,
+            (Category::Options, _) => Group::Stocks,
+            (Category::Economy, _) => Group::Rates,
     }
     let quoted_in = symbol.rsplit_once('-').map_or(0, |(_, quote)| quote.len());
     if symbol.ends_with("=X") {
