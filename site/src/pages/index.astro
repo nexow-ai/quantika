@@ -13,6 +13,7 @@ import rates from '../assets/app-rates.webp';
 import tape from '../assets/app-tape.webp';
 import chart from '../assets/app-chart.webp';
 import globe from '../assets/app-globe.webp';
+import macroDesk from '../assets/app-macro-desk.webp';
 import logo from '../../../assets/brand/logo-dark.svg?url';
 import logoLight from '../../../assets/brand/logo-light.svg?url';
 import cube from '../../../assets/brand/icon.svg?url';
@@ -280,6 +281,10 @@ const footer = facts.footer.join('|');
       </figure>
     ))}
   </div>
+  <figure class="shot" data-reveal>
+    <a href={macroDesk.src} aria-label="Open the screenshot full size"><Image src={macroDesk} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quantika with seven panes in the Rates & Macro project: countries’ inflation, jobless rates, 10-year yields and growth in a table, the world’s market news, US Treasury yields as a 3D surface, the economic calendar, SPY’s weekly chart over two years, the US yield curve now, a month and a year ago, and US bills and bonds with their day’s change." /></a>
+    <figcaption>Rates & Macro on one screen: economies, the news, US yields as a surface and a curve, the calendar, SPY by the week and US bonds.</figcaption>
+  </figure>
 </section>
 
 <section class="block" id="agents">
