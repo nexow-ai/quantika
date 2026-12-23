@@ -316,6 +316,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Sweep map: edit it and run it again", "e", SWEEP, &[(Char('e'), NONE)]),
     keys("Sweep map: run it again", "r", SWEEP, &[(Char('r'), NONE)]),
     keys("Sweep map: stop the sweep", "s", SWEEP, &[(Char('s'), NONE)]),
+    keys("Sweep map: in 3D, or flat again", "3", SWEEP, &[(Char('3'), NONE)]),
     keys("Surface: turn it", "← →", SURFACE, &[(Left, NONE)]),
     keys("Surface: tip it", "↑ ↓", SURFACE, &[(Up, NONE)]),
     keys("Surface: spin it, or stop", "Space", SURFACE, &[(Char(' '), NONE)]),

@@ -789,6 +789,30 @@ fn a_sweep_maps_two_parameters_and_backtests_a_cell() {
         panic!("a click on the selected cell backtests it");
     };
     assert!(clicked.contains("fast=5"), "{clicked}");
+
+    // In 3D: the metric is the height, and the arrows turn it, not move the cell.
+    rig.press(&mut pane, KeyCode::Char('3'));
+    assert!(
+        pane.view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "3 Flat")
+    );
+    let rows = rig.rows(&mut pane, 100, 24).join("\n");
+    for shown in ["max drawdown", "size → 1 … 2   fast ↗ 5 … 10"] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Right);
+    let rows = rig.rows(&mut pane, 100, 24).join("\n");
+    assert!(rows.contains("fast ↑ 5 … 10"), "{rows}");
+    assert_eq!(backtest(&mut rig, &mut pane), Some(clicked));
+    assert_eq!(pane.saved(&rig.shared)["3d"], true);
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+    rig.press(&mut pane, KeyCode::Char('3'));
+    assert!(rig.rows(&mut pane, 100, 24).join("\n").contains("fast ↓"));
 }
 
 #[test]
