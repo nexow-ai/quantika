@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.28.0...v0.29.0-dev.1) (2026-12-23)
+
+### Features
+
+* **cli:** add economy, curves, news, calendar, quote and search commands ([94662f9](https://github.com/nexow-ai/quantika/commit/94662f91be3c9d796f052eb3873dd4581502fa86))
+* **cli:** fetch a library category or region, four at a time ([8a4d0c6](https://github.com/nexow-ai/quantika/commit/8a4d0c6e90d5e25efac4e262fd572ae1845e5119))
+* **data:** add bond yields, US options and economies to the library ([30b6e9d](https://github.com/nexow-ai/quantika/commit/30b6e9da087cca85025d61e05817ff5846a14032))
+* **data:** get quotes, options chains and searches from Yahoo ([e7996e5](https://github.com/nexow-ai/quantika/commit/e7996e59d51acc05bde65cd9ff6a7a3f8ba5c079))
+* **data:** read yield curves, economies, headlines and the calendar ([07364ed](https://github.com/nexow-ai/quantika/commit/07364ed9193d7949609c3d0e6f32c92b0674a6d8))
+
+### Chores
+
+* merge main into dev ([f8e71d4](https://github.com/nexow-ai/quantika/commit/f8e71d439792bec80841c94084d540c0717ae6e9))
+
 ## [0.28.0](https://github.com/nexow-ai/quantika/compare/v0.27.1...v0.28.0) (2026-12-23)
 
 ### Features
