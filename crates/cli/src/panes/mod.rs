@@ -12,6 +12,7 @@ mod correlation;
 mod data;
 mod economy;
 mod job;
+mod kwami;
 mod live;
 mod markets;
 mod monte_carlo;
@@ -304,6 +305,14 @@ pub const KINDS: &[Kind] = &[
         open: program::Agents::open,
     },
     Kind {
+        key: "kwami",
+        name: "Kwami",
+        about: "An AI that works Quantika for you",
+        icon: r#"<path d="M12 3c4.5 0 8.5 3.5 8 8.5S16.5 21 12 21s-8.5-4-8-9.5S7.5 3 12 3z"/><path d="M7.5 12c2.5-2 6.5-2 9 0M8.5 16c2 1.2 5 1.2 7 0"/>"#,
+        glyph: "◉",
+        open: |shared, _| Ok(Box::new(kwami::Kwami::open(shared))),
+    },
+    Kind {
         key: "widget",
         name: "Widget",
         about: "Charts an agent makes for this project",
@@ -501,6 +510,8 @@ pub struct Shared {
     /// Where a popup covers the panes, as it was last drawn. A picture sent under it would
     /// cover it in the Quantika window, which marks a picture's every cell as it comes.
     pub covered: ratatui::layout::Rect,
+    /// The project's Kwami, while a pane shows it.
+    pub kwami: std::rc::Weak<crate::kwami::Kwami>,
 }
 
 impl Shared {
@@ -532,6 +543,7 @@ impl Shared {
             browser: crate::browser::Browser::Off,
             pointer: None,
             covered: ratatui::layout::Rect::default(),
+            kwami: std::rc::Weak::new(),
         }
     }
 

@@ -16,14 +16,17 @@ pub const USAGE: &str =
          Keys to the venues' accounts, kept in ~/.config/quantika/keys, outside every project:
          lists them, never their secrets. set asks for the key, and for the secret without
          showing it, or takes it from FILE, as Binance's Ed25519 private key. The key is the API
-         key for binance and alpaca, and the account for oanda and hyperliquid. A project's
+         key for binance and alpaca, and the account for oanda and hyperliquid. For elevenlabs,
+         Kwami's voice, the secret is the API key and the key a voice ID, or none for LEX's. A
+         project's
          quantika.json names those it uses, for its test accounts and its live ones:
          {\"connections\": {\"binance\": {\"test\": \"NAME\", \"live\": \"NAME\"},
                           \"ibkr\": {\"address\": \"127.0.0.1:4002\", \"account\": \"DU1\"}}}
          The live keys are used for live --mainnet only, and a variable already set wins.";
 
-/// The venues whose keys are kept here; IBKR's Gateway holds its own login.
-const VENUES: [&str; 4] = ["binance", "alpaca", "hyperliquid", "oanda"];
+/// The venues whose keys are kept here; IBKR's Gateway holds its own login. ElevenLabs' is
+/// Kwami's voice's.
+const VENUES: [&str; 5] = ["binance", "alpaca", "hyperliquid", "oanda", "elevenlabs"];
 
 /// The project file that names the keys it uses.
 pub const FILE: &str = "quantika.json";
@@ -111,14 +114,33 @@ pub fn command(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// The keys by name, with their venues and the start of their public parts, never a secret.
-fn list(keys: &Path) -> String {
+/// The keys' names, sorted.
+fn names(keys: &Path) -> Vec<String> {
     let mut names: Vec<String> = (fs::read_dir(keys).into_iter().flatten().flatten())
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
+    names
+}
+
+/// Kwami's voice: the first ElevenLabs key by name, its API key and its voice ID, or none.
+pub fn voice() -> Option<(String, String)> {
+    let keys = folder();
+    let key = (names(&keys).iter())
+        .filter_map(|name| read(&keys, name).ok())
+        .find(|key| key.venue == "elevenlabs")?;
+    let secret = fs::read_to_string(&key.secret).ok()?.trim().to_owned();
+    let voice = match key.key.is_empty() {
+        true => crate::voice::VOICE.to_owned(),
+        false => key.key,
+    };
+    (!secret.is_empty()).then_some((secret, voice))
+}
+
+/// The keys by name, with their venues and the start of their public parts, never a secret.
+fn list(keys: &Path) -> String {
     let mut out = String::new();
-    for name in names {
+    for name in names(keys) {
         if let Ok(key) = read(keys, &name) {
             let shown: String = key.key.chars().take(4).collect();
             let shown = if key.key.chars().count() > 4 {

@@ -261,6 +261,8 @@ pub const COMMANDS: &[Command] = &[
     open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
+    open("Kwami: an AI that knows and works Quantika", "kwami"),
+    keys("Kwami: talk, or stop listening", "Alt+K", Here, &[(Char('k'), ALT)]),
 
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "Ctrl+Shift+T", "tab"),
