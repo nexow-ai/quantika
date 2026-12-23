@@ -19,12 +19,34 @@ Trading research, run with `quantika-cli` from this folder.
 - {SOURCE}/.claude/skills: checklists to run a result past before believing it, on overfitting,
   look-ahead, costs and more.
 
+## Data
+
+Every command below takes `--json`, and needs no key.
+
+- `quantika-cli library [CATEGORY] [--region R] [--find TEXT]`: the markets Quantika knows, by
+  category (indices, stocks, etfs, bonds, forex, commodities, futures, options, volatility,
+  crypto, crypto-futures, crypto-options, memes, economy) and region (US, JP, metals, binance…).
+- `quantika-cli bars SYMBOL`: any symbol's bars, from Yahoo (`SPY`, `^GSPC`, `EURUSD=X`) or a
+  venue (`binance:BTCUSDT`, `hyperliquid:BTC`, `deribit:BTC-PERPETUAL`, `dex:solana:POOL`), and
+  figures as bars: `econ:US.CPI`, a country's figure, and `curve:US10Y`, a bond yield.
+- `quantika-cli quote`, `search`, `tickers VENUE`: prices now, symbols by name, and all a venue
+  trades with funding and open interest.
+- `quantika-cli options SYMBOL [--expiry YYYY-MM-DD]`: an options chain with implied volatility
+  and the greeks, from Yahoo, Binance or Deribit.
+- `quantika-cli economy`, `curves`, `calendar`, `news`: every country's figures, yield curves,
+  this week's releases, and headlines by country, symbol or search.
+
+Strategies can use the engine's indicators: `Sma`, `Ema`, `LowPass`, `Rsi`, `ZScore` and `Atr`.
+
 ## Operating Quantika
 
 In one of Quantika's terminal panes, `QUANTIKA_SOCKET` is set and `quantika-cli app` drives that
 Quantika: `app state` lists its panes by number, `app screen` shows their text, `app commands` and
 `app do "NAME"` run what F1 lists, `app open KIND` shows a pane, and `app keys` presses keys.
-`quantika-cli app --help` has the rest. Panes opened this way leave the focus with the user.
+`quantika-cli app --help` has the rest. Panes opened this way leave the focus with the user. Some
+panes to show what you found: `markets '{"category":"stocks","region":"JP","view":"map"}'`,
+`surface '{"symbol":"SPY"}'`, `options`, `economy`, `calendar`, `news '{"topic":"crypto"}'` and
+`signals '{"category":"memes","region":"binance"}'`.
 
 Anything that trades real money, such as `live --mainnet`, waits for the user to type yes in the
 app. Never try to get around that.
@@ -33,6 +55,6 @@ app. Never try to get around that.
 
 Asked for a chart or a dashboard, write a widget: `widgets/NAME.json` names a program of the
 project's that prints what to draw, a JSON frame a line, and a pane shows it live. Line, area,
-candles, bars, heat map, table, stat, text, SVG and PNG charts are drawn. `quantika-cli widget
+candles, bars, heat map, table, stat, text, 3D surface, SVG and PNG charts are drawn. `quantika-cli widget
 --help` has the format, `quantika-cli bars SYMBOL --json` gives data from any venue, `quantika-cli
 widget check NAME` tries it, and `quantika-cli app open widget '{"widget":"NAME"}'` shows it.
