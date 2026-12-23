@@ -12,7 +12,7 @@ pub enum Side {
 
 impl Side {
     /// 1 for a buy, -1 for a sell.
-    pub fn sign(self) -> i64 {
+    pub fn sign(self) -> i128 {
         match self {
             Side::Buy => 1,
             Side::Sell => -1,

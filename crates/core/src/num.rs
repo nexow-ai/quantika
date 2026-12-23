@@ -1,9 +1,7 @@
 //! Fixed-point numbers. Prices and quantities are integers of 1e-9, so matching never compares
-//! floats and a backtest gives the same result on every machine. Cash and PnL are `Money`, an
-//! i128 of 1e-9, so `price × quantity` is exact before it is rounded once.
-//!
-//! ponytail: Qty is i64, so a quantity over 9.2e9 units (SHIB and the like) overflows. Make it
-//! i128 when a venue needs that.
+//! floats and a backtest gives the same result on every machine. Quantities are an i128 of them,
+//! as a day of PEPE is trillions of units, past what an i64 holds. So are cash and PnL, `Money`,
+//! so `price × quantity` is exact before it is rounded once.
 
 use std::fmt;
 use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
@@ -14,17 +12,20 @@ use bytemuck::{Pod, Zeroable};
 pub const SCALE: i64 = 1_000_000_000;
 
 macro_rules! fixed {
-    ($name:ident, $raw:ty) => {
+    ($name:ident, $raw:ty, $($repr:tt)+) => {
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        #[repr(transparent)]
+        #[repr($($repr)+)]
         pub struct $name(pub $raw);
 
         impl $name {
             pub const ZERO: $name = $name(0);
 
-            /// Rounded to the nearest 1e-9.
+            /// Rounded to the nearest 1e-9. The whole part goes by itself: times 1e9 it could
+            /// be past what an f64 holds exactly, and a whole quantity would gain a fraction.
             pub fn from_f64(value: f64) -> $name {
-                $name((value * SCALE as f64).round() as $raw)
+                let whole = value.trunc();
+                let rest = ((value - whole) * SCALE as f64).round() as $raw;
+                $name((whole as $raw).saturating_mul(SCALE as $raw).saturating_add(rest))
             }
 
             pub fn to_f64(self) -> f64 {
@@ -89,11 +90,13 @@ macro_rules! fixed {
     };
 }
 
-fixed!(Price, i64);
-fixed!(Qty, i64);
-fixed!(Money, i128);
+fixed!(Price, i64, transparent);
+// Aligned as an i64 is, so that bars and ticks, which files hold as they are in memory, have no
+// padding.
+fixed!(Qty, i128, C, packed(8));
+fixed!(Money, i128, transparent);
 
-// SAFETY: transparent wrappers of a plain integer, as bars store them.
+// SAFETY: wrappers of a plain integer and nothing else, as bars store them.
 unsafe impl Zeroable for Price {}
 unsafe impl Pod for Price {}
 unsafe impl Zeroable for Qty {}
@@ -127,7 +130,7 @@ impl Qty {
 
 /// `price × qty × multiplier`, exact to 1e-9.
 pub fn notional(price: Price, qty: Qty, multiplier: i64) -> Money {
-    Money(price.0 as i128 * qty.0 as i128 * multiplier as i128 / SCALE as i128)
+    Money(price.0 as i128 * qty.0 * multiplier as i128 / SCALE as i128)
 }
 
 impl Mul<f64> for Money {
@@ -172,7 +175,17 @@ mod tests {
         assert_eq!(Price::from_f64(123.45).0, 123_450_000_000);
         assert_eq!(Price::from_f64(-0.000_000_000_6).0, -1);
         assert_eq!(Price::from_f64(4500.123456789).to_f64(), 4500.123456789);
-        assert_eq!(Qty::from_f64(0.000_000_01).0, 10, "a satoshi");
+        assert_eq!(Qty::from_f64(0.000_000_01), Qty(10), "a satoshi");
+        assert_eq!(Price::from_f64(1e10).0, i64::MAX, "the most there is");
+        assert_eq!(Price::from_f64(f64::NAN), Price::ZERO);
+    }
+
+    #[test]
+    fn quantities_hold_days_of_the_cheapest_coins() {
+        let day = Qty::from_f64(12_345_678_901_234.5);
+        assert_eq!(day.to_string(), "12345678901234.5");
+        assert_eq!((day + day).to_string(), "24691357802469");
+        assert_eq!(Qty::from_f64(-12_345_678_901.0).to_string(), "-12345678901");
     }
 
     #[test]

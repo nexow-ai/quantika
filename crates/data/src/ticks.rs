@@ -1,9 +1,10 @@
 //! Ticks on disk: the quotes and trades a live feed received, one append-only file per
 //! instrument and day, read zero-copy through a memory map like bars.
 //!
-//! A file is a 64-byte header, then 56-byte [`Tick`]s in the order they arrived, quotes and
+//! A file is a 64-byte header, then 72-byte [`Tick`]s in the order they arrived, quotes and
 //! trades together, as the engine saw them. Each holds when the venue says it happened and when
 //! it reached us, so a replay can model the latency between. Days are by our clock, in UTC.
+//! Version 1 files, whose sizes had 64 bits, are read too, and rewritten once ticks are added.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -16,18 +17,20 @@ use quantika_core::time::{DAY, fmt_date};
 use quantika_core::{Event, InstrumentId, Price, Qty, Quote, Trade, Ts};
 
 use crate::note;
+use crate::store::records;
 
 const MAGIC: &[u8; 8] = b"QKTICK01";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: u64 = 64;
 const RECORD: u64 = size_of::<Tick>() as u64;
+const _: () = assert!(RECORD == 72, "tick files hold them as they are");
 /// How long a recorded tick may wait in memory before it's written to the file.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 
 pub const QUOTE: i64 = 1;
 pub const TRADE: i64 = 2;
 
-/// A quote or a trade as it was received: 56 bytes on disk.
+/// A quote or a trade as it was received: 72 bytes on disk.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct Tick {
@@ -43,6 +46,33 @@ pub struct Tick {
     /// A quote's ask and its size; zero for a trade.
     pub ask: Price,
     pub ask_qty: Qty,
+}
+
+/// A tick as version 1 files hold it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct OldTick {
+    received: Ts,
+    ts: Ts,
+    kind: i64,
+    price: Price,
+    qty: i64,
+    ask: Price,
+    ask_qty: i64,
+}
+
+impl From<OldTick> for Tick {
+    fn from(old: OldTick) -> Tick {
+        Tick {
+            received: old.received,
+            ts: old.ts,
+            kind: old.kind,
+            price: old.price,
+            qty: Qty(old.qty.into()),
+            ask: old.ask,
+            ask_qty: Qty(old.ask_qty.into()),
+        }
+    }
 }
 
 impl Tick {
@@ -146,36 +176,47 @@ pub fn save_day(
         return Ok(false);
     }
     fs::create_dir_all(dir(home, venue, symbol))?;
-    let part = path.with_extension("part");
-    let mut file = File::create(&part)?;
-    file.write_all(&header())?;
-    file.write_all(bytemuck::cast_slice(ticks))?;
-    file.sync_all()?;
-    fs::rename(&part, &path)?;
+    write_whole(&path, ticks)?;
     Ok(true)
 }
 
-fn header() -> [u8; HEADER as usize] {
+/// Makes the file at `path` hold `ticks` and nothing else, written aside first.
+fn write_whole(path: &Path, ticks: &[Tick]) -> io::Result<()> {
+    let part = path.with_extension("part");
+    let mut file = File::create(&part)?;
+    file.write_all(&header(VERSION, RECORD as u32))?;
+    file.write_all(bytemuck::cast_slice(ticks))?;
+    file.sync_all()?;
+    fs::rename(&part, path)
+}
+
+fn header(version: u32, record: u32) -> [u8; HEADER as usize] {
     let mut header = [0; HEADER as usize];
     header[..8].copy_from_slice(MAGIC);
-    header[8..12].copy_from_slice(&VERSION.to_le_bytes());
-    header[12..16].copy_from_slice(&(RECORD as u32).to_le_bytes());
+    header[8..12].copy_from_slice(&version.to_le_bytes());
+    header[12..16].copy_from_slice(&record.to_le_bytes());
     header
 }
 
-fn check_header(bytes: &[u8], path: &Path) -> io::Result<()> {
-    if bytes.len() < HEADER as usize || bytes[..HEADER as usize] != header() {
-        return Err(io::Error::new(
+/// Whether the file at `path`, which starts with `bytes`, holds [`OldTick`]s.
+fn check_header(bytes: &[u8], path: &Path) -> io::Result<bool> {
+    match bytes.get(..HEADER as usize) {
+        Some(head) if head == header(VERSION, RECORD as u32) => Ok(false),
+        Some(head) if head == header(1, size_of::<OldTick>() as u32) => Ok(true),
+        _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{} isn't a quantika tick file", path.display()),
-        ));
+        )),
     }
-    Ok(())
 }
 
-/// A day's ticks, mapped into memory.
-pub struct Ticks {
-    map: Option<Mmap>,
+/// A day's ticks, mapped into memory, or read from it where it's an old one.
+pub struct Ticks(Records);
+
+enum Records {
+    Map(Mmap),
+    // ponytail: a gigabyte of old ticks takes 1.3 of memory; rewrite the file if that's too much.
+    Read(Vec<Tick>),
 }
 
 impl Ticks {
@@ -183,22 +224,29 @@ impl Ticks {
     pub fn open(path: &Path) -> io::Result<Ticks> {
         let file = match File::open(path) {
             Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Ticks { map: None }),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Ok(Ticks(Records::Read(Vec::new())));
+            }
             Err(err) => return Err(err),
         };
         // SAFETY: the map is read-only, and a recorder only appends, so the ticks it maps
         // don't change.
         let map = unsafe { Mmap::map(&file)? };
-        check_header(&map, path)?;
-        Ok(Ticks { map: Some(map) })
+        Ok(Ticks(match check_header(&map, path)? {
+            true => Records::Read(
+                (records::<OldTick>(&map).iter())
+                    .map(|&tick| tick.into())
+                    .collect(),
+            ),
+            false => Records::Map(map),
+        }))
     }
 
     pub fn ticks(&self) -> &[Tick] {
-        let Some(map) = &self.map else { return &[] };
-        let records = &map[HEADER as usize..];
-        let whole = records.len() - records.len() % RECORD as usize;
-        // The map is page-aligned and the header is 64 bytes, so the ticks are 8-byte aligned.
-        bytemuck::cast_slice(&records[..whole])
+        match &self.0 {
+            Records::Map(map) => records(map),
+            Records::Read(ticks) => ticks,
+        }
     }
 }
 
@@ -216,12 +264,15 @@ fn open_for_append(path: &Path) -> io::Result<File> {
         .open(path)?;
     let len = file.metadata()?.len();
     if len == 0 {
-        file.write_all(&header())?;
+        file.write_all(&header(VERSION, RECORD as u32))?;
         return Ok(file);
     }
     let mut head = [0; HEADER as usize];
     file.read_exact(&mut head)?;
-    check_header(&head, path)?;
+    if check_header(&head, path)? {
+        write_whole(path, Ticks::open(path)?.ticks())?;
+        return open_for_append(path);
+    }
     let whole = HEADER + (len - HEADER) / RECORD * RECORD;
     if whole != len {
         file.set_len(whole)?;
@@ -237,7 +288,7 @@ type Open = (Ts, BufWriter<File>);
 /// the disk. Writes are buffered and reach the file within `FLUSH_EVERY`; a crash loses
 /// those still in memory. The first error stops the recording, with a note, and never the feed.
 ///
-/// ponytail: Binance's BTCUSDT book ticker alone is about 175 ticks a second, near 1 GB a day,
+/// ponytail: Binance's BTCUSDT book ticker alone is about 175 ticks a second, 1.1 GB a day,
 /// and nothing prunes old days. Add retention, or record trades only, if disks fill.
 pub struct Recorder {
     home: PathBuf,
@@ -365,6 +416,51 @@ mod tests {
         let days = days(&home, "binance", "BTCUSDT").unwrap();
         assert_eq!(days.len(), 1, "no part file is listed");
         assert_eq!(Ticks::open(&days[0]).unwrap().ticks(), ticks);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_version_1_day_reads_and_is_rewritten_once_ticks_are_added() {
+        let home = std::env::temp_dir().join(format!("quantika-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let day = 20_000 * DAY;
+        let file = path(&home, "binance", "PEPEUSDT", day);
+        let old = OldTick {
+            received: day + 2,
+            ts: day + 1,
+            kind: TRADE,
+            price: Price::from_f64(0.000_01),
+            qty: 5_000_000_000_000_000_000,
+            ask: Price::ZERO,
+            ask_qty: 0,
+        };
+        let mut bytes = header(1, 56).to_vec();
+        bytes.extend_from_slice(bytemuck::bytes_of(&old));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let read = Ticks::open(&file).unwrap();
+        assert_eq!(read.ticks()[0].qty, Qty::from_f64(5e9));
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            bytes,
+            "reading leaves it as it was"
+        );
+
+        let symbols = [("PEPEUSDT".to_owned(), InstrumentId(0))];
+        let mut recorder = Recorder::new(&home, "binance", &symbols);
+        let big = Event::Trade {
+            id: InstrumentId(0),
+            trade: Trade {
+                qty: Qty::from_f64(3e13),
+                ..Trade::default()
+            },
+        };
+        recorder.record(&big, day + 3);
+        drop(recorder);
+        let ticks = Ticks::open(&file).unwrap();
+        let sizes: Vec<f64> = ticks.ticks().iter().map(|tick| tick.qty.to_f64()).collect();
+        assert_eq!(sizes, [5e9, 3e13]);
+        assert_eq!(fs::metadata(&file).unwrap().len(), HEADER + 2 * RECORD);
         fs::remove_dir_all(&home).unwrap();
     }
 

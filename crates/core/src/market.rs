@@ -7,7 +7,7 @@ use crate::num::{Money, Price, Qty};
 use crate::order::{Fill, OrderId, Side};
 use crate::time::{DAY, Ts};
 
-/// One bar, as stored on disk: 48 bytes, read zero-copy from a memory map. `ts` is when the bar
+/// One bar, as stored on disk: 56 bytes, read zero-copy from a memory map. `ts` is when the bar
 /// opened; the engine hands it out when it closes, at `ts + interval`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -112,7 +112,7 @@ impl Event {
     }
 }
 
-const _: () = assert!(size_of::<Bar>() == 48);
+const _: () = assert!(size_of::<Bar>() == 56);
 
 #[cfg(test)]
 mod tests {

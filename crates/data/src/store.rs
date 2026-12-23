@@ -1,20 +1,45 @@
 //! Bars on disk: one append-only file per instrument and interval, read zero-copy through a
 //! memory map.
 //!
-//! A file is a 64-byte header, then 48-byte [`Bar`]s sorted by time with no duplicates. The
-//! header is checked on every open: files are input like any other.
+//! A file is a 64-byte header, then 56-byte [`Bar`]s sorted by time with no duplicates. The
+//! header is checked on every open: files are input like any other. Version 1 files, whose
+//! volumes had 64 bits, are read too, and rewritten once bars are added to them.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use bytemuck::{Pod, Zeroable};
 use memmap2::Mmap;
-use quantika_core::{Bar, Interval, Ts};
+use quantika_core::{Bar, Interval, Price, Qty, Ts};
 
 const MAGIC: &[u8; 8] = b"QKBARS01";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: u64 = 64;
 const RECORD: u64 = size_of::<Bar>() as u64;
+
+/// A bar as version 1 files hold it.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct OldBar {
+    ts: Ts,
+    prices: [Price; 4],
+    volume: i64,
+}
+
+impl From<OldBar> for Bar {
+    fn from(old: OldBar) -> Bar {
+        let [open, high, low, close] = old.prices;
+        Bar {
+            ts: old.ts,
+            open,
+            high,
+            low,
+            close,
+            volume: Qty(old.volume.into()),
+        }
+    }
+}
 
 /// Where an instrument's bars of one interval are kept under `home`.
 pub fn path(home: &Path, interval: Interval, id: i64) -> PathBuf {
@@ -24,10 +49,14 @@ pub fn path(home: &Path, interval: Interval, id: i64) -> PathBuf {
 }
 
 fn header(interval: Interval) -> [u8; HEADER as usize] {
+    header_of(VERSION, RECORD as u32, interval)
+}
+
+fn header_of(version: u32, record: u32, interval: Interval) -> [u8; HEADER as usize] {
     let mut header = [0; HEADER as usize];
     header[..8].copy_from_slice(MAGIC);
-    header[8..12].copy_from_slice(&VERSION.to_le_bytes());
-    header[12..16].copy_from_slice(&(RECORD as u32).to_le_bytes());
+    header[8..12].copy_from_slice(&version.to_le_bytes());
+    header[12..16].copy_from_slice(&record.to_le_bytes());
     header[16..24].copy_from_slice(&interval.nanos().to_le_bytes());
     header
 }
@@ -36,20 +65,34 @@ fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-fn check_header(bytes: &[u8], interval: Interval, path: &Path) -> io::Result<()> {
-    if bytes.len() < HEADER as usize || bytes[..HEADER as usize] != header(interval) {
-        return Err(invalid(format!(
+/// Whether the file at `path`, which starts with `bytes`, holds [`OldBar`]s.
+fn check_header(bytes: &[u8], interval: Interval, path: &Path) -> io::Result<bool> {
+    let old = header_of(1, size_of::<OldBar>() as u32, interval);
+    match bytes.get(..HEADER as usize) {
+        Some(head) if head == header(interval) => Ok(false),
+        Some(head) if head == old => Ok(true),
+        _ => Err(invalid(format!(
             "{} isn't a quantika {} bar file",
             path.display(),
             interval.name()
-        )));
+        ))),
     }
-    Ok(())
 }
 
-/// A file's bars, mapped into memory.
-pub struct Series {
-    map: Option<Mmap>,
+/// The whole records after a file's header. The map is page-aligned and the header is 64 bytes,
+/// so they are 8-byte aligned.
+pub(crate) fn records<T: Pod>(map: &Mmap) -> &[T] {
+    let records = &map[HEADER as usize..];
+    let whole = records.len() - records.len() % size_of::<T>();
+    bytemuck::cast_slice(&records[..whole])
+}
+
+/// A file's bars, mapped into memory, or read from it where it's an old one.
+pub struct Series(Records);
+
+enum Records {
+    Map(Mmap),
+    Read(Vec<Bar>),
 }
 
 impl Series {
@@ -58,7 +101,9 @@ impl Series {
     pub fn open(path: &Path, interval: Interval) -> io::Result<Series> {
         let file = match File::open(path) {
             Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Series { map: None }),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Ok(Series(Records::Read(Vec::new())));
+            }
             Err(err) => return Err(err),
         };
         // SAFETY: the map is read-only. [`replace`] swaps in a new file, which leaves this map
@@ -66,17 +111,30 @@ impl Series {
         // replaces it: a reader mapped meanwhile sees the old last bar or the new one.
         // ponytail: or that one bar half-written, if an intraday fetch and a backtest overlap.
         let map = unsafe { Mmap::map(&file)? };
-        check_header(&map, interval, path)?;
-        Ok(Series { map: Some(map) })
+        Ok(Series(match check_header(&map, interval, path)? {
+            true => Records::Read(
+                (records::<OldBar>(&map).iter())
+                    .map(|&bar| bar.into())
+                    .collect(),
+            ),
+            false => Records::Map(map),
+        }))
     }
 
     pub fn bars(&self) -> &[Bar] {
-        let Some(map) = &self.map else { return &[] };
-        let records = &map[HEADER as usize..];
-        let whole = records.len() - records.len() % RECORD as usize;
-        // The map is page-aligned and the header is 64 bytes, so the bars are 8-byte aligned.
-        bytemuck::cast_slice(&records[..whole])
+        match &self.0 {
+            Records::Map(map) => records(map),
+            Records::Read(bars) => bars,
+        }
     }
+}
+
+/// When the first of `bars` opened whose volume was past what a version 1 file could hold, and so
+/// was cut to that: only fetching it again tells what it was.
+pub fn cut(bars: &[Bar]) -> Option<Ts> {
+    let most = Qty(i64::MAX.into());
+    let cut = bars.iter().find(|bar| bar.volume == most);
+    cut.map(|bar| bar.ts)
 }
 
 fn check_sorted(bars: &[Bar]) -> io::Result<()> {
@@ -126,7 +184,10 @@ pub fn append(path: &Path, interval: Interval, bars: &[Bar]) -> io::Result<u64> 
         let mut head = [0; HEADER as usize];
         file.read_exact(&mut head)
             .map_err(|_| invalid(format!("{} is too short", path.display())))?;
-        check_header(&head, interval, path)?;
+        if check_header(&head, interval, path)? {
+            replace(path, interval, Series::open(path, interval)?.bars())?;
+            return append(path, interval, bars);
+        }
     }
     let mut count = len.saturating_sub(HEADER) / RECORD;
     if len > HEADER && len != HEADER + count * RECORD {
@@ -160,8 +221,6 @@ pub fn append(path: &Path, interval: Interval, bars: &[Bar]) -> io::Result<u64> 
 
 #[cfg(test)]
 mod tests {
-    use quantika_core::Price;
-
     use super::*;
 
     fn bar(ts: Ts, close: f64) -> Bar {
@@ -235,6 +294,45 @@ mod tests {
         assert_eq!(old.bars().len(), 2);
         assert_eq!(old.bars()[1].close.to_f64(), 2.0);
         assert!(replace(&path, Interval::D1, &[bar(2, 1.0), bar(1, 1.0)]).is_err());
+    }
+
+    #[test]
+    fn a_version_1_file_reads_and_is_rewritten_once_bars_are_added() {
+        let path = temp("old");
+        let old = |ts, close, volume| OldBar {
+            ts,
+            prices: [Price::from_f64(close); 4],
+            volume,
+        };
+        let bars = [old(1, 1.0, 5_000_000_000), old(2, 2.0, i64::MAX)];
+        let mut file = header_of(1, 48, Interval::D1).to_vec();
+        file.extend_from_slice(bytemuck::cast_slice(&bars));
+        file.extend_from_slice(&[7; 20]); // Torn.
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &file).unwrap();
+
+        let series = Series::open(&path, Interval::D1).unwrap();
+        assert_eq!(series.bars()[0].volume, Qty::from_f64(5.0));
+        assert_eq!(cut(series.bars()), Some(2));
+        assert_eq!(closes(&path), [(1, 1.0), (2, 2.0)]);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            file,
+            "reading leaves it as it was"
+        );
+        assert!(Series::open(&path, Interval::H1).is_err());
+
+        let day = Bar {
+            volume: Qty::from_f64(3e13),
+            ..bar(2, 2.5)
+        };
+        assert_eq!(append(&path, Interval::D1, &[day, bar(3, 3.0)]).unwrap(), 3);
+        let series = Series::open(&path, Interval::D1).unwrap();
+        assert_eq!(series.bars()[0].volume, Qty::from_f64(5.0));
+        assert_eq!(series.bars()[1].volume.to_f64(), 3e13);
+        assert_eq!(cut(series.bars()), None);
+        assert_eq!(closes(&path), [(1, 1.0), (2, 2.5), (3, 3.0)]);
+        assert_eq!(fs::metadata(&path).unwrap().len(), HEADER + 3 * RECORD);
     }
 
     #[test]

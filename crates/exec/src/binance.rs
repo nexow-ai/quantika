@@ -710,7 +710,7 @@ fn fill(update: &Value, order: OrderId, instrument: &Instrument, ts: Ts) -> Opti
     let asset = update["N"].as_str().unwrap_or("");
     let base = instrument.symbol.strip_suffix(instrument.currency.as_str());
     let fee = if commission.is_zero() || asset == instrument.currency {
-        Money(commission.0.into()) // Both count 1e-9ths.
+        Money(commission.0) // Both count 1e-9ths.
     } else if side == Side::Buy && base == Some(asset) {
         qty -= commission;
         notional(price, commission, 1)
