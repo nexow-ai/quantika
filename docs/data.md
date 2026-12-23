@@ -36,13 +36,13 @@ keys, in `~/.config/quantika/keys`, which a project's `quantika.json` names: see
 
 ## Bar files
 
-A bar file is a 64-byte header, then 48-byte bars sorted by time, with no duplicates. It is read
+A bar file is a 64-byte header, then 56-byte bars sorted by time, with no duplicates. It is read
 zero-copy through a memory map, so a backtest over a series in the page cache costs no parsing.
 
 ```text
 header   bytes 0..8    magic "QKBARS01"
-         bytes 8..12   format version, u32 little-endian (1)
-         bytes 12..16  record size, u32 (48)
+         bytes 8..12   format version, u32 little-endian (2)
+         bytes 12..16  record size, u32 (56)
          bytes 16..24  interval in nanoseconds, i64
          bytes 24..64  zero
 bar      ts      i64   when the bar opened, nanoseconds since the epoch, UTC
@@ -50,11 +50,14 @@ bar      ts      i64   when the bar opened, nanoseconds since the epoch, UTC
          high    i64
          low     i64
          close   i64
-         volume  i64   quantity in 10⁻⁹
+         volume  i128  quantity in 10⁻⁹
 ```
 
 All little-endian. The header is checked on every open: a file of another interval, or not a bar
-file at all, is refused rather than misread.
+file at all, is refused rather than misread. Version 1 files, from Quantika 0.29 and before, have
+48-byte bars whose volume is an `i64`. They are still read, and the first append rewrites one as
+version 2. A volume version 1 couldn't hold was cut to the most an `i64` holds, so `fetch` gets
+those bars again, from the first of them on.
 
 Writes keep readers safe. A **replace** writes a new file and renames it over the old one, so a
 reader mapped on the old file keeps seeing it whole. An **append** only adds bars; a bar with the
@@ -74,17 +77,20 @@ like live. OANDA has no public trades, so its ticks are quotes only.
 
 ```text
 header   bytes 0..8    magic "QKTICK01"
-         bytes 8..12   format version, u32 little-endian (1)
-         bytes 12..16  record size, u32 (56)
+         bytes 8..12   format version, u32 little-endian (2)
+         bytes 12..16  record size, u32 (72)
          bytes 16..64  zero
 tick     received  i64  when it reached us, by our clock
          ts        i64  when the venue says it happened
          kind      i64  1 a quote, 2 a trade
          price     i64  a quote's bid, or a trade's price, in 10⁻⁹
-         qty       i64  its size
+         qty       i128 its size
          ask       i64  a quote's ask; zero for a trade
-         ask_qty   i64  its size
+         ask_qty   i128 its size
 ```
+
+Version 1 files, from Quantika 0.29 and before, have 56-byte ticks whose sizes are `i64`s. They are
+still read, and a day recorded on again is rewritten as version 2 first.
 
 Ticks are kept in the order they arrived, quotes and trades together. The recorder runs on the
 feed's thread after the engine has the event, so trading never waits on the disk; writes reach the
@@ -92,7 +98,7 @@ file within a second, and a crash can lose that second. The first disk error sto
 with a note in the log, never the feed. A later run on the same day cuts off a half-written last
 record and appends after it.
 
-Nothing deletes old days, and they add up: BTCUSDT's best bid and offer alone is about 0.85 GB a
+Nothing deletes old days, and they add up: BTCUSDT's best bid and offer alone is about 1.1 GB a
 day.
 
 ### Watching live

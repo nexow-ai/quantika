@@ -64,8 +64,9 @@ strategy can only read bars that have closed (`Ctx::bars`): there is no look-ahe
 
 ## Numbers and time
 
-`Price` and `Qty` are `i64` counts of 10⁻⁹; `Money` is an `i128` of 10⁻⁹, so `price × quantity` is
-exact before it is rounded once. Matching never compares floats, which is why a backtest gives the
+`Price` is an `i64` count of 10⁻⁹. `Qty` is an `i128` of them, as a day of the cheapest coins (PEPE,
+SHIB) trades trillions of units, past what an `i64` holds. `Money` is an `i128` of 10⁻⁹ too, so
+`price × quantity` is exact before it is rounded once. Matching never compares floats, which is why a backtest gives the
 same result on every machine. `Ts` is nanoseconds since the Unix epoch, UTC.
 
 ## Strategies and `Ctx`

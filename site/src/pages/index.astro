@@ -25,7 +25,7 @@ const FEATURES: [string, Icon, string, string, string][] = [
 <b class="a">bid</b>  46,861.02   <i>3.11193</i> <b class="w">◀ you</b>
 <i>queue ahead</i>  1.02 → <b class="a">0.00</b>
 <b class="g">✓</b> filled at 46,861.02 · 1.8 s`],
-  ['ticks', 'ticks', 'Order book & tick data', 'Every live run records best bid, offer and trades in 56-byte records, one file per symbol per day. <code>backtest --ticks</code> replays them on your receive clock, with <code>--latency-ms</code>.', `<i>received ts kind price qty ask ask_qty</i>
+  ['ticks', 'ticks', 'Order book & tick data', 'Every live run records best bid, offer and trades in 72-byte records, one file per symbol per day. <code>backtest --ticks</code> replays them on your receive clock, with <code>--latency-ms</code>.', `<i>received ts kind price qty ask ask_qty</i>
 <b class="a">8B</b>   <b class="a">8B</b> <b class="a">8B</b>   <b class="a">8B</b>   <b class="a">8B</b>  <b class="a">8B</b>    <b class="a">8B</b>
 <i>~0.85 GB/day · BTCUSDT BBO</i>
 <b class="g">✓</b> a paper run and its replay match`],
@@ -158,7 +158,7 @@ const footer = facts.footer.join('|');
   <ul class="kpis">
     <li data-reveal><b>5.9<small>M ev/s</small></b><span>bare replay, 10 M events</span></li>
     <li data-reveal><b>3.3<small>M ev/s</small></b><span>sma_cross backtest, 100 instruments</span></li>
-    <li data-reveal><b>10⁻⁹</b><span><code>i64</code> prices and sizes, <code>i128</code> money: no float ever matched</span></li>
+    <li data-reveal><b>10⁻⁹</b><span><code>i64</code> prices, <code>i128</code> sizes and money: no float ever matched</span></li>
     <li data-reveal><b>1<small>ns</small></b><span>timestamps, UTC; bars handed out only once closed</span></li>
   </ul>
   <p class="note"><code>quantika-cli bench</code>, best of three, on an Intel Core i5-11400H laptop. Run it on yours: it times a bare replay and an <code>sma_cross</code> backtest over random walks.</p>
@@ -280,9 +280,9 @@ const footer = facts.footer.join('|');
 <section class="block" id="disk">
   <b class="ptitle"><span>08</span>on disk</b>
   <header class="head"><h2>Your data.<br><em>Your disk.</em></h2><p>History, ticks and runs live under one folder, <code>$QUANTIKA_HOME</code>, in formats simple enough to read from anything. Bars are memory-mapped, so a backtest over a series in the page cache parses nothing.</p></header>
-  <h3 class="lbl">bar · <b>48 bytes</b> · after a 64-byte header, <code>QKBARS01</code></h3>
-  <div class="bytes"><div class="hot"><b>ts</b><span>i64 ns</span></div><div><b>open</b><span>i64 ·10⁻⁹</span></div><div><b>high</b><span>i64</span></div><div><b>low</b><span>i64</span></div><div><b>close</b><span>i64</span></div><div><b>volume</b><span>i64 ·10⁻⁹</span></div></div>
-  <h3 class="lbl">tick · <b>56 bytes</b> · after a 64-byte header, <code>QKTICK01</code></h3>
+  <h3 class="lbl">bar · <b>56 bytes</b> · after a 64-byte header, <code>QKBARS01</code></h3>
+  <div class="bytes"><div class="hot"><b>ts</b><span>i64 ns</span></div><div><b>open</b><span>i64 ·10⁻⁹</span></div><div><b>high</b><span>i64</span></div><div><b>low</b><span>i64</span></div><div><b>close</b><span>i64</span></div><div><b>volume</b><span>i128 ·10⁻⁹</span></div></div>
+  <h3 class="lbl">tick · <b>72 bytes</b> · after a 64-byte header, <code>QKTICK01</code></h3>
   <div class="bytes"><div class="hot"><b>received</b><span>i64 ns, ours</span></div><div class="hot"><b>ts</b><span>i64 ns, venue</span></div><div><b>kind</b><span>1 quote · 2 trade</span></div><div><b>price</b><span>bid or trade</span></div><div><b>qty</b><span>its size</span></div><div><b>ask</b><span>0 for a trade</span></div><div><b>ask_qty</b><span>its size</span></div></div>
   <pre class="diagram">$QUANTIKA_HOME/
   <b>catalog.db</b>                         <i>SQLite: instruments, series, runs, fills, watchlist</i>
