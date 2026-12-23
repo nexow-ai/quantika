@@ -163,6 +163,13 @@ impl Grid {
             }
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.step(isize::MAX),
+            // Before any filter, as kalipso's Alt+T 1, 2 and 3: a terminal, Claude Code, an agent.
+            KeyCode::Char(digit @ '1'..='3') if self.filter.is_empty() => {
+                let key = ["terminal", "claude", "agent"][digit as usize - '1' as usize];
+                if let Some(kind) = crate::panes::kind(key) {
+                    return Outcome::Pick(kind);
+                }
+            }
             KeyCode::Backspace => {
                 let mut text = std::mem::take(&mut self.filter);
                 text.pop();
@@ -375,6 +382,24 @@ mod tests {
             assert!(screen.contains(kind.name), "{screen}");
             assert!(screen.contains(last), "{} is cut:\n{screen}", kind.about);
         }
+    }
+
+    #[test]
+    fn one_two_and_three_pick_a_terminal_claude_and_an_agent_until_a_filter_is_typed() {
+        for (digit, kind) in [('1', "terminal"), ('2', "claude"), ('3', "agent")] {
+            let mut grid = Grid::new(1, true, Vec::new());
+            assert_eq!(
+                press(&mut grid, KeyCode::Char(digit)).as_deref(),
+                Some(kind)
+            );
+        }
+        let mut grid = Grid::new(1, true, Vec::new());
+        assert_eq!(press(&mut grid, KeyCode::Char('c')), None);
+        assert_eq!(
+            press(&mut grid, KeyCode::Char('1')),
+            None,
+            "a filter's digit"
+        );
     }
 
     #[test]
