@@ -25,9 +25,10 @@ const LIGHT: [f64; 3] = [-0.36, -0.48, 0.8];
 /// The most lines of the mesh drawn each way: a dense one would be all lines.
 const LINES: usize = 24;
 
-/// How fast it spins, in degrees a second, and how often it's drawn meanwhile.
+/// How fast it spins, in degrees a second, and how often it's drawn meanwhile: 8 times a second,
+/// as each time is a whole picture to draw, send and paint again.
 const SPIN: f64 = 24.0;
-const SPIN_FRAME: Duration = Duration::from_millis(80);
+const SPIN_FRAME: Duration = Duration::from_millis(125);
 
 /// A value over a grid: `zs` row by row, a value for each of `xs` in a row for each of `ys`, NaN
 /// where there's none. Where each column and row is needn't be even, but is in order.
