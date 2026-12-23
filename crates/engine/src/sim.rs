@@ -48,10 +48,10 @@ pub struct SimVenue {
     fees: Fees,
     /// On ticks, the size resting ahead of each limit that has reached the venue, at its price.
     /// `UNKNOWN` while its price is below the best, where the book isn't known.
-    queue: HashMap<OrderId, i64>,
+    queue: HashMap<OrderId, i128>,
 }
 
-const UNKNOWN: i64 = i64::MAX;
+const UNKNOWN: i128 = i128::MAX;
 
 impl SimVenue {
     pub fn new(instruments: usize, slippage_ticks: i64, fees: Fees) -> SimVenue {

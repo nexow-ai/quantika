@@ -5,7 +5,7 @@ use quantika_core::{Fill, Instrument, InstrumentId, Money, Price, Qty, notional}
 
 /// `price × qty × multiplier` in 1e-18ths: [`notional`] before it rounds.
 fn raw(price: Price, qty: Qty, multiplier: i64) -> i128 {
-    price.0 as i128 * qty.0 as i128 * multiplier as i128
+    price.0 as i128 * qty.0 * multiplier as i128
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -200,9 +200,8 @@ impl Portfolio {
         if old.0 == 0 || old.0.signum() == qty.0.signum() {
             // Opening or adding: a new average.
             self.entry_fees[i] += fee;
-            let sum = position.avg.0 as i128 * old.0.abs() as i128
-                + fill.price.0 as i128 * qty.0.abs() as i128;
-            position.avg = Price((sum / new.0.abs() as i128) as i64);
+            let sum = position.avg.0 as i128 * old.0.abs() + fill.price.0 as i128 * qty.0.abs();
+            position.avg = Price((sum / new.0.abs()) as i64);
         } else {
             let closed = old.0.abs().min(qty.0.abs());
             let pnl = notional(

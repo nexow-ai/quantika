@@ -5,6 +5,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use quantika_core::{AssetClass, Bar, Fill, Instrument, InstrumentId, Interval, Price, Qty, Ts};
+use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 
@@ -315,7 +316,7 @@ impl Catalog {
                 instrument.asset_class.name(),
                 instrument.currency,
                 instrument.tick.0,
-                instrument.lot.0,
+                kept(instrument.lot),
                 instrument.multiplier,
                 instrument.name,
             ],
@@ -472,7 +473,7 @@ impl Catalog {
                     symbol,
                     fill.side.name(),
                     fill.price.0,
-                    fill.qty.0,
+                    kept(fill.qty),
                     fill.fee.to_f64()
                 ])?;
             }
@@ -532,7 +533,7 @@ impl Catalog {
                 symbol: row.get(1)?,
                 side: row.get(2)?,
                 price: Price(row.get(3)?),
-                qty: Qty(row.get(4)?),
+                qty: quantity(row, 4)?,
                 fee: row.get(5)?,
             })
         })?;
@@ -644,6 +645,20 @@ impl Catalog {
     }
 }
 
+/// `qty` as the database keeps it: an integer, or a real past what 64 bits hold, which is exact to
+/// 15 digits.
+fn kept(qty: Qty) -> Sql {
+    i64::try_from(qty.0).map_or(Sql::Real(qty.0 as f64), Sql::Integer)
+}
+
+/// The quantity in column `at`, as [`kept`] wrote it.
+fn quantity(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Qty> {
+    Ok(Qty(match row.get(at)? {
+        Sql::Real(raw) => raw as i128,
+        _ => row.get::<_, i64>(at)?.into(),
+    }))
+}
+
 fn instrument_from(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Instrument> {
     let class: String = row.get(at + 2)?;
     Ok(Instrument {
@@ -653,7 +668,7 @@ fn instrument_from(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Instrumen
         asset_class: AssetClass::parse(&class),
         currency: row.get(at + 3)?,
         tick: Price(row.get(at + 4)?),
-        lot: Qty(row.get(at + 5)?),
+        lot: quantity(row, at + 5)?,
         multiplier: row.get(at + 6)?,
         name: row.get(at + 7)?,
     })
@@ -766,6 +781,7 @@ mod tests {
             qty: Qty::from_f64(3.0),
             fee: Money::from_f64(0.25),
         };
+        let huge = Qty::from_f64(5e10); // Past 64 bits of 1e-9.
         let id = catalog
             .save_run(&NewRun {
                 strategy: "buy_hold",
@@ -774,7 +790,7 @@ mod tests {
                 to: 9,
                 metrics: &[("total_return", 0.5), ("sharpe", 1.25)],
                 equity: &[(1, 100.0), (9, 150.0)],
-                fills: &[(fill, "SPY")],
+                fills: &[(fill, "SPY"), (Fill { qty: huge, ..fill }, "PEPE")],
             })
             .unwrap();
         let runs = catalog.runs().unwrap();
@@ -789,6 +805,7 @@ mod tests {
             (fills[0].symbol.as_str(), fills[0].price, fills[0].fee),
             ("SPY", fill.price, 0.25)
         );
+        assert_eq!([fills[0].qty, fills[1].qty], [fill.qty, huge]);
         catalog.delete_run(id).unwrap();
         assert!(catalog.runs().unwrap().is_empty());
         assert!(

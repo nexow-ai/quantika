@@ -410,7 +410,7 @@ impl<'a> Ctx<'a> {
         id: InstrumentId,
         weight: f64,
     ) -> Result<Option<OrderId>, Reject> {
-        let unit = self.portfolio.exposure(id, Qty(SCALE));
+        let unit = self.portfolio.exposure(id, Qty(SCALE.into()));
         if self.seen[id.index()] == 0 || unit == 0.0 {
             return Err(Reject::NoPrice);
         }
