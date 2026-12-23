@@ -531,6 +531,9 @@ fn event_loop(
     )?;
     let _ = std::env::set_current_dir(&root);
     let mut app = App::new(root, catalog, tx.clone());
+    // Not on the screen, which they'd scroll: in the footer.
+    let notes = tx.clone();
+    quantika_data::send_notes(move |text| drop(notes.send(Event::Note(text))));
     // For the agents in its terminals: `quantika-cli app`.
     let _listening = match control::listen(tx.clone()) {
         Ok(listening) => Some(listening),

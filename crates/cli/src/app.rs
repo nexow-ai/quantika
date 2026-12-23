@@ -183,6 +183,8 @@ pub enum Event {
     Acted(Env, Result<String, String>),
     /// What `quantika-cli app` asks, from a terminal, and where to answer.
     Control(Value, control::Answer),
+    /// What a source's thread ran into, such as a country's curve that didn't come.
+    Note(String),
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -1623,6 +1625,10 @@ impl App {
                     self.message = Some(ended);
                     self.reload();
                 }
+                self.needs_draw = true;
+            }
+            Event::Note(text) => {
+                self.message = Some(text);
                 self.needs_draw = true;
             }
         }
