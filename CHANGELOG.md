@@ -4,6 +4,14 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.3...v0.29.0-dev.4) (2026-12-23)
+
+### Features
+
+* **cli:** add the Surface pane, volatility and yields in 3D ([97ec8e2](https://github.com/nexow-ai/quantika/commit/97ec8e2eb18fefe8a7b5b04f74678cdea66ecda1))
+* **cli:** let a widget draw a surface in 3D ([b0d4365](https://github.com/nexow-ai/quantika/commit/b0d4365b2890b06dd18632cd2ae6c9dc98385248))
+* **cli:** show a sweep's map as a surface in 3D ([c8a5c79](https://github.com/nexow-ai/quantika/commit/c8a5c79711405f484f685e2c5c5e421b065c5bdc))
+
 ## [0.29.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.2...v0.29.0-dev.3) (2026-12-23)
 
 ### Features
