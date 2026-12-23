@@ -186,6 +186,8 @@ pub enum Event {
     Control(Value, control::Answer),
     /// What a source's thread ran into, such as a country's curve that didn't come.
     Note(String),
+    /// Text to copy to the clipboard: what's selected in a browser pane's page.
+    Copy(String),
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -513,6 +515,9 @@ pub struct App {
     /// change it.
     opacity: u8,
     pub in_window: bool,
+    /// Whether the Quantika window says where the mouse is in pixels, as it does when it sets
+    /// [`media::PIXEL_MOUSE`] and is asked to.
+    pixel_mouse: bool,
     /// How many times the Quantika window was asked to do something, to tell each ask from the
     /// last.
     window_asks: u32,
@@ -608,6 +613,7 @@ impl App {
             opacity: DEFAULT_OPACITY,
             // Off in tests, so they act the same inside the Quantika window as outside it.
             in_window: !cfg!(test) && std::env::var_os("QUANTIKA_APP").is_some(),
+            pixel_mouse: !cfg!(test) && std::env::var_os(media::PIXEL_MOUSE).is_some(),
             window_asks: 0,
             agents_sent: [0; 4],
             window_pane: (std::env::var("QUANTIKA_PANE").ok()).and_then(|pane| pane.parse().ok()),
@@ -1505,7 +1511,10 @@ impl App {
             Event::Input(TermEvent::Key(key)) if key.kind != KeyEventKind::Release => {
                 self.press(key)
             }
-            Event::Input(TermEvent::Mouse(mouse)) => self.on_mouse(mouse),
+            Event::Input(TermEvent::Mouse(mouse)) => {
+                let mouse = self.in_cells(mouse);
+                self.on_mouse(mouse);
+            }
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
             Event::Input(TermEvent::Resize(..)) => {
                 (self.needs_draw, self.needs_clear) = (true, true);
@@ -1661,6 +1670,11 @@ impl App {
             }
             Event::Note(text) => {
                 self.message = Some(text);
+                self.needs_draw = true;
+            }
+            Event::Copy(text) => {
+                self.message = Some(format!("Copied {} characters.", text.chars().count()));
+                self.copy(text);
                 self.needs_draw = true;
             }
         }
@@ -2564,6 +2578,15 @@ impl App {
                 for key in keys {
                     if let Some(title) = self.money_prompt() {
                         return Err(format!("stopped at {title:?}, which only the user answers"));
+                    }
+                    // A page may be signed in to the user's accounts: what's typed there is
+                    // theirs to type.
+                    if self.modal.is_none() && self.pane().view.key() == "browser" {
+                        return Err(
+                            "keys don't go to a browser pane's page: only the user types \
+                                    there. `app open browser '{\"url\": …}'` opens a page"
+                                .into(),
+                        );
                     }
                     self.press(key);
                 }
@@ -3644,10 +3667,24 @@ impl App {
             None if in_program => self.paste_in_program(text),
             None => {
                 if let Some(pane) = self.panes.get_mut(&self.focus) {
-                    pane.view.on_paste(text);
+                    pane.view.on_paste(text, &mut self.shared);
                 }
             }
         }
+    }
+
+    /// `mouse` in cells, where the Quantika window says where it is in pixels, which a browser
+    /// pane's page takes from `Shared::pointer`: the window's cells are too coarse for a page's
+    /// checkboxes.
+    fn in_cells(&mut self, mut mouse: MouseEvent) -> MouseEvent {
+        if !self.pixel_mouse {
+            return mouse;
+        }
+        let (width, height) = media::cell_size();
+        self.shared.pointer = Some((mouse.column.into(), mouse.row.into()));
+        mouse.column /= width.max(1);
+        mouse.row /= height.max(1);
+        mouse
     }
 
     fn on_mouse(&mut self, mouse: MouseEvent) {
@@ -3657,7 +3694,13 @@ impl App {
         if self.modal.is_some() {
             return self.on_modal_mouse(mouse);
         }
+        // Only a browser pane follows the pointer, whose page shows what it's over: nothing to
+        // draw again here.
         if mouse.kind == MouseEventKind::Moved {
+            if let Some(pane) = self.panes.get_mut(&self.focus) {
+                let cmd = pane.view.on_mouse(mouse, &mut self.shared);
+                self.run(cmd);
+            }
             return;
         }
         self.needs_draw = true;
@@ -3896,6 +3939,10 @@ impl App {
             .max_by_key(|(_, rect)| rect.width)
             .map(|&(id, _)| id);
         let project = self.project_name();
+        self.shared.covered = match self.modal {
+            Some(_) => self.modal_area,
+            None => Rect::default(),
+        };
         for (id, area) in self.areas.clone() {
             let focused = self.focus == id;
             let title = self.title_of(id);
@@ -5312,6 +5359,50 @@ mod tests {
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);
         assert_eq!(opacity_in("Window opacity: 70% (default)"), Some(70));
+    }
+
+    #[test]
+    fn an_agent_opens_web_pages_but_never_types_in_one() {
+        let mut rig = Rig::new("browser");
+        let open = json!({"verb": "open", "kind": "browser", "state": {"url": "localhost:3000"}});
+        assert_eq!(ask(&mut rig, open)["ok"], true);
+        assert_eq!(rig.kinds(), ["browser"]);
+        let page = rig.app.pane().view.saved(&rig.app.shared);
+        assert_eq!(page["url"], "http://localhost:3000");
+        let script = json!({"verb": "open", "kind": "browser", "new": true,
+                            "state": {"url": "javascript:alert(document.cookie)"}});
+        let refused = ask(&mut rig, script);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("Only web addresses"),
+            "{refused}"
+        );
+        for keys in [
+            json!({"verb": "keys", "text": "hunter2"}),
+            json!({"verb": "keys", "keys": ["enter"]}),
+        ] {
+            let answer = ask(&mut rig, keys);
+            assert!(
+                answer["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("only the user types"),
+                "{answer}"
+            );
+        }
+        // Keys that leave it first still go, until one would reach a page.
+        rig.show(json!({"pane": "watchlist"}));
+        let answer = ask(&mut rig, json!({"verb": "keys", "keys": ["alt+left", "a"]}));
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap()
+                .contains("only the user types"),
+            "{answer}"
+        );
+        assert_eq!(rig.app.pane().view.key(), "browser");
     }
 
     #[test]

@@ -712,7 +712,12 @@ pub fn spawn(
     command.env_remove("TMUX");
     command.env_remove("TMUX_PANE");
     // A quantika-cli run in here is in this pane, not in the Quantika window.
-    for name in ["QUANTIKA_APP", "QUANTIKA_PANE", "QUANTIKA_FRESH"] {
+    for name in [
+        "QUANTIKA_APP",
+        "QUANTIKA_PANE",
+        "QUANTIKA_FRESH",
+        crate::media::PIXEL_MOUSE,
+    ] {
         command.env_remove(name);
     }
     // Nor the keys from the project's connections: an agent's shell never sees a secret.

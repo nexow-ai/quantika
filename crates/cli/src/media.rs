@@ -4,14 +4,22 @@
 
 use std::sync::OnceLock;
 
+use base64ct::{Base64, Encoding};
 use image::{DynamicImage, RgbaImage};
 use ratatui::Frame;
 use ratatui::layout::{Rect, Size};
 use ratatui_image::picker::{Picker, ProtocolType};
-use ratatui_image::protocol::StatefulProtocol;
-use ratatui_image::{FontSize, Resize, StatefulImage};
+use ratatui_image::protocol::iterm2::Iterm2;
+use ratatui_image::protocol::{Protocol, StatefulProtocol};
+use ratatui_image::{FontSize, Image, Resize, StatefulImage};
 
 static PICKER: OnceLock<Picker> = OnceLock::new();
+
+/// What the Quantika window sets in quantika-cli's environment when it can say where the mouse
+/// is in pixels, as it does once [`PIXELS_ON`] asks: as SGR reports, in pixels for cells.
+pub const PIXEL_MOUSE: &str = "QUANTIKA_PIXEL_MOUSE";
+pub const PIXELS_ON: &str = "\x1b[?1016h";
+pub const PIXELS_OFF: &str = "\x1b[?1016l";
 
 /// Asks the terminal how it draws pictures. Must run before anything else reads stdin, which
 /// would take the answer. The Quantika window takes iTerm2's pictures, and needn't be asked.
@@ -106,4 +114,64 @@ pub fn fitted(shown: &Shown, area: Rect) -> Rect {
 pub fn draw(frame: &mut Frame, area: Rect, shown: &mut Shown) {
     let at = fitted(shown, area);
     frame.render_stateful_widget(StatefulImage::default(), at, &mut shown.protocol);
+}
+
+/// A PNG drawn as large as it is: a browser page's frame.
+pub enum Png {
+    /// As it came, where the terminal takes iTerm2's pictures, as the Quantika window does:
+    /// nothing to decode or encode again.
+    Sent(Protocol),
+    /// Decoded, for the terminal's own kind of picture.
+    Shown(Shown, Size),
+}
+
+impl Png {
+    /// The PNG `png`, in base64, `width` by `height` pixels.
+    pub fn new(png: &str, (width, height): (u32, u32)) -> Option<Png> {
+        let cell = cell_size();
+        let cells = |pixels: u32, cell: u16| pixels.div_ceil(u32::from(cell.max(1))) as u16;
+        let size = Size::new(cells(width, cell.0), cells(height, cell.1));
+        if picker().protocol_type() != ProtocolType::Iterm2 {
+            let bytes = Base64::decode_vec(png).ok()?;
+            let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png);
+            return Some(Png::Shown(Shown::new(image.ok()?), size));
+        }
+        // As ratatui-image's own: the cells under it emptied first, then the picture.
+        let mut data = String::new();
+        for _ in 0..size.height {
+            data += &format!("\x1b[{}X\x1b[1B", size.width);
+        }
+        data += &format!(
+            "\x1b[{}A\x1b]1337;File=inline=1;size={};width={width}px;height={height}px;\
+             doNotMoveCursor=1:{png}\x07",
+            size.height,
+            png.len() / 4 * 3 - png.bytes().rev().take_while(|&byte| byte == b'=').count(),
+        );
+        Some(Png::Sent(Protocol::ITerm2(Iterm2 {
+            data,
+            size,
+            is_tmux: false,
+        })))
+    }
+
+    /// The cells it covers.
+    pub fn size(&self) -> Size {
+        match self {
+            Png::Sent(protocol) => protocol.size(),
+            Png::Shown(_, size) => *size,
+        }
+    }
+
+    /// Draws it at the top left of `area`, unless it's larger: then it would cover what's beside.
+    pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
+        let size = self.size();
+        if size.width > area.width || size.height > area.height {
+            return;
+        }
+        let at = Rect::new(area.x, area.y, size.width, size.height);
+        match self {
+            Png::Sent(protocol) => frame.render_widget(Image::new(protocol), at),
+            Png::Shown(shown, _) => draw(frame, at, shown),
+        }
+    }
 }

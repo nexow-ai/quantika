@@ -5,6 +5,7 @@
 mod account;
 mod alerts;
 mod bars;
+mod browser;
 mod calendar;
 mod chart;
 mod correlation;
@@ -271,6 +272,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(whatsapp::WhatsApp::open(saved))),
     },
     Kind {
+        key: "browser",
+        name: "Browser",
+        about: "Any web page or app, signed in between runs",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><circle cx="6" cy="6.500" r="0.800" fill="currentColor"/><circle cx="8.700" cy="6.500" r="0.800" fill="currentColor"/>"#,
+        glyph: "◰",
+        open: |_, saved| Ok(Box::new(browser::Web::open(saved)?)),
+    },
+    Kind {
         key: "terminal",
         name: "Terminal",
         about: "A shell in the project's folder",
@@ -349,7 +358,7 @@ pub trait View: Any {
     }
 
     /// Takes text pasted while it has the focus.
-    fn on_paste(&mut self, _: &str) {}
+    fn on_paste(&mut self, _: &str, _: &mut Shared) {}
 
     /// Gets what it shows, while it's on the screen, if it's due. Returns whether it changed.
     fn tend(&mut self, _: &mut Shared) -> bool {
@@ -485,6 +494,13 @@ pub struct Shared {
     pub usage: Usage,
     /// Whether the user let this project's widgets run its programs.
     pub trusted: bool,
+    /// The Chrome the browser panes show pages of.
+    pub browser: crate::browser::Browser,
+    /// Where the mouse was last, in pixels, where the terminal says: the Quantika window.
+    pub pointer: Option<(u32, u32)>,
+    /// Where a popup covers the panes, as it was last drawn. A picture sent under it would
+    /// cover it in the Quantika window, which marks a picture's every cell as it comes.
+    pub covered: ratatui::layout::Rect,
 }
 
 impl Shared {
@@ -513,6 +529,9 @@ impl Shared {
             stats: Vec::new(),
             usage: Usage::default(),
             trusted: false,
+            browser: crate::browser::Browser::Off,
+            pointer: None,
+            covered: ratatui::layout::Rect::default(),
         }
     }
 
