@@ -1,7 +1,7 @@
 // The docs, in the order the Explorer lists them: the repo's docs/*.md, README.md first.
 import { getCollection } from 'astro:content';
 
-const ORDER = ['readme', 'architecture', 'data', 'strategies', 'live'];
+const ORDER = ['readme', 'app', 'widgets', 'architecture', 'data', 'strategies', 'live'];
 
 export async function docs() {
   const all = await getCollection('docs');

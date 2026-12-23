@@ -1,0 +1,493 @@
+# The app
+
+`quantika-cli` with no command is the terminal app: a project folder on screen, in panes you split
+as you like, each showing a chart, a list, a run, a live account, a shell or a coding agent.
+`quantika` is the same app in a window of its own. Everything below works in both, except where
+it says the window.
+
+## The window and the terminal
+
+```sh
+quantika-cli [FOLDER]     # the app, in any terminal
+quantika [FOLDER]         # the app, in its own window, a project per tab
+```
+
+`quantika-cli` needs a terminal. Started in a folder, it opens that folder as a project. Started
+with no folder from the home folder or `/`, as a desktop icon starts it, it opens the project you
+worked in last, or else the welcome.
+
+`quantika` is a window that runs `quantika-cli` in a pty per tab, drawn with OpenGL; it links none
+of Quantika's other crates. A second `quantika` hands its folder to the one already running, which
+opens it in a new window. The window keeps its tabs in `~/.config/quantika/window.json` and
+reopens them the next time it starts from its icon. It opens with a short intro and its sound,
+unless `config.json` has `"intro": false`.
+
+Charts, surfaces, globes and pictures are drawn in real pixels in the Quantika window, kitty,
+iTerm2 and terminals that take sixel, and in half blocks elsewhere.
+
+### The window's keys
+
+With more than one tab, `quantika-cli` draws the window's tabs on its top row, each with what its
+agents are doing. A click goes to a tab, a drag moves it, a middle click closes it, a right click
+opens its menu, and the `+` after them opens a new one.
+
+| Keys | What they do |
+|---|---|
+| `Ctrl+Shift+T` | A new project tab, on the welcome |
+| `Ctrl+Shift+R` | Reopens the project tab closed last |
+| `Ctrl+Shift+D` | Duplicates the project tab |
+| `Ctrl+Shift+W` | Closes the project tab |
+| `Alt+R` | Renames the project tab |
+| `Ctrl+Tab`, `Ctrl+PgDn` | The next tab |
+| `Ctrl+Shift+Tab`, `Ctrl+PgUp` | The previous tab |
+| `Ctrl+Shift+1…9` | The tab with that number |
+| `AltGr` held with `←` or `→` | The previous or next tab |
+| `AltGr` tapped, then `1…9` | The tab with that number |
+| `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Larger text, smaller text, its own size |
+| `Ctrl+Shift+V`, `Shift+Insert` | Paste |
+| `Alt+Enter` | Full screen, and back to a smaller window |
+| `Ctrl+Q` | Quits, asking whether to quit this tab or all of them when there are others |
+
+A file dropped on the window pastes its path, as in a terminal. Closing the window from the desktop
+asks first, as `Ctrl+Q` does; asked twice, it closes.
+
+## Projects
+
+### The welcome and the projects folder
+
+The welcome lists the projects you worked in last, those in your projects folder, the example
+projects, and the git repositories found up to three folders deep in your home folder. Typing
+filters the list; a path that starts at `/` or `~/` lists the folders in it, and `Tab` puts the
+selected folder's path in the field, to go on into it. `Enter` opens the selected folder. A name
+that isn't a folder yet starts a new project of that name in the projects folder. `Alt+O` brings
+the welcome back from a project.
+
+The first time, the welcome asks where your projects go, suggesting `quantika` in your documents
+folder (`~/Documents/quantika`, or what your desktop calls that folder in your language).
+`Ctrl+P` changes it later. Seven example projects are made in its `Examples` folder then, and
+World Markets opens: see the [README](../README.md#the-terminal-app). An example you delete stays
+deleted; the welcome lists it grayed out, and `Enter` twice on it makes it again.
+
+A new project starts with a `strategies/` folder, an `AGENTS.md` that tells the coding agents
+working in it where its code goes and how to drive the app, and a `CLAUDE.md` that points Claude
+Code to it. It opens on the markets, a chart of the S&P 500 and the world's news.
+
+The footer's Project popover switches between projects: the recent ones, another folder through
+the welcome, and in the window a new tab or window. Its first row, `Switch from a shell`, opens a
+shell: `cd` somewhere, then `Ctrl+O` opens that folder as the project, and `Esc` closes the shell.
+It also opens the project in the file manager and copies its path.
+
+### What a project holds
+
+| In the project's folder | What it is |
+|---|---|
+| `strategies/` | Its strategies, one Rust file each: see [Strategies](./strategies.md) |
+| `widgets/` | Its widgets: see [Widgets](./widgets.md) |
+| `bots/` | Its live runs kept by name: see [Bots](./live.md#bots) |
+| `quantika.json` | The names of the keys it uses, safe to commit: see [Live trading](./live.md#kept-by-quantika-named-by-the-project) |
+| `AGENTS.md`, `CLAUDE.md` | What its coding agents read |
+| `.quantika/` | Its data, which git skips: the catalog, bars, ticks, `layout.json`, and the live run's `live.sock` and `live.log` ([Data](./data.md#where-it-lives)) |
+
+Some things are kept outside every project: the app's settings in `~/.config/quantika/config.json`
+(the theme, accent, background, opacity, the Claude model and effort, the projects folder, and the
+projects whose widgets you let run), the window's tabs in `window.json` beside it, the venues'
+keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, and the shared data,
+compiled strategies and map tiles in `~/.local/share/quantika`. `XDG_CONFIG_HOME` and
+`XDG_DATA_HOME` move them.
+
+## The layout
+
+A project opens on one pane, which you split as you like. Each pane has a number and a title on
+its top border, and under it a row of what its keys do, which a click runs too; what doesn't fit
+is behind its `…`.
+
+### Choosing what a pane shows
+
+`Alt+Shift+` an arrow splits the focused pane that way, and a grid asks "What should this pane
+show?": a card for every [kind of pane](#panes), and for each of the project's widgets. Type to
+filter the cards, by name or else by what they're for; the arrows move, `Enter` picks, and `Esc`
+closes the pane just split off. `Alt+T` asks again for the focused pane.
+
+### Keys
+
+These are the app's own keys, as `F1` lists them.
+
+| Keys | What they do |
+|---|---|
+| `Alt+Shift+→`, `↓`, `←`, `↑` | Splits the focused pane: a new pane on that side |
+| `Alt+T` | Chooses what the focused pane shows |
+| `Alt+Z` | Zooms the focused pane, or back |
+| `Alt+M` | Moves the focused pane: the arrows swap it with the pane on that side, `R` turns its split between side by side and stacked, and `Enter` or `Esc` ends it |
+| `Alt+W` | Closes the focused pane |
+| `Alt+Shift+T` | Reopens the pane closed last |
+| `Alt+Shift+D` | Duplicates the focused pane |
+| `Alt+Shift+R` | Renames the focused pane |
+| `Alt+→`, `←`, `↑`, `↓` | Goes to the pane on that side |
+| `Alt+1…9` | Goes to the pane with that number |
+| `Alt+PgUp`, `Alt+PgDn` | The previous or next pane |
+| `Alt+Home`, `Alt+End` | The first or last pane |
+| `Ctrl+Shift+→`, `←`, `↑`, `↓` | Resizes the focused pane that way |
+| `Alt+O` | Opens another folder: the welcome |
+| `F1` | Every command, to filter by typing and run with `Enter` |
+| `Ctrl+Q` | Quits |
+
+With the mouse, a click focuses a pane, dragging the border between two resizes them, dragging a
+pane's title onto another swaps the two, a double click on a title renames it, and a right click
+on it opens its menu: show something else, split, move, zoom, duplicate, rename, reopen and close.
+
+`Alt+Shift+T` brings back the panes closed, the last first, up to 50: a Claude Code with its
+conversation, a terminal in its folder. `Alt+Shift+D` opens a pane like the focused one: the same
+chart, to see it at another timeframe, or the same program, a terminal in the same folder or a
+Claude Code with a new conversation.
+
+The footer's Layout popover has the splits, zoom and move, and two layouts with no keys: even
+sizes for every pane, and classic three panes, with the lists, the programs and the rest in
+columns. In the window it also has full screen and the window's opacity, from 40% to 100% (70%
+by default).
+
+### Saved per project
+
+The layout is saved in the project's `.quantika/layout.json` as it changes, and comes back when
+you open the project again: the splits, what each pane shows, the focus, and the panes closed, for
+`Alt+Shift+T`. It is a tree of splits, each `across` (side by side) or `down` (stacked), with the
+first part's share, and panes, each its kind and what it shows:
+
+```json
+{"layout": {"split": "across", "share": 0.45, "parts": [
+   {"pane": "markets", "category": "indices", "region": "US", "view": "list"},
+   {"split": "down", "share": 0.6, "parts": [
+     {"pane": "chart", "symbol": "^GSPC", "timeframe": "1d", "candles": true},
+     {"pane": "news", "topic": "world"}]}]}}
+```
+
+A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
+
+## Panes
+
+| Key | Pane | What it's for |
+|---|---|---|
+| `chart` | Chart | A symbol's price, as candles or a line |
+| `watchlist` | Watchlist | Live prices of the symbols you follow |
+| `markets` | Markets | Every market, by kind and country |
+| `surface` | Surface | Volatility and yields in 3D |
+| `options` | Options | A chain's prices, volatility and greeks |
+| `economy` | Economy | Every country's figures and curves |
+| `calendar` | Calendar | This week's economic releases |
+| `news` | News | Headlines of the world, a country or a symbol |
+| `signals` | Signals | Crosses, breakouts and spikes |
+| `tape` | Tape | A symbol's live quotes and trades |
+| `correlation` | Correlation | How the watchlist moves together |
+| `strategies` | Strategies | Quantika's and yours, ready to backtest |
+| `data` | Data | The bars you have, and where more come from |
+| `backtest` | Backtest | Run a strategy over the past and see how it did |
+| `replay` | Replay | Watch a run or a chart unfold, bar by bar |
+| `sweep` | Sweep map | Try every mix of a strategy's parameters |
+| `monte-carlo` | Monte Carlo | How much of a backtest was luck |
+| `runs` | Runs | Every backtest, to sort and compare |
+| `live` | Live | The live run: its account, orders and log |
+| `alerts` | Alerts | Be told when a price gets where you say |
+| `account` | Account | An OANDA account's positions and orders |
+| `portfolio` | Portfolio | What your accounts hold, venue by venue |
+| `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
+| `terminal` | Terminal | A shell in the project's folder |
+| `claude` | Claude Code | Anthropic's coding agent, on this project |
+| `agent` | Other agent | Other coding agents' CLIs |
+| `widget` | Widget | Charts an agent makes for this project |
+| `system` | System | What the machine and Quantika are using |
+
+The key is what `layout.json` and `quantika-cli app open` call it. The keys each pane takes are
+in its row of actions, and in the Keys popover for the focused pane.
+
+### Markets and charts
+
+**Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
+`Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
+`1h`, `4h`, `1d`, `1wk`), `c` switches between candles and a line, `l` draws a low-pass filter
+over it, `+` and `-` zoom, `!` sets an alert at a price, and `r` fetches it again.
+
+**Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
+one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
+`!` sets an alert, `r` refreshes the quotes, and `→` and `←` show the change over a longer or
+shorter time, from an hour to ten years.
+
+**Markets** shows the library of markets ([Data](./data.md#symbols)) a kind and a country at a
+time, with flags: a list with sparklines, a heat map of how far each moved over a day, a week, a
+month, three months, the year so far and a year, or a map of tiles sized by what each is worth or
+trades. `v` goes through the three, `]` and `[` through the kinds, `→` and `←` through the
+countries, and `/` searches the whole library. `Enter` charts the market selected, `a` adds it to
+the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation and
+`s` their signals.
+
+**Surface** draws in 3D the volatility options imply by strike and expiry, or a country's
+government bond yields by maturity over two years. The arrows turn and tip it, a drag does too,
+`Space` spins it, `+` and `-` zoom, and `]` and `[` go through its tabs: Bitcoin's and Ether's
+options on Deribit, SPY's and QQQ's, then each country's curve. `/` asks for another symbol with
+options, or `curve:` and a country, and `r` asks for it again.
+
+**Options** shows an expiry's calls left of their strikes and puts right of them, with prices,
+implied volatility, open interest and greeks, those in the money shaded, and the volatility smile
+under them. `↑` and `↓` go through the strikes, `←` and `→` between the call and the put, `]` and
+`[` through the expiries; `Enter` charts the contract selected, `s` opens its surface, `/` asks
+for another symbol, and `r` asks again.
+
+**Correlation** shows how much the watchlist's symbols, or a library group's, moved together, day
+by day, over 60, 120 or 250 days (`d`). `Enter` charts the row's symbol and `r` fetches the bars
+again. [Data](./data.md#what-moves-together) says how it's worked out.
+
+**Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid or
+Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
+and `r` connects again.
+
+**Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what
+traders watch for: the 50-day average crossing the 200-day, the RSI at an extreme, a new 52-week
+high or low, a stretch of two standard deviations, a spike in volume, and the low-pass filter
+turning. The newest come first. `]` and `[` go through the kinds, `Enter` charts the market, and
+`r` fetches the bars again.
+
+### Macro
+
+**Economy** is every country's latest policy rate, inflation, unemployment, 10-year yield, house
+prices, growth, debt and current account, a column each in its own colors. `Enter` charts the
+figure selected; `v` shows a country's government bond yields by maturity instead, now, a month
+ago and a year ago, and `]` and `[` go from country to country; `r` asks again.
+
+**Calendar** is this week's economic releases, ForexFactory's, by day, each with its country's
+flag, how much it moves markets, its forecast and what it was last time, and a countdown to the
+next one that moves them most. `]` and `[` keep to one country's, `i` to those that move markets
+more, `Enter` shows the news of the release selected, and `r` asks again.
+
+**News** is the headlines of the world's business, a country's, the coins', a symbol's or a
+search's, the newest first, asked for again every five minutes, with those new since then marked.
+`]` and `[` go through the tabs (the world, the US, Britain, the euro area, Germany, Japan, China,
+India, Taiwan, Australia, New Zealand, Canada and crypto), `/` searches, and `Enter` opens the
+story in your browser.
+
+### Research
+
+**Strategies** lists Quantika's strategies and the project's. `Enter` backtests the one selected,
+and `r` builds the project's again.
+
+**Data** lists the catalog's series, and with `v` the venues data comes from and orders go to.
+`Enter` charts a series, `n` fetches a new one, `f` updates the one selected, `b` backtests it,
+and `p` replays its bars.
+
+**Backtest** shows a run: its return, Sharpe, drawdown and trades, its first symbol's prices with
+every fill, its equity beside holding that symbol, its drawdown, and its fills. `Enter` runs
+another, `e` edits this one and runs it again, `m` opens a Monte Carlo of its trades, `p` replays
+it and `x` deletes it.
+
+**Runs** lists every backtest, sorted by `s` by number, return, Sharpe, drawdown or trades.
+`Space` marks runs to compare their equity under the list. `Enter` opens the one selected, `m`
+opens its Monte Carlo, `p` replays it, `n` backtests a new one and `x` deletes it.
+
+**Sweep map** backtests every mix of a strategy's parameters and shows two of them as a map, each
+cell the color of a metric, or with `3` as a surface in 3D. `Enter` backtests the cell selected,
+or runs the sweep; `m` goes to the next metric, `x` and `y` to the next parameters across and down,
+`b` to the best cell; `e` edits the sweep and runs it again, `r` runs it again, and `s` stops it.
+See [Tuning one](./strategies.md#tuning-one).
+
+**Monte Carlo** draws a backtest's trades at random again and again, as a fan of how the paths
+spread beside the trades as they came. `Enter` runs it or draws others, `e` edits it and runs it
+again, and `s` stops it.
+
+**Replay** plays a run's bars, or a stored series', one after another as they came, with the
+fills and the equity up to then and nothing after. `Space` plays and pauses, `→` and `←` step a
+bar (`PgDn` and `PgUp` twenty, `End` and `Home` to the last and first), `f` goes on to the next
+fill, `+` and `-` change the speed, `s` goes to the run's next symbol, and `Enter` picks another
+run or series.
+
+A new backtest, sweep, Monte Carlo or live run opens a form: a field for each part of its command
+line, with the rest under More options. `Enter` runs it once the command line's own parser takes
+it; a mistake shows under its field, and the form stays open. The Runs popover opens them, and its
+walk-forward row types the `walk` command for the last backtest at a new terminal's prompt.
+
+### Trading
+
+**Live** follows the project's live run: its account, open orders, equity and log. `Enter` starts
+the run, or follows the one going; `e` edits it in the form, where its mode is Test account,
+Simulator or Mainnet; `s` stops it, which keeps it in the catalog; `w` keeps it as a bot of the
+project's and `b` picks a bot to run next. A Mainnet run waits for you to type `yes`. See
+[Live trading](./live.md#the-daemon-and-the-app).
+
+**Account** shows an OANDA account: its balance, positions, trades and pending orders. `m` switches
+between the practice and the live account, `r` reads it again, and `x` closes the position or trade
+selected, or cancels the order, once you confirm. See [OANDA](./live.md#oanda).
+
+**Portfolio** shows what the accounts the project connects hold, venue by venue: balances,
+positions and totals per currency, none converted, read only, again every 30 seconds while it
+shows. `m` switches between the test accounts and the live ones, and `r` reads them again.
+
+**Alerts** lists the price alerts that wait, how far their prices are, and those that fired: see
+[Alerts and notices](#alerts-and-notices).
+
+### Terminals and coding agents
+
+**Terminal** is a shell in the project's folder; zsh and bash prompts there show the git branch
+after the directory. **Claude Code** starts with the model and effort the Claude popover says,
+told where a project's strategies go and how to drive the app, and a pane reopened later goes on
+with its conversation. **Other agent** asks which: Codex, Antigravity CLI, OpenCode, Copilot CLI,
+Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. One that isn't installed offers its
+official installer, which runs once you click Install or type `y`. A reopened pane picks up its
+last session there, where the agent can.
+
+Each runs unmodified in its own pty, signed in with its own login: Quantika never sees those
+credentials. Its title shows what it's doing: ● working, ? waiting on you, ✓ done, ✗ failed.
+`Alt+S` scrolls back through what it printed (`Esc` leaves), a drag selects text and copies it,
+and a click on a URL opens it. Its shell gets `QUANTIKA_SOCKET`, for
+[`quantika-cli app`](#agents-drive-it), and none of the keys the project's connections name.
+
+**Widget** shows one of the project's [widgets](./widgets.md), and **System** what the machine and
+Quantika use: CPU, memory, GPU, disk and network, then Quantika's own share, its project tabs and
+its programs by memory.
+
+## WhatsApp
+
+The WhatsApp pane shows your chats, read and written here, once your phone has linked Quantika as
+one of its devices.
+
+### Linking it
+
+`Enter` in the pane shows a QR code. On your phone, open WhatsApp, then Settings, Linked devices,
+Link a device, and point it at the code. Once linked, the pane connects whenever it opens. A QR
+code that expires before it's scanned asks for `Enter` again, for a new one. A pane too small for
+the code says so: `Alt+Z` zooms it.
+
+The pane speaks WhatsApp Web's protocol through a bridge, `whatsapp.mjs`, which runs in Node.js
+with [Baileys](https://github.com/WhiskeySockets/Baileys) 7.2.4, an unofficial library. It needs
+Node.js 20 or newer, and installs Baileys with npm the first time. WhatsApp may restrict numbers
+that use unofficial clients.
+
+The bridge, the link and the chats are kept in `~/.config/quantika/whatsapp`, a folder only you
+can open (mode 0700), with the last 300 messages of each chat. One bridge runs at a time: a second
+WhatsApp pane says it's open in another and waits for `Enter`. The bridge gets none of the keys the
+project's connections name.
+
+### Chats
+
+The list shows your chats, the latest first. Typing searches them; a phone number with its country
+code, 7 to 15 digits, offers a new chat with it. `↑` and `↓` choose, `Enter` opens the chat, `Esc`
+clears the search, and `Tab` goes back to the chat open. A click opens a chat too.
+
+In a chat, `Enter` sends what you typed, and `Esc` goes back to the chats. Your messages show
+whether they were sent, delivered and read, and messages show their reactions, whether they were
+edited, and in a group who sent them. Opening a chat in a focused pane marks it read.
+
+Photos, stickers, video stills and documents' previews show in the chat as pictures. A voice
+message shows its waveform. `↑` and `↓` pick a message, and `Enter` on it opens its file with your
+desktop's program for it, fetching it first, or plays a voice message, through `ffplay` where it's
+installed; `Enter` again stops it. `PgUp` and `PgDn` scroll.
+
+To send a file, start the message with its path, from `/` or `~/`, typed, pasted or dropped on the
+window, and write a caption after it. `.jpg` and `.png` pictures go as photos, `.mp4` and `.mov`
+as videos, `.mp3`, `.m4a`, `.ogg` and `.opus` as audio, and anything else as a document.
+
+New messages, but those of muted chats and of the chat you have open and focused, show as desktop
+notices, through `notify-send`.
+
+### Signing out
+
+`Ctrl+O` twice in the chats signs Quantika out of WhatsApp, and forgets the link, the chats and the
+files kept here. Removing Quantika from your phone's linked devices does the same.
+
+## The footer
+
+The footer is the app's menu. Its buttons open popovers:
+
+| Button | What it has |
+|---|---|
+| Project | Switching and opening projects: see [Projects](#projects) |
+| Keys | The keys of the focused pane |
+| Runs | A new backtest, a sweep or Monte Carlo of the last one, a walk-forward, a live run, every run to compare, and each past run with its return, Sharpe and drawdown |
+| Claude | A new terminal, Claude Code or other agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
+| Skills | Every coding agent's skills: `Enter` types one in its agent's pane, and `Tab` or a click on its ✓ turns it on or off for that agent's new sessions, in the agent's own settings |
+| Layout | Splitting, zooming and moving panes, even sizes, the classic layout, the quotes, and in the window full screen and opacity |
+| Theme | The theme, the accent and, in the window, the background: see [Themes and backgrounds](#themes-and-backgrounds) |
+| Stats | What the project's data holds on disk (the catalog, bars, and ticks venue by venue), and what the machine and Quantika use |
+
+After them, the footer shows the watchlist's quotes. On its right are the project's git branch,
+how far it is ahead of and behind its upstream, whether it's clean or how many files changed, the
+live run while one runs, what's working in the background, and the version: a click on them
+opens the Project popover, or for the live run and the work in the background the Runs popover.
+
+The quotes are the watchlist's: each symbol's price and its change over the watchlist's timeframe,
+green or red. Those of closed markets are gray, and all of them are when they're over three
+minutes old. They come from Yahoo every minute, take turns every three seconds when they don't all
+fit, and a click on them opens the watchlist. Messages and alerts take their place while they
+show. The Layout popover's `Show the watchlist's quotes in the footer` turns them off and on.
+
+## Themes and backgrounds
+
+The Theme popover has three tabs, which `←` and `→` switch: Theme, Accent and, in the Quantika
+window, Background. Moving through a tab shows each choice as you go, and `Enter` keeps it.
+
+There are 36 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
+themes have glows over their gradient, and glass themes milkier glass behind popups. Quantika
+Steel, the brand's steel and cyan, is worn until you pick another; `Terminal's own` gives the
+terminal its own colors back. A theme sets the terminal's colors, so everything in it follows,
+shells and Claude Code included, and quitting puts the terminal's own back. The accent, which
+marks the focused pane and the selection, is cyan, magenta, green, yellow, blue or red.
+
+The Quantika window draws more behind the text: the theme's gradient and glows, a background
+picture under them, and glass behind popups, which elsewhere are solid. The Background tab offers
+none (`None (see-through)`, which lets the desktop through at the window's opacity), Quantika Glow
+Dark, the window's own and the one it starts with, your own pictures, and every PNG and JPEG in
+`~/Pictures/wallpapers` and its folders. `Your own picture…` asks for the path of a PNG or JPEG and
+adds it to the list.
+
+## Alerts and notices
+
+An alert waits for a price: `SPY 700` fires when SPY gets there from either side, `SPY > 700` once
+it's over and `SPY < 650` once it's under. `!` in a chart or the watchlist sets one for their
+symbol, and `a` in the Alerts pane for any. Alerts go by Yahoo's prices, so by Yahoo's symbols
+(`BTC-USD`, `EURUSD=X`), and are kept in the project's catalog.
+
+They're checked with the watchlist's quotes, every minute. One that fires holds the footer for 30
+seconds, and shows as a desktop notice titled `Quantika alert`, where `notify-send` is installed.
+Each fires once. In the Alerts pane, `r` has one that fired wait again, `d` removes one, and `Enter`
+charts its symbol.
+
+## Agents drive it
+
+An agent in one of the app's terminal panes, such as Claude Code, can drive the Quantika it runs
+in with `quantika-cli app`. It works there only: each terminal the app starts gets the app's
+socket in `QUANTIKA_SOCKET`.
+
+| Command | What it does |
+|---|---|
+| `app state` | Lists the panes by number, kind and title, the focus, and any prompt open |
+| `app screen [N]` | Prints the text on screen, or in pane `N` |
+| `app commands` | Lists every `F1` command, by name, with its keys |
+| `app do "NAME" [--answer TEXT]` | Runs an `F1` command; `TEXT` answers the prompt it opens |
+| `app keys KEY…` | Presses keys: `a`, `!`, `enter`, `esc`, `tab`, `up`, `alt+m`, `ctrl+q`, `f1`… |
+| `app keys --text TEXT` | Types `TEXT` |
+| `app open KIND [JSON] [--new] [--beside N --side left\|right\|up\|down]` | Shows a pane of that kind, as `JSON` describes it: `app open chart '{"symbol":"SPY"}'` |
+| `app focus N`, `close N`, `zoom N`, `turn N`, `swap N M`, `split N SIDE [KIND]` | Focuses, closes, zooms a pane, turns its split, swaps two, or splits one |
+
+`--json` prints the answer as it came. `app open` shows the pane in the one that shows it already,
+or else in the last used of its kind, or else in a new one; `--new` always opens a new one, and
+`--beside` splits it off pane `N`. The `JSON` is a pane's part of
+[`layout.json`](#saved-per-project), such as `markets '{"category":"stocks","region":"JP","view":"map"}'`,
+`surface '{"symbol":"SPY"}'`, `news '{"topic":"crypto"}'`,
+`signals '{"category":"memes","region":"binance"}'` or `widget '{"widget":"NAME"}'`. Panes opened
+this way leave the focus where it was, with you.
+
+The socket is in `$XDG_RUNTIME_DIR/quantika`, or else `~/.config/quantika/sockets`, a folder only
+you can open. It speaks JSON lines: `{"verb": "state"}` gets `{"ok": true, "text": "…"}`, or
+`{"ok": false, "error": "…"}`. An answer comes once the screen shows what was asked.
+
+While a prompt is open, an agent can read the screen and press keys to answer it, but not run
+other commands. Some prompts only you answer, and nothing an agent sends gets past them: the
+`yes` that lets a `live --mainnet` run or a change to a live OANDA account go ahead, asked for in
+a terminal pane, and whether the project's widgets may run.
+
+### Widgets
+
+Asked for a chart, a heat map or a dashboard, an agent writes a widget: `widgets/NAME.json` names
+a program of the project's that prints what to draw, a JSON frame a line, and a Widget pane shows
+the last one, live. `quantika-cli widget --help` has the format, which [Widgets](./widgets.md)
+explains with an example of each chart; `quantika-cli widget check NAME` tries one, and
+`quantika-cli app open widget '{"widget":"NAME"}'` shows it. The grid that asks what a pane shows
+has a card for each of the project's widgets.
+
+The first time a project's widgets would run, the app asks you whether to run them, and keeps
+your answer in its settings, outside the project. An agent can't answer for you.
