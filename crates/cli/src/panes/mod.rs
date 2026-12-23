@@ -5,6 +5,7 @@
 mod account;
 mod alerts;
 mod bars;
+mod calendar;
 mod chart;
 mod correlation;
 mod data;
@@ -121,6 +122,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h6l6 12h6"/><path d="M14 6h7"/>"#,
         glyph: "⌥",
         open: |_, saved| Ok(Box::new(options::Options::open(saved))),
+    },
+    Kind {
+        key: "calendar",
+        name: "Calendar",
+        about: "This week's economic releases",
+        icon: r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="2"/>"#,
+        glyph: "◷",
+        open: |_, saved| Ok(Box::new(calendar::Calendar::open(saved))),
     },
     Kind {
         key: "news",

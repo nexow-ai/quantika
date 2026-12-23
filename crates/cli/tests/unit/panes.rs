@@ -219,6 +219,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "surface", "symbol": "curve:US"}),
         json!({"pane": "surface", "symbol": "SPY"}),
         json!({"pane": "options", "symbol": "SPY"}),
+        json!({"pane": "calendar", "region": "all", "impact": "medium"}),
         json!({"pane": "news", "topic": "JP"}),
     ]);
     states
@@ -903,6 +904,73 @@ fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_select
         rig.rows(&mut pane, width, height);
     }
     assert_eq!(pane.saved(&rig.shared)["symbol"], "deribit:BTC");
+}
+
+#[test]
+fn the_calendar_counts_down_to_the_next_release_and_keeps_to_a_country_s() {
+    use quantika_core::time::{HOUR, MINUTE};
+    use quantika_data::calendar::{Event as Release, Impact};
+    let mut rig = Rig::new("calendar");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "calendar"}));
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let now = quantika_core::time::now();
+    let release = |at, region, currency: &str, title: &str, impact| Release {
+        at,
+        region,
+        currency: currency.into(),
+        title: title.into(),
+        impact,
+        forecast: "0.3%".into(),
+        previous: "0.2%".into(),
+    };
+    let week = vec![
+        release(now - HOUR, "US", "USD", "Core PCE m/m", Impact::High),
+        release(
+            now + 2 * HOUR + 30 * MINUTE,
+            "EU",
+            "EUR",
+            "ECB rate",
+            Impact::High,
+        ),
+        release(now + 30 * HOUR, "JP", "JPY", "Tankan", Impact::Low),
+    ];
+    pane.is_mut::<calendar::Calendar>().unwrap().take(Ok(week));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "times UTC",
+        "ECB rate in 2h",
+        "Core PCE m/m",
+        "est 0.3%",
+        "was 0.2%",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    // The next is selected: Enter shows its news.
+    let Cmd::Show(news) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no news");
+    };
+    assert_eq!(
+        news,
+        json!({"pane": "news", "topic": "search:EUR ECB rate"})
+    );
+    // Those that move markets more, then one country's.
+    rig.press(&mut pane, KeyCode::Char('i'));
+    assert!(!rig.rows(&mut pane, 120, 30).join("\n").contains("Tankan"));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(
+        rows.contains("Core PCE") && !rows.contains("ECB rate in"),
+        "{rows}"
+    );
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["region"], &saved["impact"]),
+        (&json!("US"), &json!("medium"))
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
 }
 
 #[test]
