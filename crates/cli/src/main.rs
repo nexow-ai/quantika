@@ -6,6 +6,7 @@ mod bots;
 mod chart;
 mod claude;
 mod control;
+mod examples;
 mod form;
 mod git;
 mod grid;
@@ -398,6 +399,8 @@ fn tui(folder: Option<String>) -> Result<(), String> {
         return Err("the app needs a terminal; see quantika-cli --help for commands".into());
     }
     let config = session::config_path();
+    // An install that had projects before the examples came gets them now, once.
+    let made = examples::upgrade(&config);
     let start = if welcome {
         None
     } else if folder.is_none() && session::nowhere(&root) {
@@ -439,7 +442,7 @@ fn tui(folder: Option<String>) -> Result<(), String> {
         };
         let result = match root {
             Ok(Some(root)) => match project_catalog(&root, &config) {
-                Ok(catalog) => event_loop(terminal, root, catalog),
+                Ok(catalog) => event_loop(terminal, root, catalog, made),
                 Err(err) => Err(io::Error::other(err)),
             },
             other => other.map(|_| None),
@@ -499,6 +502,7 @@ fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     root: PathBuf,
     catalog: Catalog,
+    made: Option<String>,
 ) -> io::Result<Option<Option<PathBuf>>> {
     // OANDA's keys, for its account panes, which ask it from here: the programs the app starts
     // put the project's in their own environments.
@@ -547,6 +551,7 @@ fn event_loop(
     usage::watch(tx, app.in_window);
     app.watch_quotes();
     app.restore_session();
+    app.message = app.message.take().or(made);
     let mut next_frame = Instant::now();
     loop {
         let first = match app.needs_draw {

@@ -215,6 +215,12 @@ fn walk(exe: &str, spec: &str) -> String {
     format!("{exe} walk {} --train 3y --test 1y", kept.join(" "))
 }
 
+/// The key in a session with a backtest to run the first time it opens, as an example's is: its
+/// symbols' daily bars are fetched first, and its sweep and Monte Carlo panes run after.
+pub const FIRST: &str = "first";
+/// What the footer says while that runs.
+const FIRSTS: &str = "fetching this example's bars";
+
 /// What the user is asked before a project's widgets run its programs.
 const TRUST: &str = "This project's widgets run its programs, in widgets/. Run them?";
 
@@ -520,6 +526,8 @@ pub struct App {
     pub fresh: bool,
     /// The fetch or backtest running, if one is.
     busy: Option<String>,
+    /// The session's first backtest, until it's run: see [`FIRST`].
+    first: Option<String>,
     /// The next backtest, as the command line takes it.
     spec: String,
     /// The project's git status, `None` outside a repository, and whether a check is running.
@@ -598,6 +606,7 @@ impl App {
             window_drag: None,
             fresh: false,
             busy: None,
+            first: None,
             git: None,
             git_running: false,
             stats_tab: usage::DATA,
@@ -1412,7 +1421,11 @@ impl App {
             .filter(|saved| saved["root"].as_str() == Some(&self.shared.root.to_string_lossy()));
         if let Some(saved) = saved {
             self.session = saved.clone();
+            self.first = saved[FIRST].as_str().map(str::to_owned);
             self.restore_layout(&session::upgraded(saved, &self.config));
+        }
+        if let Some(spec) = self.first.clone() {
+            self.run_first(spec);
         }
         if self.pane().view.key().is_empty() && self.panes.len() == 1 {
             self.ask_kind(false);
@@ -1456,12 +1469,15 @@ impl App {
         }
         let order = self.layout.panes();
         let layout = (self.layout).save(&mut |id| self.panes[&id].saved(&self.shared));
-        let now = json!({
+        let mut now = json!({
             "root": self.shared.root.to_string_lossy(),
             "layout": layout,
             "focus": order.iter().position(|&id| id == self.focus),
             "closed": self.closed,
         });
+        if let Some(first) = &self.first {
+            now[FIRST] = json!(first); // Until it's run.
+        }
         if now == self.session {
             return;
         }
@@ -1518,7 +1534,7 @@ impl App {
                 }
             }
             Event::Done(result) => {
-                self.busy = None;
+                let first = self.busy.take().as_deref() == Some(FIRSTS) && result.is_ok();
                 self.reload();
                 match result {
                     Ok((said, run)) => {
@@ -1532,6 +1548,10 @@ impl App {
                         });
                     }
                     Err(err) => self.message = Some(err),
+                }
+                if first {
+                    self.first = None;
+                    self.after_first();
                 }
                 self.needs_draw = true;
             }
@@ -3503,6 +3523,44 @@ impl App {
         self.start(label, move |catalog| {
             commands::fetch(catalog, &symbol, interval, from).map(|said| (said, None))
         });
+    }
+
+    /// The session's first backtest, `spec`, once its symbols' daily bars are fetched.
+    fn run_first(&mut self, spec: String) {
+        self.start(FIRSTS.to_owned(), move |catalog| {
+            let words: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
+            let at = words.iter().position(|word| word == "--symbols");
+            let symbols = at
+                .and_then(|at| words.get(at + 1))
+                .map_or("", String::as_str);
+            for symbol in symbols.split(',').filter(|symbol| !symbol.is_empty()) {
+                commands::fetch(catalog, symbol, Interval::D1, None)?;
+            }
+            let ran = commands::backtest(catalog, &words)?;
+            let metric = |name: &str| {
+                (ran.report.metrics.iter())
+                    .find(|(n, _)| *n == name)
+                    .map_or(f64::NAN, |m| m.1)
+            };
+            Ok((said(ran.id, metric), Some(ran.id)))
+        });
+    }
+
+    /// The sweep and Monte Carlo panes, which waited for the first backtest's bars, run.
+    fn after_first(&mut self) {
+        let waiting: Vec<PaneId> = (self.panes.iter())
+            .filter(|(_, pane)| matches!(pane.view.key(), "sweep" | "monte-carlo"))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in waiting {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                // Enter is what runs them.
+                let cmd = pane
+                    .view
+                    .on_key(KeyEvent::from(KeyCode::Enter), &mut self.shared);
+                self.run(cmd);
+            }
+        }
     }
 
     fn backtest(&mut self) {
