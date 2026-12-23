@@ -223,6 +223,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "economy", "view": "curves", "country": "JP"}),
         json!({"pane": "calendar", "region": "all", "impact": "medium"}),
         json!({"pane": "news", "topic": "JP"}),
+        json!({"pane": "signals", "category": "indices", "region": "US", "kind": "52-week"}),
     ]);
     states
 }
@@ -1097,6 +1098,93 @@ fn the_news_marks_the_new_stories_and_searches_and_opens_none_offline() {
         rig.rows(&mut pane, 120, 30)
             .join("\n")
             .contains("fed rates")
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn signals_list_what_each_market_did_lately_and_chart_one_daily() {
+    let mut rig = Rig::new("signals");
+    let today = quantika_core::time::now().div_euclid(DAY) * DAY;
+    // Daily bars to today, each a range of 2 around its close.
+    let daily = |closes: &[f64], volume: &dyn Fn(usize) -> f64| -> Vec<Bar> {
+        let first = today - (closes.len() as i64 - 1) * DAY;
+        (closes.iter().enumerate())
+            .map(|(at, &close)| Bar {
+                ts: first + at as i64 * DAY,
+                open: Price::from_f64(close),
+                high: Price::from_f64(close + 1.0),
+                low: Price::from_f64(close - 1.0),
+                close: Price::from_f64(close),
+                volume: Qty::from_f64(volume(at)),
+            })
+            .collect()
+    };
+    // A long fall, then a climb to a year's high; and a jump out of a range on volume.
+    let mut climb: Vec<f64> = (0..400).map(|day| 200.0 - day as f64 / 4.0).collect();
+    climb.extend((1..=60).map(|day| 100.0 + day as f64 * 2.0));
+    let mut jump: Vec<f64> = (0..80).map(|day| [99.0, 101.0][day % 2]).collect();
+    jump.push(108.0);
+    let spike = |at| if at == 80 { 5000.0 } else { 1000.0 };
+    for (symbol, bars) in [
+        ("CLIMB", daily(&climb, &|_| 1000.0)),
+        ("JUMP", daily(&jump, &spike)),
+    ] {
+        let watch = quantika_data::Watch {
+            symbol: symbol.into(),
+            label: symbol.into(),
+            name: format!("{symbol} Inc."),
+        };
+        rig.shared.catalog.add_watch(&watch).unwrap();
+        let key = (symbol.to_owned(), Interval::D1);
+        rig.shared.bars.on_bars(key, Ok((bars, 2)));
+    }
+    let mut pane = rig.open(json!({"pane": "signals"}));
+    let watched = rig.shared.catalog.watchlist().unwrap().len();
+    assert_eq!(pane.title(&rig.shared), "Signals, the watchlist");
+    let rows = rig.rows(&mut pane, 120, 20).join("\n");
+    let read = format!("{watched} of {watched} markets read");
+    assert!(rows.contains(&read), "{rows}");
+    for shown in [
+        "CLIMB      RSI 100",
+        "CLIMB      52-week high",
+        "JUMP       5.0× volume",
+        "today",
+        "220.00   +0.9%   CLIMB Inc.",
+        "108.00   +6.9%   JUMP Inc.",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    // Only the RSI's, and Enter charts it, daily.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let rows = rig.rows(&mut pane, 120, 20).join("\n");
+    assert!(
+        rows.contains("RSI 1") && !rows.contains("volume  "),
+        "{rows}"
+    );
+    let Cmd::Chart(symbol, Some(timeframe), true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no chart");
+    };
+    assert_eq!((symbol.as_str(), TIMEFRAMES[timeframe].0), ("CLIMB", "1d"));
+    assert_eq!(pane.saved(&rig.shared)["kind"], "RSI");
+
+    // One that couldn't be had is counted.
+    let watch = quantika_data::Watch {
+        symbol: "NOPE".into(),
+        label: "NOPE".into(),
+        name: "NOPE".into(),
+    };
+    rig.shared.catalog.add_watch(&watch).unwrap();
+    let key = ("NOPE".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Err("no such symbol".into()));
+    let rows = rig.rows(&mut pane, 120, 20).join("\n");
+    let read = format!("{watched} of {} markets read", watched + 1);
+    assert!(
+        rows.contains(&read) && rows.contains("1 couldn't be had"),
+        "{rows}"
     );
     for (width, height) in [(1, 1), (18, 4), (30, 9)] {
         rig.rows(&mut pane, width, height);
