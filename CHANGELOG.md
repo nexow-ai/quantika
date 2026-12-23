@@ -4,6 +4,22 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.29.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.8...v0.29.0-dev.9) (2026-12-23)
+
+### Features
+
+* **site:** every market in the capabilities and three new tour chapters ([2e0b7de](https://github.com/nexow-ai/quantika/commit/2e0b7deb199f5b0c7beae61909a11ffc2c73154b))
+
+### Bug Fixes
+
+* **site:** name the tour's rates group as the app does ([6d688e4](https://github.com/nexow-ai/quantika/commit/6d688e480fbfcb739c538ca9807fd7d9448d43fc))
+
+### Documentation
+
+* **cli:** tell a project's agents of the data commands and new panes ([866b410](https://github.com/nexow-ai/quantika/commit/866b41013d3396a522bb5115441112bbcf81f6c7))
+* **strategies:** the engine's indicators a strategy can use ([17d868a](https://github.com/nexow-ai/quantika/commit/17d868ad243e546bb45ab9cba9913a87074301c2))
+* the market library, its new venues, panes and commands ([8856662](https://github.com/nexow-ai/quantika/commit/885666291e535034774665a148bb6828d12ef0f6))
+
 ## [0.29.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.29.0-dev.7...v0.29.0-dev.8) (2026-12-23)
 
 ### Features
