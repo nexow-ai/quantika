@@ -4,6 +4,28 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.35.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.35.0-dev.1...v0.35.0-dev.2) (2026-12-23)
+
+### Features
+
+* **cli:** add a browser pane, signed in per project ([dbc956f](https://github.com/nexow-ai/quantika/commit/dbc956f59a7b1bb5b938adb3110a013f67a21408))
+* **desktop:** report the mouse in pixels when the app asks ([b8a13d4](https://github.com/nexow-ai/quantika/commit/b8a13d4f552ab39eb7ac9bf49745aa3e54045e48))
+
+### Bug Fixes
+
+* **cli:** leave pictures out of the screen text agents read ([b495a88](https://github.com/nexow-ai/quantika/commit/b495a8855915a3560a0d245be4a10872b2e9b4c5))
+* **cli:** redraw what a popup over a picture leaves behind ([45a0ccf](https://github.com/nexow-ai/quantika/commit/45a0ccf3e7cf05f824d492d356ed4696310b8a74))
+
+### Documentation
+
+* add the browser pane to the README and the guides ([efd5f0f](https://github.com/nexow-ai/quantika/commit/efd5f0f755a1400d70eb97b5a9d958a6e5be497d))
+
+### Chores
+
+* merge dev into feat/pane-browser ([221b052](https://github.com/nexow-ai/quantika/commit/221b052738beebf98831dde5b730b754a941e405))
+* merge dev into feat/pane-browser ([6bf12d8](https://github.com/nexow-ai/quantika/commit/6bf12d8c43b3282e78df88daa67e4452ac87be7c))
+* merge dev into feat/pane-browser ([e7cba2a](https://github.com/nexow-ai/quantika/commit/e7cba2a1b5c001193667529fea3f66e73b5c9a3b))
+
 ## [0.35.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.34.0...v0.35.0-dev.1) (2026-12-23)
 
 ### Features
