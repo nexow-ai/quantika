@@ -17,8 +17,8 @@ use crate::panes::{KINDS, Kind};
 use crate::theme::{self, MUTED};
 use crate::ui::TabHits;
 
-/// The narrowest and widest a card gets, and its rows, with its border.
-const CARD_WIDTH: (u16, u16) = (32, 40);
+/// The narrowest and widest a card gets, and its rows, with its border: five fit in 160 columns.
+const CARD_WIDTH: (u16, u16) = (31, 40);
 const CARD_HEIGHT: u16 = 5;
 /// The most cards in a row.
 const COLUMNS: u16 = 5;
@@ -209,11 +209,14 @@ impl Grid {
         let room = screen.width.saturating_sub(4);
         let columns = (room / CARD_WIDTH.0).clamp(1, COLUMNS);
         let card = (room / columns).min(CARD_WIDTH.1);
-        // As tall as every option needs, so it doesn't jump as the filter narrows them.
+        // As tall as every option needs, so it doesn't jump as the filter narrows them, but two
+        // rows short of the screen's top and bottom: the tabs, the pane's title and the footer
+        // stay in sight, and the cards scroll.
         let rows = (self.items.len() as u16).div_ceil(columns) * CARD_HEIGHT;
+        let most = screen.height.saturating_sub(4).max(CARD_HEIGHT + 2);
         let (width, height) = (
             (columns * card + 4).min(screen.width),
-            (rows + 2).min(screen.height),
+            (rows + 2).min(most).min(screen.height),
         );
         let area = Rect::new(
             screen.x + (screen.width - width) / 2,
@@ -299,7 +302,7 @@ fn draw_card(frame: &mut Frame, area: Rect, card: &Card, icon: &mut Option<Shown
     }
     let text = Rect {
         x: inner.x + ICON.width + 2,
-        width: inner.width.saturating_sub(ICON.width + 3),
+        width: inner.width.saturating_sub(ICON.width + 2),
         ..inner
     };
     let name = match selected {
