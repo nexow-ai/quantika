@@ -245,6 +245,9 @@ kbd {
   background: var(--panel) !important;
   overflow: auto;
   font: 13px/1.6 var(--mono);
+  /* Long lines wrap: nothing on the site scrolls sideways. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .code[data-lang]::after, .code .copy {
   position: absolute;
@@ -369,10 +372,10 @@ kbd {
 .trust .ic { color: var(--accent); }
 .hero .scroll { position: relative; z-index: 2; margin-top: auto; padding-top: 1.6rem; font-size: 11.5px; color: var(--muted); letter-spacing: .2em; text-transform: uppercase; text-decoration: none; text-shadow: 0 0 10px var(--bg); }
 
-/* ---- The tour: quantika-cli replayed, 132 columns by 26 rows, whatever the width ---- */
+/* ---- The tour: quantika-cli replayed, 132 columns by 26 rows, scaled to the width ---- */
 .demo { container-type: inline-size; overflow-x: auto; }
 .screen {
-  --cell: max(8.2px, calc(min(100cqw, 1180px) / 132 / .6));
+  --cell: calc(min(100cqw, 1180px) / 132 / .6);
   width: max(100%, calc(var(--cell) * .6 * 132));
   position: relative;
   display: grid;
@@ -588,12 +591,11 @@ math[display='block'] { margin: .2rem 0; }
 .venue.planned .st { color: var(--muted); }
 
 /* ---- On disk: byte layouts ---- */
-.bytes { display: flex; margin: .4rem 0 1.6rem; border: 1px solid var(--line-2); font-size: 11.5px; overflow-x: auto; }
-.bytes div { flex: 1 0 auto; min-width: 8ch; padding: .55rem 1ch .45rem; border-right: 1px solid var(--line-2); }
-.bytes div:last-child { border-right: 0; }
+.bytes { display: flex; flex-wrap: wrap; gap: 1px; margin: .4rem 0 1.6rem; border: 1px solid var(--line-2); background: var(--line-2); font-size: 11.5px; }
+.bytes div { flex: 1 0 auto; min-width: 8ch; padding: .55rem 1ch .45rem; background: var(--bg); }
 .bytes b { display: block; color: var(--fg); font-weight: 400; }
 .bytes span { color: var(--steel-4); }
-.bytes .hot { background: color-mix(in oklab, var(--accent) 7%, transparent); }
+.bytes .hot { background: color-mix(in oklab, var(--accent) 7%, var(--bg)); }
 h3.lbl { margin: 0; font: 400 12px var(--wide); font-stretch: 125%; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
 h3.lbl b { color: var(--accent); font-weight: 400; }
 
@@ -615,7 +617,7 @@ h3.lbl b { color: var(--accent); font-weight: 400; }
 .next li::before { content: counter(n, decimal-leading-zero); position: absolute; left: 0; top: .05em; color: var(--accent); font: 300 1.2rem/1 var(--wide); font-stretch: 125%; }
 .next b, .next a { color: var(--fg); font-weight: 400; }
 .next code { color: var(--steel); }
-.twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; }
+.twocol { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2.5rem; }
 .twocol h3 { margin: 0 0 .5rem; font: 400 13px var(--wide); font-stretch: 125%; letter-spacing: .12em; text-transform: uppercase; }
 .twocol p { color: var(--muted); font-size: 13px; }
 .points { display: grid; gap: 1.1rem; max-width: 92ch; margin: 0; padding: 0; list-style: none; }
@@ -669,7 +671,7 @@ body.docs { padding-bottom: var(--foot); }
 .doc blockquote { margin: 1.3em 0; padding: 0 0 0 2.6ch; border-left: 1px solid var(--accent-2); color: var(--muted); }
 .doc hr { border: 0; border-top: 1px dashed var(--line-2); margin: 2.5em 0; }
 .doc table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 13px; margin: 1.4em 0; }
-.doc :is(th, td) { padding: .42rem 1.4ch; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.doc :is(th, td) { padding: .42rem 1.4ch; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .doc thead th { color: var(--muted); font: 400 10.5px var(--wide); font-stretch: 125%; text-transform: uppercase; letter-spacing: .14em; border-bottom-color: var(--accent-2); }
 .doc tr:hover td { background: var(--soft); }
 .pager { display: flex; justify-content: space-between; gap: 1rem; max-width: 86ch; margin: 3rem auto 1rem; padding: 0 3ch 0 7ch; }
