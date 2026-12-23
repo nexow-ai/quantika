@@ -339,6 +339,9 @@ pub trait View: Any {
         Cmd::None
     }
 
+    /// Takes text pasted while it has the focus.
+    fn on_paste(&mut self, _: &str) {}
+
     /// Gets what it shows, while it's on the screen, if it's due. Returns whether it changed.
     fn tend(&mut self, _: &mut Shared) -> bool {
         false
