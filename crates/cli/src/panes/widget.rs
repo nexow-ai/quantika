@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 use quantika_core::num::compact;
 use quantika_data::yahoo::format_price;
 use quantika_run::project::Running;
@@ -21,11 +21,13 @@ use ratatui::widgets::{Cell as TableCell, Paragraph, Wrap};
 use serde_json::{Value, json};
 
 use super::pictures::{Lines, Pictures, short};
+use super::surface::{self, Shape};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::app::Event;
 use crate::chart::{self, Fill, Plot};
 use crate::heat::{Grid, Scale, legend};
 use crate::media::{self, Shown};
+use crate::surface::{Angle, Turning};
 use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui;
 use crate::widget::{self, Cell, Chart, Format, Kind, Spec};
@@ -133,6 +135,8 @@ pub struct Widget {
     shown: Vec<Option<(String, Result<Shown, String>)>>,
     /// The heat map's cell selected: its column and its row.
     at: (usize, usize),
+    /// How its surfaces are turned, where it has no heat map for the arrows to move in.
+    turning: Turning,
 }
 
 impl Widget {
@@ -157,6 +161,7 @@ impl Widget {
             pictures: Vec::new(),
             shown: Vec::new(),
             at: (0, 0),
+            turning: Turning::default(),
         }
     }
 
@@ -278,6 +283,9 @@ impl View for Widget {
     }
 
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
+        if self.turns() && self.turning.on_key(key.code, &shared.tx) {
+            return Cmd::None;
+        }
         let (columns, rows) = self.heatmap().unwrap_or_default();
         let (column, row) = &mut self.at;
         match key.code {
@@ -295,19 +303,27 @@ impl View for Widget {
         Cmd::None
     }
 
+    fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
+        if self.turns() {
+            self.turning.on_mouse(mouse);
+        }
+        Cmd::None
+    }
+
     fn tend(&mut self, shared: &mut Shared) -> bool {
+        let spun = self.turning.tend();
         self.asks = !shared.trusted;
         if self.asks || self.name.is_empty() {
-            return false;
+            return spun;
         }
         if self.changed() {
             self.restart(&shared.root);
         }
         if self.feed.is_some() {
-            return self.hear();
+            return self.hear() | spun;
         }
         let Ok(spec) = &self.spec else {
-            return false;
+            return spun;
         };
         let due = match (self.ended, spec.every) {
             (None, _) => true,
@@ -315,7 +331,7 @@ impl View for Widget {
             (Some(_), None) => false,
         };
         if !due {
-            return false;
+            return spun;
         }
         match Feed::start(spec, shared) {
             Ok(feed) => self.feed = Some(feed),
@@ -414,6 +430,7 @@ impl View for Widget {
                 at: self.at,
                 selects: heat && matches!(chart.kind, Kind::Heatmap { .. }),
                 focused,
+                angle: self.turning.angle,
             };
             drawing.chart(chart, *place);
             heat &= !matches!(chart.kind, Kind::Heatmap { .. });
@@ -422,6 +439,16 @@ impl View for Widget {
 }
 
 impl Widget {
+    /// Whether the arrows turn its surfaces: it has one, and no heat map for them to move in.
+    fn turns(&self) -> bool {
+        let charts = self
+            .frame
+            .as_ref()
+            .map_or(&[][..], |frame| &frame.charts[..]);
+        let surface = |chart: &Chart| matches!(chart.kind, Kind::Surface { .. });
+        self.heatmap().is_none() && charts.iter().any(surface)
+    }
+
     /// The first heat map's columns and rows, if it has one.
     fn heatmap(&self) -> Option<(usize, usize)> {
         (self.frame.as_ref()?.charts.iter()).find_map(|chart| match &chart.kind {
@@ -443,6 +470,8 @@ struct Drawing<'a, 'f> {
     at: (usize, usize),
     selects: bool,
     focused: bool,
+    /// How its surfaces are turned.
+    angle: Angle,
 }
 
 impl Drawing<'_, '_> {
@@ -514,6 +543,28 @@ impl Drawing<'_, '_> {
             }
             Kind::Svg(svg) => {
                 self.picture(area, || media::svg(svg, Size::new(area.width, area.height)))
+            }
+            Kind::Surface { mesh, names } => {
+                let ends = |values: &[f64]| [values[0], values[values.len() - 1]].map(short);
+                let ([x0, x1], [y0, y1]) = (ends(&mesh.xs), ends(&mesh.ys));
+                let read = |value: f64| show(format, value);
+                let shape = Shape {
+                    mesh,
+                    x: [&names[0], &x0, &x1],
+                    y: [&names[1], &y0, &y1],
+                    z: "",
+                    read: &read,
+                    scale: Scale::of(mesh.zs.iter().copied(), false),
+                };
+                let key = self.key.clone();
+                surface::draw(
+                    self.frame,
+                    area,
+                    self.pictures,
+                    (0, &key),
+                    &shape,
+                    self.angle,
+                );
             }
             Kind::Png(path) => {
                 let file = self.root.join(path);

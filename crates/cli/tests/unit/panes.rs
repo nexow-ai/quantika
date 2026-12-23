@@ -1809,12 +1809,23 @@ fn a_widget_asks_first_then_draws_every_chart_and_runs_again_when_its_files_chan
     assert!(screen(&mut rig, &mut pane).contains("hello from the widget"));
 
     // Its program changed: it runs again, the old one ended. This one fails, and says why.
-    let second = r#"{"charts": [{"type": "text", "lines": ["second run"]}]}"#;
+    let second = r#"{"charts": [{"type": "text", "lines": ["second run"]},
+        {"type": "surface", "format": "percent", "x": [1, 2, 3], "y": [10, 20],
+         "values": [[0.5, 0.4, 0.45], [0.45, 0.4, null]], "names": ["strike", "days"]}]}"#;
+    let second = second.replace('\n', " ");
     let script = format!("printf '%s\\n' '{second}'\necho 'no data for BTC' >&2\nexit 4\n");
     fs::write(folder.join("markets.sh"), script).unwrap();
     until("run again", || {
         screen(&mut rig, &mut pane).contains("second run")
     });
+    // Its surface, which the arrows turn: it has no heat map for them to move in.
+    let shown = screen(&mut rig, &mut pane);
+    for part in ["+40.00% ", " +50.00%", "strike → 1 … 3   days ↗ 10 … 20"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Right);
+    rig.press(&mut pane, KeyCode::Right);
+    assert!(screen(&mut rig, &mut pane).contains("days ↑ 10 … 20"));
     until("the first ended", || !runs(&rig, "started"));
     until("failed", || {
         screen(&mut rig, &mut pane).contains("It failed: no data for BTC")
