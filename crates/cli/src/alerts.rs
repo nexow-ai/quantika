@@ -97,11 +97,16 @@ pub fn target(alert: &Alert, decimals: usize) -> String {
 
 /// Shows `text` as a desktop notification, where there's `notify-send` to do it.
 pub fn notify(text: &str) {
+    notify_as("Quantika alert", text);
+}
+
+/// The same, titled `title`.
+pub fn notify_as(title: &str, text: &str) {
     if cfg!(test) {
         return;
     }
     let sent = Command::new("notify-send")
-        .args(["--app-name=Quantika", "--", "Quantika alert", text])
+        .args(["--app-name=Quantika", "--", title, text])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

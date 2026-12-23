@@ -92,13 +92,18 @@ pub fn svg(text: &str, area: Size) -> Result<Shown, String> {
     Ok(Shown::new(DynamicImage::ImageRgba8(image)))
 }
 
-/// The picture fitted in `area`, at its top left.
-pub fn draw(frame: &mut Frame, area: Rect, shown: &mut Shown) {
+/// Where [`draw`] puts the picture in `area`: at its top left, as large as fits.
+pub fn fitted(shown: &Shown, area: Rect) -> Rect {
     let fits = (shown.protocol).size_for(Resize::Fit(None), Size::new(area.width, area.height));
-    let at = Rect {
+    Rect {
         width: fits.width.min(area.width),
         height: fits.height.min(area.height),
         ..area
-    };
+    }
+}
+
+/// The picture fitted in `area`, at its top left.
+pub fn draw(frame: &mut Frame, area: Rect, shown: &mut Shown) {
+    let at = fitted(shown, area);
     frame.render_stateful_widget(StatefulImage::default(), at, &mut shown.protocol);
 }
