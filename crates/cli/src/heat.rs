@@ -114,6 +114,11 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// The rows it shows.
+    pub fn rows(&self) -> std::ops::Range<usize> {
+        self.first.1..self.first.1 + self.shown.1
+    }
+
     /// The cell under the mouse.
     pub fn at(&self, mouse: MouseEvent) -> Option<(usize, usize)> {
         let inside = self.area.contains((mouse.column, mouse.row).into());

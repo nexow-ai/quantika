@@ -2169,6 +2169,16 @@ impl App {
             Cmd::OpenRun(id) => {
                 self.show(json!({"pane": "backtest", "run": id}), true);
             }
+            Cmd::Show(saved) => {
+                self.show(saved, true);
+            }
+            Cmd::Watch(watch) => {
+                self.message = Some(match self.shared.catalog.add_watch(&watch) {
+                    Ok(()) => format!("Watching {}", watch.label),
+                    Err(err) => err.to_string(),
+                });
+                self.watchlist_changed();
+            }
             Cmd::Account(env) => {
                 self.show(json!({"pane": "account", "env": env.name()}), true);
             }

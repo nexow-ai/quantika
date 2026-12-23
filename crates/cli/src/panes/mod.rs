@@ -10,6 +10,7 @@ mod correlation;
 mod data;
 mod job;
 mod live;
+mod markets;
 mod monte_carlo;
 mod pictures;
 mod portfolio;
@@ -34,7 +35,7 @@ use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKin
 use quantika_core::{Interval, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{LastPrice, Quote};
-use quantika_data::{Catalog, RunInfo, SeriesInfo};
+use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -93,6 +94,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#,
         glyph: "◉",
         open: |_, _| Ok(Box::new(watchlist::Watchlist::default())),
+    },
+    Kind {
+        key: "markets",
+        name: "Markets",
+        about: "Every market, by kind and country",
+        icon: r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.800 2.500 4 5.500 4 9s-1.200 6.500-4 9c-2.800-2.500-4-5.500-4-9s1.200-6.500 4-9z"/>"#,
+        glyph: "⊕",
+        open: |_, saved| Ok(Box::new(markets::Markets::open(saved))),
     },
     Kind {
         key: "tape",
@@ -370,6 +379,10 @@ pub enum Cmd {
     More,
     /// Asks the user whether the project's widgets may run its programs.
     Trust,
+    /// Adds this to the watchlist.
+    Watch(Watch),
+    /// Shows a pane of this, as saved: one that shows it already, or else a new one.
+    Show(Value),
     /// Asks which of the project's bots runs next, and the name to keep the next run by.
     Bots,
     SaveBot,

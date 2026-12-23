@@ -163,6 +163,7 @@ const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
 const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
+const MARKETS: Place = Kind("markets");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
@@ -216,6 +217,7 @@ pub const COMMANDS: &[Command] = &[
 
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
+    open("Open the markets: every one, by kind and country", "markets"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
@@ -290,6 +292,15 @@ pub const COMMANDS: &[Command] = &[
     keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
     keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
     keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),
+    keys("Markets: chart the one selected", "Enter", MARKETS, &[(Enter, NONE)]),
+    keys("Markets: a list, a heat map of moves or a map", "v", MARKETS, &[(Char('v'), NONE)]),
+    keys("Markets: the next or the previous kind", "] [", MARKETS, &[(Char(']'), NONE)]),
+    keys("Markets: the next or the previous country", "→ ←", MARKETS, &[(Right, NONE)]),
+    keys("Markets: find one in the whole library", "/", MARKETS, &[(Char('/'), NONE)]),
+    keys("Markets: watch the one selected", "a", MARKETS, &[(Char('a'), NONE)]),
+    keys("Markets: fetch its daily bars", "f", MARKETS, &[(Char('f'), NONE)]),
+    keys("Markets: fetch all theirs, or stop", "F", MARKETS, &[(Char('F'), NONE)]),
+    keys("Markets: how they move together", "c", MARKETS, &[(Char('c'), NONE)]),
     keys("Backtest: run another", "Enter", RUN, &[(Enter, NONE)]),
     keys("Backtest: edit it and run it again", "e", RUN, &[(Char('e'), NONE)]),
     keys("Backtest: a Monte Carlo of the run's trades", "m", RUN, &[(Char('m'), NONE)]),
