@@ -335,12 +335,34 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// Wakes the app every [`SPIN_FRAME`] while it lives, for what moves to be drawn again.
+pub struct Ticker(Arc<AtomicBool>);
+
+impl Ticker {
+    pub fn start(tx: &SyncSender<Event>) -> Ticker {
+        let on = Arc::new(AtomicBool::new(true));
+        let (going, tx) = (on.clone(), tx.clone());
+        thread::spawn(move || {
+            while going.load(Ordering::Relaxed) && tx.send(Event::Wake).is_ok() {
+                thread::sleep(SPIN_FRAME);
+            }
+        });
+        Ticker(on)
+    }
+}
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 /// What turns a surface: the arrows, a drag and the wheel, and spinning.
 #[derive(Default)]
 pub struct Turning {
     pub angle: Angle,
     /// Since when it spins, from which turn, and what keeps the app waking meanwhile to draw it.
-    spinning: Option<(Instant, f64, Arc<AtomicBool>)>,
+    spinning: Option<(Instant, f64, Ticker)>,
     /// Where a drag was last.
     dragged: Option<(u16, u16)>,
 }
@@ -405,26 +427,11 @@ impl Turning {
         if self.spinning.is_some() {
             return self.stop();
         }
-        let on = Arc::new(AtomicBool::new(true));
-        let (going, tx) = (on.clone(), tx.clone());
-        thread::spawn(move || {
-            while going.load(Ordering::Relaxed) && tx.send(Event::Wake).is_ok() {
-                thread::sleep(SPIN_FRAME);
-            }
-        });
-        self.spinning = Some((Instant::now(), self.angle.turn, on));
+        self.spinning = Some((Instant::now(), self.angle.turn, Ticker::start(tx)));
     }
 
     fn stop(&mut self) {
-        if let Some((_, _, on)) = self.spinning.take() {
-            on.store(false, Ordering::Relaxed);
-        }
-    }
-}
-
-impl Drop for Turning {
-    fn drop(&mut self) {
-        self.stop();
+        self.spinning = None;
     }
 }
 
