@@ -211,6 +211,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
         json!({"pane": "portfolio", "live": true}),
+        json!({"pane": "whatsapp", "chat": "15550109999@s.whatsapp.net"}),
         json!({"pane": "markets", "category": "stocks", "region": "JP", "view": "list"}),
         json!({"pane": "markets", "category": "indices", "region": "US", "view": "deltas"}),
         json!({"pane": "markets", "category": "memes", "region": "binance", "view": "map"}),
