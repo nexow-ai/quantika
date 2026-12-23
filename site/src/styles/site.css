@@ -416,6 +416,13 @@ kbd {
 .caption b { color: var(--accent); font-weight: 500; }
 
 /* ---- Engine ---- */
+.shot { max-width: 1180px; margin: 2.8rem 0; }
+.shot a { display: block; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line-2); }
+.shot a:is(:hover, :focus-visible) img { border-color: var(--accent); }
+.shot figcaption { margin-top: .9rem; color: var(--muted); font-size: 12px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 2rem 1.6rem; margin-top: 2.8rem; }
+.shots .shot { margin: 0; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2.4rem; align-items: start; }
 .diagram { margin: 0; padding: 1.2rem 2ch; border: 1px solid var(--line-2); font: 13px/1.55 var(--mono); overflow: auto; color: var(--steel-2); }
 .diagram b { color: var(--accent); font-weight: 400; }
