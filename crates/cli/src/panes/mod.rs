@@ -299,7 +299,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         key: "agent",
         name: "Other agent",
-        about: "Codex, Gemini and more coding agents",
+        about: "Codex, OpenCode and more coding agents",
         icon: r#"<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9.5 4h5M9.5 13v1.5M14.5 13v1.5M2.5 12v4M21.5 12v4"/>"#,
         glyph: "@",
         open: program::Agents::open,
