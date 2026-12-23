@@ -167,6 +167,15 @@ const footer = facts.footer.join('|');
     <a href={macro.src} aria-label="Open the screenshot full size"><Image src={macro} widths={[640, 960, 1280, 1920]} sizes="(max-width: 1240px) 94vw, 1180px" quality={90} alt="Quantika with six panes open: a US dollar index widget, SPY’s options chain, a correlation matrix of stock indices, the economic calendar, a table of countries’ economies, and SPY’s implied volatility as a 3D surface." /></a>
     <figcaption>The app itself, v0.29: options, correlations, the calendar, economies and SPY’s volatility surface, on one screen.</figcaption>
   </figure>
+  {/* On a phone the replay is too small to read: the tour is the screenshots, and the grid under the capabilities goes. */}
+  <div class="shots tourshots">
+    {SHOTS.map(([src, alt, caption]) => (
+      <figure class="shot">
+        <a href={src.src} aria-label="Open the screenshot full size"><Image src={src} widths={[640, 960, 1280]} sizes="(max-width: 820px) 94vw, 560px" quality={90} alt={alt} /></a>
+        <figcaption>{caption}</figcaption>
+      </figure>
+    ))}
+  </div>
 </section>
 
 <section class="block" id="engine">
