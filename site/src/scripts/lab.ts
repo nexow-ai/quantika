@@ -1,12 +1,15 @@
 // The research lab: sma_cross on a seeded random walk, in the browser, with the engine's metrics;
 // and 500 parameter trials on one path, against the deflated Sharpe ratio's benchmark.
 import { buyHold, expectedMaxSharpe, format, metrics, path, rng, smaCross } from '../lib/lab.ts';
+import { rgb, tone } from './theme.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const knob = (id: string) => $<HTMLInputElement>(`#k-${id}`);
 const IDS = ['mu', 'sigma', 'fast', 'slow', 'fee', 'seed'] as const;
 const DAYS = 1461; // four years of every-day bars
-const C = { cyan: '#5be9f5', steel: '#a8acb1', dim: '#51555c', red: '#f2667a', line: '#1d232d', muted: '#8a90a2', fg: '#e6e9ef' };
+/** The theme's colors, read again when it changes. */
+const colors = () => ({ cyan: tone('accent'), steel: tone('steel-2'), dim: tone('steel-4'), red: tone('red'), line: tone('line'), muted: tone('muted'), fg: tone('fg'), band: `rgb(${rgb('accent').join(' ')} / .07)`, loss: `rgb(${rgb('red').join(' ')} / .14)` });
+let C = colors();
 
 type Series = { v: (number | null)[]; color: string; width?: number; fill?: boolean };
 
@@ -26,7 +29,7 @@ function plot(canvas: HTMLCanvasElement, series: Series[], bands?: boolean[], ze
   const X = (i: number) => pad.l + (i / (n - 1)) * (w - pad.l - pad.r);
   const Y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
   if (bands) {
-    g.fillStyle = 'rgb(91 233 245 / .06)';
+    g.fillStyle = C.band;
     bands.forEach((on, i) => on && g.fillRect(X(i), pad.t, X(i + 1) - X(i) + 0.5, h - pad.t - pad.b));
   }
   g.font = '10.5px "JetBrains Mono", monospace';
@@ -55,7 +58,7 @@ function plot(canvas: HTMLCanvasElement, series: Series[], bands?: boolean[], ze
     if (s.fill) {
       g.lineTo(X(n - 1), Y(0));
       g.lineTo(X(0), Y(0));
-      g.fillStyle = 'rgb(242 102 122 / .14)';
+      g.fillStyle = C.loss;
       g.fill();
     }
   }
@@ -161,5 +164,12 @@ $('#k-reseed').addEventListener('click', () => {
   knob('seed').value = String(1 + Math.floor(Math.random() * 999));
   run();
 });
-$('#mc').addEventListener('click', trials);
+/** Whether the trials were run, to draw them again in a new theme. */
+let tried = false;
+$('#mc').addEventListener('click', () => ((tried = true), trials()));
 new ResizeObserver(() => run()).observe($('#lab'));
+document.addEventListener('theme', () => {
+  C = colors();
+  run();
+  if (tried) trials();
+});

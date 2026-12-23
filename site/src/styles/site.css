@@ -1,7 +1,8 @@
 /* quantika.trade. The brand's colors (assets/brand/index.html): the ground, a steel ramp, one cyan
-   edge. Red only where something falls: asks, sells, drawdowns. */
+   edge. Red only where something falls: asks, sells, drawdowns. Dark, as the app is: the tour's
+   screen stays so in the light theme too. */
 
-:root {
+:root, [data-theme='light'] .screen {
   --bg: #0b0e14;
   --panel: #0d1118;
   --fg: #e6e9ef;
@@ -16,13 +17,43 @@
   --accent: #5be9f5;
   --accent-2: #0596a8;
   --red: #f2667a;
+  --yellow: #e8c468;
+  --shadow: rgb(0 0 0 / .6);
   --grid: rgb(230 233 239 / .028);
   --sel: color-mix(in oklab, var(--accent) 20%, var(--bg));
+  color-scheme: dark;
+}
+
+/* The light theme: the same steel and cyan on paper, each dark enough to read. */
+:root[data-theme='light'] {
+  --bg: #f5f6f8;
+  --panel: #eceef2;
+  --fg: #10141b;
+  --steel: #2a2f37;
+  --steel-2: #474c55;
+  --steel-3: #60656e;
+  --steel-4: #8c929b;
+  --muted: #596070;
+  --line: #dde1e7;
+  --line-2: #c6ccd4;
+  --soft: #e7eaee;
+  --accent: #00778a;
+  --accent-2: #3fb3c2;
+  --red: #c42a45;
+  --yellow: #8f6400;
+  --shadow: rgb(16 24 40 / .18);
+  --grid: rgb(16 20 27 / .045);
+  color-scheme: light;
+  --astro-code-token-string: #1f7a5c;
+  --astro-code-token-keyword: #1d62a6;
+  --astro-code-token-string-expression: #1f7a5c;
+}
+
+:root {
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --wide: 'Saira', 'Eurostile', 'Michroma', system-ui, sans-serif;
   --top: 44px;
   --foot: 30px;
-  color-scheme: dark;
   accent-color: var(--accent);
   /* Shiki's css-variables theme, in the brand's colors. */
   --astro-code-foreground: var(--fg);
@@ -142,6 +173,12 @@ kbd {
 .search:hover { border-color: var(--accent); }
 .gh { display: inline-flex; align-items: center; gap: .7ch; font-size: 12.5px; color: var(--muted); text-decoration: none; }
 .gh:hover { color: var(--fg); }
+/* Shows the theme it switches to. */
+.mode { display: inline-flex; color: var(--muted); }
+.mode:hover { color: var(--accent); }
+.mode .ic { width: 1.25em; height: 1.25em; }
+.mode .ic:last-child, [data-theme='light'] .mode .ic:first-child { display: none; }
+[data-theme='light'] .mode .ic:last-child { display: block; }
 
 /* ---- The footer: quantika-cli's status bar, with live quotes ---- */
 .foot {
@@ -163,7 +200,7 @@ kbd {
 .feedstate { padding: 0 1.2ch; color: var(--muted); }
 .feedstate b { font-weight: 400; }
 .feedstate[data-state='live'] b { color: var(--accent); }
-.feedstate[data-state='sim'] b { color: #e8c468; }
+.feedstate[data-state='sim'] b { color: var(--yellow); }
 .ticker {
   flex: 1;
   display: flex;
@@ -189,7 +226,7 @@ kbd {
   backdrop-filter: blur(3px);
 }
 .palette[hidden] { display: none; }
-.pbox { position: relative; width: min(700px, 92vw); padding: 1.1rem .5rem .5rem; background: var(--bg); border: 1px solid var(--accent); box-shadow: 0 30px 90px rgb(0 0 0 / .6); }
+.pbox { position: relative; width: min(700px, 92vw); padding: 1.1rem .5rem .5rem; background: var(--bg); border: 1px solid var(--accent); box-shadow: 0 30px 90px var(--shadow); }
 .pbox .ptitle { color: var(--accent); }
 .pbox input { width: 100%; padding: .55rem 1ch; background: none; border: 0; border-bottom: 1px solid var(--line-2); outline: 0; color: var(--fg); font: inherit; caret-color: var(--accent); }
 #pal-list { list-style: none; margin: .4rem 0 0; padding: 0; max-height: 52vh; overflow: auto; }
@@ -273,6 +310,8 @@ kbd {
 .sky { position: relative; z-index: 2; pointer-events: none; }
 .boot { margin: 0 0 clamp(.8rem, 3vh, 1.8rem); font-size: 13.5px; color: var(--muted); min-height: 1.6em; }
 .title { margin: 0; line-height: 0; }
+.title img:last-child, [data-theme='light'] .title img:first-child { display: none; }
+[data-theme='light'] .title img:last-child { display: inline; }
 .title img { width: min(760px, 86vw); height: auto; filter: drop-shadow(0 0 40px rgb(5 150 168 / .25)); }
 .lede { margin: clamp(1rem, 3vh, 1.8rem) 0 .5rem; font: 300 clamp(1.02rem, 1.9vw, 1.45rem)/1.35 var(--wide); font-stretch: 112%; letter-spacing: .02em; }
 .sub { max-width: 70ch; margin: 0 auto; color: var(--muted); font-size: 13.5px; }
@@ -293,7 +332,7 @@ kbd {
 .tape b { color: var(--fg); font-weight: 400; }
 .tape .dot { width: .55em; height: .55em; margin-top: .42em; border-radius: 50%; background: var(--steel-4); }
 .tape[data-state='live'] .dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: blink 1.6s steps(1) infinite; }
-.tape[data-state='sim'] .dot { background: #e8c468; }
+.tape[data-state='sim'] .dot { background: var(--yellow); }
 .cross {
   position: absolute;
   z-index: 3;
@@ -344,6 +383,7 @@ kbd {
   overflow: hidden;
   border: 1px solid var(--line-2);
   background: #090b10;
+  color: var(--fg);
   font-size: var(--cell);
   line-height: 1.45;
   user-select: none;
@@ -389,7 +429,7 @@ kbd {
 :is(.screen, .feature, .agent) :is(.g, .r, .y, .m, .a, .w) { font-weight: inherit; font-style: normal; }
 :is(.screen, .feature, .agent) .g, :is(.screen, .feature, .agent) .a { color: var(--accent); }
 :is(.screen, .feature, .agent) .r { color: var(--red); }
-:is(.screen, .feature, .agent) .y { color: #e8c468; }
+:is(.screen, .feature, .agent) .y { color: var(--yellow); }
 :is(.screen, .feature, .agent) .m { color: var(--muted); }
 :is(.screen, .feature, .agent) .w { color: var(--steel); }
 /* A heat map's cells, from falling to rising, each with its number written in it. */
