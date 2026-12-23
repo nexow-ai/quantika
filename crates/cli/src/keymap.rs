@@ -153,6 +153,7 @@ use Place::{Here, Kind, Program};
 
 const ALT_SHIFT: KeyModifiers = ALT.union(SHIFT);
 const CTRL_SHIFT: KeyModifiers = CTRL.union(SHIFT);
+const CTRL_ALT: KeyModifiers = CTRL.union(ALT);
 const CHART: Place = Kind("chart");
 const WATCHLIST: Place = Kind("watchlist");
 const DATA: Place = Kind("data");
@@ -193,6 +194,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Split: a new pane below", "Alt+Shift+↓", Here, &[(Down, ALT_SHIFT)]),
     keys("Split: a new pane on the left", "Alt+Shift+←", Here, &[(Left, ALT_SHIFT)]),
     keys("Split: a new pane above", "Alt+Shift+↑", Here, &[(Up, ALT_SHIFT)]),
+    keys("Split in two, one pane above the other", "Alt+-", Here, &[(Char('-'), ALT)]),
     keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
     keys(
@@ -214,6 +216,8 @@ pub const COMMANDS: &[Command] = &[
     keys("Go to a pane by number", "Alt+1…9", Here, &[(Char('1'), ALT)]),
     keys("Previous pane", "Alt+PgUp", Here, &[(KeyCode::PageUp, ALT)]),
     keys("Next pane", "Alt+PgDn", Here, &[(KeyCode::PageDown, ALT)]),
+    keys("Next pane (Quantika window: tap Alt, then →)", "Ctrl+Alt+→", Here, &[(Right, CTRL_ALT)]),
+    keys("Previous pane (Quantika window: tap Alt, then ←)", "Ctrl+Alt+←", Here, &[(Left, CTRL_ALT)]),
     keys("First pane", "Alt+Home", Here, &[(KeyCode::Home, ALT)]),
     keys("Last pane", "Alt+End", Here, &[(KeyCode::End, ALT)]),
     keys("Resize the focused pane to the right", "Ctrl+Shift+→", Here, &[(Right, CTRL_SHIFT)]),
