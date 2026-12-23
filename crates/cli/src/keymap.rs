@@ -180,6 +180,7 @@ const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
 const PORTFOLIO: Place = Kind("portfolio");
+const WHATSAPP: Place = Kind("whatsapp");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -252,6 +253,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the live run", "live"),
     open("Open an OANDA account", "account"),
     open("Open the portfolio: what the accounts hold", "portfolio"),
+    open("Open WhatsApp: your chats, once your phone scans a QR code", "whatsapp"),
     open("New terminal", "terminal").keyed("Alt+T 1"),
     open("New Claude Code", "claude").keyed("Alt+T 2"),
     open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
@@ -313,6 +315,10 @@ pub const COMMANDS: &[Command] = &[
     keys("Widget globe: go to the next or the previous feature", "] [", WIDGET, &[(Char(']'), NONE)]),
     keys("Widget globe: spin it, or stop", "Space", WIDGET, &[(Char(' '), NONE)]),
     keys("Widget globe: back to the view it says", "0", WIDGET, &[(Char('0'), NONE)]),
+    keys("WhatsApp: link it, open the chat picked, or send", "Enter", WHATSAPP, &[(Enter, NONE)]),
+    keys("WhatsApp: back to the chats, or clear the search", "Esc", WHATSAPP, &[(KeyCode::Esc, NONE)]),
+    keys("WhatsApp: back to the chat open", "Tab", WHATSAPP, &[(KeyCode::Tab, NONE)]),
+    keys("WhatsApp: sign out, pressed twice", "Ctrl+O", WHATSAPP, &[(Char('o'), CTRL)]),
     keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),

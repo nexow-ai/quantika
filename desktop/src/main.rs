@@ -546,6 +546,12 @@ impl ApplicationHandler<Event> for App {
                     tab.send(text);
                 }
             }
+            // A file dropped on the window pastes its path, as in a terminal.
+            WindowEvent::DroppedFile(path) => {
+                if let Some(tab) = win.front() {
+                    tab.send(keys::paste(&path.to_string_lossy()));
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => win.mouse_moved(position, mods),
             WindowEvent::MouseWheel { delta, .. } => win.mouse_wheel(delta, mods),
             WindowEvent::MouseInput { state, button, .. } => {

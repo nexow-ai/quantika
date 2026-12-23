@@ -29,6 +29,7 @@ mod sweep;
 mod system;
 mod tape;
 mod watchlist;
+mod whatsapp;
 mod widget;
 
 use std::any::Any;
@@ -262,6 +263,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(portfolio::Portfolio::open(saved))),
     },
     Kind {
+        key: "whatsapp",
+        name: "WhatsApp",
+        about: "Your chats, once your phone scans a QR code",
+        icon: r#"<path d="M21 11.500a8.500 8.500 0 0 1-12.300 7.600L3 21l1.900-5.700A8.500 8.500 0 1 1 21 11.500z"/><circle cx="8.500" cy="11.500" r="1" fill="currentColor"/><circle cx="12.500" cy="11.500" r="1" fill="currentColor"/><circle cx="16.500" cy="11.500" r="1" fill="currentColor"/>"#,
+        glyph: "✆",
+        open: |_, saved| Ok(Box::new(whatsapp::WhatsApp::open(saved))),
+    },
+    Kind {
         key: "terminal",
         name: "Terminal",
         about: "A shell in the project's folder",
@@ -338,6 +347,9 @@ pub trait View: Any {
     fn on_mouse(&mut self, _: MouseEvent, _: &mut Shared) -> Cmd {
         Cmd::None
     }
+
+    /// Takes text pasted while it has the focus.
+    fn on_paste(&mut self, _: &str) {}
 
     /// Gets what it shows, while it's on the screen, if it's due. Returns whether it changed.
     fn tend(&mut self, _: &mut Shared) -> bool {

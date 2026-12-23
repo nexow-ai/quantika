@@ -11,7 +11,12 @@ import correlation from '../assets/app-correlation.webp';
 import theme from '../assets/app-theme.webp';
 import rates from '../assets/app-rates.webp';
 import tape from '../assets/app-tape.webp';
+import chart from '../assets/app-chart.webp';
+import globe from '../assets/app-globe.webp';
+import macroDesk from '../assets/app-macro-desk.webp';
+import optionsDesk from '../assets/app-options-desk.webp';
 import logo from '../../../assets/brand/logo-dark.svg?url';
+import logoLight from '../../../assets/brand/logo-light.svg?url';
 import cube from '../../../assets/brand/icon.svg?url';
 import { GITHUB, INSTALL, facts } from '../lib/facts.ts';
 import { icon, type Icon } from '../lib/icons.ts';
@@ -73,11 +78,15 @@ const FEATURES: [string, Icon, string, string, string][] = [
 
 /** The app's screenshots under the capabilities: [picture, alt text, caption]. */
 const SHOTS: [ImageMetadata, string, string][] = [
+  [chart, 'The S&P 500’s daily chart over a year with its 200-day low-pass line, euro area government bond yields as a 3D surface, a correlation matrix of world indices over 60 days, and the watchlist’s signals.', 'The S&P 500 over a year beside euro area yields, what moves together and the signals.'],
   [signals, 'A list of signals across the watchlist, such as golden crosses, 52-week highs and volume spikes, beside German government bond yields as a 3D surface.', 'Signals across the watchlist, beside two years of German yields.'],
   [options, 'SPY’s options chain with prices, volume and greeks for calls and puts, above a chart of implied volatility by strike.', 'SPY’s options chain with its greeks, and the smile under it.'],
   [correlation, 'A correlation matrix of indices, volatility, yields and currencies, beside a daily candlestick chart of the CAC 40 with a low-pass line and volume.', 'What moves together over 120 days, beside the CAC 40’s candles.'],
   [tape, 'BTCUSDT’s live tape of trades with the best bid and ask, beside a 30-minute chart of the Hang Seng China Enterprises index and European market news.', 'Binance’s BTCUSDT tape, live, beside a chart and the news.'],
+  [globe, 'A widget’s 3D globe on Sentinel-2 satellite imagery, centered on the western Pacific: each of the week’s 96 earthquakes of magnitude 4.5 or more stands as a column as tall as its magnitude, around the Pacific’s rim from Japan and Kamchatka to Indonesia and Tonga.', 'A widget’s globe: any GeoJSON in 3D on satellite, street, terrain or night maps. Here, the week’s earthquakes.'],
+  [optionsDesk, 'SPY’s options chains for two expiries, with prices, deltas and implied volatility for calls and puts around the money, beside SPY’s daily candles and a widget charting the US dollar index against its 50-day average, with a heat map of currencies’ returns over a day, a week and a month.', 'Two of SPY’s expiries side by side, its candles, and a dollar index widget.'],
   [rates, 'Countries’ economies in a table, US Treasury yields as a 3D surface, the yield curve now, a month and a year ago, the 10-year yield’s chart, the calendar and a list of bonds and rates.', 'Rates & Macro, one of the example projects: economies, yields and the curve.'],
+  [macroDesk, 'Quantika with seven panes in the Rates & Macro project: countries’ inflation, jobless rates, 10-year yields and growth in a table, the world’s market news, US Treasury yields as a 3D surface, the economic calendar, SPY’s weekly chart over two years, the US yield curve now, a month and a year ago, and US bills and bonds with their day’s change.', 'Rates & Macro on one screen: economies, the news, US yields as a surface and a curve, the calendar, SPY and US bonds.'],
   [theme, 'The look popover open on its Accent tab with magenta chosen, over the signals list and a yield surface.', 'Themes, accents and backgrounds, previewed as you pick.'],
 ];
 
@@ -113,7 +122,7 @@ const footer = facts.footer.join('|');
   <div class="cross" id="cross" hidden></div>
   <div class="sky">
     <p class="boot" aria-hidden="true"><span id="boot"></span><em class="cursor"></em></p>
-    <h1 class="title"><img src={logo} alt="Quantika" width="760" height="152"></h1>
+    <h1 class="title"><img src={logo} alt="Quantika" width="760" height="152"><img src={logoLight} alt="Quantika" width="760" height="152"></h1>
     <p class="lede">The low-latency engine for algorithmic and agentic trading.</p>
     <p class="sub">Research, backtest, replay ticks and trade live through <b>one event loop</b>, in Rust, on your own machine. Market making, portfolios, derivatives and risk, with <b>Claude Code</b> and {AGENTS} more coding agents beside the charts. Behind this text: Binance’s BTCUSDT book, live.</p>
   </div>
@@ -230,8 +239,8 @@ const footer = facts.footer.join('|');
       <div class="code" data-lang="sh"><pre><code id="cmd"></code></pre></div>
     </div>
     <div class="plots">
-      <div class="plot"><b class="ptitle">price · fast · slow · long</b><span class="legend"><span style="color:#a8acb1"><i></i>close</span><span style="color:#5be9f5"><i></i>fast</span><span style="color:#51555c"><i></i>slow</span></span><canvas id="p-price" style="--h:190px"></canvas></div>
-      <div class="plot"><b class="ptitle">equity</b><span class="legend"><span style="color:#5be9f5"><i></i>sma_cross</span><span style="color:#51555c"><i></i>buy &amp; hold</span></span><canvas id="p-equity" style="--h:150px"></canvas></div>
+      <div class="plot"><b class="ptitle">price · fast · slow · long</b><span class="legend"><span style="color:var(--steel-2)"><i></i>close</span><span style="color:var(--accent)"><i></i>fast</span><span style="color:var(--steel-4)"><i></i>slow</span></span><canvas id="p-price" style="--h:190px"></canvas></div>
+      <div class="plot"><b class="ptitle">equity</b><span class="legend"><span style="color:var(--accent)"><i></i>sma_cross</span><span style="color:var(--steel-4)"><i></i>buy &amp; hold</span></span><canvas id="p-equity" style="--h:150px"></canvas></div>
       <div class="plot"><b class="ptitle">drawdown</b><canvas id="p-dd" style="--h:90px"></canvas></div>
       <div class="mtable" id="metrics"></div>
       <p class="note">Gray beside each figure: buy and hold on the same path.</p>

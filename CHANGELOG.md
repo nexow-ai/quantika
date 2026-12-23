@@ -4,6 +4,41 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.33.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.32.0...v0.33.0-dev.1) (2026-12-23)
+
+### Features
+
+* **cli:** add a WhatsApp pane, linked by its QR code ([077dab9](https://github.com/nexow-ai/quantika/commit/077dab961b5c15456ee9a8a3f03ee1f10ffd9d14))
+* **cli:** paste into the focused pane ([abe40d3](https://github.com/nexow-ai/quantika/commit/abe40d35577b7039b2c2a65993f7d6f8414356d5))
+* **desktop:** paste the path of a file dropped on the window ([b22e626](https://github.com/nexow-ai/quantika/commit/b22e6262b0b3025c804f6d01c25a238d03c5e8cf))
+
+### Code Refactoring
+
+* **cli:** fit pictures and title notices apart from drawing them ([c5a6d56](https://github.com/nexow-ai/quantika/commit/c5a6d561788f608c95f78997db0226119bdf8306))
+
+## [0.32.0](https://github.com/nexow-ai/quantika/compare/v0.31.0...v0.32.0) (2026-12-23)
+
+### Features
+
+* **site:** add a light theme ([cc6a53a](https://github.com/nexow-ai/quantika/commit/cc6a53a4f56a2f60a5768a1d4aca7ffb12b3509f))
+* **site:** show the globe widget and the S&P 500 beside euro area yields ([a885fc4](https://github.com/nexow-ai/quantika/commit/a885fc4392f0267b102694fb469594c4649a3a91))
+* **site:** show the options project, and Rates & Macro in the grid ([306c7da](https://github.com/nexow-ai/quantika/commit/306c7da1e4fc2fc1fbea1d4801691de12d0c58fb))
+* **site:** show the Rates & Macro project on one screen ([57a8683](https://github.com/nexow-ai/quantika/commit/57a8683ac1f987fb11eb53749dc54a3851854f56))
+
+## [0.32.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.32.0-dev.1...v0.32.0-dev.2) (2026-12-23)
+
+### Features
+
+* **site:** show the options project, and Rates & Macro in the grid ([306c7da](https://github.com/nexow-ai/quantika/commit/306c7da1e4fc2fc1fbea1d4801691de12d0c58fb))
+* **site:** show the Rates & Macro project on one screen ([57a8683](https://github.com/nexow-ai/quantika/commit/57a8683ac1f987fb11eb53749dc54a3851854f56))
+
+## [0.32.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.31.0...v0.32.0-dev.1) (2026-12-23)
+
+### Features
+
+* **site:** add a light theme ([cc6a53a](https://github.com/nexow-ai/quantika/commit/cc6a53a4f56a2f60a5768a1d4aca7ffb12b3509f))
+* **site:** show the globe widget and the S&P 500 beside euro area yields ([a885fc4](https://github.com/nexow-ai/quantika/commit/a885fc4392f0267b102694fb469594c4649a3a91))
+
 ## [0.31.0](https://github.com/nexow-ai/quantika/compare/v0.30.0...v0.31.0) (2026-12-23)
 
 ### Features

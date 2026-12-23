@@ -3611,6 +3611,7 @@ impl App {
 
     fn on_paste(&mut self, text: &str) {
         self.needs_draw = true;
+        let in_program = self.program().is_some();
         match &mut self.modal {
             Some(Modal::Input { input, .. }) => input.insert(text),
             Some(Modal::Form(form)) => form.paste(text),
@@ -3628,7 +3629,12 @@ impl App {
             Some(Modal::Shell { term, .. }) => term.paste(text),
             Some(Modal::Confirm { .. }) => {}
             Some(Modal::Grid(grid)) => grid.paste(text),
-            None => self.paste_in_program(text),
+            None if in_program => self.paste_in_program(text),
+            None => {
+                if let Some(pane) = self.panes.get_mut(&self.focus) {
+                    pane.view.on_paste(text);
+                }
+            }
         }
     }
 

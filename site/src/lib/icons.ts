@@ -28,6 +28,8 @@ const ICONS = {
   check: d('M5 12.5l4.5 4.5L19 7'),
   tag: `<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>`,
   options: `${d('M3 18c4 0 5-12 9-12s5 12 9 12')}<path d="M12 3v18" stroke-dasharray="2 2"/>`,
+  sun: `<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>`,
+  moon: `<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>`,
 };
 export type Icon = keyof typeof ICONS;
 

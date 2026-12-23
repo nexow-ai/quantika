@@ -160,6 +160,7 @@ A pane shows one of these:
 | Alerts | Prices to be told of, on screen and as a desktop notice |
 | Account | An OANDA account's positions and orders |
 | Portfolio | What the accounts the project connects hold, venue by venue, read only |
+| WhatsApp | Your WhatsApp chats, read and written here once your phone links Quantika by the QR code it shows: search them, start one with a number, see read receipts and reactions, see photos, stickers and video stills in the chat, play voice messages, open documents, send a file by its path or by dropping it on the window, and get a desktop notice for new messages; Ctrl+O twice signs out. It needs Node.js 20 or newer, and speaks WhatsApp Web's protocol through [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial library; the link and the chats stay in `~/.config/quantika/whatsapp`, which only you open |
 | Terminal, Claude Code, Other agent | A shell, or a coding agent: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid, each in its own pty. Each shows what its agent is doing: ● working, ? waiting on you, ✓ done, ✗ failed. Quantika never sees your agents' credentials |
 | Widget | Charts an agent made for the project, live: see below |
 | System | What the machine and Quantika are using |
