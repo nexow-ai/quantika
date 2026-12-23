@@ -2083,7 +2083,14 @@ impl App {
         match cmd {
             Cmd::None => {}
             Cmd::Chart(symbol, timeframe, go) => {
+                // An economy's figures are months or years apart: weekly bars reach years back.
+                let weekly = (symbol.split_once(':')).is_some_and(|(venue, _)| venue == "econ");
+                let timeframe = timeframe.or(weekly.then_some(panes::TIMEFRAMES.len() - 1));
                 let mut chart = json!({"pane": "chart", "symbol": symbol});
+                if weekly {
+                    // A value a bar: a candle of it is a dash.
+                    chart["candles"] = json!(false);
+                }
                 if let Some(timeframe) = timeframe {
                     chart["timeframe"] = json!(panes::TIMEFRAMES[timeframe].0);
                 }
@@ -4469,6 +4476,10 @@ mod tests {
         assert_eq!(rig.show(chart("GLD")), Some(spy), "it was used last");
         assert_eq!(rig.titles()[1..], ["GLD 1wk", "DIA 1d"]);
         assert_ne!(copy, spy);
+        // An economy's figures go weekly, whatever the chart was at.
+        rig.show(chart("DIA"));
+        rig.app.run(Cmd::Chart("econ:US.CPI".into(), None, true));
+        assert_eq!(rig.titles()[1..], ["GLD 1wk", "econ:US.CPI 1wk"]);
         // Without the focus, it stays where it is.
         rig.app.set_focus(0);
         rig.app.show(json!({"pane": "backtest", "run": 3}), false);

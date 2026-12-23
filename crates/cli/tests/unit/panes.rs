@@ -219,6 +219,10 @@ fn states() -> Vec<Value> {
         json!({"pane": "surface", "symbol": "curve:US"}),
         json!({"pane": "surface", "symbol": "SPY"}),
         json!({"pane": "options", "symbol": "SPY"}),
+        json!({"pane": "economy", "view": "table", "country": "US"}),
+        json!({"pane": "economy", "view": "curves", "country": "JP"}),
+        json!({"pane": "calendar", "region": "all", "impact": "medium"}),
+        json!({"pane": "news", "topic": "JP"}),
     ]);
     states
 }
@@ -902,6 +906,201 @@ fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_select
         rig.rows(&mut pane, width, height);
     }
     assert_eq!(pane.saved(&rig.shared)["symbol"], "deribit:BTC");
+}
+
+#[test]
+fn the_economy_shows_each_country_s_figures_and_curves_and_charts_one() {
+    use quantika_data::curves::Tenor;
+    use quantika_data::economy::Reading;
+    let mut rig = Rig::new("economy");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "economy"}));
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let reading = |country, indicator, value, year_ago| Reading {
+        country,
+        indicator,
+        value,
+        at: 20_773 * DAY,
+        year_ago,
+    };
+    let readings = vec![
+        reading("JP", "RATE", 0.5, None),
+        reading("JP", "CPI", -0.2, Some(1.1)),
+        reading("US", "RATE", 4.3, None),
+        reading("US", "CPI", 2.9, Some(3.4)),
+    ];
+    pane.is_mut::<economy::Economy>().unwrap().take(readings);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    // The library's order: the United States first. Its policy rate selected.
+    for shown in [
+        "Rate",
+        "Inflation",
+        "United States",
+        "Japan",
+        "-0.2",
+        "4.3 in 2026-11",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    assert!(rows.find("United States") < rows.find("Japan"), "{rows}");
+    rig.press(&mut pane, KeyCode::Right);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("Inflation, % in a year: -2.9 "), "{rows}");
+    assert!(rows.contains("2.9 in 2026-11, 3.4 a year before"), "{rows}");
+    rig.press(&mut pane, KeyCode::Down);
+    let Cmd::Chart(symbol, None, true) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no chart");
+    };
+    assert_eq!(symbol, "econ:JP.CPI");
+
+    // Its curves: now, a month ago and a year ago, and the spread now.
+    rig.press(&mut pane, KeyCode::Char('v'));
+    assert_eq!(pane.title(&rig.shared), "Economy, 🇺🇸 United States yields");
+    let tenor = |name: &str, base: f64| Tenor {
+        name: name.into(),
+        yields: (0..400)
+            .map(|day| (day * DAY, base + day as f64 / 1000.0))
+            .collect(),
+    };
+    let tenors = vec![tenor("3M", 4.0), tenor("2Y", 3.8), tenor("10Y", 4.1)];
+    let economy = pane.is_mut::<economy::Economy>().unwrap();
+    economy.take_yields("US", Ok(tenors));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "■ now",
+        "■ a year ago",
+        "10Y 4.50% less 2Y 4.20%: +0.30",
+        "the US Treasury",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["view"], &saved["country"]),
+        (&json!("curves"), &json!("EU"))
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn the_calendar_counts_down_to_the_next_release_and_keeps_to_a_country_s() {
+    use quantika_core::time::{HOUR, MINUTE};
+    use quantika_data::calendar::{Event as Release, Impact};
+    let mut rig = Rig::new("calendar");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "calendar"}));
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let now = quantika_core::time::now();
+    let release = |at, region, currency: &str, title: &str, impact| Release {
+        at,
+        region,
+        currency: currency.into(),
+        title: title.into(),
+        impact,
+        forecast: "0.3%".into(),
+        previous: "0.2%".into(),
+    };
+    let week = vec![
+        release(now - HOUR, "US", "USD", "Core PCE m/m", Impact::High),
+        release(
+            now + 2 * HOUR + 30 * MINUTE,
+            "EU",
+            "EUR",
+            "ECB rate",
+            Impact::High,
+        ),
+        release(now + 30 * HOUR, "JP", "JPY", "Tankan", Impact::Low),
+    ];
+    pane.is_mut::<calendar::Calendar>().unwrap().take(Ok(week));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    for shown in [
+        "times UTC",
+        "ECB rate in 2h",
+        "Core PCE m/m",
+        "est 0.3%",
+        "was 0.2%",
+    ] {
+        assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
+    }
+    // The next is selected: Enter shows its news.
+    let Cmd::Show(news) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("no news");
+    };
+    assert_eq!(
+        news,
+        json!({"pane": "news", "topic": "search:EUR ECB rate"})
+    );
+    // Those that move markets more, then one country's.
+    rig.press(&mut pane, KeyCode::Char('i'));
+    assert!(!rig.rows(&mut pane, 120, 30).join("\n").contains("Tankan"));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(
+        rows.contains("Core PCE") && !rows.contains("ECB rate in"),
+        "{rows}"
+    );
+    let saved = pane.saved(&rig.shared);
+    assert_eq!(
+        (&saved["region"], &saved["impact"]),
+        (&json!("US"), &json!("medium"))
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
+fn the_news_marks_the_new_stories_and_searches_and_opens_none_offline() {
+    use quantika_core::time::MINUTE;
+    use quantika_data::news::Story;
+    let mut rig = Rig::new("news");
+    rig.shared.offline = true;
+    let mut pane = rig.open(json!({"pane": "news"}));
+    assert_eq!(pane.title(&rig.shared), "News, World");
+    assert!(rig.rows(&mut pane, 120, 30).join("\n").contains("Offline"));
+    let now = quantika_core::time::now();
+    let story = |title: &str, minutes: i64| Story {
+        title: title.into(),
+        link: format!("https://example.com/{title}"),
+        source: "Reuters".into(),
+        at: now - minutes * MINUTE,
+    };
+    let stories = vec![story("Stocks rise", 5), story("Oil slips", 90)];
+    pane.is_mut::<news::News>().unwrap().take(Ok(stories));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("5 min  Stocks rise  Reuters"), "{rows}");
+    assert!(!rows.contains("• "), "{rows}");
+    // Asked again: what it hadn't is marked.
+    let stories = vec![story("Fed holds", 1), story("Stocks rise", 6)];
+    pane.is_mut::<news::News>().unwrap().take(Ok(stories));
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    let line = |title: &str| rows.lines().find(|line| line.contains(title)).unwrap();
+    assert!(line("Fed holds").contains("• "), "{rows}");
+    assert!(!line("Stocks rise").contains("• "), "{rows}");
+    let Cmd::Say(said) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("nothing said");
+    };
+    assert!(said.contains("Offline"), "{said}");
+
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(pane.title(&rig.shared), "News, 🇺🇸 United States");
+    rig.press(&mut pane, KeyCode::Char('/'));
+    for c in "fed rates".chars() {
+        rig.press(&mut pane, KeyCode::Char(c));
+    }
+    rig.press(&mut pane, KeyCode::Enter);
+    assert_eq!(pane.saved(&rig.shared)["topic"], "search:fed rates");
+    assert!(
+        rig.rows(&mut pane, 120, 30)
+            .join("\n")
+            .contains("fed rates")
+    );
+    for (width, height) in [(1, 1), (18, 4), (30, 9)] {
+        rig.rows(&mut pane, width, height);
+    }
 }
 
 #[test]

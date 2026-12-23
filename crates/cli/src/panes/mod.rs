@@ -5,13 +5,16 @@
 mod account;
 mod alerts;
 mod bars;
+mod calendar;
 mod chart;
 mod correlation;
 mod data;
+mod economy;
 mod job;
 mod live;
 mod markets;
 mod monte_carlo;
+mod news;
 mod options;
 mod pictures;
 mod portfolio;
@@ -120,6 +123,30 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h6l6 12h6"/><path d="M14 6h7"/>"#,
         glyph: "⌥",
         open: |_, saved| Ok(Box::new(options::Options::open(saved))),
+    },
+    Kind {
+        key: "economy",
+        name: "Economy",
+        about: "Every country's figures and curves",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>"#,
+        glyph: "⊞",
+        open: |_, saved| Ok(Box::new(economy::Economy::open(saved))),
+    },
+    Kind {
+        key: "calendar",
+        name: "Calendar",
+        about: "This week's economic releases",
+        icon: r#"<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="12" cy="15" r="2"/>"#,
+        glyph: "◷",
+        open: |_, saved| Ok(Box::new(calendar::Calendar::open(saved))),
+    },
+    Kind {
+        key: "news",
+        name: "News",
+        about: "Headlines of the world, a country or a symbol",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>"#,
+        glyph: "¶",
+        open: |_, saved| Ok(Box::new(news::News::open(saved))),
     },
     Kind {
         key: "tape",

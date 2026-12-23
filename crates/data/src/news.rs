@@ -59,6 +59,8 @@ pub fn headlines(about: &About) -> Result<Vec<Story>, String> {
             }
         }
         About::Symbol(symbol) => return of_symbol(symbol),
+        // Of the last week, unless it says.
+        About::Search(text) if !text.contains("when:") => search(&format!("{text} when:7d")),
         About::Search(text) => search(text),
     };
     Ok(stories(&crate::text(&[&url], "Google News")?))
