@@ -64,8 +64,8 @@ impl Category {
     pub fn title(self) -> (&'static str, &'static str) {
         match self {
             Category::Indices => ("∑", "Indices"),
-            Category::Stocks => ("▦", "Stocks"),
-            Category::Etfs => ("▤", "ETFs"),
+            Category::Stocks => ("⌂", "Stocks"),
+            Category::Etfs => ("∴", "ETFs"),
             Category::Bonds => ("%", "Bonds & rates"),
             Category::Forex => ("↔", "Forex"),
             Category::Commodities => ("◆", "Commodities"),
