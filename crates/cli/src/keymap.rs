@@ -72,6 +72,11 @@ pub struct Command {
 }
 
 impl Command {
+    /// The same command, shown with these keys.
+    const fn keyed(self, keys: &'static str) -> Command {
+        Command { keys, ..self }
+    }
+
     /// The command as the F1 list and the popovers show it.
     pub fn item(&self) -> String {
         row(self.name, self.keys)
@@ -153,6 +158,7 @@ use Place::{Here, Kind, Program};
 
 const ALT_SHIFT: KeyModifiers = ALT.union(SHIFT);
 const CTRL_SHIFT: KeyModifiers = CTRL.union(SHIFT);
+const CTRL_ALT: KeyModifiers = CTRL.union(ALT);
 const CHART: Place = Kind("chart");
 const WATCHLIST: Place = Kind("watchlist");
 const DATA: Place = Kind("data");
@@ -194,6 +200,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Split: a new pane below", "Alt+Shift+↓", Here, &[(Down, ALT_SHIFT)]),
     keys("Split: a new pane on the left", "Alt+Shift+←", Here, &[(Left, ALT_SHIFT)]),
     keys("Split: a new pane above", "Alt+Shift+↑", Here, &[(Up, ALT_SHIFT)]),
+    keys("Split in two, one pane above the other", "Alt+-", Here, &[(Char('-'), ALT)]),
     keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
     keys(
@@ -215,6 +222,8 @@ pub const COMMANDS: &[Command] = &[
     keys("Go to a pane by number", "Alt+1…9", Here, &[(Char('1'), ALT)]),
     keys("Previous pane", "Alt+PgUp", Here, &[(KeyCode::PageUp, ALT)]),
     keys("Next pane", "Alt+PgDn", Here, &[(KeyCode::PageDown, ALT)]),
+    keys("Next pane (Quantika window: tap Alt, then →)", "Ctrl+Alt+→", Here, &[(Right, CTRL_ALT)]),
+    keys("Previous pane (Quantika window: tap Alt, then ←)", "Ctrl+Alt+←", Here, &[(Left, CTRL_ALT)]),
     keys("First pane", "Alt+Home", Here, &[(KeyCode::Home, ALT)]),
     keys("Last pane", "Alt+End", Here, &[(KeyCode::End, ALT)]),
     keys("Resize the focused pane to the right", "Ctrl+Shift+→", Here, &[(Right, CTRL_SHIFT)]),
@@ -245,9 +254,9 @@ pub const COMMANDS: &[Command] = &[
     open("Open an OANDA account", "account"),
     open("Open the portfolio: what the accounts hold", "portfolio"),
     open("Open WhatsApp: your chats, once your phone scans a QR code", "whatsapp"),
-    open("New terminal", "terminal"),
-    open("New Claude Code", "claude"),
-    open("New coding agent: pick one", "agent"),
+    open("New terminal", "terminal").keyed("Alt+T 1"),
+    open("New Claude Code", "claude").keyed("Alt+T 2"),
+    open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
 
