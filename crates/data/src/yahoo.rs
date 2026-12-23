@@ -2,7 +2,7 @@
 //!
 //! Requests go through curl, as kalipso's do.
 
-use quantika_core::time::{DAY, SECOND};
+use quantika_core::time::{DAY, SECOND, now};
 use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use serde_json::Value;
 
@@ -816,7 +816,20 @@ pub fn chain(symbol: &str, expiry: Option<Ts>) -> Result<Chain, String> {
     let mut chain = Chain::new(first.price, &first.currency, contracts);
     // Every expiry, not only those asked for.
     chain.expiries = expiries;
-    Ok(chain.only(expiry))
+    let mut chain = chain.only(expiry);
+    // With the market shut it has no bids or asks, and its volatility is noise.
+    if (chain.contracts.iter()).any(|c| c.bid.is_none() && c.ask.is_none()) {
+        chain.imply(rate().unwrap_or(0.0), now());
+    }
+    Ok(chain)
+}
+
+/// The 13-week Treasury bill's yield, ^IRX's, a year: the rate options here are valued at.
+pub fn rate() -> Result<f64, String> {
+    let bill = quote(&["^IRX"])?;
+    (bill.first())
+        .map(|bill| bill.price / 100.0)
+        .ok_or_else(|| "Yahoo has no ^IRX".into())
 }
 
 /// The options of one of `symbol`'s expiries, the soonest's with none, and when they all are.
