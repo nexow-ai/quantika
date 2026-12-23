@@ -2,6 +2,7 @@
 
 mod alerts;
 mod app;
+mod blob;
 mod bots;
 mod chart;
 mod claude;
@@ -14,6 +15,7 @@ mod grid;
 mod heat;
 mod keymap;
 mod keys;
+mod kwami;
 mod layout;
 mod media;
 mod modal;
@@ -28,6 +30,7 @@ mod term;
 mod theme;
 mod ui;
 mod usage;
+mod voice;
 mod welcome;
 mod widget;
 

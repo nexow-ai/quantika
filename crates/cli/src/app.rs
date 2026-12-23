@@ -74,6 +74,9 @@ const MODEL: &str = "Model: ";
 const EFFORT: &str = "Effort: ";
 /// The command whose row has a ✓ while zoomed.
 const ZOOM: &str = "Zoom the focused pane";
+/// Why a key of Kwami's went nowhere: it never types in a shell, where a line runs anything.
+const NO_TYPING: &str =
+    "stopped at a terminal: Kwami never types in one. Tell the user what to type";
 const MOVE: &str = "Move the focused pane: arrows swap it, R turns its split";
 const SHOW_QUOTES: &str = "Show the watchlist's quotes in the footer";
 /// Followed by a percent. Only in the Quantika window.
@@ -452,6 +455,10 @@ pub struct App {
     carrying: Option<PaneId>,
     /// Requests through the socket that are done, to answer once the screen shows them.
     answers: Vec<(control::Answer, Value)>,
+    /// While a request of Kwami's runs: whether a key it pressed was kept from a terminal.
+    kwami_asks: Option<bool>,
+    /// Whether what's done now was asked through the socket, not by the user's own keys.
+    from_socket: bool,
     /// Commands that would trade real money, waiting for the user's yes: by their number.
     allowing: Vec<(u64, control::Answer)>,
     next_allow: u64,
@@ -567,6 +574,8 @@ impl App {
             moving: false,
             carrying: None,
             answers: Vec::new(),
+            kwami_asks: None,
+            from_socket: false,
             allowing: Vec::new(),
             next_allow: 0,
             needs_draw: true,
@@ -1973,6 +1982,21 @@ impl App {
         }
     }
 
+    /// Alt+K: Kwami listens, stops listening, or stops answering to listen again, opening its
+    /// pane first if none is open. Only the user's own key opens the microphone: never a request
+    /// through the socket.
+    fn talk_to_kwami(&mut self) {
+        if self.from_socket {
+            return;
+        }
+        if self.shared.kwami.upgrade().is_none() {
+            self.open_kind("kwami");
+        }
+        if let Some(kwami) = self.shared.kwami.upgrade() {
+            kwami.voice();
+        }
+    }
+
     /// Alt+Shift+T: opens again the pane that closed last: a Claude with its conversation, a
     /// terminal in its folder.
     fn reopen(&mut self) {
@@ -2070,6 +2094,10 @@ impl App {
 
     /// Hands the focused pane a key, and does what it asks.
     fn key_in_pane(&mut self, key: KeyEvent) {
+        if self.kwami_asks.is_some() && self.program().is_some() {
+            self.kwami_asks = Some(true);
+            return;
+        }
         if let Some(pane) = self.panes.get_mut(&self.focus) {
             let cmd = pane.view.on_key(key, &mut self.shared);
             self.run(cmd);
@@ -2422,6 +2450,7 @@ impl App {
             (KeyModifiers::ALT, None) => match key.code {
                 KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
                 KeyCode::Char('z') => self.zoom = !self.zoom,
+                KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
                 KeyCode::Char('w') => self.remove(self.focus),
@@ -2498,7 +2527,13 @@ impl App {
             )),
             _ => {
                 let focus = self.focus;
-                let done = self.control(&verb, &request);
+                self.kwami_asks = (request["by"] == "kwami").then_some(false);
+                self.from_socket = true;
+                let mut done = self.control(&verb, &request);
+                self.from_socket = false;
+                if self.kwami_asks.take() == Some(true) {
+                    done = done.and(Err(NO_TYPING.into()));
+                }
                 let keep = !matches!(verb.as_str(), "focus" | "keys" | "zoom");
                 if keep && self.modal.is_none() && self.panes.contains_key(&focus) {
                     self.set_focus(focus);
@@ -2677,7 +2712,10 @@ impl App {
             return Err(format!("stopped at {title:?}, which only the user answers"));
         }
         self.press(key);
-        Ok(())
+        match self.kwami_asks {
+            Some(true) => Err(NO_TYPING.into()),
+            _ => Ok(()),
+        }
     }
 
     /// The prompt open, if it's one only the user answers: about real money, or whether the
@@ -3015,6 +3053,7 @@ impl App {
                     let dir = term.cwd().unwrap_or_else(|| cwd.clone());
                     self.open_project(dir);
                 }
+                _ if self.kwami_asks.is_some() => self.kwami_asks = Some(true),
                 _ => term.on_key(key),
             },
             Modal::Confirm { .. } => match key.code {
@@ -4242,6 +4281,16 @@ impl App {
     /// the quotes. A pane's usual keys are in the Keys popover.
     fn notice(&self) -> Option<Line<'static>> {
         let mut says: Vec<Span> = Vec::new();
+        // Wherever its pane is, even out of sight.
+        if self
+            .shared
+            .kwami
+            .upgrade()
+            .is_some_and(|kwami| kwami.talk().listening)
+        {
+            let listening = Style::new().fg(Color::Black).bg(theme::accent());
+            says.push(Span::styled(" ● Kwami is listening ", listening));
+        }
         if !self.alarms.is_empty() {
             let texts: Vec<&str> = self.alarms.iter().map(|(_, text)| text.as_str()).collect();
             let loud = Style::new().fg(Color::Black).bg(theme::NOTE);
@@ -5049,6 +5098,41 @@ mod tests {
                 if input.text().is_empty()),
             "the prompt waits, empty"
         );
+    }
+
+    #[test]
+    fn only_the_user_s_own_alt_k_opens_kwami_s_microphone() {
+        let mut rig = Rig::new("alt-k");
+        rig.show(json!({"pane": "watchlist"}));
+        for asked in [
+            json!({"verb": "keys", "keys": ["alt+k"]}),
+            json!({"verb": "do", "name": "Kwami: talk, or stop listening"}),
+        ] {
+            ask(&mut rig, asked);
+            assert_eq!(rig.kinds(), ["watchlist"]);
+            assert!(rig.app.shared.kwami.upgrade().is_none());
+        }
+        rig.key(KeyCode::Char('k'), ALT);
+        assert_eq!(rig.kinds(), ["watchlist", "kwami"]);
+        assert!(rig.app.shared.kwami.upgrade().is_some());
+    }
+
+    #[test]
+    fn kwami_never_types_in_a_terminal_though_other_agents_may() {
+        let mut rig = Rig::new("shell");
+        rig.show(json!({"pane": "terminal"}));
+        let keys = json!({"verb": "keys", "text": "ls", "by": "kwami"});
+        let refused = ask(&mut rig, keys);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("never types"),
+            "{refused}"
+        );
+        assert_eq!(rig.app.kwami_asks, None);
+        let keys = json!({"verb": "keys", "text": "ls"});
+        assert_eq!(ask(&mut rig, keys)["ok"], true);
     }
 
     #[test]

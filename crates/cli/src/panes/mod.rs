@@ -11,6 +11,7 @@ mod correlation;
 mod data;
 mod economy;
 mod job;
+mod kwami;
 mod live;
 mod markets;
 mod monte_carlo;
@@ -295,6 +296,14 @@ pub const KINDS: &[Kind] = &[
         open: program::Agents::open,
     },
     Kind {
+        key: "kwami",
+        name: "Kwami",
+        about: "An AI that works Quantika for you",
+        icon: r#"<path d="M12 3c4.5 0 8.5 3.5 8 8.5S16.5 21 12 21s-8.5-4-8-9.5S7.5 3 12 3z"/><path d="M7.5 12c2.5-2 6.5-2 9 0M8.5 16c2 1.2 5 1.2 7 0"/>"#,
+        glyph: "◉",
+        open: |shared, _| Ok(Box::new(kwami::Kwami::open(shared))),
+    },
+    Kind {
         key: "widget",
         name: "Widget",
         about: "Charts an agent makes for this project",
@@ -485,6 +494,8 @@ pub struct Shared {
     pub usage: Usage,
     /// Whether the user let this project's widgets run its programs.
     pub trusted: bool,
+    /// The project's Kwami, while a pane shows it.
+    pub kwami: std::rc::Weak<crate::kwami::Kwami>,
 }
 
 impl Shared {
@@ -513,6 +524,7 @@ impl Shared {
             stats: Vec::new(),
             usage: Usage::default(),
             trusted: false,
+            kwami: std::rc::Weak::new(),
         }
     }
 
