@@ -287,7 +287,9 @@ mod tests {
         let mut popup = Buffer::empty(area);
         // A picture at the top left, as ratatui-image leaves one, and a word after it.
         let width = CellDiffOption::ForcedWidth(std::num::NonZeroU16::MIN);
-        popup[(0, 0)].set_symbol("\x1b]1337;File=:AAAA\x07").set_diff_option(width);
+        popup[(0, 0)]
+            .set_symbol("\x1b]1337;File=:AAAA\x07")
+            .set_diff_option(width);
         popup[(1, 0)].set_diff_option(CellDiffOption::Skip);
         popup.set_string(2, 0, "Chart", Style::new());
         write_always(&mut popup, area);
@@ -295,7 +297,10 @@ mod tests {
         let sent: Vec<(u16, u16)> = (popup.diff(&popup.clone()).iter())
             .map(|(x, y, _)| (*x, *y))
             .collect();
-        let rest: Vec<(u16, u16)> = (2..8).map(|x| (x, 0)).chain((0..8).map(|x| (x, 1))).collect();
+        let rest: Vec<(u16, u16)> = (2..8)
+            .map(|x| (x, 0))
+            .chain((0..8).map(|x| (x, 1)))
+            .collect();
         assert_eq!(sent, rest);
     }
 
