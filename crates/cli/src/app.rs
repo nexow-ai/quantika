@@ -26,7 +26,7 @@ use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
-use ratatui::buffer::Buffer as ScreenBuffer;
+use ratatui::buffer::{Buffer as ScreenBuffer, CellDiffOption};
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -45,6 +45,7 @@ use crate::grid::{self, Grid};
 use crate::keymap::{self, Action, Command, Place, Popover};
 use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
+use crate::media;
 use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
 use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
@@ -188,6 +189,8 @@ pub enum Event {
     Control(Value, control::Answer),
     /// What a source's thread ran into, such as a country's curve that didn't come.
     Note(String),
+    /// Text to copy to the clipboard: what's selected in a browser pane's page.
+    Copy(String),
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -237,8 +240,16 @@ fn trusts(config: &Value, root: &std::path::Path) -> bool {
 fn text_of(buffer: &ScreenBuffer, area: Rect) -> String {
     let area = area.intersection(buffer.area);
     let rows = (area.top()..area.bottom()).map(|y| {
+        // Not a picture's escape, which isn't text: a chart's, or a browser pane's page.
         let row: String = (area.left()..area.right())
             .map(|x| buffer[(x, y)].symbol())
+            .map(|symbol| {
+                if symbol.starts_with('\x1b') {
+                    " "
+                } else {
+                    symbol
+                }
+            })
             .collect();
         row.trim_end().to_owned()
     });
@@ -485,6 +496,8 @@ pub struct App {
     footer: Vec<(&'static Command, Rect)>,
     /// Where the open popup is and its rows (positions in `shown`), from the last draw.
     modal_area: Rect,
+    /// Where the popup was last drawn, if one was.
+    modal_was: Rect,
     modal_hits: TabHits,
     /// The button the open popup came from, for the popup to open by it, as do any it leads to.
     /// `None` centers it.
@@ -509,6 +522,9 @@ pub struct App {
     /// change it.
     opacity: u8,
     pub in_window: bool,
+    /// Whether the Quantika window says where the mouse is in pixels, as it does when it sets
+    /// [`media::PIXEL_MOUSE`] and is asked to.
+    pixel_mouse: bool,
     /// How many times the Quantika window was asked to do something, to tell each ask from the
     /// last.
     window_asks: u32,
@@ -591,6 +607,7 @@ impl App {
             themed: false,
             footer: Vec::new(),
             modal_area: Rect::default(),
+            modal_was: Rect::default(),
             modal_hits: TabHits::default(),
             anchor: None,
             previewing: false,
@@ -605,6 +622,7 @@ impl App {
             opacity: DEFAULT_OPACITY,
             // Off in tests, so they act the same inside the Quantika window as outside it.
             in_window: !cfg!(test) && std::env::var_os("QUANTIKA_APP").is_some(),
+            pixel_mouse: !cfg!(test) && std::env::var_os(media::PIXEL_MOUSE).is_some(),
             window_asks: 0,
             agents_sent: [0; 4],
             window_pane: (std::env::var("QUANTIKA_PANE").ok()).and_then(|pane| pane.parse().ok()),
@@ -1502,7 +1520,10 @@ impl App {
             Event::Input(TermEvent::Key(key)) if key.kind != KeyEventKind::Release => {
                 self.press(key)
             }
-            Event::Input(TermEvent::Mouse(mouse)) => self.on_mouse(mouse),
+            Event::Input(TermEvent::Mouse(mouse)) => {
+                let mouse = self.in_cells(mouse);
+                self.on_mouse(mouse);
+            }
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
             Event::Input(TermEvent::Resize(..)) => {
                 (self.needs_draw, self.needs_clear) = (true, true);
@@ -1658,6 +1679,11 @@ impl App {
             }
             Event::Note(text) => {
                 self.message = Some(text);
+                self.needs_draw = true;
+            }
+            Event::Copy(text) => {
+                self.message = Some(format!("Copied {} characters.", text.chars().count()));
+                self.copy(text);
                 self.needs_draw = true;
             }
         }
@@ -2716,6 +2742,14 @@ impl App {
         if let Some(title) = self.money_prompt() {
             return Err(format!("stopped at {title:?}, which only the user answers"));
         }
+        // A page may be signed in to the user's accounts: what's typed there is theirs to type.
+        if self.modal.is_none() && self.pane().view.key() == "browser" {
+            return Err(
+                "keys don't go to a browser pane's page: only the user types there. \
+                        `app open browser '{\"url\": …}'` opens a page"
+                    .into(),
+            );
+        }
         self.press(key);
         match self.kwami_asks {
             Some(true) => Err(NO_TYPING.into()),
@@ -3690,10 +3724,24 @@ impl App {
             None if in_program => self.paste_in_program(text),
             None => {
                 if let Some(pane) = self.panes.get_mut(&self.focus) {
-                    pane.view.on_paste(text);
+                    pane.view.on_paste(text, &mut self.shared);
                 }
             }
         }
+    }
+
+    /// `mouse` in cells, where the Quantika window says where it is in pixels, which a browser
+    /// pane's page takes from `Shared::pointer`: the window's cells are too coarse for a page's
+    /// checkboxes.
+    fn in_cells(&mut self, mut mouse: MouseEvent) -> MouseEvent {
+        if !self.pixel_mouse {
+            return mouse;
+        }
+        let (width, height) = media::cell_size();
+        self.shared.pointer = Some((mouse.column.into(), mouse.row.into()));
+        mouse.column /= width.max(1);
+        mouse.row /= height.max(1);
+        mouse
     }
 
     fn on_mouse(&mut self, mouse: MouseEvent) {
@@ -3703,7 +3751,13 @@ impl App {
         if self.modal.is_some() {
             return self.on_modal_mouse(mouse);
         }
+        // Only a browser pane follows the pointer, whose page shows what it's over: nothing to
+        // draw again here.
         if mouse.kind == MouseEventKind::Moved {
+            if let Some(pane) = self.panes.get_mut(&self.focus) {
+                let cmd = pane.view.on_mouse(mouse, &mut self.shared);
+                self.run(cmd);
+            }
             return;
         }
         self.needs_draw = true;
@@ -3942,6 +3996,10 @@ impl App {
             .max_by_key(|(_, rect)| rect.width)
             .map(|&(id, _)| id);
         let project = self.project_name();
+        self.shared.covered = match self.modal {
+            Some(_) => self.modal_area,
+            None => Rect::default(),
+        };
         for (id, area) in self.areas.clone() {
             let focused = self.focus == id;
             let title = self.title_of(id);
@@ -3998,6 +4056,27 @@ impl App {
             };
             (self.modal_area, self.modal_hits, self.modal_tabs) =
                 draw_modal(frame, modal, self.anchor, &is_set, tabs, tiles);
+        }
+        // Over a picture, the Quantika window has the picture's marks under the popup, which
+        // its blank cells wouldn't cover once all is drawn again from clear: each is written.
+        if media::pixels() && self.modal.is_some() {
+            let buffer = frame.buffer_mut();
+            for position in self.modal_area.positions() {
+                if let Some(cell) = buffer.cell_mut(position) {
+                    cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                }
+            }
+        }
+        // A picture's cells are left as they are, so a popup that shrinks or closes over one
+        // stays drawn there until all is drawn again.
+        let now = if self.modal.is_some() {
+            self.modal_area
+        } else {
+            Rect::default()
+        };
+        let was = std::mem::replace(&mut self.modal_was, now);
+        if media::pixels() && !was.is_empty() && was.intersection(now) != was {
+            self.needs_clear = true;
         }
     }
 
@@ -5403,6 +5482,60 @@ mod tests {
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);
         assert_eq!(opacity_in("Window opacity: 70% (default)"), Some(70));
+    }
+
+    #[test]
+    fn an_agent_opens_web_pages_but_never_types_in_one() {
+        let mut rig = Rig::new("browser");
+        let open = json!({"verb": "open", "kind": "browser", "state": {"url": "localhost:3000"}});
+        assert_eq!(ask(&mut rig, open)["ok"], true);
+        assert_eq!(rig.kinds(), ["browser"]);
+        let page = rig.app.pane().view.saved(&rig.app.shared);
+        assert_eq!(page["url"], "http://localhost:3000");
+        let script = json!({"verb": "open", "kind": "browser", "new": true,
+                            "state": {"url": "javascript:alert(document.cookie)"}});
+        let refused = ask(&mut rig, script);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("Only web addresses"),
+            "{refused}"
+        );
+        for keys in [
+            json!({"verb": "keys", "text": "hunter2"}),
+            json!({"verb": "keys", "keys": ["enter"]}),
+        ] {
+            let answer = ask(&mut rig, keys);
+            assert!(
+                answer["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("only the user types"),
+                "{answer}"
+            );
+        }
+        // Keys that leave it first still go, until one would reach a page.
+        rig.show(json!({"pane": "watchlist"}));
+        let answer = ask(&mut rig, json!({"verb": "keys", "keys": ["alt+left", "a"]}));
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap()
+                .contains("only the user types"),
+            "{answer}"
+        );
+        assert_eq!(rig.app.pane().view.key(), "browser");
+    }
+
+    #[test]
+    fn a_picture_s_escape_is_not_read_as_text() {
+        let rect = Rect::new(0, 0, 8, 1);
+        let mut buffer = ScreenBuffer::empty(rect);
+        buffer.set_string(0, 0, "ab", Style::new());
+        buffer[(2, 0)].set_symbol("\x1b]1337;File=inline=1:iVBORw0KGgo=\x07");
+        buffer.set_string(3, 0, "cd", Style::new());
+        assert_eq!(text_of(&buffer, rect), "ab cd");
     }
 
     #[test]

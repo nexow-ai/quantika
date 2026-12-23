@@ -46,7 +46,9 @@ Quantika: `app state` lists its panes by number, `app screen` shows their text, 
 `quantika-cli app --help` has the rest. Panes opened this way leave the focus with the user. Some
 panes to show what you found: `markets '{"category":"stocks","region":"JP","view":"map"}'`,
 `surface '{"symbol":"SPY"}'`, `options`, `economy`, `calendar`, `news '{"topic":"crypto"}'` and
-`signals '{"category":"memes","region":"binance"}'`.
+`signals '{"category":"memes","region":"binance"}'`. `browser '{"url":"http://localhost:3000"}'`
+shows a web page, such as an app you're building; `app keys` won't type in it, since the user's
+pages may be signed in to their accounts.
 To hand a job to another coding agent, `app open claude '{"prompt":"…"}'` starts a Claude Code on
 it, and `app tell N "…"` asks the agent in pane N once it says it waits.
 

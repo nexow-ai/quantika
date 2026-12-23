@@ -91,7 +91,8 @@ It also opens the project in the file manager and copies its path.
 Some things are kept outside every project: the app's settings in `~/.config/quantika/config.json`
 (the theme, accent, background, opacity, the Claude model and effort, the projects folder, and the
 projects whose widgets you let run), the window's tabs in `window.json` beside it, the venues'
-keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, and the shared data,
+keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, the browser's sign-ins in
+`~/.config/quantika/browser`, and the shared data,
 compiled strategies and map tiles in `~/.local/share/quantika`. `XDG_CONFIG_HOME` and
 `XDG_DATA_HOME` move them.
 
@@ -189,6 +190,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `account` | Account | An OANDA account's positions and orders |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
+| `browser` | Browser | Any web page or app, signed in between runs |
 | `terminal` | Terminal | A shell in the project's folder |
 | `claude` | Claude Code | Anthropic's coding agent, on this project |
 | `agent` | Other agent | Other coding agents' CLIs |
@@ -389,6 +391,32 @@ notices, through `notify-send`.
 `Ctrl+O` twice in the chats signs Quantika out of WhatsApp, and forgets the link, the chats and the
 files kept here. Removing Quantika from your phone's linked devices does the same.
 
+## Browser
+
+The browser pane shows any web page or app, drawn by the Chrome, Chromium, Brave or Edge installed
+here, which runs unseen. It needs the Quantika window or a terminal that draws pictures.
+
+`F6` or `Ctrl+L` asks for an address: `https://` is added, or `http://` for local addresses, and
+anything else is searched on DuckDuckGo. Only `http` and `https` pages open. Keys go to the page,
+but the app's own and these: `F5` loads the page again, `F7` goes back, `F8` forward, `F4` closes
+a pop-up, `Alt+.` and `Alt+,` zoom, and `Alt+0` gives the pages their own size. The mouse clicks,
+drags, scrolls and hovers; in the Quantika window it points to the pixel. `Ctrl+C` copies what's
+selected, and `Ctrl+Shift+V` pastes.
+
+A page's alerts and questions are asked in the pane's top line: `Enter` answers OK and `Esc`
+cancels. Pop-ups, such as "Sign in with…", open in the same pane and go back to the page when they
+close. Downloads go to the project's `downloads/` folder.
+
+Each project has its own sign-ins, kept outside its folder in `~/.config/quantika/browser`, a
+folder only you can open (mode 0700). Chrome keeps the cookies, local storage and databases there
+as it keeps its own, encrypted; cookies that would end with the session are kept for 30 days. The
+pane reopens on the page it showed. Zoom is the project's, for all its browser panes, and changing
+it restarts Chrome. One Chrome runs per project: a second Quantika tab on the project says it's
+open elsewhere. Chrome gets none of the keys the project's connections name.
+
+`F9` opens the page in a Chrome window with the same sign-ins, for what can't be done unseen, such
+as a Google sign-in, a passkey or picking a file. Closing that window brings the pane back.
+
 ## The footer
 
 The footer is the app's menu. Its buttons open popovers:
@@ -469,7 +497,8 @@ or else in the last used of its kind, or else in a new one; `--new` always opens
 [`layout.json`](#saved-per-project), such as `markets '{"category":"stocks","region":"JP","view":"map"}'`,
 `surface '{"symbol":"SPY"}'`, `news '{"topic":"crypto"}'`,
 `signals '{"category":"memes","region":"binance"}'` or `widget '{"widget":"NAME"}'`. Panes opened
-this way leave the focus where it was, with you.
+this way leave the focus where it was, with you. `app open browser '{"url":"http://localhost:3000"}'`
+shows a page, but `app keys` doesn't type in a browser pane: only you do.
 
 The socket is in `$XDG_RUNTIME_DIR/quantika`, or else `~/.config/quantika/sockets`, a folder only
 you can open. It speaks JSON lines: `{"verb": "state"}` gets `{"ok": true, "text": "…"}`, or

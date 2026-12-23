@@ -4,6 +4,7 @@ mod alerts;
 mod app;
 mod blob;
 mod bots;
+mod browser;
 mod chart;
 mod claude;
 mod control;
@@ -501,6 +502,7 @@ fn release_terminal() -> io::Result<()> {
         PopKeyboardEnhancementFlags,
         DisableBracketedPaste,
         DisableMouseCapture,
+        Print(media::PIXELS_OFF),
         Print(TITLE_POP)
     )
 }
@@ -543,6 +545,11 @@ fn event_loop(
         SetTitle(name.unwrap_or_else(|| "Quantika".into())),
         Print(folder)
     )?;
+    // The mouse in pixels, for browser panes: the app takes them as cells, as the welcome does.
+    let pixels = std::env::var_os(media::PIXEL_MOUSE).is_some();
+    if pixels {
+        execute!(stdout(), Print(media::PIXELS_ON))?;
+    }
     let _ = std::env::set_current_dir(&root);
     let mut app = App::new(root, catalog, tx.clone());
     // Not on the screen, which they'd scroll: in the footer.
@@ -599,9 +606,13 @@ fn event_loop(
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;
             }
-            app.needs_draw = false;
+            // Again, all of it, when the draw asked.
+            app.needs_draw = app.needs_clear;
             next_frame = Instant::now() + FRAME;
         }
+    }
+    if pixels {
+        execute!(stdout(), Print(media::PIXELS_OFF))?;
     }
     Ok(app.switch)
 }

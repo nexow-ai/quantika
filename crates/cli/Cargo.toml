@@ -19,8 +19,9 @@ qrcode.workspace = true
 ratatui.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sysinfo.workspace = true
-# JPEG for map tiles; JPEG and WebP for the photos and stickers in WhatsApp's chats.
-image = { workspace = true, features = ["jpeg", "webp"] }
+# JPEG for map tiles; JPEG and WebP for the photos and stickers in WhatsApp's chats; PNG for
+# browser pages in terminals other than the Quantika window.
+image = { workspace = true, features = ["jpeg", "png", "webp"] }
 ratatui-image.workspace = true
 resvg.workspace = true
 tui-term.workspace = true
