@@ -9,6 +9,7 @@ mod calendar;
 mod chart;
 mod correlation;
 mod data;
+mod economy;
 mod job;
 mod live;
 mod markets;
@@ -122,6 +123,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h6l6 12h6"/><path d="M14 6h7"/>"#,
         glyph: "⌥",
         open: |_, saved| Ok(Box::new(options::Options::open(saved))),
+    },
+    Kind {
+        key: "economy",
+        name: "Economy",
+        about: "Every country's figures and curves",
+        icon: r#"<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>"#,
+        glyph: "⊞",
+        open: |_, saved| Ok(Box::new(economy::Economy::open(saved))),
     },
     Kind {
         key: "calendar",
