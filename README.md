@@ -183,8 +183,10 @@ An agent in a terminal pane, such as Claude Code, can drive the Quantika it runs
 `F1` command, `app open` shows a pane and `app keys` presses keys. Ask it for a chart, a heat map
 or a dashboard, and it writes a **widget**: `widgets/NAME.json` names a program of the project's
 that prints what to draw, a JSON frame a line, and a pane shows it live. Line, area, candles, bars,
-heat map, table, stat, text, 3D surface, SVG and PNG charts are drawn, and `quantika-cli widget
---help` has the format. The first time a project's widgets would run, Quantika asks you; an agent can't
+heat map, table, stat, text, 3D surface, SVG and PNG charts are drawn, and a **3D globe**: any
+GeoJSON (points standing as columns of their values, paths, areas, at their heights) over a
+satellite, street, terrain or night map that zooms from the whole Earth to a city's streets, its
+tiles from EOX::Maps with no key and kept on disk. `quantika-cli widget --help` has the format. The first time a project's widgets would run, Quantika asks you; an agent can't
 answer for you.
 
 Anything that trades real money waits for you: a `live --mainnet` run, or a change to a live

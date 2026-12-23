@@ -300,3 +300,98 @@ fn checking_runs_a_widget_until_its_first_frame_and_says_what_is_wrong() {
     }
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_globe_reads_any_geojson_and_says_where_it_is_wrong() {
+    let line = json!({"charts": [{"type": "globe", "map": "night",
+    "view": {"lat": 40, "lon": -74, "zoom": 25, "tilt": 80},
+    "geojson": {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-74.0, 40.7, 120]},
+         "properties": {"name": "NYSE", "value": 0.012, "color": "#ff9933"}},
+        {"type": "Feature", "properties": {"title": 7}, "geometry": {"type": "MultiLineString",
+         "coordinates": [[[0, 0], [10, 10]], [[1, 1], [2, 2, 3000]]]}},
+        {"type": "Feature", "properties": null, "geometry": {"type": "MultiPolygon",
+         "coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 0]]]]}},
+        {"type": "Feature", "geometry": null, "properties": {"name": "nowhere"}},
+        {"type": "GeometryCollection", "geometries": [
+            {"type": "MultiPoint", "coordinates": [[1, 2], [3, 4]]}]},
+    ]}}]});
+    let read = frame(&line.to_string()).unwrap();
+    assert_eq!(
+        describe(&read.charts[0]),
+        "globe: 3 points, 2 lines, 1 areas, night map"
+    );
+    let Kind::Globe(globe) = &read.charts[0].kind else {
+        panic!("globe");
+    };
+    // Past the most zoom and tilt, it's at the most.
+    let view = View {
+        lat: 40.0,
+        lon: -74.0,
+        zoom: Some(19.0),
+        tilt: 60.0,
+    };
+    assert_eq!((globe.view, globe.map), (Some(view), Map::Night));
+    let nyse = &globe.features[0];
+    assert_eq!(
+        (nyse.name.as_str(), nyse.value, nyse.color),
+        ("NYSE", Some(0.012), Some([255, 153, 51]))
+    );
+    let spot = |lon: f64, lat: f64, up: f64| Spot { lat, lon, up };
+    assert_eq!(nyse.shapes, [Shape::Place(spot(-74.0, 40.7, 120.0))]);
+    assert_eq!(globe.features[1].name, "7");
+    assert_eq!(
+        globe.features[1].shapes[1],
+        Shape::Path(vec![spot(1.0, 1.0, 0.0), spot(2.0, 2.0, 3000.0)])
+    );
+    assert!(globe.features[3].shapes.is_empty() && globe.features.len() == 5);
+    // A globe of nothing: the whole Earth from satellites.
+    let bare = frame(r#"{"charts": [{"type": "globe"}]}"#).unwrap();
+    assert_eq!(bare.charts[0].kind, Kind::Globe(Globe::default()));
+
+    let globe = |rest: &str| format!(r#"{{"charts": [{{"type": "globe", {rest}}}]}}"#);
+    for (line, why) in [
+        (
+            globe(r#""map": "moon""#),
+            "no map \"moon\": satellite, streets",
+        ),
+        (
+            globe(r#""view": {"lat": 91}"#),
+            "view.lat 91 isn't from -90 to 90",
+        ),
+        (
+            globe(r#""view": {"zoom": "far"}"#),
+            "view.zoom isn't a number",
+        ),
+        (
+            globe(r#""geojson": {"type": "Point", "coordinates": [1]}"#),
+            "geojson.coordinates isn't [lon, lat] or [lon, lat, metres up]",
+        ),
+        (
+            globe(
+                r#""geojson": {"type": "FeatureCollection", "features": [{"type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": [[0, 0], [10, 95]]}}]}"#,
+            ),
+            "geojson.features[0].geometry.coordinates[1]: [10, 95] isn't [lon, lat]",
+        ),
+        (
+            globe(r#""geojson": {"type": "Circle"}"#),
+            "geojson: no GeoJSON type \"Circle\"",
+        ),
+        (
+            globe(r#""geojson": {"coordinates": []}"#),
+            "geojson: no GeoJSON \"type\"",
+        ),
+        (
+            globe(r#""geojson": {"type": "Feature", "properties": {"color": "red"}}"#),
+            "geojson.properties.color isn't a color",
+        ),
+        (
+            globe(r#""geojson": {"type": "Feature", "properties": {"value": "big"}}"#),
+            "geojson.properties.value isn't a number",
+        ),
+    ] {
+        let said = frame(&line.replace('\n', " ")).unwrap_err();
+        assert!(said.contains(why), "{line}: {said}");
+    }
+}
