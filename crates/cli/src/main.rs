@@ -9,6 +9,7 @@ mod control;
 mod examples;
 mod form;
 mod git;
+mod globe;
 mod grid;
 mod heat;
 mod keymap;

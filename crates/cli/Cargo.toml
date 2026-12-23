@@ -17,7 +17,8 @@ portable-pty.workspace = true
 ratatui.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sysinfo.workspace = true
-image.workspace = true
+# JPEG for map tiles.
+image = { workspace = true, features = ["jpeg"] }
 ratatui-image.workspace = true
 resvg.workspace = true
 tui-term.workspace = true

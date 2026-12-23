@@ -12,6 +12,7 @@ use quantika_core::{Bar, Price, Qty};
 use quantika_run::project::{self, Asked};
 use serde_json::Value;
 
+use crate::globe::{Feature, Globe, Map, Shape, Spot, View};
 use crate::surface::Mesh;
 
 /// The folder in a project with its widgets.
@@ -27,7 +28,7 @@ pub const USAGE: &str = "widget [check NAME | --help]
          The project's widgets, in widgets/: lists them, or runs NAME until its first frame
          and says what's wrong with it. --help tells how to write one.";
 
-pub const HELP: &str = r#"A widget is a pane that shows what a program of the project's draws. widgets/NAME.json,
+pub const HELP: &str = r##"A widget is a pane that shows what a program of the project's draws. widgets/NAME.json,
 NAME in letters, digits, - and _, says how to run it:
 
   {"title": "Crypto returns", "about": "The top 20 by volume, over 7 periods",
@@ -62,6 +63,16 @@ shows as +5.20%), "price" (2 decimals) or "compact" (12.3K, 4.5M).
   surface     "x": [number, …], "y": [number, …], "values": [[number or null, …], …], a row for
               each y with a value for each x, both in order from the least: a surface in 3D,
               which the arrows turn and space spins; "names": ["strike", "days"] for its axes
+  globe       "geojson": a GeoJSON FeatureCollection, Feature or geometry: Points, LineStrings,
+              Polygons and their Multi kinds, at [lon, lat] or [lon, lat, metres up]. A
+              feature's "properties" may give its "name", a "value", which stands a point as a
+              column as tall as it and colors any feature by it, and a "color", as "#ff9933".
+              "map": "satellite" (the default), "streets", "terrain", "night" or "plain" (no
+              tiles); "view": {"lat": 40.7, "lon": -74, "zoom": 10, "tilt": 45}, the zoom as web
+              maps count it, 0 to 19, the whole Earth without one, and the tilt from 0 (straight
+              down) to 60. The Earth in 3D, of map tiles: a drag or the arrows move it, the wheel
+              and + - zoom, t tips it, m changes the map, ] [ go from feature to feature, 0 goes
+              back to its view and space spins it
   svg         "svg": "<svg …>…</svg>": any chart drawn elsewhere, as with matplotlib
   png         "path": "widgets/out.png": a picture, in the project
 
@@ -70,10 +81,19 @@ For example, a heatmap of returns:
   {"title": "Returns", "charts": [{"type": "heatmap", "format": "percent",
    "rows": ["BTC", "ETH"], "columns": ["1d", "1w"], "values": [[0.012, -0.034], [0.021, null]]}]}
 
+and a globe of exchanges, each a column of its index's day:
+
+  {"charts": [{"type": "globe", "format": "percent", "view": {"lat": 35, "lon": -20},
+   "geojson": {"type": "FeatureCollection", "features": [
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-74.01, 40.71]},
+     "properties": {"name": "S&P 500", "value": 0.012}},
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [139.77, 35.68]},
+     "properties": {"name": "Nikkei 225", "value": -0.004}}]}}]}
+
 `quantika-cli widget check NAME` runs it until its first frame, and says what's wrong with it.
 `quantika-cli bars SYMBOL --json` and `quantika-cli ls --json` give it data, from any venue.
 `quantika-cli app open widget '{"widget":"NAME"}'` shows it, in a Quantika terminal. The first
-time a project's widgets would run there, Quantika asks the user whether to run them."#;
+time a project's widgets would run there, Quantika asks the user whether to run them."##;
 
 /// What `widgets/NAME.json` says.
 #[derive(Clone, Debug, PartialEq)]
@@ -239,6 +259,7 @@ pub enum Kind {
         mesh: Mesh,
         names: [String; 2],
     },
+    Globe(Globe),
 }
 
 #[derive(Debug, PartialEq)]
@@ -275,7 +296,8 @@ pub fn frame(line: &str) -> Read<Frame> {
     Ok(Frame { title, charts })
 }
 
-const TYPES: &str = "line, area, candles, bars, heatmap, surface, table, stat, text, svg or png";
+const TYPES: &str =
+    "line, area, candles, bars, heatmap, surface, globe, table, stat, text, svg or png";
 
 fn chart(json: &Value) -> Read<Chart> {
     let format = match json["format"].as_str() {
@@ -306,6 +328,7 @@ fn chart(json: &Value) -> Read<Chart> {
         }
         Some("heatmap") => heatmap(json)?,
         Some("surface") => surface(json)?,
+        Some("globe") => Kind::Globe(globe_of(json)?),
         Some("table") => {
             let columns = strings(&json["columns"], "columns")?;
             let rows = (list(&json["rows"], "rows")?.iter().enumerate())
@@ -495,6 +518,166 @@ fn surface(json: &Value) -> Read<Kind> {
     Ok(Kind::Surface { mesh, names })
 }
 
+fn globe_of(json: &Value) -> Read<Globe> {
+    let map = match json["map"].as_str() {
+        None => Map::default(),
+        Some(name) => Map::named(name).ok_or_else(|| {
+            format!("no map {name:?}: satellite, streets, terrain, night or plain")
+        })?,
+    };
+    let view = match &json["view"] {
+        Value::Null => None,
+        view => {
+            let at = |key: &str| match &view[key] {
+                Value::Null => Ok(None),
+                value => number(value, &format!("view.{key}")).map(Some),
+            };
+            let (lat, lon) = (at("lat")?.unwrap_or(0.0), at("lon")?.unwrap_or(0.0));
+            if lat.abs() > 90.0 {
+                return Err(format!("view.lat {lat} isn't from -90 to 90"));
+            }
+            Some(View {
+                lat,
+                lon,
+                zoom: at("zoom")?.map(|zoom| zoom.clamp(0.0, 19.0)),
+                tilt: at("tilt")?.unwrap_or(0.0).clamp(0.0, 60.0),
+            })
+        }
+    };
+    let mut features = Vec::new();
+    if !json["geojson"].is_null() {
+        geojson(&json["geojson"], "geojson", &mut features)?;
+    }
+    Ok(Globe {
+        features,
+        map,
+        view,
+    })
+}
+
+/// The features of a GeoJSON object `json`, found at `what`: a FeatureCollection's, a
+/// Feature, or a geometry alone.
+fn geojson(json: &Value, what: &str, features: &mut Vec<Feature>) -> Read<()> {
+    match json["type"].as_str() {
+        Some("FeatureCollection") => {
+            let all = list(&json["features"], &format!("{what}.features"))?;
+            for (at, one) in all.iter().enumerate() {
+                geojson(one, &format!("{what}.features[{at}]"), features)?;
+            }
+        }
+        Some("Feature") => {
+            let said = &json["properties"];
+            let name = ["name", "label", "title"]
+                .iter()
+                .find_map(|key| match &said[key] {
+                    Value::String(text) => Some(text.clone()),
+                    Value::Number(number) => Some(number.to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let value = match &said["value"] {
+                Value::Null => None,
+                value => Some(number(value, &format!("{what}.properties.value"))?),
+            };
+            let color = match &said["color"] {
+                Value::Null => None,
+                color => Some(rgb(color).ok_or_else(|| {
+                    format!("{what}.properties.color isn't a color, as \"#ff9933\"")
+                })?),
+            };
+            let mut shapes = Vec::new();
+            if !json["geometry"].is_null() {
+                geometry(&json["geometry"], &format!("{what}.geometry"), &mut shapes)?;
+            }
+            features.push(Feature {
+                shapes,
+                name,
+                value,
+                color,
+            });
+        }
+        _ => {
+            let mut shapes = Vec::new();
+            geometry(json, what, &mut shapes)?;
+            features.push(Feature {
+                shapes,
+                ..Feature::default()
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The shapes of a GeoJSON geometry `json`, found at `what`.
+fn geometry(json: &Value, what: &str, shapes: &mut Vec<Shape>) -> Read<()> {
+    let coordinates = &json["coordinates"];
+    let at = format!("{what}.coordinates");
+    // A list of what `each` reads, each where it is.
+    fn each<T>(json: &Value, what: &str, read: impl Fn(&Value, &str) -> Read<T>) -> Read<Vec<T>> {
+        (list(json, what)?.iter().enumerate())
+            .map(|(at, one)| read(one, &format!("{what}[{at}]")))
+            .collect()
+    }
+    let ring = |json: &Value, what: &str| each(json, what, spot);
+    let area = |json: &Value, what: &str| each(json, what, ring);
+    match json["type"].as_str() {
+        Some("Point") => shapes.push(Shape::Place(spot(coordinates, &at)?)),
+        Some("MultiPoint") => {
+            shapes.extend(each(coordinates, &at, spot)?.into_iter().map(Shape::Place))
+        }
+        Some("LineString") => shapes.push(Shape::Path(ring(coordinates, &at)?)),
+        Some("MultiLineString") => {
+            shapes.extend(each(coordinates, &at, ring)?.into_iter().map(Shape::Path))
+        }
+        Some("Polygon") => shapes.push(Shape::Area(area(coordinates, &at)?)),
+        Some("MultiPolygon") => {
+            shapes.extend(each(coordinates, &at, area)?.into_iter().map(Shape::Area))
+        }
+        Some("GeometryCollection") => {
+            let all = list(&json["geometries"], &format!("{what}.geometries"))?;
+            for (at, one) in all.iter().enumerate() {
+                geometry(one, &format!("{what}.geometries[{at}]"), shapes)?;
+            }
+        }
+        Some(other) => {
+            return Err(format!(
+                "{what}: no GeoJSON type {other:?}: FeatureCollection, Feature, Point, \
+                 LineString, Polygon, their Multi kinds or GeometryCollection"
+            ));
+        }
+        None => return Err(format!("{what}: no GeoJSON \"type\"")),
+    }
+    Ok(())
+}
+
+/// A GeoJSON position: [lon, lat] or [lon, lat, metres up].
+fn spot(json: &Value, what: &str) -> Read<Spot> {
+    let parts = list(json, what)?;
+    if !(2..=3).contains(&parts.len()) {
+        return Err(format!("{what} isn't [lon, lat] or [lon, lat, metres up]"));
+    }
+    let lon = number(&parts[0], &format!("{what}[0]"))?;
+    let lat = number(&parts[1], &format!("{what}[1]"))?;
+    if lat.abs() > 90.0 || lon.abs() > 360.0 {
+        return Err(format!("{what}: [{lon}, {lat}] isn't [lon, lat]"));
+    }
+    let up = match parts.get(2) {
+        Some(up) => number(up, &format!("{what}[2]"))?,
+        None => 0.0,
+    };
+    Ok(Spot { lat, lon, up })
+}
+
+/// A color written `#rrggbb`.
+fn rgb(json: &Value) -> Option<[u8; 3]> {
+    let hex = json
+        .as_str()?
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)?;
+    let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
 fn list<'a>(value: &'a Value, what: &str) -> Read<&'a Vec<Value>> {
     value
         .as_array()
@@ -560,6 +743,20 @@ pub fn describe(chart: &Chart) -> String {
         Kind::Svg(svg) => format!("svg: {} bytes", svg.len()),
         Kind::Png(path) => format!("png: {}", path.display()),
         Kind::Surface { mesh, .. } => format!("surface: {} by {}", mesh.xs.len(), mesh.ys.len()),
+        Kind::Globe(globe) => {
+            let count = |kind: fn(&Shape) -> bool| {
+                (globe.features.iter().flat_map(|feature| &feature.shapes))
+                    .filter(|shape| kind(shape))
+                    .count()
+            };
+            format!(
+                "globe: {} points, {} lines, {} areas, {} map",
+                count(|shape| matches!(shape, Shape::Place(_))),
+                count(|shape| matches!(shape, Shape::Path(_))),
+                count(|shape| matches!(shape, Shape::Area(_))),
+                globe.map.name()
+            )
+        }
     };
     match &chart.title {
         Some(title) => format!("{what} ({title})"),
