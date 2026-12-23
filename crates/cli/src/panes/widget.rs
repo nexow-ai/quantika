@@ -25,6 +25,7 @@ use super::surface::{self, Shape};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::app::Event;
 use crate::chart::{self, Fill, Plot};
+use crate::globe::{self, Camera, Globe, Tiles};
 use crate::heat::{Grid, Scale, legend};
 use crate::media::{self, Shown};
 use crate::surface::{Angle, Turning};
@@ -137,6 +138,9 @@ pub struct Widget {
     at: (usize, usize),
     /// How its surfaces are turned, where it has no heat map for the arrows to move in.
     turning: Turning,
+    /// How its globes are seen, the same for all, and their map tiles, once it has one.
+    camera: Camera,
+    tiles: Option<Tiles>,
 }
 
 impl Widget {
@@ -162,6 +166,8 @@ impl Widget {
             shown: Vec::new(),
             at: (0, 0),
             turning: Turning::default(),
+            camera: Camera::default(),
+            tiles: None,
         }
     }
 
@@ -189,6 +195,9 @@ impl Widget {
         let mut heard = feed.heard.lock().unwrap_or_else(PoisonError::into_inner);
         match heard.frame.take() {
             Some(Ok(frame)) => {
+                if let Some(globe) = first_globe(&frame) {
+                    self.camera.follow(globe);
+                }
                 (self.frame, self.failed) = (Some(frame), None);
                 self.count += 1;
             }
@@ -206,6 +215,21 @@ impl Widget {
         }
         true
     }
+}
+
+/// A frame's first globe.
+fn first_globe(frame: &widget::Frame) -> Option<&Globe> {
+    (frame.charts.iter()).find_map(|chart| match &chart.kind {
+        Kind::Globe(globe) => Some(globe),
+        _ => None,
+    })
+}
+
+/// The globe the keys move: a frame's first, where it has no heat map for them to move in.
+fn moved_globe(frame: Option<&widget::Frame>) -> Option<&Globe> {
+    let frame = frame?;
+    let heat = (frame.charts.iter()).any(|chart| matches!(chart.kind, Kind::Heatmap { .. }));
+    first_globe(frame).filter(|_| !heat)
 }
 
 /// When the file at `path` last changed, if it's there.
@@ -271,6 +295,14 @@ impl View for Widget {
         match (self.name.is_empty(), self.asks) {
             (true, _) => &[],
             (false, true) => &[("↵ Run widgets", KeyCode::Enter)],
+            (false, false) if self.globe().is_some() => &[
+                ("+ Zoom", KeyCode::Char('+')),
+                ("t Tilt", KeyCode::Char('t')),
+                ("m Map", KeyCode::Char('m')),
+                ("] Next", KeyCode::Char(']')),
+                ("space Spin", KeyCode::Char(' ')),
+                ("r Run again", KeyCode::Char('r')),
+            ],
             (false, false) => &[("r Run again", KeyCode::Char('r'))],
         }
     }
@@ -283,6 +315,11 @@ impl View for Widget {
     }
 
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
+        if let Some(globe) = moved_globe(self.frame.as_ref())
+            && self.camera.on_key(key.code, globe, &shared.tx)
+        {
+            return Cmd::None;
+        }
         if self.turns() && self.turning.on_key(key.code, &shared.tx) {
             return Cmd::None;
         }
@@ -304,14 +341,17 @@ impl View for Widget {
     }
 
     fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
-        if self.turns() {
+        if self.globe().is_some() {
+            self.camera.on_mouse(mouse);
+        } else if self.turns() {
             self.turning.on_mouse(mouse);
         }
         Cmd::None
     }
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
-        let spun = self.turning.tend();
+        let came = self.tiles.as_mut().is_some_and(Tiles::take);
+        let spun = self.turning.tend() | self.camera.tend() | came;
         self.asks = !shared.trusted;
         if self.asks || self.name.is_empty() {
             return spun;
@@ -420,6 +460,7 @@ impl View for Widget {
             .split(area);
         // The first heat map has the cell selected, and the others follow its row and column.
         let mut heat = true;
+        let tiles = (self.tiles).get_or_insert_with(|| Tiles::new(shared.tx.clone()));
         for (at, (chart, place)) in charts.iter().zip(places.iter()).enumerate() {
             let mut drawing = Drawing {
                 frame,
@@ -431,6 +472,8 @@ impl View for Widget {
                 selects: heat && matches!(chart.kind, Kind::Heatmap { .. }),
                 focused,
                 angle: self.turning.angle,
+                camera: &mut self.camera,
+                tiles: &mut *tiles,
             };
             drawing.chart(chart, *place);
             heat &= !matches!(chart.kind, Kind::Heatmap { .. });
@@ -439,6 +482,10 @@ impl View for Widget {
 }
 
 impl Widget {
+    fn globe(&self) -> Option<&Globe> {
+        moved_globe(self.frame.as_ref())
+    }
+
     /// Whether the arrows turn its surfaces: it has one, and no heat map for them to move in.
     fn turns(&self) -> bool {
         let charts = self
@@ -472,6 +519,9 @@ struct Drawing<'a, 'f> {
     focused: bool,
     /// How its surfaces are turned.
     angle: Angle,
+    /// How its globes are seen, and their tiles.
+    camera: &'a mut Camera,
+    tiles: &'a mut Tiles,
 }
 
 impl Drawing<'_, '_> {
@@ -566,6 +616,7 @@ impl Drawing<'_, '_> {
                     self.angle,
                 );
             }
+            Kind::Globe(globe) => self.globe(globe, format, area),
             Kind::Png(path) => {
                 let file = self.root.join(path);
                 self.picture(area, || {
@@ -575,6 +626,67 @@ impl Drawing<'_, '_> {
                 });
             }
         }
+    }
+
+    /// `globe` as the camera sees it, with its values' colors, the feature selected and who
+    /// made the map under it.
+    fn globe(&mut self, globe: &Globe, format: Format, area: Rect) {
+        let muted = Style::new().fg(MUTED);
+        let [picture, about, credit] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let view = self.camera.view;
+        let key = format!(
+            "{} {:.5} {:.5} {:.3} {} {:?} {:?} {}",
+            self.key,
+            view.lat,
+            view.lon,
+            self.camera.zoom(),
+            view.tilt,
+            self.camera.map,
+            self.camera.selected,
+            self.tiles.version,
+        );
+        let (camera, tiles) = (&mut *self.camera, &mut *self.tiles);
+        self.pictures
+            .picture(self.frame, picture, (0, key), |width, height| {
+                globe::render(globe, camera, tiles, width, height)
+            });
+        let mut line = Vec::new();
+        if let Some((least, most)) = globe.range() {
+            let scale = globe.scale();
+            line.push(Span::styled(format!("{} ", show(format, least)), muted));
+            line.extend((0..12).map(|step| {
+                let value = least + (most - least) * f64::from(step) / 11.0;
+                Span::styled(" ", scale.style(value))
+            }));
+            line.push(Span::styled(format!(" {}   ", show(format, most)), muted));
+        }
+        match self.camera.selected.and_then(|at| globe.features.get(at)) {
+            Some(feature) => {
+                line.push(Span::raw(format!("▸ {} ", feature.name)));
+                if let Some(value) = feature.value {
+                    let bold = Style::new().add_modifier(Modifier::BOLD);
+                    line.push(Span::styled(show(format, value), bold));
+                }
+            }
+            None if !globe.features.is_empty() => line.push(Span::styled(
+                format!("] [ its {} features", globe.features.len()),
+                muted,
+            )),
+            None => {}
+        }
+        self.frame.render_widget(Line::from(line), about);
+        let map = self.camera.map;
+        let text = match map.credit() {
+            "" => format!("{} · zoom {:.1}", map.name(), self.camera.zoom()),
+            credit => format!("{} · zoom {:.1} · {credit}", map.name(), self.camera.zoom()),
+        };
+        self.frame
+            .render_widget(Paragraph::new(text).style(muted), credit);
     }
 
     fn lines(

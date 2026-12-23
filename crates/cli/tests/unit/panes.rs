@@ -2220,6 +2220,60 @@ fn a_widget_asks_first_then_draws_every_chart_and_runs_again_when_its_files_chan
 }
 
 #[test]
+fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
+    let mut rig = Rig::new("globe");
+    let folder = rig.root.join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let point = |name: &str, lon: f64, lat: f64, value: f64| {
+        json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
+               "properties": {"name": name, "value": value}})
+    };
+    // The plain map: no tiles asked for.
+    let frame = json!({"title": "Exchanges", "charts": [{"type": "globe", "format": "percent",
+        "map": "plain", "view": {"lat": 45, "lon": -40, "zoom": 2, "tilt": 35},
+        "geojson": {"type": "FeatureCollection", "features": [
+            point("NYSE", -74.01, 40.71, 0.012), point("LSE", -0.09, 51.51, -0.004)]}}]});
+    let spec = json!({"title": "Exchanges", "run": ["sh", "widgets/globe.sh"]});
+    fs::write(folder.join("globe.json"), spec.to_string()).unwrap();
+    let script = format!("printf '%s\\n' '{frame}'\nexec sleep 60\n");
+    fs::write(folder.join("globe.sh"), script).unwrap();
+    rig.shared.trusted = true;
+    let mut pane = rig.open(json!({"pane": "widget", "widget": "globe"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 120, 40).join("\n")
+    };
+    until("drawn", || {
+        screen(&mut rig, &mut pane).contains("its 2 features")
+    });
+    let shown = screen(&mut rig, &mut pane);
+    for part in [
+        "-0.40% ",
+        " +1.20%",
+        "] [ its 2 features",
+        "plain · zoom 2.0",
+        "t Tilt",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    rig.press(&mut pane, KeyCode::Char(']'));
+    rig.press(&mut pane, KeyCode::Char('+'));
+    let shown = screen(&mut rig, &mut pane);
+    for part in ["▸ NYSE +1.20%", "plain · zoom 3.0"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    // Round from the first to the last, and back.
+    rig.press(&mut pane, KeyCode::Char('['));
+    assert!(screen(&mut rig, &mut pane).contains("▸ LSE -0.40%"));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert!(screen(&mut rig, &mut pane).contains("▸ NYSE"));
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    pane.close(&mut rig.shared);
+}
+
+#[test]
 fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_on_m() {
     let mut rig = Rig::new("portfolio");
     let quantika = rig.root.join("bin/quantika-cli");
