@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use crossterm::event::{KeyCode, KeyEvent};
+use quantika_core::num::compact;
 use quantika_data::yahoo::format_price;
 use quantika_run::project::Running;
 use ratatui::Frame;
@@ -19,7 +20,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell as TableCell, Paragraph, Wrap};
 use serde_json::{Value, json};
 
-use super::pictures::{Lines, Pictures, compact, short};
+use super::pictures::{Lines, Pictures, short};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::app::Event;
 use crate::chart::{self, Fill, Plot};

@@ -58,6 +58,7 @@ fn help_names_every_command() {
         "backtest NAME",
         "live NAME",
         "tape SYMBOL",
+        "library [CATEGORY]",
     ] {
         assert!(text.contains(command), "--help lacks {command}:\n{text}");
     }
@@ -241,13 +242,43 @@ fn a_projects_own_strategies_run_by_file_name() {
 }
 
 #[test]
-fn a_tape_needs_a_venue_with_live_trades() {
+fn the_library_lists_markets_by_category_region_and_words() {
+    let home = home("library");
+    let text = stdout(&cli(&home, &["library"]));
+    for said in ["Stocks (stocks)", "🇯🇵 JP", "Meme coins (memes)"] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    let json = stdout(&cli(
+        &home,
+        &["library", "indices", "--region", "TW", "--json"],
+    ));
+    let markets: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(markets[0]["symbol"], "^TWII");
+    assert_eq!(markets.as_array().unwrap().len(), 1);
+    let text = stdout(&cli(&home, &["library", "--find", "toyota motor"]));
+    assert!(text.contains("🇯🇵 Japan, stocks\n  7203.T "), "{text}");
+    let said = stderr(&cli(&home, &["library", "nfts"]));
+    assert!(
+        said.contains("no category nfts: there are indices"),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_a_venue_does_not_have_is_said_without_asking_it() {
     let home = home("tape");
     for (args, why) in [
         (&["tape"][..], "usage: quantika-cli tape SYMBOL"),
         (&["tape", "SPY"], "Yahoo has no live trades"),
         (&["tape", "ibkr:SPY", "--json"], "bars here, not trades"),
         (&["tape", "kraken:XBT"], "no venue kraken"),
+        (&["tape", "deribit:BTC-PERPETUAL"], "not live trades"),
+        (&["tickers"], "usage: quantika-cli tickers VENUE"),
+        (&["tickers", "ibkr"], "ibkr doesn't list what it trades"),
+        (&["tickers", "dex:dogechain"], "there are solana, base"),
+        (&["options"], "usage: quantika-cli options SYMBOL"),
+        (&["options", "ibkr:SPY"], "options are on Deribit's coins"),
+        (&["bars", "dex:solana"], "a pool is dex:CHAIN:ADDRESS"),
     ] {
         let err = stderr(&cli(&home, args));
         assert!(err.contains(why), "{args:?}: {err}");

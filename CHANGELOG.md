@@ -4,6 +4,43 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.28.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.28.0-dev.2...v0.28.0-dev.3) (2026-12-23)
+
+### Bug Fixes
+
+* **data:** give stocks and ETFs icons of their own ([4427588](https://github.com/nexow-ai/quantika/commit/4427588c118b42ec63bd07542834af9aa02b4883))
+
+## [0.28.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.28.0-dev.1...v0.28.0-dev.2) (2026-12-22)
+
+### Features
+
+* **cli:** list what a venue trades and the options on it ([6183db8](https://github.com/nexow-ai/quantika/commit/6183db852ee28cac2de9aed8f66a7f3531f079d6))
+* **data:** add Deribit's markets and crypto options to the library ([a1eb029](https://github.com/nexow-ai/quantika/commit/a1eb029d1d4807723a496786ad77e1898877352d))
+* **data:** get prices from Deribit, Binance's options and DEX pools ([a9511b4](https://github.com/nexow-ai/quantika/commit/a9511b4276de04b7bfa5d4f78bc0e1616c66db84))
+* **data:** give tickers their funding, open interest and dollars traded ([1cc6b82](https://github.com/nexow-ai/quantika/commit/1cc6b8220122d1f266ea6f4d9365b5117e43dbce))
+
+### Bug Fixes
+
+* **cli:** end quietly when nobody reads a long list on ([d402981](https://github.com/nexow-ai/quantika/commit/d402981d010cad15f37eed16216f5c2fc5fa51f8))
+
+### Code Refactoring
+
+* **core:** move resampling and short counts out of the panes ([def639a](https://github.com/nexow-ai/quantika/commit/def639a2261f6827ac3a98e0a489d2217fb7228d))
+
+## [0.28.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.27.1...v0.28.0-dev.1) (2026-12-22)
+
+### Features
+
+* **cli:** list the library's markets and check they still trade ([b89f3f5](https://github.com/nexow-ai/quantika/commit/b89f3f5f2d68cdce6cff8a8d3cb6d30f1a001714))
+* **cli:** show countries' flags in the watchlist ([1a189f1](https://github.com/nexow-ai/quantika/commit/1a189f122e6cdf301527b75820b69ba404482990))
+* **data:** add a library of 6,700 markets by category and region ([706c585](https://github.com/nexow-ai/quantika/commit/706c585ebd2dab6b7895d8251039009a4e7f5546))
+* **data:** get every price of Binance and Hyperliquid in one request ([a21be9e](https://github.com/nexow-ai/quantika/commit/a21be9eabec5d97393587b558eeaed73f381a64a))
+
+### Bug Fixes
+
+* **data:** ask Yahoo for symbols with an ampersand ([9d6f131](https://github.com/nexow-ai/quantika/commit/9d6f131d7393e3797eac1d71af79239b1678609f))
+* **desktop:** draw flags ([f073cb2](https://github.com/nexow-ai/quantika/commit/f073cb247f69f30e5c301a5dd0fa76072d49f8e8))
+
 ## [0.27.1](https://github.com/nexow-ai/quantika/compare/v0.27.0...v0.27.1) (2026-12-22)
 
 ### Build System
