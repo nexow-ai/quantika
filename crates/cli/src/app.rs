@@ -26,7 +26,7 @@ use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
-use ratatui::buffer::Buffer as ScreenBuffer;
+use ratatui::buffer::{Buffer as ScreenBuffer, CellDiffOption};
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -45,6 +45,7 @@ use crate::grid::{self, Grid};
 use crate::keymap::{self, Action, Command, Place, Popover};
 use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
+use crate::media;
 use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
 use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
@@ -74,6 +75,9 @@ const MODEL: &str = "Model: ";
 const EFFORT: &str = "Effort: ";
 /// The command whose row has a ✓ while zoomed.
 const ZOOM: &str = "Zoom the focused pane";
+/// Why a key of Kwami's went nowhere: it never types in a shell, where a line runs anything.
+const NO_TYPING: &str =
+    "stopped at a terminal: Kwami never types in one. Tell the user what to type";
 const MOVE: &str = "Move the focused pane: arrows swap it, R turns its split";
 const SHOW_QUOTES: &str = "Show the watchlist's quotes in the footer";
 /// Followed by a percent. Only in the Quantika window.
@@ -185,6 +189,8 @@ pub enum Event {
     Control(Value, control::Answer),
     /// What a source's thread ran into, such as a country's curve that didn't come.
     Note(String),
+    /// Text to copy to the clipboard: what's selected in a browser pane's page.
+    Copy(String),
 }
 
 /// The folder a Project popover row names: a recent project, as `welcome::tilde` writes it.
@@ -234,8 +240,16 @@ fn trusts(config: &Value, root: &std::path::Path) -> bool {
 fn text_of(buffer: &ScreenBuffer, area: Rect) -> String {
     let area = area.intersection(buffer.area);
     let rows = (area.top()..area.bottom()).map(|y| {
+        // Not a picture's escape, which isn't text: a chart's, or a browser pane's page.
         let row: String = (area.left()..area.right())
             .map(|x| buffer[(x, y)].symbol())
+            .map(|symbol| {
+                if symbol.starts_with('\x1b') {
+                    " "
+                } else {
+                    symbol
+                }
+            })
             .collect();
         row.trim_end().to_owned()
     });
@@ -452,6 +466,10 @@ pub struct App {
     carrying: Option<PaneId>,
     /// Requests through the socket that are done, to answer once the screen shows them.
     answers: Vec<(control::Answer, Value)>,
+    /// While a request of Kwami's runs: whether a key it pressed was kept from a terminal.
+    kwami_asks: Option<bool>,
+    /// Whether what's done now was asked through the socket, not by the user's own keys.
+    from_socket: bool,
     /// Commands that would trade real money, waiting for the user's yes: by their number.
     allowing: Vec<(u64, control::Answer)>,
     next_allow: u64,
@@ -478,6 +496,8 @@ pub struct App {
     footer: Vec<(&'static Command, Rect)>,
     /// Where the open popup is and its rows (positions in `shown`), from the last draw.
     modal_area: Rect,
+    /// Where the popup was last drawn, if one was.
+    modal_was: Rect,
     modal_hits: TabHits,
     /// The button the open popup came from, for the popup to open by it, as do any it leads to.
     /// `None` centers it.
@@ -502,6 +522,9 @@ pub struct App {
     /// change it.
     opacity: u8,
     pub in_window: bool,
+    /// Whether the Quantika window says where the mouse is in pixels, as it does when it sets
+    /// [`media::PIXEL_MOUSE`] and is asked to.
+    pixel_mouse: bool,
     /// How many times the Quantika window was asked to do something, to tell each ask from the
     /// last.
     window_asks: u32,
@@ -567,6 +590,8 @@ impl App {
             moving: false,
             carrying: None,
             answers: Vec::new(),
+            kwami_asks: None,
+            from_socket: false,
             allowing: Vec::new(),
             next_allow: 0,
             needs_draw: true,
@@ -582,6 +607,7 @@ impl App {
             themed: false,
             footer: Vec::new(),
             modal_area: Rect::default(),
+            modal_was: Rect::default(),
             modal_hits: TabHits::default(),
             anchor: None,
             previewing: false,
@@ -596,6 +622,7 @@ impl App {
             opacity: DEFAULT_OPACITY,
             // Off in tests, so they act the same inside the Quantika window as outside it.
             in_window: !cfg!(test) && std::env::var_os("QUANTIKA_APP").is_some(),
+            pixel_mouse: !cfg!(test) && std::env::var_os(media::PIXEL_MOUSE).is_some(),
             window_asks: 0,
             agents_sent: [0; 4],
             window_pane: (std::env::var("QUANTIKA_PANE").ok()).and_then(|pane| pane.parse().ok()),
@@ -1493,7 +1520,10 @@ impl App {
             Event::Input(TermEvent::Key(key)) if key.kind != KeyEventKind::Release => {
                 self.press(key)
             }
-            Event::Input(TermEvent::Mouse(mouse)) => self.on_mouse(mouse),
+            Event::Input(TermEvent::Mouse(mouse)) => {
+                let mouse = self.in_cells(mouse);
+                self.on_mouse(mouse);
+            }
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
             Event::Input(TermEvent::Resize(..)) => {
                 (self.needs_draw, self.needs_clear) = (true, true);
@@ -1649,6 +1679,11 @@ impl App {
             }
             Event::Note(text) => {
                 self.message = Some(text);
+                self.needs_draw = true;
+            }
+            Event::Copy(text) => {
+                self.message = Some(format!("Copied {} characters.", text.chars().count()));
+                self.copy(text);
                 self.needs_draw = true;
             }
         }
@@ -1973,6 +2008,21 @@ impl App {
         }
     }
 
+    /// Alt+K: Kwami listens, stops listening, or stops answering to listen again, opening its
+    /// pane first if none is open. Only the user's own key opens the microphone: never a request
+    /// through the socket.
+    fn talk_to_kwami(&mut self) {
+        if self.from_socket {
+            return;
+        }
+        if self.shared.kwami.upgrade().is_none() {
+            self.open_kind("kwami");
+        }
+        if let Some(kwami) = self.shared.kwami.upgrade() {
+            kwami.voice();
+        }
+    }
+
     /// Alt+Shift+T: opens again the pane that closed last: a Claude with its conversation, a
     /// terminal in its folder.
     fn reopen(&mut self) {
@@ -2070,6 +2120,10 @@ impl App {
 
     /// Hands the focused pane a key, and does what it asks.
     fn key_in_pane(&mut self, key: KeyEvent) {
+        if self.kwami_asks.is_some() && self.program().is_some() {
+            self.kwami_asks = Some(true);
+            return;
+        }
         if let Some(pane) = self.panes.get_mut(&self.focus) {
             let cmd = pane.view.on_key(key, &mut self.shared);
             self.run(cmd);
@@ -2425,6 +2479,7 @@ impl App {
             (KeyModifiers::ALT, None) => match key.code {
                 KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
                 KeyCode::Char('z') => self.zoom = !self.zoom,
+                KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
                 KeyCode::Char('-') => self.split(Side::Down),
@@ -2503,7 +2558,13 @@ impl App {
             )),
             _ => {
                 let focus = self.focus;
-                let done = self.control(&verb, &request);
+                self.kwami_asks = (request["by"] == "kwami").then_some(false);
+                self.from_socket = true;
+                let mut done = self.control(&verb, &request);
+                self.from_socket = false;
+                if self.kwami_asks.take() == Some(true) {
+                    done = done.and(Err(NO_TYPING.into()));
+                }
                 let keep = !matches!(verb.as_str(), "focus" | "keys" | "zoom");
                 if keep && self.modal.is_none() && self.panes.contains_key(&focus) {
                     self.set_focus(focus);
@@ -2550,10 +2611,7 @@ impl App {
                         .collect::<Result<_, _>>()?,
                 };
                 for key in keys {
-                    if let Some(title) = self.money_prompt() {
-                        return Err(format!("stopped at {title:?}, which only the user answers"));
-                    }
-                    self.press(key);
+                    self.press_asked(key)?;
                 }
             }
             "open" => {
@@ -2574,7 +2632,12 @@ impl App {
                         let pane = Pane::open(&mut self.shared, &saved)?;
                         self.split_off(at, side, pane, false)
                     }
-                    None if request["new"].as_bool() == Some(true) => self.open_new(&saved, false),
+                    // A first prompt starts a program of its own.
+                    None if request["new"].as_bool() == Some(true)
+                        || !saved["prompt"].is_null() =>
+                    {
+                        self.open_new(&saved, false)
+                    }
                     None => self.show(saved, false),
                 };
                 if opened.is_none() {
@@ -2591,6 +2654,15 @@ impl App {
             "close" => {
                 let id = self.pane_numbered(number("pane"))?;
                 self.remove(id);
+            }
+            "tell" => {
+                let id = self.pane_numbered(number("pane"))?;
+                let program = (self.panes[&id]
+                    .is::<Program>()
+                    .map(|program| program.number))
+                .and_then(|number| self.shared.terms.get_mut(number))
+                .ok_or("that pane runs no coding agent")?;
+                program.tell(request["text"].as_str().unwrap_or_default())?;
             }
             "zoom" => {
                 let id = self.pane_numbered(number("pane"))?;
@@ -2652,18 +2724,37 @@ impl App {
             Some(Modal::Confirm { .. }) => {
                 let yes = matches!(text.trim().to_lowercase().as_str(), "y" | "yes");
                 let key = KeyCode::Char(if yes { 'y' } else { 'n' });
-                self.press(KeyEvent::new(key, KeyModifiers::NONE));
-                return Ok(());
+                return self.press_asked(KeyEvent::new(key, KeyModifiers::NONE));
             }
             Some(Modal::Pick { .. } | Modal::Grid(_)) => {
                 for key in text.chars().map(typed) {
-                    self.press(key);
+                    self.press_asked(key)?;
                 }
             }
             _ => return Err("it asked nothing to answer".into()),
         }
-        self.press(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        Ok(())
+        self.press_asked(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    }
+
+    /// Presses `key` for a request through the socket, unless a prompt only the user answers is
+    /// open: an earlier key may have opened one, as Enter on a mainnet bot does.
+    fn press_asked(&mut self, key: KeyEvent) -> Result<(), String> {
+        if let Some(title) = self.money_prompt() {
+            return Err(format!("stopped at {title:?}, which only the user answers"));
+        }
+        // A page may be signed in to the user's accounts: what's typed there is theirs to type.
+        if self.modal.is_none() && self.pane().view.key() == "browser" {
+            return Err(
+                "keys don't go to a browser pane's page: only the user types there. \
+                        `app open browser '{\"url\": …}'` opens a page"
+                    .into(),
+            );
+        }
+        self.press(key);
+        match self.kwami_asks {
+            Some(true) => Err(NO_TYPING.into()),
+            _ => Ok(()),
+        }
     }
 
     /// The prompt open, if it's one only the user answers: about real money, or whether the
@@ -3001,6 +3092,7 @@ impl App {
                     let dir = term.cwd().unwrap_or_else(|| cwd.clone());
                     self.open_project(dir);
                 }
+                _ if self.kwami_asks.is_some() => self.kwami_asks = Some(true),
                 _ => term.on_key(key),
             },
             Modal::Confirm { .. } => match key.code {
@@ -3632,10 +3724,24 @@ impl App {
             None if in_program => self.paste_in_program(text),
             None => {
                 if let Some(pane) = self.panes.get_mut(&self.focus) {
-                    pane.view.on_paste(text);
+                    pane.view.on_paste(text, &mut self.shared);
                 }
             }
         }
+    }
+
+    /// `mouse` in cells, where the Quantika window says where it is in pixels, which a browser
+    /// pane's page takes from `Shared::pointer`: the window's cells are too coarse for a page's
+    /// checkboxes.
+    fn in_cells(&mut self, mut mouse: MouseEvent) -> MouseEvent {
+        if !self.pixel_mouse {
+            return mouse;
+        }
+        let (width, height) = media::cell_size();
+        self.shared.pointer = Some((mouse.column.into(), mouse.row.into()));
+        mouse.column /= width.max(1);
+        mouse.row /= height.max(1);
+        mouse
     }
 
     fn on_mouse(&mut self, mouse: MouseEvent) {
@@ -3645,7 +3751,13 @@ impl App {
         if self.modal.is_some() {
             return self.on_modal_mouse(mouse);
         }
+        // Only a browser pane follows the pointer, whose page shows what it's over: nothing to
+        // draw again here.
         if mouse.kind == MouseEventKind::Moved {
+            if let Some(pane) = self.panes.get_mut(&self.focus) {
+                let cmd = pane.view.on_mouse(mouse, &mut self.shared);
+                self.run(cmd);
+            }
             return;
         }
         self.needs_draw = true;
@@ -3884,6 +3996,10 @@ impl App {
             .max_by_key(|(_, rect)| rect.width)
             .map(|&(id, _)| id);
         let project = self.project_name();
+        self.shared.covered = match self.modal {
+            Some(_) => self.modal_area,
+            None => Rect::default(),
+        };
         for (id, area) in self.areas.clone() {
             let focused = self.focus == id;
             let title = self.title_of(id);
@@ -3940,6 +4056,27 @@ impl App {
             };
             (self.modal_area, self.modal_hits, self.modal_tabs) =
                 draw_modal(frame, modal, self.anchor, &is_set, tabs, tiles);
+        }
+        // Over a picture, the Quantika window has the picture's marks under the popup, which
+        // its blank cells wouldn't cover once all is drawn again from clear: each is written.
+        if media::pixels() && self.modal.is_some() {
+            let buffer = frame.buffer_mut();
+            for position in self.modal_area.positions() {
+                if let Some(cell) = buffer.cell_mut(position) {
+                    cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+                }
+            }
+        }
+        // A picture's cells are left as they are, so a popup that shrinks or closes over one
+        // stays drawn there until all is drawn again.
+        let now = if self.modal.is_some() {
+            self.modal_area
+        } else {
+            Rect::default()
+        };
+        let was = std::mem::replace(&mut self.modal_was, now);
+        if media::pixels() && !was.is_empty() && was.intersection(now) != was {
+            self.needs_clear = true;
         }
     }
 
@@ -4228,6 +4365,16 @@ impl App {
     /// the quotes. A pane's usual keys are in the Keys popover.
     fn notice(&self) -> Option<Line<'static>> {
         let mut says: Vec<Span> = Vec::new();
+        // Wherever its pane is, even out of sight.
+        if self
+            .shared
+            .kwami
+            .upgrade()
+            .is_some_and(|kwami| kwami.talk().listening)
+        {
+            let listening = Style::new().fg(Color::Black).bg(theme::accent());
+            says.push(Span::styled(" ● Kwami is listening ", listening));
+        }
         if !self.alarms.is_empty() {
             let texts: Vec<&str> = self.alarms.iter().map(|(_, text)| text.as_str()).collect();
             let loud = Style::new().fg(Color::Black).bg(theme::NOTE);
@@ -5017,6 +5164,62 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_stops_at_a_prompt_for_real_money_that_it_opened() {
+        let mut rig = Rig::new("answered");
+        rig.show(json!({ "pane": "live" }));
+        let spec = rig.app.shared.live.spec.replace("--paper", "");
+        let mainnet = format!("{spec} --mainnet --budget 100 --max-drawdown 10");
+        bots::save(&rig.app.shared.root, "trend", &mainnet).unwrap();
+        // One answer picks the bot, starts it with Enter, and types into the prompt that opens.
+        // "no", not "yes", so that code letting it through starts no run here.
+        let pick = "Live: pick one of the project's bots to run";
+        let answer = json!({"verb": "do", "name": pick, "answer": "trend\n\nno"});
+        let refused = ask(&mut rig, answer);
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("only the user answers"), "{refused}");
+        assert!(
+            matches!(&rig.app.modal, Some(Modal::Input { then: Then::Mainnet, input, .. })
+                if input.text().is_empty()),
+            "the prompt waits, empty"
+        );
+    }
+
+    #[test]
+    fn only_the_user_s_own_alt_k_opens_kwami_s_microphone() {
+        let mut rig = Rig::new("alt-k");
+        rig.show(json!({"pane": "watchlist"}));
+        for asked in [
+            json!({"verb": "keys", "keys": ["alt+k"]}),
+            json!({"verb": "do", "name": "Kwami: talk, or stop listening"}),
+        ] {
+            ask(&mut rig, asked);
+            assert_eq!(rig.kinds(), ["watchlist"]);
+            assert!(rig.app.shared.kwami.upgrade().is_none());
+        }
+        rig.key(KeyCode::Char('k'), ALT);
+        assert_eq!(rig.kinds(), ["watchlist", "kwami"]);
+        assert!(rig.app.shared.kwami.upgrade().is_some());
+    }
+
+    #[test]
+    fn kwami_never_types_in_a_terminal_though_other_agents_may() {
+        let mut rig = Rig::new("shell");
+        rig.show(json!({"pane": "terminal"}));
+        let keys = json!({"verb": "keys", "text": "ls", "by": "kwami"});
+        let refused = ask(&mut rig, keys);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("never types"),
+            "{refused}"
+        );
+        assert_eq!(rig.app.kwami_asks, None);
+        let keys = json!({"verb": "keys", "text": "ls"});
+        assert_eq!(ask(&mut rig, keys)["ok"], true);
+    }
+
+    #[test]
     fn alt_m_moves_the_focused_pane_until_another_key_and_a_title_dropped_swaps_two() {
         let mut rig = Rig::new("move");
         for kind in ["watchlist", "runs", "data"] {
@@ -5279,6 +5482,60 @@ mod tests {
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);
         assert_eq!(opacity_in("Window opacity: 70% (default)"), Some(70));
+    }
+
+    #[test]
+    fn an_agent_opens_web_pages_but_never_types_in_one() {
+        let mut rig = Rig::new("browser");
+        let open = json!({"verb": "open", "kind": "browser", "state": {"url": "localhost:3000"}});
+        assert_eq!(ask(&mut rig, open)["ok"], true);
+        assert_eq!(rig.kinds(), ["browser"]);
+        let page = rig.app.pane().view.saved(&rig.app.shared);
+        assert_eq!(page["url"], "http://localhost:3000");
+        let script = json!({"verb": "open", "kind": "browser", "new": true,
+                            "state": {"url": "javascript:alert(document.cookie)"}});
+        let refused = ask(&mut rig, script);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("Only web addresses"),
+            "{refused}"
+        );
+        for keys in [
+            json!({"verb": "keys", "text": "hunter2"}),
+            json!({"verb": "keys", "keys": ["enter"]}),
+        ] {
+            let answer = ask(&mut rig, keys);
+            assert!(
+                answer["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("only the user types"),
+                "{answer}"
+            );
+        }
+        // Keys that leave it first still go, until one would reach a page.
+        rig.show(json!({"pane": "watchlist"}));
+        let answer = ask(&mut rig, json!({"verb": "keys", "keys": ["alt+left", "a"]}));
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap()
+                .contains("only the user types"),
+            "{answer}"
+        );
+        assert_eq!(rig.app.pane().view.key(), "browser");
+    }
+
+    #[test]
+    fn a_picture_s_escape_is_not_read_as_text() {
+        let rect = Rect::new(0, 0, 8, 1);
+        let mut buffer = ScreenBuffer::empty(rect);
+        buffer.set_string(0, 0, "ab", Style::new());
+        buffer[(2, 0)].set_symbol("\x1b]1337;File=inline=1:iVBORw0KGgo=\x07");
+        buffer.set_string(3, 0, "cd", Style::new());
+        assert_eq!(text_of(&buffer, rect), "ab cd");
     }
 
     #[test]

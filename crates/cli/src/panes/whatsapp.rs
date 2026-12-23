@@ -1110,7 +1110,7 @@ impl View for WhatsApp {
         Cmd::None
     }
 
-    fn on_paste(&mut self, text: &str) {
+    fn on_paste(&mut self, text: &str, _: &mut Shared) {
         match self.writing {
             true => self.draft.insert(text),
             false => self.search.insert(text),

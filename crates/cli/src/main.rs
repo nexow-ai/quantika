@@ -2,7 +2,9 @@
 
 mod alerts;
 mod app;
+mod blob;
 mod bots;
+mod browser;
 mod chart;
 mod claude;
 mod control;
@@ -14,6 +16,7 @@ mod grid;
 mod heat;
 mod keymap;
 mod keys;
+mod kwami;
 mod layout;
 mod media;
 mod modal;
@@ -28,6 +31,7 @@ mod term;
 mod theme;
 mod ui;
 mod usage;
+mod voice;
 mod welcome;
 mod widget;
 
@@ -93,6 +97,33 @@ const FRAME: Duration = Duration::from_millis(16);
 const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
 const CHANNEL_SIZE: usize = 32;
+/// quantika-cli's help: every command and how to use it.
+fn help() -> String {
+    format!(
+        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+        commands::BACKTEST_USAGE,
+        commands::SWEEP_USAGE,
+        commands::WALK_USAGE,
+        commands::MC_USAGE,
+        commands::LIVE_USAGE,
+        quantika_run::library::USAGE,
+        quantika_run::listings::TICKERS_USAGE,
+        quantika_run::listings::OPTIONS_USAGE,
+        quantika_run::listings::QUOTE_USAGE,
+        quantika_run::listings::SEARCH_USAGE,
+        quantika_run::world::ECONOMY_USAGE,
+        quantika_run::world::CURVES_USAGE,
+        quantika_run::world::NEWS_USAGE,
+        quantika_run::world::CALENDAR_USAGE,
+        quantika_run::tape::USAGE,
+        oanda::USAGE,
+        control::USAGE,
+        widget::USAGE,
+        keys::USAGE,
+        portfolio::USAGE
+    )
+}
+
 /// The commands. Any other first argument is the folder the app opens.
 const COMMANDS: [&str; 25] = [
     "app",
@@ -147,29 +178,7 @@ fn main() -> ExitCode {
             run(command, &rest)
         }
         Some("-h" | "--help" | "help") => {
-            println!(
-                "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
-                commands::BACKTEST_USAGE,
-                commands::SWEEP_USAGE,
-                commands::WALK_USAGE,
-                commands::MC_USAGE,
-                commands::LIVE_USAGE,
-                quantika_run::library::USAGE,
-                quantika_run::listings::TICKERS_USAGE,
-                quantika_run::listings::OPTIONS_USAGE,
-                quantika_run::listings::QUOTE_USAGE,
-                quantika_run::listings::SEARCH_USAGE,
-                quantika_run::world::ECONOMY_USAGE,
-                quantika_run::world::CURVES_USAGE,
-                quantika_run::world::NEWS_USAGE,
-                quantika_run::world::CALENDAR_USAGE,
-                quantika_run::tape::USAGE,
-                oanda::USAGE,
-                control::USAGE,
-                widget::USAGE,
-                keys::USAGE,
-                portfolio::USAGE
-            );
+            println!("{}", help());
             Ok(())
         }
         Some("-V" | "--version") => {
@@ -493,6 +502,7 @@ fn release_terminal() -> io::Result<()> {
         PopKeyboardEnhancementFlags,
         DisableBracketedPaste,
         DisableMouseCapture,
+        Print(media::PIXELS_OFF),
         Print(TITLE_POP)
     )
 }
@@ -535,6 +545,11 @@ fn event_loop(
         SetTitle(name.unwrap_or_else(|| "Quantika".into())),
         Print(folder)
     )?;
+    // The mouse in pixels, for browser panes: the app takes them as cells, as the welcome does.
+    let pixels = std::env::var_os(media::PIXEL_MOUSE).is_some();
+    if pixels {
+        execute!(stdout(), Print(media::PIXELS_ON))?;
+    }
     let _ = std::env::set_current_dir(&root);
     let mut app = App::new(root, catalog, tx.clone());
     // Not on the screen, which they'd scroll: in the footer.
@@ -591,9 +606,13 @@ fn event_loop(
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;
             }
-            app.needs_draw = false;
+            // Again, all of it, when the draw asked.
+            app.needs_draw = app.needs_clear;
             next_frame = Instant::now() + FRAME;
         }
+    }
+    if pixels {
+        execute!(stdout(), Print(media::PIXELS_OFF))?;
     }
     Ok(app.switch)
 }

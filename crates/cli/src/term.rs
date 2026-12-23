@@ -390,6 +390,25 @@ impl Term {
         }
     }
 
+    /// Asks the coding agent `text`, a line and Enter, only if it says it waits for one: never a
+    /// shell, nor an agent at work or at a prompt, where Enter would answer it.
+    pub fn tell(&mut self, text: &str) -> Result<(), String> {
+        if self.kind == Kind::Shell {
+            return Err("it's a shell, where a line runs anything: nothing is typed in it".into());
+        }
+        if !self.parser.callbacks().speaks {
+            return Err("this agent doesn't say when it waits, so nothing is typed in it".into());
+        }
+        match self.status() {
+            Status::Idle | Status::Done | Status::Error => {}
+            Status::Working => return Err("the agent is working: tell it once it's done".into()),
+            Status::Blocked => return Err("the agent waits for the user's answer".into()),
+        }
+        self.paste(&text.replace(['\r', '\n'], " "));
+        self.send(b"\r".to_vec());
+        Ok(())
+    }
+
     pub fn paste(&mut self, text: &str) {
         self.seen();
         // Removes control characters, so pasted text can't end the bracket early and run commands.
@@ -712,7 +731,12 @@ pub fn spawn(
     command.env_remove("TMUX");
     command.env_remove("TMUX_PANE");
     // A quantika-cli run in here is in this pane, not in the Quantika window.
-    for name in ["QUANTIKA_APP", "QUANTIKA_PANE", "QUANTIKA_FRESH"] {
+    for name in [
+        "QUANTIKA_APP",
+        "QUANTIKA_PANE",
+        "QUANTIKA_FRESH",
+        crate::media::PIXEL_MOUSE,
+    ] {
         command.env_remove(name);
     }
     // Nor the keys from the project's connections: an agent's shell never sees a secret.
@@ -893,7 +917,14 @@ impl Terminals {
 
     /// Starts `kind` in the project. Claude goes on with the conversation `saved`, or else
     /// starts one of its own. Returns its number.
-    pub fn start(&mut self, kind: Kind, saved: Option<&str>) -> Result<u64, String> {
+    /// Starts `kind`: Claude Code in its conversation `saved`, if there's one, and asked
+    /// `prompt` first, if given.
+    pub fn start(
+        &mut self,
+        kind: Kind,
+        saved: Option<&str>,
+        prompt: Option<&str>,
+    ) -> Result<u64, String> {
         let session = (kind == Kind::Claude).then(|| {
             (saved.filter(|id| crate::claude::is_id(id)))
                 .map_or_else(crate::claude::new_id, str::to_owned)
@@ -916,7 +947,7 @@ impl Terminals {
             claude,
             (id, resume),
             resume_last,
-            None,
+            prompt,
         );
         let mut term = spawn(command, kind, self.next_number, NEW_SIZE, self.tx.clone())?;
         term.session = session;

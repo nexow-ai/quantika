@@ -187,7 +187,7 @@ fn type_line(terms: &mut Terminals, number: u64, text: &str) {
 fn programs_run_apart_and_tell_when_they_end() {
     let (tx, rx) = mpsc::sync_channel(64);
     let mut terms = Terminals::new(std::env::temp_dir(), tx);
-    let first = terms.start(Kind::Shell, None).unwrap();
+    let first = terms.start(Kind::Shell, None, None).unwrap();
     let other = terms.start_in(Path::new("/")).unwrap();
     type_line(&mut terms, first, "echo $((40+2))");
     assert!(
@@ -293,6 +293,26 @@ fn a_program_shows_the_most_pressing_status_its_program_reports() {
         term.feed(format!("\x1b]7501;id={id}:state=working\x07").as_bytes());
     }
     assert_eq!(term.parser.callbacks().records.len(), MAX_RECORDS);
+}
+
+#[test]
+fn an_agent_is_told_a_line_only_once_it_says_it_waits_and_a_shell_never() {
+    let (input, sent) = mpsc::channel();
+    let mut term = fake_term(input);
+    let told = |term: &mut Term| term.tell("add\ntests").map_err(|why| why.to_string());
+    let refused = |term: &mut Term, why: &str| assert!(told(term).unwrap_err().contains(why));
+    refused(&mut term, "doesn't say");
+    term.feed(b"\x1b]7501;state=working\x07");
+    refused(&mut term, "working");
+    term.feed(b"\x1b]7501;state=blocked\x07");
+    refused(&mut term, "answer");
+    assert!(sent.try_recv().is_err(), "nothing typed yet");
+    term.feed(b"\x1b]7501;state=done\x07");
+    told(&mut term).unwrap();
+    let typed: Vec<u8> = sent.try_iter().flatten().collect();
+    assert_eq!(typed, b"add tests\r", "one line, then Enter");
+    term.kind = Kind::Shell;
+    refused(&mut term, "shell");
 }
 
 #[test]

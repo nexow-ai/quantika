@@ -36,6 +36,9 @@ pub const USAGE: &str = "app VERB …   drives the Quantika this terminal is in 
                                 shows KIND (chart, watchlist, widget, … as Alt+T lists them),
                                 as JSON describes it: open chart '{\"symbol\":\"SPY\"}'
     focus N | close N | zoom N | turn N | swap N M | split N SIDE [KIND]
+    tell N TEXT                 asks the coding agent in pane N TEXT, a line and Enter, once it
+                                says it waits: never a shell, nor an agent at work or at a prompt.
+                                open claude '{\"prompt\":\"…\"}' starts a new one on a job
   --json prints the answer as it came. A prompt for real money waits for the user, whatever
   is sent.";
 
@@ -232,6 +235,13 @@ pub fn request(args: &[String]) -> Result<Value, String> {
             })
         }
         "focus" | "close" | "zoom" | "turn" => json!({"verb": verb, "pane": number(0)?}),
+        "tell" => {
+            let text = rest
+                .get(1..)
+                .filter(|words| !words.is_empty())
+                .ok_or("tell it what?")?;
+            json!({"verb": verb, "pane": number(0)?, "text": text.join(" ")})
+        }
         "swap" => json!({"verb": verb, "pane": number(0)?, "with": number(1)?}),
         "split" => {
             let side = rest
@@ -263,6 +273,10 @@ mod tests {
                 json!({"verb": "keys", "keys": ["alt+m", "right", "enter"]}),
             ),
             ("focus 3", json!({"verb": "focus", "pane": 3})),
+            (
+                "tell 2 add tests",
+                json!({"verb": "tell", "pane": 2, "text": "add tests"}),
+            ),
             ("close 1", json!({"verb": "close", "pane": 1})),
             ("zoom 2", json!({"verb": "zoom", "pane": 2})),
             ("turn 2", json!({"verb": "turn", "pane": 2})),

@@ -181,6 +181,7 @@ const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
 const PORTFOLIO: Place = Kind("portfolio");
 const WHATSAPP: Place = Kind("whatsapp");
+const BROWSER: Place = Kind("browser");
 const TAPE: Place = Kind("tape");
 const STRATEGIES: Place = Kind("strategies");
 
@@ -254,11 +255,14 @@ pub const COMMANDS: &[Command] = &[
     open("Open an OANDA account", "account"),
     open("Open the portfolio: what the accounts hold", "portfolio"),
     open("Open WhatsApp: your chats, once your phone scans a QR code", "whatsapp"),
+    open("Open a browser: any web page or app, signed in between runs", "browser"),
     open("New terminal", "terminal").keyed("Alt+T 1"),
     open("New Claude Code", "claude").keyed("Alt+T 2"),
     open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
+    open("Kwami: an AI that knows and works Quantika", "kwami"),
+    keys("Kwami: talk, or stop listening", "Alt+K", Here, &[(Char('k'), ALT)]),
 
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "Ctrl+Shift+T", "tab"),
@@ -308,6 +312,15 @@ pub const COMMANDS: &[Command] = &[
     keys("Live: pick one of the project's bots to run", "b", LIVE, &[(Char('b'), NONE)]),
     keys("Live: keep the run as a bot of the project's", "w", LIVE, &[(Char('w'), NONE)]),
     keys("Widget: ask to run the project's widgets", "Enter", WIDGET, &[(Enter, NONE)]),
+    keys("Browser: type an address or a search", "F6", BROWSER, &[(F(6), NONE)]),
+    keys("Browser: load the page again", "F5", BROWSER, &[(F(5), NONE)]),
+    keys("Browser: back", "F7", BROWSER, &[(F(7), NONE)]),
+    keys("Browser: forward", "F8", BROWSER, &[(F(8), NONE)]),
+    keys("Browser: close the pop-up", "F4", BROWSER, &[(F(4), NONE)]),
+    keys("Browser: zoom in", "Alt+.", BROWSER, &[(Char('.'), ALT)]),
+    keys("Browser: zoom out", "Alt+,", BROWSER, &[(Char(','), ALT)]),
+    keys("Browser: the pages' own size", "Alt+0", BROWSER, &[(Char('0'), ALT)]),
+    keys("Browser: open the page in a Chrome window, for what can't sign in here", "F9", BROWSER, &[(F(9), NONE)]),
     keys("Widget globe: move over the Earth, or drag it", "← → ↑ ↓", WIDGET, &[(Left, NONE)]),
     keys("Widget globe: zoom in or out, or the wheel", "+ -", WIDGET, &[(Char('+'), NONE)]),
     keys("Widget globe: tip it toward the horizon", "t", WIDGET, &[(Char('t'), NONE)]),

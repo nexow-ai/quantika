@@ -64,8 +64,10 @@ pub struct Win {
     rows: Vec<Vec<vt100::Cell>>,
     cursor: Option<(u16, Cursor)>,
     focused: bool,
-    /// The mouse: the cell it's on, the button held, and the wheel's part of a step.
+    /// The mouse: the cell it's on, its pixel from the first cell's corner, the button held,
+    /// and the wheel's part of a step.
     at: (u16, u16),
+    pixel: (u32, u32),
     edge: Option<ResizeDirection>,
     held: Option<MouseButton>,
     wheel: f64,
@@ -159,6 +161,7 @@ impl Win {
             cursor: None,
             focused: true,
             at: (0, 0),
+            pixel: (0, 0),
             edge: None,
             held: None,
             wheel: 0.0,
@@ -423,13 +426,26 @@ impl Win {
         self.gl.show(&self.window, &self.canvas, from..to)
     }
 
-    /// Sends the tab in front what the mouse did, when it listens.
+    /// Sends the tab in front what the mouse did, when it listens: where, in cells, or in
+    /// pixels when it asked.
     fn report(&self, what: Mouse, mods: ModifiersState) {
-        let row = self.at.1.checked_sub(self.bar() as u16);
-        if let (Some(tab), Some(row)) = (self.front(), row)
-            && tab.screen().mouse_protocol_mode() != vt100::MouseProtocolMode::None
-        {
-            tab.send(keys::mouse(what, (self.at.0, row), mods));
+        let Some(tab) = self.front() else {
+            return;
+        };
+        if tab.screen().mouse_protocol_mode() == vt100::MouseProtocolMode::None {
+            return;
+        }
+        let bar = self.bar() as u16;
+        let at = match tab.said().pixel_mouse {
+            true => {
+                let top = u32::from(bar) * self.painter.cell.1;
+                let short = |pixels: u32| pixels.min(u16::MAX.into()) as u16;
+                (self.pixel.1.checked_sub(top)).map(|y| (short(self.pixel.0), short(y)))
+            }
+            false => self.at.1.checked_sub(bar).map(|row| (self.at.0, row)),
+        };
+        if let Some(at) = at {
+            tab.send(keys::mouse(what, at, mods));
         }
     }
 
@@ -449,10 +465,20 @@ impl Win {
             cell(to.x, left, self.painter.cell.0, columns),
             cell(to.y, top, self.painter.cell.1, rows),
         );
-        if at != self.at {
-            self.at = at;
+        let pixel = |at: f64, from: u32, size: u32, count: u16| {
+            let last = f64::from(size) * f64::from(count) - 1.0;
+            (at - f64::from(from)).clamp(0.0, last.max(0.0)) as u32
+        };
+        let pixel = (
+            pixel(to.x, left, self.painter.cell.0, columns),
+            pixel(to.y, top, self.painter.cell.1, rows),
+        );
+        let in_pixels = self.front().is_some_and(|tab| tab.said().pixel_mouse);
+        if at != self.at || (in_pixels && pixel != self.pixel) {
+            (self.at, self.pixel) = (at, pixel);
             self.report(Mouse::Move(self.held), mods);
         }
+        self.pixel = pixel;
     }
 
     /// A button went down or up. Returns what it was on, if that's the tabs' row.
