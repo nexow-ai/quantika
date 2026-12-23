@@ -1,10 +1,10 @@
 //! What the commands do, for the command line and the TUI alike.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use quantika_core::time::{DAY, MINUTE, civil_from_days, days_from_civil};
+use quantika_core::time::{DAY, HOUR, MINUTE, civil_from_days, days_from_civil};
 use quantika_core::time::{fmt_date, fmt_ts, now, parse_date};
 use quantika_core::{AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use quantika_data::binance::{self, Market};
@@ -122,6 +122,59 @@ pub fn fetch(
         fmt_date(series.first),
         fmt_date(series.last)
     ))
+}
+
+/// How long a series fetched is up to date, for [`fetch_many`].
+const UP_TO_DATE: Ts = 6 * HOUR;
+
+/// [`fetch`]es each of `symbols`, four at a time, each on a catalog of its own in `home`, and
+/// says how far it's got as each is done: those fetched in the last six hours are skipped.
+/// Returns how many failed.
+pub fn fetch_many(
+    home: &std::path::Path,
+    symbols: &[&str],
+    interval: Interval,
+) -> Result<usize, String> {
+    let next = AtomicUsize::new(0);
+    let (done, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let total = symbols.len();
+    let one = |catalog: &Catalog, symbol: &str| -> Result<String, String> {
+        let (venue, bare) = split_symbol(symbol)?;
+        if let Some((id, _)) = catalog.instrument(bare, venue).map_err(text)?
+            && let Some(series) = catalog.series_of(id, interval).map_err(text)?
+            && now() - series.updated_at < UP_TO_DATE
+        {
+            return Ok(format!("{symbol} {}: up to date", interval.name()));
+        }
+        fetch(catalog, symbol, interval, None)
+    };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4.min(total))
+            .map(|_| {
+                scope.spawn(|| -> Result<(), String> {
+                    let catalog = Catalog::open(home).map_err(text)?;
+                    while let Some(symbol) = symbols.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let said = one(&catalog, symbol);
+                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        match said {
+                            Ok(said) => println!("[{n}/{total}] {said}"),
+                            Err(err) => {
+                                failed.fetch_add(1, Ordering::Relaxed);
+                                eprintln!("[{n}/{total}] {symbol}: {err}");
+                            }
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        (workers.into_iter()).try_for_each(|worker| {
+            worker
+                .join()
+                .unwrap_or_else(|_| Err("a fetch failed".into()))
+        })
+    })?;
+    Ok(failed.into_inner())
 }
 
 /// Brings `given`'s trades from `from` to `to`, a day at a time, into its recorded ticks, from

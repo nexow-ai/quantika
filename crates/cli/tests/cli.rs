@@ -297,6 +297,22 @@ fn what_a_venue_does_not_have_is_said_without_asking_it() {
         ),
         (&["news", "--region", "XX"], "no region XX"),
         (&["calendar", "--impact", "huge"], "low, medium or high"),
+        (
+            &["fetch", "--library", "nfts"],
+            "no category nfts: there are indices",
+        ),
+        (
+            &["fetch", "--library", "stocks", "SPY"],
+            "takes its symbols from the library",
+        ),
+        (
+            &["fetch", "--library", "stocks", "--region", "XX"],
+            "the library has no stocks of XX",
+        ),
+        (
+            &["fetch", "SPY", "--region", "US"],
+            "--region goes with --library",
+        ),
     ] {
         let err = stderr(&cli(&home, args));
         assert!(err.contains(why), "{args:?}: {err}");

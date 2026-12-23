@@ -45,6 +45,7 @@ use crossterm::style::Print;
 use crossterm::terminal::SetTitle;
 use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
+use quantika_data::library::{self, Category};
 use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
 use quantika_run::{catalog, commands, live, say};
 use serde_json::json;
@@ -57,6 +58,9 @@ const USAGE: &str = "usage:
                                 Yahoo's SPY, or binance:BTCUSDT, binance-usdm:BTCUSDT,
                                 hyperliquid:BTC, deribit:BTC-PERPETUAL, dex:solana:POOL,
                                 alpaca:SPY, oanda:EUR_USD, ibkr:SPY
+  quantika-cli fetch --library CATEGORY [--region R] [--interval 1d]
+                                a category of the library's, or a region of it, four at a time:
+                                those fetched in the last six hours are skipped
   quantika-cli fetch SYMBOL… --ticks --from YYYY-MM-DD [--to YYYY-MM-DD]
                                 Binance's trades of each day, to replay
   quantika-cli ls [--json]       the series stored
@@ -209,13 +213,41 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             let mut words = args.iter();
             while let Some(word) = words.next() {
                 match word.as_str() {
-                    "--interval" | "--from" | "--to" => drop(words.next()),
+                    "--interval" | "--from" | "--to" | "--library" | "--region" => {
+                        words.next();
+                    }
                     "--ticks" => {}
                     flag if flag.starts_with("--") => {
                         return Err(format!("fetch has no option {flag}"));
                     }
                     symbol => symbols.push(symbol),
                 }
+            }
+            if let Some(key) = option(args, "--library") {
+                if ticks || from.is_some() || !symbols.is_empty() {
+                    return Err("fetch --library takes its symbols from the library, whole".into());
+                }
+                let category = Category::from_key(key).ok_or_else(|| {
+                    let keys: Vec<_> = Category::ALL.iter().map(|c| c.key()).collect();
+                    format!("no category {key}: there are {}", keys.join(", "))
+                })?;
+                let region = option(args, "--region");
+                let symbols: Vec<&str> = (library::search(Some(category), region, ""))
+                    .map(|market| market.symbol)
+                    .collect();
+                if symbols.is_empty() {
+                    return Err(format!(
+                        "the library has no {key} of {}",
+                        region.unwrap_or("")
+                    ));
+                }
+                return match commands::fetch_many(catalog()?.home(), &symbols, interval)? {
+                    0 => Ok(()),
+                    n => Err(format!("{n} of {} fetch(es) failed", symbols.len())),
+                };
+            }
+            if option(args, "--region").is_some() {
+                return Err("--region goes with --library".into());
             }
             if symbols.is_empty() {
                 return Err("fetch which symbols?".into());
