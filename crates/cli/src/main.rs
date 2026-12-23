@@ -573,7 +573,10 @@ fn event_loop(
             if std::mem::take(&mut app.needs_clear) {
                 forget(terminal)?;
             }
-            let frame = terminal.draw(|frame| app.draw(frame))?;
+            let frame = terminal.draw(|frame| {
+                app.draw(frame);
+                ui::mark_flags(frame.buffer_mut());
+            })?;
             app.answer(frame.buffer);
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;

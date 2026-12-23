@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::{Constraint, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -225,6 +226,18 @@ pub fn block(title: impl Into<Line<'static>>) -> Block<'static> {
         .title(title)
 }
 
+/// Marks each flag's second cell, which ratatui otherwise takes for a blank one: a terminal that
+/// keeps one of a flag's two letters in each of its cells, as Quantika's window does, is then sent
+/// that cell again once the flag is gone, or it would go on drawing a lone letter.
+pub fn mark_flags(buffer: &mut Buffer) {
+    let letter = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
+    for at in 1..buffer.content.len() {
+        if buffer.content[at - 1].symbol().starts_with(letter) {
+            buffer.content[at].set_diff_option(CellDiffOption::Skip);
+        }
+    }
+}
+
 pub fn direction_color(change: f64) -> Color {
     if change > 0.0 {
         RISE
@@ -238,6 +251,21 @@ pub fn direction_color(change: f64) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flag_s_second_cell_is_sent_again_once_the_flag_is_gone() {
+        let area = Rect::new(0, 0, 6, 1);
+        let mut flag = Buffer::empty(area);
+        flag.set_string(0, 0, "🇯🇵 JP", Style::new());
+        mark_flags(&mut flag);
+        let blank = Buffer::empty(area);
+        let sent: Vec<u16> = flag.diff(&blank).iter().map(|(x, _, _)| *x).collect();
+        assert!(sent.starts_with(&[0, 1]), "{sent:?}");
+        // Nor is it sent while the flag stays.
+        let mut again = flag.clone();
+        mark_flags(&mut again);
+        assert!(flag.diff(&again).is_empty());
+    }
 
     #[test]
     fn a_narrow_table_drops_columns_and_never_cuts_a_number() {
