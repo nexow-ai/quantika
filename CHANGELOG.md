@@ -4,6 +4,22 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.31.0](https://github.com/nexow-ai/quantika/compare/v0.30.0...v0.31.0) (2026-12-23)
+
+### Features
+
+* **cli:** draw GeoJSON on a 3D globe in widgets ([76d5d36](https://github.com/nexow-ai/quantika/commit/76d5d363189212a77f9cd3b7371121f0db912731))
+* **data:** fetch map tiles from EOX::Maps and keep them on disk ([9ac5c85](https://github.com/nexow-ai/quantika/commit/9ac5c8502c6dc8b8918a3d99f08acb4a62e7afbb))
+* **site:** show the tape and the Rates & Macro example on the homepage ([c9ab6d9](https://github.com/nexow-ai/quantika/commit/c9ab6d94c07488dad73562a6a4d0dac9476d44ed))
+
+### Code Refactoring
+
+* **cli:** wake the app for a spin with a ticker of its own ([45ce8cb](https://github.com/nexow-ai/quantika/commit/45ce8cb7a7c2365088ea9823d4807e63d8469429))
+
+### Documentation
+
+* describe the globe widget in the README ([117847a](https://github.com/nexow-ai/quantika/commit/117847ac4057918927d570ad4273c08039a8cd6b))
+
 ## [0.31.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.31.0-dev.1...v0.31.0-dev.2) (2026-12-23)
 
 ### Features
