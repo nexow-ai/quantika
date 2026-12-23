@@ -12,6 +12,7 @@ import theme from '../assets/app-theme.webp';
 import rates from '../assets/app-rates.webp';
 import tape from '../assets/app-tape.webp';
 import logo from '../../../assets/brand/logo-dark.svg?url';
+import logoLight from '../../../assets/brand/logo-light.svg?url';
 import cube from '../../../assets/brand/icon.svg?url';
 import { GITHUB, INSTALL, facts } from '../lib/facts.ts';
 import { icon, type Icon } from '../lib/icons.ts';
@@ -113,7 +114,7 @@ const footer = facts.footer.join('|');
   <div class="cross" id="cross" hidden></div>
   <div class="sky">
     <p class="boot" aria-hidden="true"><span id="boot"></span><em class="cursor"></em></p>
-    <h1 class="title"><img src={logo} alt="Quantika" width="760" height="152"></h1>
+    <h1 class="title"><img src={logo} alt="Quantika" width="760" height="152"><img src={logoLight} alt="Quantika" width="760" height="152"></h1>
     <p class="lede">The low-latency engine for algorithmic and agentic trading.</p>
     <p class="sub">Research, backtest, replay ticks and trade live through <b>one event loop</b>, in Rust, on your own machine. Market making, portfolios, derivatives and risk, with <b>Claude Code</b> and {AGENTS} more coding agents beside the charts. Behind this text: Binance’s BTCUSDT book, live.</p>
   </div>
@@ -230,8 +231,8 @@ const footer = facts.footer.join('|');
       <div class="code" data-lang="sh"><pre><code id="cmd"></code></pre></div>
     </div>
     <div class="plots">
-      <div class="plot"><b class="ptitle">price · fast · slow · long</b><span class="legend"><span style="color:#a8acb1"><i></i>close</span><span style="color:#5be9f5"><i></i>fast</span><span style="color:#51555c"><i></i>slow</span></span><canvas id="p-price" style="--h:190px"></canvas></div>
-      <div class="plot"><b class="ptitle">equity</b><span class="legend"><span style="color:#5be9f5"><i></i>sma_cross</span><span style="color:#51555c"><i></i>buy &amp; hold</span></span><canvas id="p-equity" style="--h:150px"></canvas></div>
+      <div class="plot"><b class="ptitle">price · fast · slow · long</b><span class="legend"><span style="color:var(--steel-2)"><i></i>close</span><span style="color:var(--accent)"><i></i>fast</span><span style="color:var(--steel-4)"><i></i>slow</span></span><canvas id="p-price" style="--h:190px"></canvas></div>
+      <div class="plot"><b class="ptitle">equity</b><span class="legend"><span style="color:var(--accent)"><i></i>sma_cross</span><span style="color:var(--steel-4)"><i></i>buy &amp; hold</span></span><canvas id="p-equity" style="--h:150px"></canvas></div>
       <div class="plot"><b class="ptitle">drawdown</b><canvas id="p-dd" style="--h:90px"></canvas></div>
       <div class="mtable" id="metrics"></div>
       <p class="note">Gray beside each figure: buy and hold on the same path.</p>
