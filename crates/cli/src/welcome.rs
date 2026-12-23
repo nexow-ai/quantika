@@ -511,7 +511,15 @@ impl Welcome {
                 )
             }
             Row::Folder(path, _) => return Break(Some(path.clone())),
-            Row::New(path) => (path.clone(), start_project(path)),
+            Row::New(path) => {
+                let started = start_project(path).and_then(|()| {
+                    // Not one empty pane: the markets, a chart and the news.
+                    let root = path.canonicalize()?;
+                    let dashboard = examples::session_of(&root, examples::dashboard());
+                    session::save(&self.config, &root, &dashboard)
+                });
+                (path.clone(), started)
+            }
             Row::Nothing | Row::More(_) => return Continue(()),
         };
         match made {

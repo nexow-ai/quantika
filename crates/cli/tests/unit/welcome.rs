@@ -177,6 +177,11 @@ fn the_first_time_it_asks_where_projects_go_and_new_ones_go_there() {
     assert!(Path::new(example).is_file(), "{example}");
     let claude = fs::read_to_string(folder.join("my algo/CLAUDE.md")).unwrap();
     assert_eq!(claude, "@AGENTS.md\n");
+    // Not one empty pane: the markets, a chart and the news.
+    let session = fs::read(session::file(&config, &folder.join("my algo"))).unwrap();
+    let session: serde_json::Value = serde_json::from_slice(&session).unwrap();
+    assert_eq!(session["layout"], examples::dashboard());
+
     // The next time it doesn't ask, and lists it, then the examples.
     // Typed, an example matches by its name, not its folder's path.
     let mut welcome = Welcome::new(home.clone(), config.clone(), Some(folder.clone()));
@@ -194,7 +199,7 @@ fn the_first_time_it_asks_where_projects_go_and_new_ones_go_there() {
     let examples = || (examples::EXAMPLES.iter()).map(|example| examples::path(&folder, example));
     let mut welcome = Welcome::new(home.clone(), config.clone(), Some(folder.clone()));
     assert!(!welcome.asking);
-    let mut rows = vec![Row::Folder(folder.join("my algo"), "project")];
+    let mut rows = vec![Row::Folder(folder.join("my algo"), "recent")];
     rows.extend(examples().map(|path| Row::Folder(path, "example")));
     assert_eq!(welcome.rows, rows);
     let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);

@@ -58,6 +58,19 @@ fn pane(kind: &str, state: Value) -> Value {
     pane
 }
 
+/// What a project started from the welcome shows: the markets, a chart and the news.
+pub fn dashboard() -> Value {
+    across(
+        0.45,
+        markets("indices", "US", "list"),
+        down(
+            0.6,
+            chart("^GSPC", "1d", true),
+            pane("news", json!({"topic": "world"})),
+        ),
+    )
+}
+
 /// Quant Lab's sweep and Monte Carlo: sma_cross over SPY and QQQ, once their bars have come.
 const SWEEP: &str = "sma_cross --symbols SPY,QQQ fast=5,10,20,30,40 slow=50,100,150,200,250";
 const PATHS: &str = "sma_cross --symbols SPY,QQQ --paths 2000";
