@@ -64,7 +64,7 @@ async function type(set: (text: string) => void, text: string, ms = 40) {
 const WATCH: (string | [string, string, number])[] = [
   '∑ Indices', ['SP500', '6,912.40', 0.0041], ['NASDAQ', '23,118.7', 0.0072], ['DAX', '24,301.5', -0.0008], ['NIKKEI', '49,870.1', 0.0153],
   '≋ Volatility', ['VIX', '15.82', -0.0412],
-  '% Rates', ['US10Y', '4.1320', -0.0062],
+  '% Bonds & rates', ['US10Y', '4.1320', -0.0062],
   '↔ Currencies', ['EURUSD', '1.1712', -0.0021], ['USDJPY', '149.870', 0.0034],
   '◆ Metals', ['GOLD', '4,182.30', -0.0091],
   'ϟ Energy', ['WTI', '66.840', 0.0117],
