@@ -225,13 +225,14 @@ pub fn tickers() -> Result<Vec<Ticker>, String> {
         all.extend(parse_tickers(&summary(currency, "future")?));
     }
     let now = now() / MS;
+    // Without them when Deribit has them switched off, as it does now and then: the futures stay.
     for coin in VOLATILITIES {
         let json = get(&format!(
             "get_volatility_index_data?currency={coin}&resolution=3600\
              &start_timestamp={}&end_timestamp={now}",
             now - DAY / MS
-        ))?;
-        all.extend(volatility_ticker(coin, &json));
+        ));
+        all.extend(json.ok().and_then(|json| volatility_ticker(coin, &json)));
     }
     Ok(all)
 }

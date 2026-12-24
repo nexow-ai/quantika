@@ -21,6 +21,7 @@ pub mod tiles;
 pub mod ws;
 pub mod yahoo;
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -174,6 +175,48 @@ fn text(args: &[&str], from: &str) -> std::result::Result<String, String> {
     let out = curl_out(&[&["-fL", "--compressed"], args].concat())
         .map_err(|err| format!("{from}: {err}"))?;
     Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The text at `path`, if it's younger than `fresh`; else `fetch`'s, kept there. If `fetch`
+/// fails, an older copy will do. Only what `readable` takes is kept, so an error page a source
+/// sends now and then never takes the place of the last good copy.
+pub(crate) fn cached(
+    path: &Path,
+    fresh: std::time::Duration,
+    fetch: impl FnOnce() -> std::result::Result<String, String>,
+    readable: impl Fn(&str) -> std::result::Result<(), String>,
+) -> std::result::Result<String, String> {
+    let age = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .map(|at| {
+            std::time::SystemTime::now()
+                .duration_since(at)
+                .unwrap_or_default()
+        });
+    let kept = || (std::fs::read_to_string(path).ok()).filter(|text| readable(text).is_ok());
+    if age.as_ref().is_ok_and(|age| *age < fresh)
+        && let Some(text) = kept()
+    {
+        return Ok(text);
+    }
+    let fetched = fetch().and_then(|text| readable(&text).map(|()| text));
+    match fetched {
+        Ok(text) => {
+            // Kept for next time, if it can be: if not, it's asked for again. Written whole
+            // beside it, then put in its place, so a reader never finds half of it.
+            if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+                let part = dir.join(format!(".{}.{}.part", name.display(), std::process::id()));
+                let kept = std::fs::create_dir_all(dir)
+                    .and_then(|()| std::fs::write(&part, &text))
+                    .and_then(|()| std::fs::rename(&part, path));
+                if kept.is_err() {
+                    let _ = std::fs::remove_file(&part);
+                }
+            }
+            Ok(text)
+        }
+        Err(err) => kept().ok_or(err),
+    }
 }
 
 /// `text`'s rows of fields, split at `sep`: a quoted field may hold it, a line break, or `""` for
@@ -363,6 +406,53 @@ pub(crate) fn next_poll(now: Ts, period: Ts, after: [Ts; 2]) -> Ts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_copy_is_used_and_a_stale_one_when_nothing_else_is() {
+        let dir = std::env::temp_dir().join(format!("quantika-cached-{}", std::process::id()));
+        let path = dir.join("calendar.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let hour = std::time::Duration::from_secs(3600);
+        let failed = || Err("offline".to_owned());
+        let any = |_: &str| Ok(());
+        assert_eq!(cached(&path, hour, failed, any), Err("offline".into()));
+        assert_eq!(
+            cached(&path, hour, || Ok("one".into()), any),
+            Ok("one".into())
+        );
+        assert_eq!(
+            cached(&path, hour, || Ok("two".into()), any),
+            Ok("one".into())
+        );
+        assert_eq!(
+            cached(&path, std::time::Duration::ZERO, || Ok("two".into()), any),
+            Ok("two".into())
+        );
+        assert_eq!(
+            cached(&path, std::time::Duration::ZERO, failed, any),
+            Ok("two".into())
+        );
+        // An error page in place of the answer: never kept, and the last good copy serves.
+        let words = |text: &str| match text.chars().all(char::is_alphabetic) {
+            true => Ok(()),
+            false => Err("not words".to_owned()),
+        };
+        let page = || Ok("<html>503</html>".to_owned());
+        assert_eq!(
+            cached(&path, std::time::Duration::ZERO, page, words),
+            Ok("two".into())
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+        std::fs::write(&path, "<html>").unwrap();
+        assert_eq!(cached(&path, hour, page, words), Err("not words".into()));
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|f| f.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no part file left: {names:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn every_source_s_dates_are_read() {
         use quantika_core::time::parse_date;
