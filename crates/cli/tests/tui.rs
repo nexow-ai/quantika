@@ -852,7 +852,15 @@ fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
     tui.sees("Real money: type yes to let a terminal run quantika-cli live sma_cross");
     tui.send(ESC)
         .sees("not let to run: the user didn't type yes in Quantika");
-    // Outside Quantika's terminals, the user ran it themselves: nothing to ask.
+    // Unsetting the variable doesn't skip it: the app sees the command is one of its own.
+    tui.send(&format!(
+        "clear; env -u QUANTIKA_SOCKET {live} --max-drawdown 5 </dev/null"
+    ))
+    .send(ENTER);
+    tui.sees("Real money: type yes to let a terminal run quantika-cli live sma_cross");
+    tui.send(ESC)
+        .sees("not let to run: the user didn't type yes in Quantika");
+    // Without the variable, `app` commands don't know which Quantika to drive.
     tui.send("clear; unset QUANTIKA_SOCKET; $q app state")
         .send(ENTER);
     tui.sees("QUANTIKA_SOCKET isn't set");
