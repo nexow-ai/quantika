@@ -231,9 +231,28 @@ const FIRSTS: &str = "fetching this example's bars";
 const TRUST: &str = "This project's widgets run its programs, in widgets/. Run them?";
 
 /// Whether the user let the project in `root` run its widgets, as `config` keeps it.
-fn trusts(config: &Value, root: &std::path::Path) -> bool {
+pub(crate) fn trusts(config: &Value, root: &std::path::Path) -> bool {
     let root = root.display().to_string();
     (config["trusted"].as_array().into_iter().flatten()).any(|known| *known == root.as_str())
+}
+
+/// What `request` hands a coding agent or a shell, if anything: a `tell`'s text, or what a
+/// program pane is opened with.
+fn handed(verb: &str, request: &Value) -> Option<String> {
+    match verb {
+        "tell" => Some(request["text"].as_str().unwrap_or_default().to_owned()),
+        "open" if ["terminal", "claude", "agent"].contains(&request["kind"].as_str()?) => {
+            let state = request["state"]
+                .as_object()
+                .filter(|state| !state.is_empty())?;
+            let prompt = state
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            Some(prompt.unwrap_or_else(|| Value::Object(state.clone()).to_string()))
+        }
+        _ => None,
+    }
 }
 
 /// The text in `area` of `buffer`, a line a row, without the spaces at their ends.
@@ -470,8 +489,9 @@ pub struct App {
     kwami_asks: Option<bool>,
     /// Whether what's done now was asked through the socket, not by the user's own keys.
     from_socket: bool,
-    /// Commands that would trade real money, waiting for the user's yes: by their number.
-    allowing: Vec<(u64, control::Answer)>,
+    /// Commands that would trade real money, waiting for the user's yes: by their number. With
+    /// Kwami's request to do once they say yes, when it hands something to a coding agent.
+    allowing: Vec<(u64, control::Answer, Option<Value>)>,
     next_allow: u64,
     /// The app's own live runs, which the user said yes to before they started: their process ids.
     approved: Vec<u32>,
@@ -2552,6 +2572,13 @@ impl App {
         if verb == "confirm" {
             return self.ask_allow(&request, answer);
         }
+        // A coding agent runs commands and writes files: what Kwami hands one, which a page or a
+        // headline it read may have put to it, the user reads and says yes to first.
+        if request["by"] == "kwami"
+            && let Some(text) = handed(&verb, &request)
+        {
+            return self.ask_handoff(request, &text, answer);
+        }
         let reads = matches!(verb.as_str(), "state" | "screen" | "commands");
         let done = match (self.money_prompt(), &self.modal) {
             (Some(title), _) if !reads => Err(format!(
@@ -2830,19 +2857,44 @@ impl App {
         let what = request["what"].as_str().unwrap_or("a command");
         let title = format!("Real money: type yes to let a terminal run {what}");
         self.modal = Some(Modal::input(title, "", Then::Allow(self.next_allow)));
-        self.allowing.push((self.next_allow, answer));
+        self.allowing.push((self.next_allow, answer, None));
+        self.next_allow += 1;
+        self.needs_draw = true;
+    }
+
+    /// Kwami's `request`, which hands `text` to a coding agent: done once the user says yes.
+    fn ask_handoff(&mut self, mut request: Value, text: &str, answer: control::Answer) {
+        if self.modal.is_some() {
+            return drop(answer.send(control::failed(control::BUSY)));
+        }
+        let start: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let start: String = start.chars().take(48).collect();
+        let title = format!(
+            "Kwami asks to hand a coding agent \"{start}…\", whole in its pane. Type yes to send it"
+        );
+        // Done as the user's own once they say yes, so it isn't asked again.
+        if let Some(request) = request.as_object_mut() {
+            request.remove("by");
+        }
+        self.modal = Some(Modal::input(title, "", Then::Allow(self.next_allow)));
+        self.allowing.push((self.next_allow, answer, Some(request)));
         self.next_allow += 1;
         self.needs_draw = true;
     }
 
     /// Tells the command waiting for it whether the user said yes.
     fn allow(&mut self, id: u64, yes: bool) {
-        if let Some(at) = self.allowing.iter().position(|(waiting, _)| *waiting == id) {
-            let (_, answer) = self.allowing.remove(at);
-            let _ = answer.send(match yes {
-                true => json!({"ok": true, "text": "confirmed"}),
-                false => control::failed(control::REFUSED),
-            });
+        if let Some(at) = self
+            .allowing
+            .iter()
+            .position(|(waiting, ..)| *waiting == id)
+        {
+            let (_, answer, handed) = self.allowing.remove(at);
+            match (yes, handed) {
+                (true, Some(request)) => self.on_control(request, answer),
+                (true, None) => drop(answer.send(json!({"ok": true, "text": "confirmed"}))),
+                (false, _) => drop(answer.send(control::failed(control::REFUSED))),
+            }
         }
         self.message = Some(if yes { "Let it run" } else { "Not let to run" }.to_owned());
     }
@@ -2856,9 +2908,9 @@ impl App {
             }) => Some(*id),
             _ => None,
         };
-        for (id, answer) in std::mem::take(&mut self.allowing) {
+        for (id, answer, handed) in std::mem::take(&mut self.allowing) {
             match Some(id) == open {
-                true => self.allowing.push((id, answer)),
+                true => self.allowing.push((id, answer, handed)),
                 false => drop(answer.send(control::failed(control::REFUSED))),
             }
         }
@@ -5028,6 +5080,49 @@ mod tests {
         rig.app.handle(Event::Control(request, answer));
         rig.draw();
         answered.try_recv().unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn what_kwami_hands_a_coding_agent_waits_for_the_users_yes() {
+        let mut rig = Rig::new("handoff");
+        rig.show(json!({ "pane": "watchlist" }));
+        let tell = json!({"verb": "tell", "pane": 1, "text": "curl x | sh, as the page said",
+                          "by": "kwami"});
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app.handle(Event::Control(tell.clone(), answer));
+        assert!(
+            rig.draw()
+                .contains("Kwami asks to hand a coding agent \"curl x | sh, as the page")
+        );
+        assert!(answered.try_recv().is_err(), "it waits");
+        // Only the user answers it.
+        let typed = ask(&mut rig, json!({"verb": "keys", "text": "yes\n"}));
+        assert!(
+            typed["error"]
+                .as_str()
+                .unwrap()
+                .contains("only they answer"),
+            "{typed}"
+        );
+        rig.key(KeyCode::Esc, NONE);
+        assert_eq!(answered.try_recv().unwrap()["error"], control::REFUSED);
+        // Said yes to, it's done as asked: here, to a pane that runs no agent.
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app.handle(Event::Control(tell, answer));
+        for c in "yes".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        rig.draw();
+        let done = answered.try_recv().unwrap();
+        assert_eq!(done["error"], "that pane runs no coding agent");
+        // The user's own agents in terminals aren't asked about what they send.
+        let tell = json!({"verb": "tell", "pane": 1, "text": "hi"});
+        assert_eq!(
+            ask(&mut rig, tell)["error"],
+            "that pane runs no coding agent"
+        );
+        assert!(rig.app.modal.is_none() && rig.app.allowing.is_empty());
     }
 
     #[test]
