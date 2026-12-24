@@ -2026,6 +2026,27 @@ fn alerts_show_how_far_their_prices_are_and_when_they_fired() {
     let mut pane = rig.open(json!({"pane": "alerts"}));
     let shown = rig.rows(&mut pane, 90, 12).join("\n");
     assert!(shown.contains("a adds an alert"), "{shown}");
+    // With none, round prices near the watched ones, which Enter asks to add.
+    let squeezed: Vec<String> = (shown.lines())
+        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    for row in [
+        "SPY over 103.00 100.00 +3.00% away",
+        "SPY under 97.00 100.00 -3.00% away",
+    ] {
+        assert!(
+            squeezed.iter().any(|shown| shown.contains(row)),
+            "{row}:\n{shown}"
+        );
+    }
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::AskAlert(Some(text)) if text == "SPY > 103.00")
+    );
+    rig.press(&mut pane, KeyCode::Down);
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::AskAlert(Some(text)) if text == "SPY < 97.00")
+    );
+    rig.press(&mut pane, KeyCode::Home);
     let catalog = &rig.shared.catalog;
     catalog.add_alert("NOPE", None, 5.0).unwrap();
     catalog.add_alert("EURUSD=X", Some(false), 1.0725).unwrap();

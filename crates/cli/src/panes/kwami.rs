@@ -1,6 +1,7 @@
 //! Kwami: its blob, the conversation, and a line to write to it. A project's Kwami panes share
 //! one Kwami, which ends with the last of them.
 
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -30,6 +31,8 @@ pub struct Kwami {
     input: LineInput,
     /// How many lines it's scrolled up from the newest.
     scroll: usize,
+    /// What it suggests asking, which ↑ and ↓ fill in.
+    asks: Vec<String>,
     since: Instant,
     /// What wakes the app to draw the blob moving.
     _ticker: Ticker,
@@ -52,10 +55,32 @@ impl Kwami {
             pictures: Pictures::default(),
             input: LineInput::default(),
             scroll: 0,
+            asks: try_asking(&shared.root),
             since: Instant::now(),
             _ticker: Ticker::start(&shared.tx),
         }
     }
+}
+
+/// Asked of Kwami where the project suggests nothing.
+const ASKS: [&str; 3] = [
+    "What moved most today across markets, and why?",
+    "Backtest sma_cross on QQQ since 2020 and open the run",
+    "Open a chart of gold beside a tape of bitcoin",
+];
+
+/// Three things to ask: the project's own, under "Try asking:" in its AGENTS.md, then Quantika's.
+fn try_asking(root: &Path) -> Vec<String> {
+    let rules = std::fs::read_to_string(root.join("AGENTS.md")).unwrap_or_default();
+    let mut lines = rules
+        .lines()
+        .skip_while(|line| line.trim() != "Try asking:")
+        .skip(1);
+    let own = (lines.by_ref())
+        .skip_while(|line| line.trim().is_empty())
+        .map_while(|line| line.trim().strip_prefix("- "))
+        .map(str::to_owned);
+    own.chain(ASKS.map(str::to_owned)).take(3).collect()
 }
 
 /// `text` in lines of at most `width` columns, broken between words where it can.
@@ -154,8 +179,9 @@ impl View for Kwami {
         said.extend(talk.live.iter().cloned());
         if said.is_empty() {
             let hello = "Ask Kwami about markets, your project or Quantika, or to open and run \
-                         things for you.";
+                         things for you. ↑ fills in one of these:";
             said.push(Said::Step(hello.into()));
+            said.extend(self.asks.iter().map(|ask| Said::Step(format!("  {ask}"))));
         }
         if talk.busy && !matches!(talk.live.last(), Some(Said::Kwami(_))) {
             said.push(Said::Step("…".into()));
@@ -201,6 +227,22 @@ impl View for Kwami {
                 self.brain.forget();
                 return Cmd::Say("Kwami starts a new conversation.".into());
             }
+            // A suggestion, in place of nothing or another.
+            KeyCode::Up | KeyCode::Down
+                if !self.asks.is_empty()
+                    && (self.input.text().is_empty()
+                        || self.asks.iter().any(|ask| ask == self.input.text())) =>
+            {
+                let len = self.asks.len();
+                let shown = self.asks.iter().position(|ask| ask == self.input.text());
+                let at = match (key.code, shown) {
+                    (KeyCode::Up, None) => 0,
+                    (KeyCode::Up, Some(at)) => (at + 1) % len,
+                    (_, None) => len - 1,
+                    (_, Some(at)) => (at + len - 1) % len,
+                };
+                self.input = LineInput::new(&self.asks[at]);
+            }
             KeyCode::PageUp => self.scroll += 5,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(5),
             _ => {
@@ -223,6 +265,20 @@ impl View for Kwami {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_suggests_the_project_s_own_asks_then_quantika_s() {
+        let root = std::env::temp_dir().join(format!("quantika-asks-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(try_asking(&root), ASKS, "with no AGENTS.md");
+        let rules = "# Rules\n\nTry asking:\n\n- Which basket did best?\n- Sweep its weights\n\n## More\n- not this\n";
+        std::fs::write(root.join("AGENTS.md"), rules).unwrap();
+        assert_eq!(
+            try_asking(&root),
+            ["Which basket did best?", "Sweep its weights", ASKS[0]]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn words_wrap_between_them_and_a_long_one_is_broken() {
