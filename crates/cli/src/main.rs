@@ -29,6 +29,7 @@ mod skills;
 mod surface;
 mod term;
 mod theme;
+mod tools;
 mod ui;
 mod usage;
 mod voice;
@@ -100,7 +101,7 @@ const CHANNEL_SIZE: usize = 32;
 /// quantika-cli's help: every command and how to use it.
 fn help() -> String {
     format!(
-        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
         commands::BACKTEST_USAGE,
         commands::SWEEP_USAGE,
         commands::WALK_USAGE,
@@ -119,13 +120,14 @@ fn help() -> String {
         oanda::USAGE,
         control::USAGE,
         widget::USAGE,
+        tools::USAGE,
         keys::USAGE,
         portfolio::USAGE
     )
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 25] = [
+const COMMANDS: [&str; 26] = [
     "app",
     "bars",
     "fetch",
@@ -151,6 +153,7 @@ const COMMANDS: [&str; 25] = [
     "calendar",
     "portfolio",
     "widget",
+    "tool",
 ];
 
 fn main() -> ExitCode {
@@ -297,6 +300,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "app" => control::command(args),
         "bars" => bars(args),
         "widget" => widget::command(args),
+        "tool" => tools::command(args),
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
         "library" => quantika_run::library::run(args),
