@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use quantika_core::time::{DAY, fmt_ts};
 use quantika_core::{Bar, Instrument, InstrumentId, Ts};
-use quantika_data::{default_home, note};
+use quantika_data::{default_home, note, quoted};
 use quantika_engine::{Ctx, Report, Strategy};
 use serde_json::{Value, json};
 use sha3::{Digest, Sha3_256};
@@ -361,9 +361,9 @@ fn cut(text: &str) -> String {
 fn ask(body: &str) -> Result<String, String> {
     let auth = auth()?;
     let config = format!(
-        "header = \"{}\"\nheader = \"anthropic-version: 2026-10-21\"\n\
+        "header = {}\nheader = \"anthropic-version: 2026-10-21\"\n\
          header = \"anthropic-beta: server-side-fallback-2026-07-01\"\n\
-         header = \"content-type: application/json\"\ndata-binary = \"{}\"\n",
+         header = \"content-type: application/json\"\ndata-binary = {}\n",
         quoted(&auth),
         quoted(body)
     );
@@ -392,11 +392,6 @@ pub fn auth() -> Result<String, String> {
         Ok(key) if !key.is_empty() => Ok(format!("x-api-key: {key}")),
         _ => Ok(format!("Authorization: Bearer {}", token()?)),
     }
-}
-
-/// `text` as a quoted value in a curl config file.
-pub fn quoted(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// A short-lived token for the account `ant auth login` signed in to.

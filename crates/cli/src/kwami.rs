@@ -495,11 +495,11 @@ async fn stream(
     let auth = tokio::task::spawn_blocking(quantika_agents::auth)
         .await
         .map_err(|err| err.to_string())??;
-    let quoted = quantika_agents::quoted;
+    let quoted = quantika_data::quoted;
     let config = format!(
-        "url = \"{URL}\"\nheader = \"{}\"\nheader = \"anthropic-version: 2026-10-21\"\n\
+        "url = \"{URL}\"\nheader = {}\nheader = \"anthropic-version: 2026-10-21\"\n\
          header = \"anthropic-beta: {BETAS}\"\nheader = \"content-type: application/json\"\n\
-         data-binary = \"{}\"\n",
+         data-binary = {}\n",
         quoted(&auth),
         quoted(&body(messages).to_string())
     );

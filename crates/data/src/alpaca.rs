@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::ticks::Recorder;
 use crate::ws::{self, Message, Socket};
-use crate::{History, caught_up, next_poll, note};
+use crate::{History, caught_up, next_poll, note, quoted};
 
 pub const VENUE: &str = "alpaca";
 const KEY_VAR: &str = "QUANTIKA_ALPACA_KEY";
@@ -76,11 +76,10 @@ impl Keys {
 
     /// curl's config for the key's headers, which go on its stdin, where `ps` doesn't show it.
     fn config(&self) -> String {
-        let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
         format!(
-            "header = \"APCA-API-KEY-ID: {}\"\nheader = \"APCA-API-SECRET-KEY: {}\"\n",
-            quoted(&self.id),
-            quoted(&self.secret)
+            "header = {}\nheader = {}\n",
+            quoted(&format!("APCA-API-KEY-ID: {}", self.id)),
+            quoted(&format!("APCA-API-SECRET-KEY: {}", self.secret))
         )
     }
 
