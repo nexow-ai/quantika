@@ -88,6 +88,44 @@ pub fn adopt(root: &Path, shared: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Copies a project's data, `from`, to `to`, for a copy of the project: its catalog as it is
+/// now, but without the alerts, which each would tell, its recorded ticks linked, the rest
+/// copied, but no socket of a run going there.
+pub fn duplicate(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        match entry.file_name().to_str() {
+            Some("catalog.db") => {
+                let from = Connection::open(&source)?;
+                from.busy_timeout(std::time::Duration::from_secs(5))?;
+                from.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
+                let to = Connection::open(&target)?;
+                let alerts = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'alerts')";
+                if to.query_row(alerts, [], |row| row.get(0))? {
+                    to.execute("DELETE FROM alerts", [])?;
+                }
+            }
+            // In the copy above.
+            Some("catalog.db-wal" | "catalog.db-shm") => {}
+            Some("ticks") => copy(&source, &target, true)?,
+            _ => copy_one(&entry, &target, false)?,
+        }
+    }
+    Ok(())
+}
+
+/// How many backtest runs the catalog in `home` keeps, read without changing it, or `None`
+/// without one.
+pub fn runs_in(home: &Path) -> Option<i64> {
+    let read_only = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let conn = Connection::open_with_flags(home.join("catalog.db"), read_only).ok()?;
+    conn.busy_timeout(std::time::Duration::from_secs(1)).ok()?;
+    conn.query_row("SELECT count(*) FROM runs", [], |row| row.get(0))
+        .ok()
+}
+
 /// Copies the folder `from` to `to`, or links its files where `link` and it can: there's
 /// nothing to copy when it isn't there.
 fn copy(from: &Path, to: &Path, link: bool) -> std::io::Result<()> {
@@ -97,14 +135,24 @@ fn copy(from: &Path, to: &Path, link: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in entries {
         let entry = entry?;
-        let (from, to) = (entry.path(), to.join(entry.file_name()));
-        if entry.file_type()?.is_dir() {
-            copy(&from, &to, link)?;
-        } else if !(link && std::fs::hard_link(&from, &to).is_ok()) {
-            std::fs::copy(&from, &to)?;
-        }
+        copy_one(&entry, &to.join(entry.file_name()), link)?;
     }
     Ok(())
+}
+
+/// Copies a folder, a file or a link, whole: a socket or a pipe, made by a program running, is
+/// left behind.
+pub fn copy_one(entry: &std::fs::DirEntry, to: &Path, link: bool) -> std::io::Result<()> {
+    let (kind, from) = (entry.file_type()?, entry.path());
+    if kind.is_dir() {
+        copy(&from, to, link)
+    } else if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(&from)?, to)
+    } else if kind.is_file() && !(link && std::fs::hard_link(&from, to).is_ok()) {
+        std::fs::copy(&from, to).map(drop)
+    } else {
+        Ok(())
+    }
 }
 
 const SCHEMA: &str = "
@@ -911,6 +959,38 @@ mod tests {
         let home = adopt(&fresh, &temp("none")).unwrap();
         assert!(home.join(".gitignore").is_file() && !home.join("catalog.db").exists());
         for dir in [shared, root, fresh] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_project_s_data_has_its_runs_but_not_its_alerts_nor_a_run_s_socket() {
+        let (from, to) = (temp("copied"), temp("copy"));
+        let catalog = Catalog::open(&from).unwrap();
+        catalog.add_alert("SPY", Some(true), 700.0).unwrap();
+        std::fs::create_dir_all(from.join("ticks/binance")).unwrap();
+        std::fs::write(from.join("ticks/binance/BTCUSDT.bin"), "ticks").unwrap();
+        std::fs::write(from.join("layout.json"), "{}").unwrap();
+        std::os::unix::fs::symlink("layout.json", from.join("linked")).unwrap();
+        let socket = std::os::unix::net::UnixListener::bind(from.join("live.sock")).unwrap();
+        assert_eq!(runs_in(&from), Some(0));
+        assert_eq!(runs_in(&to), None, "nothing made where none was");
+        assert!(!to.exists());
+
+        duplicate(&from, &to).unwrap();
+        let copy = Catalog::open(&to).unwrap();
+        assert!(copy.alerts().unwrap().is_empty());
+        assert_eq!(
+            catalog.alerts().unwrap().len(),
+            1,
+            "the project copied keeps its own"
+        );
+        assert_eq!(std::fs::read_to_string(to.join("linked")).unwrap(), "{}");
+        let ticks = to.join("ticks/binance/BTCUSDT.bin");
+        assert_eq!(std::fs::read_to_string(ticks).unwrap(), "ticks");
+        assert!(!to.join("live.sock").exists());
+        drop(socket);
+        for dir in [from, to] {
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
