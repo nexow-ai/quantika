@@ -360,6 +360,23 @@ pub(crate) fn next_poll(now: Ts, period: Ts, after: [Ts; 2]) -> Ts {
     .unwrap_or(start + period + after[0])
 }
 
+/// `text` as a quoted value in a curl config, a line break included: one left raw would end
+/// the line, and what follows it would be read as another option.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => out += "\\\\",
+            '"' => out += "\\\"",
+            '\n' => out += "\\n",
+            '\r' => out += "\\r",
+            '\t' => out += "\\t",
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,6 +420,14 @@ mod tests {
             [25.0, 25.0, -25.0]
         );
         assert_eq!(percent(0.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_curl_config_value_stays_on_its_line() {
+        // A key or a body with a line break would otherwise add an option of its own.
+        let value = quoted("k\"e\\y\noutput = \"/tmp/x\"\r\tend");
+        assert_eq!(value, r#""k\"e\\y\noutput = \"/tmp/x\"\r\tend""#);
+        assert!(!value.contains(['\n', '\r']));
     }
 
     #[test]

@@ -31,7 +31,7 @@ use quantika_core::{
 use serde_json::Value;
 
 use crate::ticks::Recorder;
-use crate::{History, caught_up, note};
+use crate::{History, caught_up, note, quoted};
 
 /// The catalog's venue for OANDA's instruments: `oanda:EUR_USD`.
 pub const VENUE: &str = "oanda";
@@ -317,22 +317,6 @@ fn pace() {
         thread::sleep(Duration::from_millis(500).saturating_sub(at.elapsed()));
     }
     *last = Some(Instant::now());
-}
-
-/// `text` as a quoted value in a curl config.
-fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '\\' => out += "\\\\",
-            '"' => out += "\\\"",
-            '\n' => out += "\\n",
-            '\r' => out += "\\r",
-            '\t' => out += "\\t",
-            c => out.push(c),
-        }
-    }
-    out + "\""
 }
 
 /// `text` percent-encoded, but for the characters URLs leave be.
