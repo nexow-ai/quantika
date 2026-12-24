@@ -522,7 +522,7 @@ impl View for Widget {
                         })
                         .collect();
                     let title = format!("{}, of which {}", tool.title, said.join("; "));
-                    return Cmd::AskToolValues(title, values.join(" "));
+                    return Cmd::AskLine(title, values.join(" "));
                 }
             }
             KeyCode::Left => *column = column.saturating_sub(1),

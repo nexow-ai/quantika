@@ -60,7 +60,7 @@ pub enum Then {
     /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
     /// The values of the focused pane's tool, as words.
-    ToolValues,
+    Line,
     /// `yes`, to start a live run that trades real money.
     Mainnet,
     DeleteRun(i64),
@@ -83,6 +83,8 @@ pub enum Then {
     /// Alt+D's list: show the picked dashboard, or name a new one.
     Dashboard,
     NewDashboard,
+    /// Renames the project open here to this folder, once the app has closed.
+    RenameHere(PathBuf),
     /// Where to save the dashboard shown, to share, and a file of one to open.
     ExportDashboard,
     ImportDashboard,

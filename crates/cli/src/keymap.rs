@@ -271,6 +271,7 @@ pub const COMMANDS: &[Command] = &[
     open("New terminal", "terminal").keyed("Alt+T 1"),
     open("New Claude Code", "claude").keyed("Alt+T 2"),
     open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
+    open("Open all projects: copy, rename or archive one", "projects"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
     open("Kwami: an AI that knows and works Quantika", "kwami"),

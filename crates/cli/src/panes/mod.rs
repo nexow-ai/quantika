@@ -21,6 +21,7 @@ mod options;
 mod pictures;
 mod portfolio;
 mod program;
+mod projects;
 mod replay;
 mod run;
 mod runs;
@@ -66,6 +67,7 @@ pub use chart::Chart;
 pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
 pub use program::Program;
+pub use projects::Projects;
 pub use run::RunPane;
 pub use sweep::Sweep;
 pub use tape::Tape;
@@ -322,6 +324,14 @@ pub const KINDS: &[Kind] = &[
         open: |shared, saved| Ok(Box::new(Widget::open(shared, saved))),
     },
     Kind {
+        key: "projects",
+        name: "Projects",
+        about: "Every project: open, copy, rename or archive one",
+        icon: r#"<path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5z"/><path d="M7 12h10M7 15.5h6"/>"#,
+        glyph: "▤",
+        open: |shared, _| Ok(Box::new(projects::Projects::new(shared))),
+    },
+    Kind {
         key: "system",
         name: "System",
         about: "What the machine and Quantika are using",
@@ -418,8 +428,8 @@ pub enum Cmd {
     AskChart,
     /// Ask for the period of the chart's low-pass filter, which is this one's.
     AskLowPass(Option<usize>),
-    /// Ask for the focused tool's values: what to say they are, and the ones now.
-    AskToolValues(String, String),
+    /// Ask for a line for the focused pane: what to say it is, and the one now.
+    AskLine(String, String),
     AskWatch,
     Unwatch(String),
     /// The watchlist's quotes, now.
@@ -472,12 +482,18 @@ pub enum Cmd {
     Show(Value),
     /// Asks which of the project's bots runs next, and the name to keep the next run by.
     Bots,
+    /// Opens the project in this folder, asking first if that closes programs.
+    OpenProject(PathBuf),
+    /// Renames the project open here to this, once the app has closed, and reopens it there.
+    RenameHere(PathBuf),
     SaveBot,
 }
 
 /// What more than one pane needs.
 pub struct Shared {
     pub root: PathBuf,
+    /// The settings file: in a test, its own.
+    pub config: PathBuf,
     /// The quantika-cli that runs what needs a process of its own.
     pub quantika: PathBuf,
     pub tx: SyncSender<Event>,
@@ -522,6 +538,7 @@ impl Shared {
         Shared {
             terms: Terminals::new(root.clone(), tx.clone()),
             root,
+            config: crate::session::config_path(),
             quantika: match cfg!(test) {
                 // Never the tests' own program.
                 true => "/bin/false".into(),

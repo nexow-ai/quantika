@@ -299,6 +299,30 @@ pub fn ask(request: &Value) -> Result<Value, String> {
     ask_at(Path::new(&path), request)
 }
 
+/// The folders the other Quantikas running have open, as each says. One that doesn't answer
+/// in 2 s is left out.
+pub fn open_roots() -> Vec<PathBuf> {
+    if cfg!(test) {
+        return Vec::new(); // Never the user's own.
+    }
+    let own = PATH.get().and_then(|own| fs::canonicalize(own).ok());
+    let others = sockets()
+        .into_iter()
+        .filter(|path| fs::canonicalize(path).ok() != own);
+    let root = |path: PathBuf| -> Option<PathBuf> {
+        let mut stream = UnixStream::connect(path).ok()?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .ok()?;
+        writeln!(stream, "{}", json!({"verb": "state"})).ok()?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).ok()?;
+        let said: Value = serde_json::from_str(&line).ok()?;
+        said["root"].as_str().map(PathBuf::from)
+    };
+    others.filter_map(root).collect()
+}
+
 pub fn ask_at(path: &Path, request: &Value) -> Result<Value, String> {
     let text = |err: io::Error| format!("can't reach Quantika at {}: {err}", path.display());
     let mut stream = UnixStream::connect(path).map_err(text)?;
