@@ -4,6 +4,43 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.38.0](https://github.com/nexow-ai/quantika/compare/v0.37.0...v0.38.0) (2026-12-24)
+
+### Features
+
+* **claude:** Claude Code panes can't read the keys ([1c51871](https://github.com/nexow-ai/quantika/commit/1c5187101a80773a6e89a80986901cbce02de94f))
+* **claude:** Opus 5.6 and Sonnet 5.6 in the model list ([493ce0b](https://github.com/nexow-ai/quantika/commit/493ce0b6bc5dc819964f263fa45857b5e6f0f278))
+* **cli:** a folder never opened shows the Overview desk, a second tab the dashboard ([b3865c7](https://github.com/nexow-ai/quantika/commit/b3865c7d09e2b7e9ccce4bb997c32ef3072245d9))
+* **cli:** Alt+L puts a pane on a link, and a symbol opened there shows in each pane on it ([e048957](https://github.com/nexow-ai/quantika/commit/e04895776342f170b8e65c20ec7ff4a0c7a3702b))
+* **cli:** built-in panes show their last good answer offline ([1f705a6](https://github.com/nexow-ai/quantika/commit/1f705a6d81f5d2b25611d09a5c5ded0cbe9fb046))
+* **cli:** copy, rename and archive projects, and a Projects pane ([25ca4ad](https://github.com/nexow-ai/quantika/commit/25ca4ad098be6e09fb78c2da0d2c6d60bcc26b5d))
+* **cli:** dashboard templates and share files ([e2f130f](https://github.com/nexow-ai/quantika/commit/e2f130f0855a092f6315a1580bc4940f93100e63))
+* **cli:** every pane opens with data ([f2a8f09](https://github.com/nexow-ai/quantika/commit/f2a8f0992b452d2f6769b8dfc632d46b1e983ef8))
+* **cli:** frames carry their time, column formats and what a row opens ([d00e954](https://github.com/nexow-ai/quantika/commit/d00e954958273acd4d60e161d2ea16130533616f))
+* **cli:** quantika-cli tool, built-in tools kept and shared ([3214faa](https://github.com/nexow-ai/quantika/commit/3214faacedc7813d0fb18c23d1bcd8ddd08f574c))
+* **cli:** s and S sort a widget's tables ([d81d8b0](https://github.com/nexow-ai/quantika/commit/d81d8b0b303709e6b29d94ff492e63e4e3ecc0ca))
+* **cli:** several dashboards in a project, and a gallery of desks ([d5b04b8](https://github.com/nexow-ai/quantika/commit/d5b04b80610b2c18e20587923e76f81d51e4a6db))
+* **cli:** suggestions where a pane waits for the user ([a8f5df9](https://github.com/nexow-ai/quantika/commit/a8f5df98dbf70f32e5a357f003f1969b11f6f622))
+* **cli:** tool panes, and the picker's sections a key apart ([f627b60](https://github.com/nexow-ai/quantika/commit/f627b60279d5456fc8eba6987c1a09705d46c004))
+* **data:** copy a project's data, and count its runs without opening it to write ([9f0aece](https://github.com/nexow-ai/quantika/commit/9f0aece4c977834ad78f93a1a26c78486dcca757))
+* **data:** wars, disasters, straits and travel warnings by place, with the markets each touches ([2356d23](https://github.com/nexow-ai/quantika/commit/2356d23076090f20a38c592aadf6ca734a425884))
+* **run:** quantika-cli world ([08e5507](https://github.com/nexow-ai/quantika/commit/08e5507b3b59ba56727b816c6eb2dadb017db117))
+
+### Bug Fixes
+
+* **agents:** refuse line breaks in curl config values ([323d53f](https://github.com/nexow-ai/quantika/commit/323d53f2edd1270c581a38618b17a70f54e93379))
+* **cli:** a session's empty pane reopens empty ([3c19a4f](https://github.com/nexow-ai/quantika/commit/3c19a4f6b3419aa73bff2148f2b7b640fc0b31ad))
+* **cli:** three app bugs ([a08a4b5](https://github.com/nexow-ai/quantika/commit/a08a4b57f3b9dafc82fe37bd22545431a2aa419d))
+* **control:** real money waits for a person even without QUANTIKA_SOCKET ([91a5f56](https://github.com/nexow-ai/quantika/commit/91a5f560ea98e322b0ddf3ce7c012048a0919074))
+* **data:** feeds keep their last good copy and fail alone ([2b9394a](https://github.com/nexow-ai/quantika/commit/2b9394a3cd125f868023cea1cef9b94d9ef9a861))
+* **data:** two threads keeping the same copy of a feed write apart ([327d9bd](https://github.com/nexow-ai/quantika/commit/327d9bd8373553c8a6b80149a9172d889817c6bd))
+* **data:** websockets that go silent reconnect, and send without delay ([980dc77](https://github.com/nexow-ai/quantika/commit/980dc77411cb788677725e318086cd7b8533c859))
+* **kwami:** untrusted text stays data, and untrusted projects' code doesn't run ([0097827](https://github.com/nexow-ai/quantika/commit/00978278be5a4dd07355b1b144bfe279966ba003))
+
+### Chores
+
+* **engine:** then_some for plain values, as clippy 1.101 asks ([9da3ca9](https://github.com/nexow-ai/quantika/commit/9da3ca9218007620e3d9d9cd6817a67dd14a94a8))
+
 ## [0.38.0-dev.12](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.11...v0.38.0-dev.12) (2026-12-24)
 
 ### Features
