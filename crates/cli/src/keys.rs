@@ -36,7 +36,7 @@ pub const FILE: &str = "quantika.json";
 pub static APPLIED: OnceLock<Vec<&'static str>> = OnceLock::new();
 
 /// Where the keys are: a folder only the user opens.
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     crate::session::config_path().with_file_name("keys")
 }
 
