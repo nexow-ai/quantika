@@ -1,5 +1,6 @@
-//! The grid that asks what a pane shows: a card for each of [`KINDS`], and for each of the
-//! project's widgets, with its icon, its name and what it's for, in sections by what they're for.
+//! The grid that asks what a pane shows: a card for each of [`KINDS`], for each of Quantika's
+//! tools and for each of the project's widgets, with its icon, its name and what it's for, in
+//! sections by what they're for.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -16,6 +17,7 @@ use crate::media::{self, Shown};
 use crate::modal::{draw_frame, popup_block, rank};
 use crate::panes::{KINDS, Kind};
 use crate::theme::{self, MUTED};
+use crate::tools::{TOOLS, Tool};
 use crate::ui::TabHits;
 
 /// The narrowest and widest a card gets, with its border: five fit in 174 columns.
@@ -38,7 +40,7 @@ struct Section {
     kinds: &'static [&'static str],
 }
 
-const SECTIONS: [Section; 6] = [
+const SECTIONS: [Section; 7] = [
     Section {
         name: "Markets",
         glyph: "↗",
@@ -53,6 +55,12 @@ const SECTIONS: [Section; 6] = [
             "correlation",
             "signals",
         ],
+    },
+    Section {
+        name: "Crypto",
+        glyph: "₿",
+        icon: r#"<circle cx="12" cy="12" r="9"/><path d="M9.5 7.5h3.8a2 2 0 0 1 0 4H9.5zM9.5 11.5h4.3a2 2 0 0 1 0 4H9.5zM9.5 7.5v8M11 6v1.5M11 15.5V17"/>"#,
+        kinds: &[],
     },
     Section {
         name: "Macro",
@@ -95,11 +103,24 @@ const SECTIONS: [Section; 6] = [
 ];
 
 /// The section, and the place in it, of `card`: the project's widgets are where the widget kind
-/// is, and a kind no section lists goes last, in the last.
+/// is, a tool after the kinds of its desk's section, and a kind no section lists goes last, in
+/// the last.
 fn place(card: &Card) -> (usize, usize) {
     let key = match card {
         Card::Kind(kind) => kind.key,
         Card::Widget { .. } => "widget",
+        Card::Tool(tool) => {
+            let at = SECTIONS
+                .iter()
+                .position(|section| section.name == tool.desk);
+            let nth = TOOLS
+                .iter()
+                .position(|one| one.name == tool.name)
+                .unwrap_or(0);
+            return at.map_or((SECTIONS.len() - 1, usize::MAX), |at| {
+                (at, SECTIONS[at].kinds.len() + nth)
+            });
+        }
     };
     (SECTIONS.iter().enumerate())
         .find_map(|(at, section)| Some((at, section.kinds.iter().position(|&k| k == key)?)))
@@ -161,9 +182,12 @@ pub enum Outcome {
     Pick(&'static Kind),
     /// One of the project's widgets, by name.
     Widget(String),
+    /// One of Quantika's tools, by name.
+    Tool(&'static str),
 }
 
-/// A card: a kind of pane, or one of the project's widgets, which draws as the widget kind.
+/// A card: a kind of pane, one of the project's widgets, which draws as the widget kind, or one
+/// of Quantika's tools, which draws as its section.
 enum Card {
     Kind(&'static Kind),
     Widget {
@@ -171,6 +195,7 @@ enum Card {
         title: String,
         about: String,
     },
+    Tool(&'static Tool),
 }
 
 impl Card {
@@ -178,6 +203,7 @@ impl Card {
         match self {
             Card::Kind(kind) => kind.name,
             Card::Widget { title, .. } => title,
+            Card::Tool(tool) => tool.title,
         }
     }
 
@@ -185,17 +211,20 @@ impl Card {
         match self {
             Card::Kind(kind) => kind.about,
             Card::Widget { about, .. } => about,
+            Card::Tool(tool) => tool.about,
         }
     }
 
-    /// The kind whose icon it has.
-    fn kind(&self) -> &'static Kind {
+    /// Its icon, and its glyph where the terminal draws no pictures.
+    fn look(&self) -> (&'static str, &'static str) {
+        let widget = || KINDS.iter().find(|kind| kind.key == "widget");
         match self {
-            Card::Kind(kind) => kind,
-            Card::Widget { .. } => KINDS
-                .iter()
-                .find(|kind| kind.key == "widget")
-                .unwrap_or(&KINDS[0]),
+            Card::Kind(kind) => (kind.icon, kind.glyph),
+            Card::Widget { .. } => widget().map_or(("", "▦"), |kind| (kind.icon, kind.glyph)),
+            Card::Tool(_) => {
+                let section = &SECTIONS[place(self).0];
+                (section.icon, section.glyph)
+            }
         }
     }
 }
@@ -228,7 +257,8 @@ impl Grid {
             .map(Card::Kind);
         let widgets =
             (widgets.into_iter()).map(|(name, title, about)| Card::Widget { name, title, about });
-        let items: Vec<Card> = kinds.chain(widgets).collect();
+        let tools = TOOLS.iter().map(Card::Tool);
+        let items: Vec<Card> = kinds.chain(tools).chain(widgets).collect();
         Grid {
             pane,
             fresh,
@@ -275,6 +305,30 @@ impl Grid {
             None => Outcome::None,
             Some(Card::Kind(kind)) => Outcome::Pick(kind),
             Some(Card::Widget { name, .. }) => Outcome::Widget(name.clone()),
+            Some(Card::Tool(tool)) => Outcome::Tool(tool.name),
+        }
+    }
+
+    /// To the first card of the next section, or of the one before, of those shown in their
+    /// sections.
+    fn section(&mut self, next: bool) {
+        let section = |at: usize| place(&self.items[self.shown[at]]).0;
+        if self.selected >= self.shown.len() {
+            return;
+        }
+        let now = section(self.selected);
+        let first = match next {
+            true => (0..self.shown.len()).find(|&at| section(at) > now),
+            false => (0..self.selected)
+                .rev()
+                .find(|&at| section(at) < now)
+                .map(|last| {
+                    let before = section(last);
+                    (0..=last).find(|&at| section(at) == before).unwrap_or(last)
+                }),
+        };
+        if let Some(first) = first {
+            self.selected = first;
         }
     }
 
@@ -294,6 +348,14 @@ impl Grid {
             rank(&items, &text)
         };
         self.shown = by(&|card| card.name());
+        // A section's name that no card's matches: its cards.
+        let named = SECTIONS
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(text.trim()));
+        if let Some(named) = named.filter(|_| self.shown.is_empty()) {
+            self.shown = sectioned(&self.items);
+            self.shown.retain(|&at| place(&self.items[at]).0 == named);
+        }
         if self.shown.is_empty() {
             self.shown = by(&|card| card.about());
         }
@@ -320,6 +382,10 @@ impl Grid {
             KeyCode::Down => self.vertical(1),
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.step(isize::MAX),
+            KeyCode::PageUp => self.vertical(-4),
+            KeyCode::PageDown => self.vertical(4),
+            KeyCode::Tab if self.filter.is_empty() => self.section(true),
+            KeyCode::BackTab if self.filter.is_empty() => self.section(false),
             // Before any filter, as kalipso's Alt+T 1, 2 and 3: a terminal, Claude Code, an agent.
             KeyCode::Char(digit @ '1'..='3') if self.filter.is_empty() => {
                 let key = ["terminal", "claude", "agent"][digit as usize - '1' as usize];
@@ -397,7 +463,17 @@ impl Grid {
         } else {
             "close"
         };
-        for (key, what) in [("type", "filter"), ("Enter", "choose"), ("Esc", cancel)] {
+        let keys = [
+            ("type", "filter"),
+            ("Tab", "section"),
+            ("Enter", "choose"),
+            ("Esc", cancel),
+        ];
+        // Sections are steps only while they show.
+        let keys = keys
+            .into_iter()
+            .filter(|&(key, _)| key != "Tab" || self.filter.is_empty());
+        for (key, what) in keys {
             let style = Style::new()
                 .fg(theme::accent())
                 .add_modifier(Modifier::BOLD);
@@ -460,7 +536,7 @@ impl Grid {
                                 .intersection(inner);
                         let item = self.shown[at];
                         let icon = (self.icons.entry(item))
-                            .or_insert_with(|| icon(self.items[item].kind().icon));
+                            .or_insert_with(|| icon(self.items[item].look().0));
                         draw_card(frame, rect, &self.items[item], icon, at == self.selected);
                         self.cards.0.push((at, rect));
                     }
@@ -542,7 +618,7 @@ fn draw_card(frame: &mut Frame, area: Rect, card: &Card, icon: &mut Option<Shown
     match icon {
         Some(icon) => media::draw(frame, picture, icon),
         None => frame.render_widget(
-            Paragraph::new(format!(" {}", card.kind().glyph)).style(accent),
+            Paragraph::new(format!(" {}", card.look().1)).style(accent),
             picture,
         ),
     }
@@ -586,6 +662,7 @@ mod tests {
         match grid.on_key(code.into()) {
             Outcome::Pick(kind) => Some(kind.key.to_owned()),
             Outcome::Widget(name) => Some(format!("widget {name}")),
+            Outcome::Tool(name) => Some(format!("tool {name}")),
             _ => None,
         }
     }
@@ -652,7 +729,11 @@ mod tests {
             widget("fx", "FX baskets"),
         ];
         let mut grid = Grid::new(1, true, widgets);
-        assert_eq!(grid.items.len(), KINDS.len() + 1, "both, and not the kind");
+        assert_eq!(
+            grid.items.len(),
+            KINDS.len() + TOOLS.len() + 1,
+            "both, and not the kind"
+        );
         assert!(grid.items.iter().all(|card| card.name() != "Widget"));
         assert_eq!(grid.items.last().map(Card::name), Some("FX baskets"));
         grid.paste("crypto");
@@ -679,16 +760,23 @@ mod tests {
         press(&mut grid, KeyCode::Up);
         press(&mut grid, KeyCode::Up);
         assert_eq!(grid.selected, 1, "the first row has none above");
-        // Markets' eight cards end on a row of two, and Macro's start a row of their own.
+        // Markets' nine cards fill three rows, and Crypto's one starts a row of its own.
         press(&mut grid, KeyCode::Down);
         press(&mut grid, KeyCode::Down);
-        assert_eq!(grid.selected, 7, "onto the shorter row, as near as it has");
+        assert_eq!(grid.selected, 7);
         press(&mut grid, KeyCode::Down);
-        assert_eq!(grid.items[grid.shown[grid.selected]].name(), "Calendar");
+        let name = |grid: &Grid| grid.items[grid.shown[grid.selected]].name().to_owned();
+        assert_eq!(
+            name(&grid),
+            "Movers",
+            "onto the shorter row, as near as it has"
+        );
+        press(&mut grid, KeyCode::Down);
+        assert_eq!(name(&grid), "Economy");
         press(&mut grid, KeyCode::End);
-        assert_eq!(grid.selected, KINDS.len() - 1);
+        assert_eq!(grid.selected, grid.items.len() - 1);
         press(&mut grid, KeyCode::Down);
-        assert_eq!(grid.selected, KINDS.len() - 1);
+        assert_eq!(grid.selected, grid.items.len() - 1);
         grid.paste("watch");
         assert_eq!(
             press(&mut grid, KeyCode::Enter).as_deref(),
@@ -697,7 +785,7 @@ mod tests {
         for _ in 0..5 {
             press(&mut grid, KeyCode::Backspace);
         }
-        assert_eq!(grid.shown.len(), KINDS.len());
+        assert_eq!(grid.shown.len(), grid.items.len());
         grid.paste("zzz");
         assert_eq!(press(&mut grid, KeyCode::Enter), None, "nothing to pick");
         assert!(drawn(&mut grid, 120, 40).contains("Nothing matches"));
@@ -736,8 +824,10 @@ mod tests {
         grid.on_mouse(mouse(MouseEventKind::Moved));
         assert_eq!(grid.selected, 4);
         let picked = grid.on_mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
-        let fifth = grid.items[grid.shown[4]].kind().key;
-        assert!(matches!(picked, Outcome::Pick(kind) if kind.key == fifth));
+        let Card::Kind(fifth) = &grid.items[grid.shown[4]] else {
+            panic!("the fifth card is a kind's");
+        };
+        assert!(matches!(picked, Outcome::Pick(kind) if kind.key == fifth.key));
     }
 
     #[test]
@@ -756,8 +846,9 @@ mod tests {
         let mut grid = Grid::new(1, true, Vec::new());
         let screen = drawn(&mut grid, 200, 60);
         for title in [
-            "MARKETS 8",
-            "MACRO 3",
+            "MARKETS 9",
+            "CRYPTO 1",
+            "MACRO 4",
             "RESEARCH 7",
             "TRADING 4",
             "AGENTS 4",
@@ -781,6 +872,41 @@ mod tests {
             at_of(&screen, "APPS & WIDGETS") < at_of(&screen, "FX baskets"),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn tools_are_cards_in_their_desks_and_tab_goes_from_section_to_section() {
+        for tool in TOOLS {
+            let named = SECTIONS.iter().filter(|section| section.name == tool.desk);
+            assert_eq!(named.count(), 1, "{}'s desk is a section", tool.name);
+        }
+        let mut grid = Grid::new(1, true, Vec::new());
+        let screen = drawn(&mut grid, 200, 60);
+        assert!(
+            at_of(&screen, "CRYPTO") < at_of(&screen, "Movers"),
+            "{screen}"
+        );
+        assert!(
+            at_of(&screen, "Movers") < at_of(&screen, "MACRO"),
+            "{screen}"
+        );
+        let name = |grid: &Grid| grid.items[grid.shown[grid.selected]].name().to_owned();
+        assert_eq!(name(&grid), "Chart");
+        grid.on_key(KeyCode::Tab.into());
+        assert_eq!(name(&grid), "Movers", "the Crypto section's first");
+        grid.on_key(KeyCode::Tab.into());
+        assert_eq!(name(&grid), "Economy");
+        grid.on_key(KeyCode::BackTab.into());
+        assert_eq!(name(&grid), "Movers");
+        grid.on_key(KeyCode::BackTab.into());
+        grid.on_key(KeyCode::BackTab.into());
+        assert_eq!(name(&grid), "Chart", "no section before the first");
+        grid.on_key(KeyCode::Tab.into());
+        assert_eq!(press(&mut grid, KeyCode::Enter), Some("tool movers".into()));
+        // A section's name shows its cards alone.
+        grid.paste("crypto");
+        assert_eq!(grid.shown.len(), 1);
+        assert_eq!(name(&grid), "Movers");
     }
 
     fn at_of(screen: &str, text: &str) -> usize {

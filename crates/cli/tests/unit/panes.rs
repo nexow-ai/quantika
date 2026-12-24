@@ -2279,6 +2279,102 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
 }
 
 #[test]
+fn a_tool_runs_quantika_s_own_command_unasked_and_r_fetches_it_anew() {
+    let mut rig = Rig::new("tool");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let frame =
+        json!({"title": "Movers on binance", "charts": [{"type": "text", "lines": ["up most"]}]});
+    stub(
+        &quantika,
+        &format!("#!/bin/sh\necho \"$@\" >> asked\nprintf '%s\\n' '{frame}'\nexec sleep 60\n"),
+    );
+    rig.shared.quantika = quantika;
+    // A project not let run its programs: its own, not Quantika's.
+    rig.shared.trusted = false;
+    let mut pane = rig.open(json!({"pane": "widget", "tool": "movers", "values": ["dex"]}));
+    assert!(matches!(pane.view.opened(), Cmd::None), "no trust asked");
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 20).join("\n")
+    };
+    until("drawn", || screen(&mut rig, &mut pane).contains("up most"));
+    let log = rig.root.join("asked");
+    let asked = || fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(asked(), "tool movers dex --follow\n");
+    assert!(screen(&mut rig, &mut pane).contains("r Fetch now"));
+    rig.press(&mut pane, KeyCode::Char('r'));
+    until("fetched anew", || {
+        asked().ends_with("tool movers dex --follow --now\n")
+    });
+    let saved = pane.view.saved(&rig.shared);
+    assert_eq!(saved, json!({"tool": "movers", "values": ["dex"]}));
+    // / asks for its values, says which there are, and runs it for those given, once checked.
+    let Cmd::AskToolValues(title, now) = rig.press(&mut pane, KeyCode::Char('/')) else {
+        panic!("/ asks for its values");
+    };
+    assert!(
+        title.contains("venue: binance, binance-usdm, hyperliquid"),
+        "{title}"
+    );
+    assert_eq!(now, "dex");
+    let widget = pane.is_mut::<Widget>().unwrap();
+    let wrong = widget.set_values("kraken", &rig.shared).unwrap_err();
+    assert!(wrong.contains("no \"kraken\""), "{wrong}");
+    widget.set_values(" hyperliquid ", &rig.shared).unwrap();
+    until("run for its new values", || {
+        screen(&mut rig, &mut pane);
+        asked().ends_with("tool movers hyperliquid --follow\n")
+    });
+    let saved = pane.view.saved(&rig.shared);
+    assert_eq!(saved, json!({"tool": "movers", "values": ["hyperliquid"]}));
+    let shows = json!({"pane": "widget", "tool": "movers", "values": ["hyperliquid"]});
+    assert!(pane.view.shows(&shows));
+    assert!(
+        !pane
+            .view
+            .shows(&json!({"pane": "widget", "tool": "movers"})),
+        "binance's"
+    );
+    assert!(
+        !pane
+            .view
+            .shows(&json!({"pane": "widget", "widget": "movers"}))
+    );
+    pane.close(&mut rig.shared);
+    // The defaults where none are given, and nothing run for a tool or a value there isn't.
+    let pane = rig.open(json!({"pane": "widget", "tool": "movers"}));
+    assert!(
+        pane.view
+            .shows(&json!({"pane": "widget", "tool": "movers", "values": ["binance"]}))
+    );
+    // Not even the project's own widget of that name, which would run unasked.
+    fs::create_dir_all(rig.root.join("widgets")).unwrap();
+    let nope = json!({"title": "Nope", "run": ["sh", "-c", "echo nope >> asked; sleep 60"]});
+    fs::write(rig.root.join("widgets/nope.json"), nope.to_string()).unwrap();
+    for (saved, why) in [
+        (
+            json!({"pane": "widget", "tool": "nope"}),
+            "No tool named nope",
+        ),
+        (
+            json!({"pane": "widget", "tool": "movers", "values": ["$(id)"]}),
+            "no \"$(id)\"",
+        ),
+    ] {
+        let mut pane = rig.open(saved.clone());
+        let shown = screen(&mut rig, &mut pane);
+        assert!(shown.contains(why), "no {why:?}:\n{shown}");
+        rig.press(&mut pane, KeyCode::Char('r'));
+        assert!(screen(&mut rig, &mut pane).contains(why));
+        let kept = pane.view.saved(&rig.shared);
+        assert_eq!(kept["tool"], saved["tool"], "kept as the tool it was");
+        assert!(kept["widget"].is_null());
+    }
+    thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(asked().lines().count(), 3, "nothing more ran: {}", asked());
+}
+
+#[test]
 fn a_widget_s_rows_open_what_they_name_and_its_title_says_when_its_data_is_from() {
     let mut rig = Rig::new("opens");
     let folder = rig.root.join("widgets");

@@ -31,6 +31,7 @@ use crate::heat::{Grid, Scale, legend};
 use crate::media::{self, Shown};
 use crate::surface::{Angle, Turning};
 use crate::theme::{self, FALL, MUTED, RISE};
+use crate::tools::{self, Tool};
 use crate::ui;
 use crate::widget::{self, Cell, Chart, Format, Kind, Open, Spec};
 
@@ -118,6 +119,10 @@ impl Feed {
 
 pub struct Widget {
     name: String,
+    /// One of Quantika's tools, and its values, checked: its command is Quantika's own.
+    tool: Option<(&'static Tool, Vec<String>)>,
+    /// Whether it's one of the project's widgets, whose program is the project's.
+    own: bool,
     spec: Result<Spec, String>,
     feed: Option<Feed>,
     frame: Option<widget::Frame>,
@@ -148,14 +153,33 @@ pub struct Widget {
 
 impl Widget {
     pub fn open(shared: &Shared, saved: &Value) -> Widget {
-        let name = saved["widget"].as_str().unwrap_or_default().to_owned();
-        let spec = match name.as_str() {
-            "" => Err("No widget named".to_owned()),
-            name => widget::spec(&shared.root, name),
+        let (name, tool, spec, files) = match saved["tool"].as_str() {
+            Some(name) => {
+                let given: Vec<String> = (saved["values"].as_array().into_iter().flatten())
+                    .map(|value| value.as_str().unwrap_or("?").to_owned())
+                    .collect();
+                let tool = (tools::find(name).ok_or_else(|| format!("No tool named {name}")))
+                    .and_then(|tool| Ok((tool, tools::values(tool, &given)?)));
+                let spec = (tool.as_ref())
+                    .map(|(tool, values)| tool_spec(&shared.quantika, tool, values, false))
+                    .map_err(Clone::clone);
+                (name.to_owned(), tool.ok(), spec, Vec::new())
+            }
+            None => {
+                let name = saved["widget"].as_str().unwrap_or_default().to_owned();
+                let spec = match name.as_str() {
+                    "" => Err("No widget named".to_owned()),
+                    name => widget::spec(&shared.root, name),
+                };
+                let files = watched(&shared.root, &name, &spec);
+                (name, None, spec, files)
+            }
         };
-        let files = watched(&shared.root, &name, &spec);
+        let own = saved["tool"].is_null();
         Widget {
             name,
+            tool,
+            own,
             spec,
             feed: None,
             frame: None,
@@ -164,7 +188,7 @@ impl Widget {
             errors: Vec::new(),
             ended: None,
             files,
-            asks: !shared.trusted,
+            asks: !shared.trusted && own,
             pictures: Vec::new(),
             shown: Vec::new(),
             at: (0, 0),
@@ -175,9 +199,28 @@ impl Widget {
         }
     }
 
-    /// Reads its JSON again and runs it afresh, showing the last frame until a new one comes.
-    fn restart(&mut self, root: &Path) {
-        self.spec = widget::spec(root, &self.name);
+    /// Its tool's values from `text`, words: checked, and shown from their kept frame.
+    pub fn set_values(&mut self, text: &str, shared: &Shared) -> Result<(), String> {
+        let Some((tool, values)) = &mut self.tool else {
+            return Ok(());
+        };
+        let given: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        *values = tools::values(tool, &given)?;
+        self.frame = None;
+        self.restart(shared, false);
+        Ok(())
+    }
+
+    /// Reads its JSON again and runs it afresh, showing the last frame until a new one comes. A
+    /// tool fetches its frame anew if `now`.
+    fn restart(&mut self, shared: &Shared, now: bool) {
+        let root = &shared.root;
+        self.spec = match (&self.tool, self.own) {
+            (Some((tool, values)), _) => Ok(tool_spec(&shared.quantika, tool, values, now)),
+            (None, true) => widget::spec(root, &self.name),
+            // A tool there isn't: never the project's program of its name, which it'd run unasked.
+            (None, false) => return,
+        };
         self.files = watched(root, &self.name, &self.spec);
         (self.feed, self.ended, self.failed) = (None, None, None);
         self.errors.clear();
@@ -272,6 +315,25 @@ fn show(format: Format, x: f64) -> String {
     }
 }
 
+/// How `tool` runs for `values`: quantika-cli printing each frame, the first fetched anew if
+/// `now`.
+fn tool_spec(quantika: &Path, tool: &Tool, values: &[String], now: bool) -> Spec {
+    let mut run = vec![quantika.to_string_lossy().into_owned(), "tool".into()];
+    run.push(tool.name.into());
+    run.extend(values.iter().cloned());
+    run.push("--follow".into());
+    if now {
+        run.push("--now".into());
+    }
+    Spec {
+        name: tool.name.into(),
+        title: tool.title.into(),
+        about: tool.about.into(),
+        run,
+        every: None,
+    }
+}
+
 /// When a frame's data is from, and how long ago, `now`: `from 12:01 UTC, 2 h ago`, with the
 /// day if it isn't today's.
 fn since(at: i64, now: i64) -> String {
@@ -320,6 +382,25 @@ impl View for Widget {
     }
 
     fn actions(&self) -> &'static [Action] {
+        if let Some((tool, _)) = &self.tool {
+            let values = !tool.params.is_empty();
+            return match (self.opens().is_some(), values) {
+                (true, true) => &[
+                    ("↵ Open", KeyCode::Enter),
+                    ("/ Change", KeyCode::Char('/')),
+                    ("r Fetch now", KeyCode::Char('r')),
+                ],
+                (true, false) => &[
+                    ("↵ Open", KeyCode::Enter),
+                    ("r Fetch now", KeyCode::Char('r')),
+                ],
+                (false, true) => &[
+                    ("/ Change", KeyCode::Char('/')),
+                    ("r Fetch now", KeyCode::Char('r')),
+                ],
+                (false, false) => &[("r Fetch now", KeyCode::Char('r'))],
+            };
+        }
         match (self.name.is_empty(), self.asks) {
             (true, _) => &[],
             (false, true) => &[("↵ Run widgets", KeyCode::Enter)],
@@ -372,8 +453,22 @@ impl View for Widget {
         match key.code {
             KeyCode::Enter if self.asks => return Cmd::Trust,
             KeyCode::Char('r') if !self.name.is_empty() => {
-                self.restart(&shared.root);
+                self.restart(shared, true);
                 self.tend(shared);
+            }
+            KeyCode::Char('/') => {
+                if let Some((tool, values)) = &self.tool
+                    && !tool.params.is_empty()
+                {
+                    let said: Vec<String> = (tool.params.iter())
+                        .map(|param| match param.choices {
+                            [] => format!("{}, as {}", param.name, param.default),
+                            choices => format!("{}: {}", param.name, choices.join(", ")),
+                        })
+                        .collect();
+                    let title = format!("{}, of which {}", tool.title, said.join("; "));
+                    return Cmd::AskToolValues(title, values.join(" "));
+                }
             }
             KeyCode::Left => *column = column.saturating_sub(1),
             KeyCode::Right => *column = (*column + 1).min(columns.saturating_sub(1)),
@@ -403,12 +498,12 @@ impl View for Widget {
     fn tend(&mut self, shared: &mut Shared) -> bool {
         let came = self.tiles.as_mut().is_some_and(Tiles::take);
         let spun = self.turning.tend() | self.camera.tend() | came;
-        self.asks = !shared.trusted;
+        self.asks = !shared.trusted && self.own;
         if self.asks || self.name.is_empty() {
             return spun;
         }
         if self.changed() {
-            self.restart(&shared.root);
+            self.restart(shared, false);
         }
         if self.feed.is_some() {
             return self.hear() | spun;
@@ -432,11 +527,26 @@ impl View for Widget {
     }
 
     fn saved(&self, _: &Shared) -> Value {
-        json!({"widget": self.name})
+        match (&self.tool, self.own) {
+            (Some((tool, values)), _) => json!({"tool": tool.name, "values": values}),
+            (None, true) => json!({"widget": self.name}),
+            (None, false) => json!({"tool": self.name}),
+        }
     }
 
     fn shows(&self, saved: &Value) -> bool {
-        saved["widget"] == self.name.as_str()
+        match &self.tool {
+            Some((tool, values)) => {
+                let given = saved["values"].as_array().map_or(&[][..], Vec::as_slice);
+                // Values left out are the defaults.
+                let given: Vec<String> = given
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or("?").into())
+                    .collect();
+                saved["tool"] == tool.name && tools::values(tool, &given).as_ref() == Ok(values)
+            }
+            None => saved["widget"] == self.name.as_str() && saved["tool"].is_null(),
+        }
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
