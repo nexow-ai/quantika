@@ -2227,7 +2227,7 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
     fs::create_dir_all(&folder).unwrap();
     let point = |name: &str, lon: f64, lat: f64, value: f64| {
         json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
-               "properties": {"name": name, "value": value}})
+               "properties": {"name": name, "value": value, "open": "^GSPC"}})
     };
     // The plain map: no tiles asked for.
     let frame = json!({"title": "Exchanges", "charts": [{"type": "globe", "format": "percent",
@@ -2257,7 +2257,11 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
     ] {
         assert!(shown.contains(part), "no {part:?}:\n{shown}");
     }
+    // Enter opens nothing until a place is selected, then what that place says.
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
     rig.press(&mut pane, KeyCode::Char(']'));
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&opened, Cmd::Chart(symbol, None, true) if symbol == "^GSPC"));
     rig.press(&mut pane, KeyCode::Char('+'));
     let shown = screen(&mut rig, &mut pane);
     for part in ["▸ NYSE +1.20%", "plain · zoom 3.0"] {
@@ -2268,6 +2272,56 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
     assert!(screen(&mut rig, &mut pane).contains("▸ LSE -0.40%"));
     rig.press(&mut pane, KeyCode::Char(']'));
     assert!(screen(&mut rig, &mut pane).contains("▸ NYSE"));
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    pane.close(&mut rig.shared);
+}
+
+#[test]
+fn a_widget_s_rows_open_what_they_name_and_its_title_says_when_its_data_is_from() {
+    let mut rig = Rig::new("opens");
+    let folder = rig.root.join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let two_hours = quantika_core::time::now() / quantika_core::time::SECOND - 7_200;
+    let frame = json!({"title": "Movers", "at": two_hours, "charts": [{"type": "table",
+        "format": "percent", "columns": ["symbol", "price", "day"],
+        "formats": [null, "price", null],
+        "rows": [["PEPE", 0.001_846, 0.123], ["BTC", 61_234.5, -0.004], ["X", 1, 0]],
+        "open": ["binance:PEPEUSDT", {"pane": "options", "symbol": "BTC"}, null]}]});
+    let spec = json!({"title": "Movers", "run": ["sh", "widgets/movers.sh"]});
+    fs::write(folder.join("movers.json"), spec.to_string()).unwrap();
+    fs::write(
+        folder.join("movers.sh"),
+        format!("printf '%s\\n' '{frame}'\nexec sleep 60\n"),
+    )
+    .unwrap();
+    rig.shared.trusted = true;
+    let mut pane = rig.open(json!({"pane": "widget", "widget": "movers"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 20).join("\n")
+    };
+    until("drawn", || screen(&mut rig, &mut pane).contains("PEPE"));
+    let shown = screen(&mut rig, &mut pane);
+    for part in ["0.001846", "+12.30%", "61,234.50", "-0.40%", "↵ Open"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.starts_with("Movers · from ") && title.ends_with("UTC, 2 h ago"),
+        "{title}"
+    );
+    // The first row's chart, the second's pane, and nothing from the third.
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&opened, Cmd::Chart(symbol, None, true) if symbol == "binance:PEPEUSDT"));
+    rig.press(&mut pane, KeyCode::Down);
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(
+        matches!(&opened, Cmd::Show(saved) if *saved == json!({"pane": "options", "symbol": "BTC"}))
+    );
+    rig.press(&mut pane, KeyCode::End);
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
     for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
         rig.rows(&mut pane, width, height);
     }

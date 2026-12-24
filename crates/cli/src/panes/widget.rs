@@ -11,6 +11,7 @@ use std::time::{Instant, SystemTime};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 use quantika_core::num::compact;
+use quantika_core::time::{DAY, SECOND, fmt_ts, now};
 use quantika_data::yahoo::format_price;
 use quantika_run::project::Running;
 use ratatui::Frame;
@@ -20,9 +21,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell as TableCell, Paragraph, Wrap};
 use serde_json::{Value, json};
 
-use super::pictures::{Lines, Pictures, short};
+use super::pictures::{Lines, Pictures, ago, short};
 use super::surface::{self, Shape};
-use super::{Action, Cmd, Shared, View, hint};
+use super::{Action, Cmd, List, Shared, View, hint};
 use crate::app::Event;
 use crate::chart::{self, Fill, Plot};
 use crate::globe::{self, Camera, Globe, Tiles};
@@ -31,7 +32,7 @@ use crate::media::{self, Shown};
 use crate::surface::{Angle, Turning};
 use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui;
-use crate::widget::{self, Cell, Chart, Format, Kind, Spec};
+use crate::widget::{self, Cell, Chart, Format, Kind, Open, Spec};
 
 /// The lines it said as errors that are kept, the last, to say why it failed.
 const SAID: usize = 4;
@@ -136,6 +137,8 @@ pub struct Widget {
     shown: Vec<Option<(String, Result<Shown, String>)>>,
     /// The heat map's cell selected: its column and its row.
     at: (usize, usize),
+    /// The row selected of the first table whose rows open something.
+    list: List,
     /// How its surfaces are turned, where it has no heat map for the arrows to move in.
     turning: Turning,
     /// How its globes are seen, the same for all, and their map tiles, once it has one.
@@ -165,6 +168,7 @@ impl Widget {
             pictures: Vec::new(),
             shown: Vec::new(),
             at: (0, 0),
+            list: List::default(),
             turning: Turning::default(),
             camera: Camera::default(),
             tiles: None,
@@ -263,8 +267,28 @@ fn show(format: Format, x: f64) -> String {
     match format {
         Format::Number => short(x),
         Format::Percent => format!("{:+.2}%", x * 100.0),
-        Format::Price => format_price(x, 2),
+        Format::Price => format_price(x, quantika_data::decimals(x)),
         Format::Compact => compact(x),
+    }
+}
+
+/// When a frame's data is from, and how long ago, `now`: `from 12:01 UTC, 2 h ago`, with the
+/// day if it isn't today's.
+fn since(at: i64, now: i64) -> String {
+    let when = fmt_ts(at * SECOND);
+    let today = (at * SECOND).div_euclid(DAY) == (now * SECOND).div_euclid(DAY);
+    let when = if today { &when[11..] } else { &when[..] };
+    match now - at {
+        ..60 => format!("from {when} UTC, now"),
+        secs => format!("from {when} UTC, {} ago", ago(secs as f64)),
+    }
+}
+
+/// What showing `open` takes.
+fn open_cmd(open: &Open) -> Cmd {
+    match open {
+        Open::Symbol(symbol) => Cmd::Chart(symbol.clone(), None, true),
+        Open::Pane(saved) => Cmd::Show(saved.clone()),
     }
 }
 
@@ -285,21 +309,30 @@ impl View for Widget {
     fn title(&self, _: &Shared) -> String {
         let title = self.frame.as_ref().and_then(|frame| frame.title.clone());
         let spec = self.spec.as_ref().ok().map(|spec| spec.title.clone());
-        (title.or(spec)).unwrap_or_else(|| match self.name.as_str() {
+        let title = (title.or(spec)).unwrap_or_else(|| match self.name.as_str() {
             "" => "Widget".into(),
             name => name.to_owned(),
-        })
+        });
+        match self.frame.as_ref().and_then(|frame| frame.at) {
+            Some(at) => format!("{title} · {}", since(at, now() / SECOND)),
+            None => title,
+        }
     }
 
     fn actions(&self) -> &'static [Action] {
         match (self.name.is_empty(), self.asks) {
             (true, _) => &[],
             (false, true) => &[("↵ Run widgets", KeyCode::Enter)],
+            (false, false) if self.opens().is_some() => &[
+                ("↵ Open", KeyCode::Enter),
+                ("r Run again", KeyCode::Char('r')),
+            ],
             (false, false) if self.globe().is_some() => &[
                 ("+ Zoom", KeyCode::Char('+')),
                 ("t Tilt", KeyCode::Char('t')),
                 ("m Map", KeyCode::Char('m')),
                 ("] Next", KeyCode::Char(']')),
+                ("↵ Open", KeyCode::Enter),
                 ("space Spin", KeyCode::Char(' ')),
                 ("r Run again", KeyCode::Char('r')),
             ],
@@ -323,6 +356,17 @@ impl View for Widget {
         if self.turns() && self.turning.on_key(key.code, &shared.tx) {
             return Cmd::None;
         }
+        if let Some(len) = self.opens().map(<[_]>::len)
+            && self.list.on_key(key.code, len)
+        {
+            return Cmd::None;
+        }
+        if key.code == KeyCode::Enter
+            && !self.asks
+            && let Some(open) = self.opening()
+        {
+            return open_cmd(open);
+        }
         let (columns, rows) = self.heatmap().unwrap_or_default();
         let (column, row) = &mut self.at;
         match key.code {
@@ -341,6 +385,13 @@ impl View for Widget {
     }
 
     fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
+        // A click on the row selected opens it.
+        if let Some(len) = self.opens().map(<[_]>::len)
+            && self.list.on_mouse(mouse, len) == Some(true)
+            && let Some(open) = self.opening()
+        {
+            return open_cmd(open);
+        }
         if self.globe().is_some() {
             self.camera.on_mouse(mouse);
         } else if self.turns() {
@@ -460,8 +511,16 @@ impl View for Widget {
             .split(area);
         // The first heat map has the cell selected, and the others follow its row and column.
         let mut heat = true;
+        let mut listed = false;
         let tiles = (self.tiles).get_or_insert_with(|| Tiles::new(shared.tx.clone()));
         for (at, (chart, place)) in charts.iter().zip(places.iter()).enumerate() {
+            let list = match &chart.kind {
+                Kind::Table { open, .. } if !listed && open.iter().any(Option::is_some) => {
+                    listed = true;
+                    Some(&mut self.list)
+                }
+                _ => None,
+            };
             let mut drawing = Drawing {
                 frame,
                 pictures: &mut self.pictures[at],
@@ -474,6 +533,7 @@ impl View for Widget {
                 angle: self.turning.angle,
                 camera: &mut self.camera,
                 tiles: &mut *tiles,
+                list,
             };
             drawing.chart(chart, *place);
             heat &= !matches!(chart.kind, Kind::Heatmap { .. });
@@ -494,6 +554,23 @@ impl Widget {
             .map_or(&[][..], |frame| &frame.charts[..]);
         let surface = |chart: &Chart| matches!(chart.kind, Kind::Surface { .. });
         self.heatmap().is_none() && charts.iter().any(surface)
+    }
+
+    /// The rows' opens of the first table that opens something, if it has one.
+    fn opens(&self) -> Option<&[Option<Open>]> {
+        (self.frame.as_ref()?.charts.iter()).find_map(|chart| match &chart.kind {
+            Kind::Table { open, .. } if open.iter().any(Option::is_some) => Some(&open[..]),
+            _ => None,
+        })
+    }
+
+    /// What Enter opens: the selected row's, or else the globe's selected place's.
+    fn opening(&self) -> Option<&Open> {
+        if let Some(opens) = self.opens() {
+            return opens.get(self.list.selected(opens.len())?)?.as_ref();
+        }
+        let globe = self.globe()?;
+        globe.features.get(self.camera.selected?)?.open.as_ref()
     }
 
     /// The first heat map's columns and rows, if it has one.
@@ -522,6 +599,8 @@ struct Drawing<'a, 'f> {
     /// How its globes are seen, and their tiles.
     camera: &'a mut Camera,
     tiles: &'a mut Tiles,
+    /// The row selected, on the table whose rows open what Enter shows.
+    list: Option<&'a mut List>,
 }
 
 impl Drawing<'_, '_> {
@@ -562,7 +641,12 @@ impl Drawing<'_, '_> {
                 format,
                 area,
             ),
-            Kind::Table { columns, rows } => self.table(columns, rows, format, area),
+            Kind::Table {
+                columns,
+                rows,
+                formats,
+                ..
+            } => self.table(columns, rows, formats, area),
             Kind::Stat(items) => {
                 let lines = items.iter().map(|item| {
                     let mut line = Line::from(vec![
@@ -881,10 +965,12 @@ impl Drawing<'_, '_> {
         }
     }
 
-    fn table(&mut self, columns: &[String], rows: &[Vec<Cell>], format: Format, area: Rect) {
-        let texts: Vec<Vec<String>> = rows
-            .iter()
-            .map(|row| row.iter().map(|cell| text(cell, format)).collect())
+    fn table(&mut self, columns: &[String], rows: &[Vec<Cell>], formats: &[Format], area: Rect) {
+        let texts: Vec<Vec<String>> = (rows.iter())
+            .map(|row| {
+                let cells = row.iter().zip(formats);
+                cells.map(|(cell, format)| text(cell, *format)).collect()
+            })
             .collect();
         let width = |at: usize| {
             let cells = texts.iter().map(|row| row[at].chars().count());
@@ -905,8 +991,8 @@ impl Drawing<'_, '_> {
             .collect();
         let rows: Vec<Vec<TableCell>> = (rows.iter().zip(texts))
             .map(|(row, texts)| {
-                (row.iter().zip(texts))
-                    .map(|(cell, text)| match cell {
+                (row.iter().zip(texts).zip(formats))
+                    .map(|((cell, text), format)| match cell {
                         Cell::Number(number) => {
                             let line = Line::raw(text).right_aligned();
                             let line = match format {
@@ -920,8 +1006,10 @@ impl Drawing<'_, '_> {
                     .collect()
             })
             .collect();
-        self.frame
-            .render_widget(ui::table(area.width, header, rows), area);
+        match self.list.as_deref_mut() {
+            Some(list) => list.draw(self.frame, area, self.focused, header, rows),
+            None => (self.frame).render_widget(ui::table(area.width, header, rows), area),
+        }
     }
 
     /// The picture `draw` makes, drawn again only for a new frame or size.
@@ -990,6 +1078,20 @@ fn text(cell: &Cell, format: Format) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_s_time_reads_as_how_long_ago_and_prices_have_their_decimals() {
+        let now = 1_798_120_800; // 2026-12-24 14:00 UTC.
+        assert_eq!(since(now - 30, now), "from 13:59 UTC, now");
+        assert_eq!(since(now - 7_200, now), "from 12:00 UTC, 2 h ago");
+        assert_eq!(
+            since(now - 86_400 * 3, now),
+            "from 2026-12-21 14:00 UTC, 3 d ago"
+        );
+        assert_eq!(show(Format::Price, 0.001_846), "0.001846");
+        assert_eq!(show(Format::Price, 61_234.5), "61,234.50");
+        assert_eq!(show(Format::Price, 1.234_56), "1.2346");
+    }
 
     #[test]
     fn a_heat_map_colors_by_one_scale_or_by_each_column_s() {
