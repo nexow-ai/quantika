@@ -211,7 +211,15 @@ pub(crate) fn cached(
             // Kept for next time, if it can be: if not, it's asked for again. Written whole
             // beside it, then put in its place, so a reader never finds half of it.
             if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
-                let part = dir.join(format!(".{}.{}.part", name.display(), std::process::id()));
+                // Its own: another thread may be keeping the same.
+                static NEXT: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let part = dir.join(format!(
+                    ".{}.{}-{n}.part",
+                    name.display(),
+                    std::process::id()
+                ));
                 let kept = std::fs::create_dir_all(dir)
                     .and_then(|()| std::fs::write(&part, &text))
                     .and_then(|()| std::fs::rename(&part, path));
