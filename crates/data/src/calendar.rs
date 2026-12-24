@@ -1,14 +1,13 @@
 //! This week's economic calendar, ForexFactory's: each release and its forecast. Kept on disk
 //! for an hour, as it turns away those that ask more often.
 
-use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use quantika_core::Ts;
 use quantika_core::time::parse_rfc3339;
 use serde_json::Value;
 
-use crate::rows;
+use crate::{cached, rows};
 
 /// How much a release moves markets, as ForexFactory rates it, or a holiday.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -72,44 +71,13 @@ fn region(currency: &str) -> &'static str {
 pub fn week() -> Result<Vec<Event>, String> {
     let path = crate::shared_home().join("calendar.json");
     let url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
-    let text = cached(&path, Duration::from_secs(3600), || {
-        crate::text(&[url], "ForexFactory")
-    })?;
-    let json: Value = serde_json::from_str(&text).map_err(|_| {
-        format!(
-            "ForexFactory's calendar isn't JSON; {} has it",
-            path.display()
-        )
-    })?;
-    Ok(events(&json))
-}
-
-/// The text at `path`, if it's younger than `fresh`; else `fetch`'s, kept there. If `fetch`
-/// fails, an older copy will do.
-fn cached(
-    path: &Path,
-    fresh: Duration,
-    fetch: impl FnOnce() -> Result<String, String>,
-) -> Result<String, String> {
-    let age = std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .map(|at| SystemTime::now().duration_since(at).unwrap_or_default());
-    let kept = || std::fs::read_to_string(path).ok();
-    if age.as_ref().is_ok_and(|age| *age < fresh)
-        && let Some(text) = kept()
-    {
-        return Ok(text);
-    }
-    match fetch() {
-        Ok(text) => {
-            // Kept for next time, if it can be: if not, it's asked for again.
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(path, &text));
-            }
-            Ok(text)
-        }
-        Err(err) => kept().ok_or(err),
-    }
+    let readable = |text: &str| match serde_json::from_str::<Value>(text) {
+        Ok(_) => Ok(()),
+        Err(_) => Err("ForexFactory's calendar isn't JSON".to_owned()),
+    };
+    let fetch = || crate::text(&[url], "ForexFactory");
+    let text = cached(&path, Duration::from_secs(3600), fetch, readable)?;
+    Ok(events(&serde_json::from_str(&text).unwrap_or_default()))
 }
 
 fn events(json: &Value) -> Vec<Event> {
@@ -168,23 +136,5 @@ mod tests {
             ("0.3%", "0.2%")
         );
         assert_eq!(Impact::parse("MEDIUM"), Some(Impact::Medium));
-    }
-
-    #[test]
-    fn a_fresh_copy_is_used_and_a_stale_one_when_nothing_else_is() {
-        let dir = std::env::temp_dir().join(format!("quantika-calendar-{}", std::process::id()));
-        let path = dir.join("calendar.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        let hour = Duration::from_secs(3600);
-        let failed = || Err("offline".to_owned());
-        assert_eq!(cached(&path, hour, failed), Err("offline".into()));
-        assert_eq!(cached(&path, hour, || Ok("one".into())), Ok("one".into()));
-        assert_eq!(cached(&path, hour, || Ok("two".into())), Ok("one".into()));
-        assert_eq!(
-            cached(&path, Duration::ZERO, || Ok("two".into())),
-            Ok("two".into())
-        );
-        assert_eq!(cached(&path, Duration::ZERO, failed), Ok("two".into()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -42,11 +42,13 @@ changes, and with r.
 
 A frame:
 
-  {"title": "…", "charts": [CHART, …]}
+  {"title": "…", "at": 1798128000, "charts": [CHART, …]}
 
-Its charts share the pane, side by side when it's wide and else stacked. Each has a "type", a
-"title" if you like, and a "format" for its numbers: "number" (the default), "percent" (0.052
-shows as +5.20%), "price" (2 decimals) or "compact" (12.3K, 4.5M).
+"at", if you like, is when its data is from, in unix seconds: the pane's title says it, and how
+long ago. Its charts share the pane, side by side when it's wide and else stacked. Each has a
+"type", a "title" if you like, and a "format" for its numbers: "number" (the default), "percent"
+(0.052 shows as +5.20%), "price" (the decimals a price needs: 61,234.50, 0.001846) or "compact"
+(12.3K, 4.5M).
 
   line, area  "series": [{"name": "BTC", "points": [[x, y], …]}, …], at most 6, and
               "x": "time" when x is unix seconds. A null y is a gap.
@@ -56,7 +58,9 @@ shows as +5.20%), "price" (2 decimals) or "compact" (12.3K, 4.5M).
               row each; "scale": "diverging" (green over zero, red under) or "sequential"
               (least to most), diverging by default when a value is under zero; "by":
               "column" gives each column a scale of its own, for periods of different lengths
-  table       "columns": [name, …], "rows": [[text or number, …], …]
+  table       "columns": [name, …], "rows": [[text or number, …], …]; "formats": [format or
+              null, …], a column each, else the chart's; "open": [OPEN or null, …], a row each:
+              what Enter opens on the row selected
   stat        "items": [{"label": "BTC", "value": 61234.5, "change": 0.012}, …]: big numbers,
               each with its change as a fraction if you like
   text        "lines": ["…", …]
@@ -66,7 +70,8 @@ shows as +5.20%), "price" (2 decimals) or "compact" (12.3K, 4.5M).
   globe       "geojson": a GeoJSON FeatureCollection, Feature or geometry: Points, LineStrings,
               Polygons and their Multi kinds, at [lon, lat] or [lon, lat, metres up]. A
               feature's "properties" may give its "name", a "value", which stands a point as a
-              column as tall as it and colors any feature by it, and a "color", as "#ff9933".
+              column as tall as it and colors any feature by it, a "color", as "#ff9933", and
+              an "open", an OPEN that Enter opens once ] or [ selects the feature.
               "map": "satellite" (the default), "streets", "terrain", "night" or "plain" (no
               tiles); "view": {"lat": 40.7, "lon": -74, "zoom": 10, "tilt": 45}, the zoom as web
               maps count it, 0 to 19, the whole Earth without one, and the tilt from 0 (straight
@@ -75,6 +80,10 @@ shows as +5.20%), "price" (2 decimals) or "compact" (12.3K, 4.5M).
               back to its view and space spins it
   svg         "svg": "<svg …>…</svg>": any chart drawn elsewhere, as with matplotlib
   png         "path": "widgets/out.png": a picture, in the project
+
+An OPEN is a symbol, as "binance:BTCUSDT" or "SPY", which Enter charts, or a pane as saved,
+which Enter shows: {"pane": "chart", "symbol": "SPY"}, of chart, markets, surface, options,
+tape, correlation, signals, economy, calendar or widget. No other pane opens from a frame.
 
 For example, a heatmap of returns:
 
@@ -204,7 +213,32 @@ pub fn files(root: &Path, spec: &Spec) -> Vec<PathBuf> {
 pub struct Frame {
     pub title: Option<String>,
     pub charts: Vec<Chart>,
+    /// When its data is from, in unix seconds, if it says.
+    pub at: Option<i64>,
 }
+
+/// What a table's row, or a place on a globe, opens on Enter: a symbol's chart, or a pane, as
+/// saved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Open {
+    Symbol(String),
+    Pane(Value),
+}
+
+/// The panes a frame may open: those that only show data. What runs programs, trades, types or
+/// signs in, such as a terminal, a live run or the browser, is never opened from a frame.
+pub const OPENS: [&str; 10] = [
+    "chart",
+    "markets",
+    "surface",
+    "options",
+    "tape",
+    "correlation",
+    "signals",
+    "economy",
+    "calendar",
+    "widget",
+];
 
 #[derive(Debug, PartialEq)]
 pub struct Chart {
@@ -245,9 +279,12 @@ pub enum Kind {
         sequential: Option<bool>,
         by_column: bool,
     },
+    /// Rows of cells, each column's numbers in its format, and what each row opens.
     Table {
         columns: Vec<String>,
         rows: Vec<Vec<Cell>>,
+        formats: Vec<Format>,
+        open: Vec<Option<Open>>,
     },
     Stat(Vec<Stat>),
     Text(Vec<String>),
@@ -293,24 +330,57 @@ pub fn frame(line: &str) -> Read<Frame> {
         .map(|(at, one)| chart(one).map_err(|why| format!("charts[{at}]: {why}")))
         .collect::<Read<_>>()?;
     let title = json["title"].as_str().map(str::to_owned);
-    Ok(Frame { title, charts })
+    let at = match &json["at"] {
+        Value::Null => None,
+        at => match number(at, "at")? {
+            // To 2100: one in milliseconds is refused, not shown as the year 57000.
+            at if (0.0..4.1e9).contains(&at) => Some(at as i64),
+            at => return Err(format!("at {at} isn't unix seconds: in milliseconds?")),
+        },
+    };
+    Ok(Frame { title, charts, at })
+}
+
+/// The format `name` says, the default without one.
+fn format_named(name: Option<&str>) -> Read<Format> {
+    match name {
+        None | Some("number") => Ok(Format::Number),
+        Some("percent") => Ok(Format::Percent),
+        Some("price") => Ok(Format::Price),
+        Some("compact") => Ok(Format::Compact),
+        Some(other) => Err(format!(
+            "no format {other:?}: number, percent, price or compact"
+        )),
+    }
+}
+
+/// What `json`, found at `what`, opens: a symbol, as `binance:BTCUSDT`, or a pane that only
+/// shows data, as `{"pane": "chart", "symbol": "SPY"}`.
+fn open(json: &Value, what: &str) -> Read<Option<Open>> {
+    match json {
+        Value::Null => Ok(None),
+        Value::String(symbol) if quantika_run::commands::symbol_like(symbol) => {
+            Ok(Some(Open::Symbol(symbol.clone())))
+        }
+        Value::Object(state) => match state.get("pane").and_then(Value::as_str) {
+            Some(kind) if OPENS.contains(&kind) => Ok(Some(Open::Pane(json.clone()))),
+            kind => Err(format!(
+                "{what} opens no pane a frame may: \"pane\" is {}, not {}",
+                OPENS.join(", "),
+                kind.map_or("missing".into(), |kind| format!("{kind:?}"))
+            )),
+        },
+        _ => Err(format!(
+            "{what} is a symbol, as \"binance:BTCUSDT\", or a pane, as {{\"pane\": \"chart\", …}}"
+        )),
+    }
 }
 
 const TYPES: &str =
     "line, area, candles, bars, heatmap, surface, globe, table, stat, text, svg or png";
 
 fn chart(json: &Value) -> Read<Chart> {
-    let format = match json["format"].as_str() {
-        None | Some("number") => Format::Number,
-        Some("percent") => Format::Percent,
-        Some("price") => Format::Price,
-        Some("compact") => Format::Compact,
-        Some(other) => {
-            return Err(format!(
-                "no format {other:?}: number, percent, price or compact"
-            ));
-        }
-    };
+    let format = format_named(json["format"].as_str())?;
     let kind = match json["type"].as_str() {
         Some(kind @ ("line" | "area")) => lines(json, kind == "area")?,
         Some("candles") => {
@@ -341,8 +411,43 @@ fn chart(json: &Value) -> Read<Chart> {
                     }
                     Ok(cells.iter().map(cell).collect())
                 })
-                .collect::<Read<_>>()?;
-            Kind::Table { columns, rows }
+                .collect::<Read<Vec<_>>>()?;
+            let formats = match &json["formats"] {
+                Value::Null => vec![format; columns.len()],
+                formats => {
+                    let names = list(formats, "formats")?;
+                    if names.len() != columns.len() {
+                        let (names, columns) = (names.len(), columns.len());
+                        return Err(format!("{names} formats, for {columns} columns"));
+                    }
+                    (names.iter().enumerate())
+                        .map(|(at, name)| match name {
+                            Value::Null => Ok(format),
+                            name => format_named(Some(name.as_str().unwrap_or("?")))
+                                .map_err(|why| format!("formats[{at}]: {why}")),
+                        })
+                        .collect::<Read<_>>()?
+                }
+            };
+            let open = match &json["open"] {
+                Value::Null => vec![None; rows.len()],
+                opens => {
+                    let opens = list(opens, "open")?;
+                    if opens.len() != rows.len() {
+                        let (opens, rows) = (opens.len(), rows.len());
+                        return Err(format!("{opens} in \"open\", for {rows} rows"));
+                    }
+                    (opens.iter().enumerate())
+                        .map(|(at, one)| open(one, &format!("open[{at}]")))
+                        .collect::<Read<_>>()?
+                }
+            };
+            Kind::Table {
+                columns,
+                rows,
+                formats,
+                open,
+            }
         }
         Some("stat") => {
             let items = (list(&json["items"], "items")?.iter().enumerate())
@@ -585,6 +690,7 @@ fn geojson(json: &Value, what: &str, features: &mut Vec<Feature>) -> Read<()> {
                     format!("{what}.properties.color isn't a color, as \"#ff9933\"")
                 })?),
             };
+            let open = open(&said["open"], &format!("{what}.properties.open"))?;
             let mut shapes = Vec::new();
             if !json["geometry"].is_null() {
                 geometry(&json["geometry"], &format!("{what}.geometry"), &mut shapes)?;
@@ -594,6 +700,7 @@ fn geojson(json: &Value, what: &str, features: &mut Vec<Feature>) -> Read<()> {
                 name,
                 value,
                 color,
+                open,
             });
         }
         _ => {
@@ -735,7 +842,7 @@ pub fn describe(chart: &Chart) -> String {
         Kind::Heatmap { rows, columns, .. } => {
             format!("heatmap: {} rows by {} columns", rows.len(), columns.len())
         }
-        Kind::Table { columns, rows } => {
+        Kind::Table { columns, rows, .. } => {
             format!("table: {} rows of {} columns", rows.len(), columns.len())
         }
         Kind::Stat(items) => format!("stat: {} items", items.len()),

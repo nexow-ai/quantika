@@ -343,20 +343,20 @@ async fn stream(
                 }
                 let mut clock = tokio::time::interval(Duration::from_secs(1));
                 let mut ping = tokio::time::interval(PING);
+                let mut heard = ws::Heard::default();
                 loop {
+                    let mut received = None;
                     let sent = tokio::select! {
                         message = socket.next() => match message {
                             Some(Ok(Message::Text(text))) => {
-                                let received = now();
-                                let found = parse_message(&text, symbols, bars);
-                                if let Some(recorder) = recorder.as_deref_mut() {
-                                    for event in &found {
-                                        recorder.record(event, received);
-                                    }
-                                }
-                                found
+                                heard.heard();
+                                received = Some(now());
+                                parse_message(&text, symbols, bars)
                             }
-                            Some(Ok(_)) => Vec::new(),
+                            Some(Ok(_)) => {
+                                heard.heard();
+                                Vec::new()
+                            }
                             Some(Err(err)) => {
                                 note(format!("hyperliquid feed: {err}"));
                                 break;
@@ -371,9 +371,23 @@ async fn stream(
                             }
                             Vec::new()
                         }
+                        // The ping above, every 30 seconds, is answered before a minute is up.
+                        alive = heard.quiet() => {
+                            if !alive {
+                                note("hyperliquid feed: silent for a minute".into());
+                                break;
+                            }
+                            Vec::new()
+                        }
                     };
-                    if !sent.into_iter().all(|event| events.send(event).is_ok()) {
+                    if !sent.iter().all(|event| events.send(*event).is_ok()) {
                         return; // Nobody is listening any more.
+                    }
+                    // Recorded once the engine has them: a disk write doesn't hold them up.
+                    if let (Some(recorder), Some(received)) = (recorder.as_deref_mut(), received) {
+                        for event in &sent {
+                            recorder.record(event, received);
+                        }
                     }
                 }
             }

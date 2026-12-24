@@ -395,3 +395,113 @@ fn a_globe_reads_any_geojson_and_says_where_it_is_wrong() {
         assert!(said.contains(why), "{line}: {said}");
     }
 }
+
+#[test]
+fn a_frame_says_when_its_data_is_from_what_its_rows_open_and_each_column_s_format() {
+    let line = json!({"at": 1_798_128_000, "charts": [{"type": "table", "format": "percent",
+        "columns": ["symbol", "price", "day"], "formats": [null, "price", null],
+        "rows": [["BTC", 61234.5, 0.012], ["SPX", 7378.4, -0.004], ["X", 1, 0]],
+        "open": ["binance:BTCUSDT", {"pane": "options", "symbol": "BTC"}, null]}]})
+    .to_string();
+    let read = frame(&line).unwrap();
+    assert_eq!(read.at, Some(1_798_128_000));
+    let Kind::Table { formats, open, .. } = &read.charts[0].kind else {
+        panic!("a table");
+    };
+    assert_eq!(formats, &[Format::Percent, Format::Price, Format::Percent]);
+    assert_eq!(
+        open,
+        &[
+            Some(Open::Symbol("binance:BTCUSDT".into())),
+            Some(Open::Pane(json!({"pane": "options", "symbol": "BTC"}))),
+            None
+        ]
+    );
+    let table = |extra: Value| {
+        let mut chart = json!({"type": "table", "columns": ["a"], "rows": [[1]]});
+        chart
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({"charts": [chart]}).to_string()
+    };
+    for (line, why) in [
+        (
+            json!({"at": 1_798_128_000_000_i64, "charts": []}).to_string(),
+            "in milliseconds?",
+        ),
+        (
+            json!({"at": "noon", "charts": []}).to_string(),
+            "at isn't a number",
+        ),
+        (
+            table(json!({"formats": ["price", "price"]})),
+            "2 formats, for 1 columns",
+        ),
+        (
+            table(json!({"formats": ["bp"]})),
+            "formats[0]: no format \"bp\"",
+        ),
+        (
+            table(json!({"open": ["SPY", "QQQ"]})),
+            "2 in \"open\", for 1 rows",
+        ),
+        (table(json!({"open": ["-rf"]})), "open[0] is a symbol"),
+        (
+            table(json!({"open": ["SPY; rm -rf ~"]})),
+            "open[0] is a symbol",
+        ),
+        (
+            table(json!({"open": [{"pane": "terminal"}]})),
+            "\"pane\" is chart, markets",
+        ),
+        (table(json!({"open": [{"symbol": "SPY"}]})), "not missing"),
+    ] {
+        let err = frame(&line).unwrap_err();
+        assert!(err.contains(why), "{line}: {err}");
+    }
+    // A place on a globe opens what it says.
+    let globe = json!({"charts": [{"type": "globe", "geojson": {"type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [-74.0, 40.7]},
+        "properties": {"name": "NYSE", "open": "^GSPC"}}}]});
+    let Kind::Globe(globe) = &frame(&globe.to_string()).unwrap().charts[0].kind else {
+        panic!("a globe");
+    };
+    assert_eq!(globe.features[0].open, Some(Open::Symbol("^GSPC".into())));
+}
+
+#[test]
+fn every_pane_is_one_a_frame_opens_or_one_it_never_does() {
+    // Those that run programs, trade, type or sign in, and those not needed from a frame yet.
+    const NEVER: [&str; 21] = [
+        "watchlist",
+        "news",
+        "strategies",
+        "data",
+        "backtest",
+        "replay",
+        "sweep",
+        "monte-carlo",
+        "runs",
+        "live",
+        "alerts",
+        "account",
+        "portfolio",
+        "whatsapp",
+        "browser",
+        "terminal",
+        "claude",
+        "agent",
+        "kwami",
+        "projects",
+        "system",
+    ];
+    for kind in crate::panes::KINDS {
+        let (opens, never) = (OPENS.contains(&kind.key), NEVER.contains(&kind.key));
+        assert!(
+            opens != never,
+            "{}: say whether a frame may open it",
+            kind.key
+        );
+    }
+}

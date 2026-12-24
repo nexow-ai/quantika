@@ -205,6 +205,18 @@ pub const COMMANDS: &[Command] = &[
     keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
     keys(
+        "Link the focused pane, ① to ④: a symbol opened on a link shows in each pane on it",
+        "Alt+L",
+        Here,
+        &[(Char('l'), ALT)],
+    ),
+    keys(
+        "Dashboards: show another, or a desk of the gallery's, Crypto, Quant Lab…",
+        "Alt+D",
+        Here,
+        &[(Char('d'), ALT)],
+    ),
+    keys(
         "Move the focused pane: arrows swap it, R turns its split",
         "Alt+M",
         Here,
@@ -259,6 +271,7 @@ pub const COMMANDS: &[Command] = &[
     open("New terminal", "terminal").keyed("Alt+T 1"),
     open("New Claude Code", "claude").keyed("Alt+T 2"),
     open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
+    open("Open all projects: copy, rename or archive one", "projects"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
     open("Kwami: an AI that knows and works Quantika", "kwami"),

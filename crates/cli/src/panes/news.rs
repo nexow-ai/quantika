@@ -19,7 +19,7 @@ use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
 use super::pictures::ago;
-use super::{Action, Cmd, Shared, View, hint};
+use super::{Action, Cmd, Shared, View, hint, keep, kept, kept_line};
 use crate::app::Event;
 use crate::term;
 use crate::theme::{self, MUTED};
@@ -79,6 +79,9 @@ pub struct News {
     stories: Option<Result<Vec<Story>, String>>,
     asked: Option<Receiver<Result<Vec<Story>, String>>>,
     when: Option<Instant>,
+    /// Whether it looked for the stories kept of its topic, and when they're from, while shown.
+    looked: bool,
+    kept: Option<i64>,
     /// The links new since it last asked of the same topic.
     new: HashSet<String>,
     row: usize,
@@ -96,6 +99,8 @@ impl News {
             stories: None,
             asked: None,
             when: None,
+            looked: false,
+            kept: None,
             new: HashSet::new(),
             row: 0,
             top: 0,
@@ -106,6 +111,11 @@ impl News {
 
     /// Shows the headlines that came, marking those it hadn't of the same topic.
     pub fn take(&mut self, stories: Result<Vec<Story>, String>) {
+        // Those it has stay, rather than an error in their place.
+        if stories.is_err() && matches!(self.stories, Some(Ok(_))) {
+            self.asked = None;
+            return;
+        }
         if let (Some(Ok(had)), Ok(came)) = (&self.stories, &stories) {
             let had: HashSet<&str> = had.iter().map(|story| story.link.as_str()).collect();
             self.new = (came.iter())
@@ -114,7 +124,7 @@ impl News {
                 .collect();
         }
         self.stories = Some(stories);
-        self.asked = None;
+        (self.asked, self.kept) = (None, None);
     }
 
     fn topics(&self) -> Vec<String> {
@@ -129,6 +139,7 @@ impl News {
         if topic != self.topic {
             self.topic = topic;
             (self.stories, self.asked, self.when) = (None, None, None);
+            (self.looked, self.kept) = (false, None);
             (self.row, self.top) = (0, 0);
             self.new.clear();
         }
@@ -165,6 +176,27 @@ impl News {
             Err(err) => Cmd::Say(format!("Can't open it: {err}")),
         }
     }
+}
+
+/// Stories as they're kept.
+fn to_json(stories: &[Story]) -> Value {
+    (stories.iter())
+        .map(|story| json!([story.title, story.link, story.source, story.at]))
+        .collect()
+}
+
+/// Stories as [`to_json`] kept them: none if any doesn't read.
+fn from_json(kept: &Value) -> Option<Vec<Story>> {
+    (kept.as_array()?.iter())
+        .map(|story| {
+            Some(Story {
+                title: story[0].as_str()?.to_owned(),
+                link: story[1].as_str()?.to_owned(),
+                source: story[2].as_str()?.to_owned(),
+                at: story[3].as_i64()?,
+            })
+        })
+        .collect()
 }
 
 impl View for News {
@@ -248,11 +280,24 @@ impl View for News {
         if let Some(asked) = &self.asked {
             match asked.try_recv() {
                 Ok(stories) => {
+                    if let Ok(stories) = &stories {
+                        keep(shared, &format!("news+{}", self.topic), to_json(stories));
+                    }
                     self.take(stories);
                     changed = true;
                 }
                 Err(TryRecvError::Disconnected) => self.asked = None,
                 Err(TryRecvError::Empty) => {}
+            }
+        }
+        if !self.looked {
+            self.looked = true;
+            if let Some((at, kept)) = kept(shared, &format!("news+{}", self.topic))
+                && let Some(stories) = from_json(&kept)
+                && self.stories.is_none()
+            {
+                (self.stories, self.kept) = (Some(Ok(stories)), Some(at));
+                changed = true;
             }
         }
         let stale = self.when.is_none_or(|when| when.elapsed() >= EVERY);
@@ -316,6 +361,17 @@ impl View for News {
             Some(Err(err)) => return hint(frame, body, err),
             Some(Ok(stories)) if stories.is_empty() => return hint(frame, body, "No news."),
             Some(Ok(stories)) => stories,
+        };
+        // How old they are, under them, while they're those kept.
+        let body = match self.kept {
+            Some(at) => {
+                let [body, below] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                let line = Line::styled(kept_line(at, shared.offline), muted);
+                frame.render_widget(Paragraph::new(line), below);
+                body
+            }
+            None => body,
         };
         let visible = usize::from(body.height);
         self.row = self.row.min(stories.len() - 1);

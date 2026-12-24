@@ -21,6 +21,7 @@ mod options;
 mod pictures;
 mod portfolio;
 mod program;
+mod projects;
 mod replay;
 mod run;
 mod runs;
@@ -41,6 +42,7 @@ use std::sync::mpsc::SyncSender;
 use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use quantika_core::time::{SECOND, now};
 use quantika_core::{Interval, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{LastPrice, Quote};
@@ -65,6 +67,7 @@ pub use chart::Chart;
 pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
 pub use program::Program;
+pub use projects::Projects;
 pub use run::RunPane;
 pub use sweep::Sweep;
 pub use tape::Tape;
@@ -321,6 +324,14 @@ pub const KINDS: &[Kind] = &[
         open: |shared, saved| Ok(Box::new(Widget::open(shared, saved))),
     },
     Kind {
+        key: "projects",
+        name: "Projects",
+        about: "Every project: open, copy, rename or archive one",
+        icon: r#"<path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5z"/><path d="M7 12h10M7 15.5h6"/>"#,
+        glyph: "▤",
+        open: |shared, _| Ok(Box::new(projects::Projects::new(shared))),
+    },
+    Kind {
         key: "system",
         name: "System",
         about: "What the machine and Quantika are using",
@@ -417,6 +428,8 @@ pub enum Cmd {
     AskChart,
     /// Ask for the period of the chart's low-pass filter, which is this one's.
     AskLowPass(Option<usize>),
+    /// Ask for a line for the focused pane: what to say it is, and the one now.
+    AskLine(String, String),
     AskWatch,
     Unwatch(String),
     /// The watchlist's quotes, now.
@@ -469,12 +482,18 @@ pub enum Cmd {
     Show(Value),
     /// Asks which of the project's bots runs next, and the name to keep the next run by.
     Bots,
+    /// Opens the project in this folder, asking first if that closes programs.
+    OpenProject(PathBuf),
+    /// Renames the project open here to this, once the app has closed, and reopens it there.
+    RenameHere(PathBuf),
     SaveBot,
 }
 
 /// What more than one pane needs.
 pub struct Shared {
     pub root: PathBuf,
+    /// The settings file: in a test, its own.
+    pub config: PathBuf,
     /// The quantika-cli that runs what needs a process of its own.
     pub quantika: PathBuf,
     pub tx: SyncSender<Event>,
@@ -519,6 +538,7 @@ impl Shared {
         Shared {
             terms: Terminals::new(root.clone(), tx.clone()),
             root,
+            config: crate::session::config_path(),
             quantika: match cfg!(test) {
                 // Never the tests' own program.
                 true => "/bin/false".into(),
@@ -573,17 +593,58 @@ impl Shared {
 }
 
 /// A pane: what it shows, the name it was given, if any, and where its actions were drawn.
+/// Backtested by itself when a pane that shows runs opens and there are none, for it to show.
+pub const SAMPLE: &str = "sma_cross --symbols SPY";
+
+/// The panes that show runs, which [`SAMPLE`] is for.
+pub const SHOW_RUNS: [&str; 5] = ["backtest", "replay", "monte-carlo", "sweep", "runs"];
+
+/// What a browser opens on when nothing says: every stock of the S&P 500 by its day.
+const MARKETS_PAGE: &str = "https://finviz.com/map";
+
+/// `saved`, with what its pane shows when it says nothing: a symbol everyone follows, the newest
+/// run, or [`SAMPLE`] for those that run one. Never nothing.
+fn blank(shared: &Shared, mut saved: Value) -> Value {
+    let none = |saved: &Value, key: &str| saved[key].is_null() || saved[key] == "";
+    let newest = shared.runs.iter().max_by_key(|run| run.id);
+    let spec = || newest.map_or(SAMPLE.to_owned(), |run| run.spec.clone());
+    match saved["pane"].as_str().unwrap_or_default() {
+        "chart" if none(&saved, "symbol") => saved["symbol"] = json!("^GSPC"),
+        "tape" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
+        "backtest" if none(&saved, "run") => saved["run"] = json!(newest.map(|run| run.id)),
+        "replay" if none(&saved, "run") && none(&saved, "symbol") => {
+            saved["run"] = json!(newest.map(|run| run.id));
+        }
+        "monte-carlo" if none(&saved, "spec") => saved["spec"] = json!(spec()),
+        // Each parameter tried around the one it has, as the form does.
+        "sweep" if none(&saved, "spec") => {
+            let form =
+                crate::form::Form::new(crate::form::Kind::Sweep, &spec(), shared.all_strategies());
+            saved["spec"] = json!(form.words().join(" "));
+        }
+        "browser" if none(&saved, "url") => saved["url"] = json!(MARKETS_PAGE),
+        _ => {}
+    }
+    saved
+}
+
 pub struct Pane {
     pub view: Box<dyn View>,
     pub name: Option<String>,
+    /// The link it's on, 1 to 4: a symbol a pane on it opens shows in each one on it.
+    pub link: Option<u8>,
     actions: TabHits,
 }
+
+/// The links' badges.
+pub const LINKS: [&str; 4] = ["①", "②", "③", "④"];
 
 impl Pane {
     pub fn new(view: Box<dyn View>) -> Pane {
         Pane {
             view,
             name: None,
+            link: None,
             actions: TabHits::default(),
         }
     }
@@ -593,12 +654,18 @@ impl Pane {
         Pane::new(Box::new(Empty))
     }
 
-    /// Opens what `saved`, by [`Pane::saved`], says.
+    /// Opens what `saved`, by [`Pane::saved`], says, or what [`blank`] has it show.
     pub fn open(shared: &mut Shared, saved: &Value) -> Result<Pane, String> {
         let key = saved["pane"].as_str().unwrap_or_default();
+        if key.is_empty() {
+            return Ok(Pane::empty()); // As it was left.
+        }
         let kind = kind(key).ok_or_else(|| format!("no pane shows {key:?}"))?;
+        let saved = &blank(shared, saved.clone());
         let mut pane = Pane::new((kind.open)(shared, saved)?);
         pane.name = saved["name"].as_str().map(str::to_owned);
+        let link = saved["link"].as_u64().filter(|link| (1..=4).contains(link));
+        pane.link = link.map(|link| link as u8);
         Ok(pane)
     }
 
@@ -621,6 +688,9 @@ impl Pane {
         saved["pane"] = json!(self.view.key());
         if let Some(name) = &self.name {
             saved["name"] = json!(name);
+        }
+        if let Some(link) = self.link {
+            saved["link"] = json!(link);
         }
         saved
     }
@@ -722,6 +792,45 @@ impl View for Empty {
 fn hint(frame: &mut Frame, area: Rect, text: &str) {
     let text = Paragraph::new(text).style(Style::new().fg(MUTED));
     frame.render_widget(text.wrap(Wrap { trim: true }), area);
+}
+
+/// Where a pane keeps what it was last told of `name`: in its project's data.
+fn kept_path(shared: &Shared, name: &str) -> PathBuf {
+    let file = format!("{}.json", crate::tools::escape(name));
+    shared.catalog.home().join("kept").join(file)
+}
+
+/// What a pane was last told of `name`, as it kept it, and when, in unix seconds: to open on,
+/// offline too.
+fn kept(shared: &Shared, name: &str) -> Option<(i64, Value)> {
+    let text = std::fs::read_to_string(kept_path(shared, name)).ok()?;
+    let mut json: Value = serde_json::from_str(&text).ok()?;
+    Some((json["at"].as_i64()?, json["kept"].take()))
+}
+
+/// Keeps `value` as what a pane was told of `name` now, for [`kept`]. Written whole beside it,
+/// then put in its place, so a reader never finds half of it.
+fn keep(shared: &Shared, name: &str, value: Value) {
+    let path = kept_path(shared, name);
+    let line = json!({"at": now() / SECOND, "kept": value}).to_string();
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    let written = (path.parent().map_or(Ok(()), std::fs::create_dir_all))
+        .and_then(|()| std::fs::write(&part, line))
+        .and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+}
+
+/// How old what's shown is, when it's what was kept at `at`.
+fn kept_line(at: i64, offline: bool) -> String {
+    let since = widget::since(at, now() / SECOND);
+    let then = if offline {
+        "offline"
+    } else {
+        "asking again…"
+    };
+    format!("Kept {since} · {then}")
 }
 
 /// A table's selected row, and where its rows were drawn, for clicks.

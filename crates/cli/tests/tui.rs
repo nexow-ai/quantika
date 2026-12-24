@@ -120,6 +120,15 @@ impl Desk {
         fs::write(desk.bin().join("spark.json"), spark().to_string()).unwrap();
         fs::write(desk.bin().join("chart.json"), chart().to_string()).unwrap();
         seed(&desk.data());
+        // Opened before, and left with one empty pane: it starts by asking what that shows.
+        let root = desk.project().to_string_lossy().into_owned();
+        let name: String = (root.chars())
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let sessions = desk.0.join("config/quantika/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let session = json!({"root": root, "layout": {"pane": ""}, "focus": 0, "closed": []});
+        fs::write(sessions.join(format!("{name}.json")), session.to_string()).unwrap();
         desk
     }
 
@@ -458,18 +467,38 @@ impl Tui {
 }
 
 #[test]
+fn a_folder_never_opened_shows_the_overview_desk() {
+    let desk = Desk::new("overview");
+    fs::remove_dir_all(desk.0.join("config/quantika/sessions")).unwrap();
+    let tui = desk.open();
+    for title in [
+        "Watchlist",
+        "^GSPC 1d",
+        "News, World",
+        "World indices",
+        "5 Movers",
+    ] {
+        tui.sees(title);
+    }
+    tui.sees("SP500").sees("6,912.40");
+    tui.send(&alt('d')).sees("Dashboards: Overview is shown");
+}
+
+#[test]
 fn the_first_time_a_grid_asks_what_to_show() {
     let desk = Desk::new("first");
     let tui = desk.open();
     tui.sees(GRID).sees("tides");
-    for option in ["Chart", "Watchlist", "Strategies", "Claude Code"] {
+    for option in ["Chart", "Watchlist", "Movers", "Yield curves", "Strategies"] {
         tui.sees(option);
     }
     // The last section is below, at this size: the cards scroll to it.
-    for _ in 0..8 {
+    for _ in 0..12 {
         tui.send(DOWN);
     }
-    tui.sees("APPS & WIDGETS").sees("System");
+    tui.sees("Claude Code")
+        .sees("APPS & WIDGETS")
+        .sees("System");
     // Esc leaves the pane empty, and it says how to go on.
     tui.send(ESC).loses(GRID).sees("Alt+T picks");
     tui.send(&alt('t')).pick("Watchlist");
@@ -491,7 +520,8 @@ fn panes_split_every_way_and_go_resize_zoom_and_close() {
     let tui = desk.start();
     tui.pane_at("1 Watchlist", (0, 0));
     tui.send(&split(RIGHT)).pick("Runs");
-    tui.pane_at("2 Runs", (80, 0)).sees("No runs yet");
+    // With none, it backtests a sample to show.
+    tui.pane_at("2 Runs", (80, 0)).sees("sma_cross  SPY");
     tui.send(&split(BELOW)).pick("Data");
     tui.pane_at("3 Data", (80, 20));
     tui.send(&go(LEFT)).send(&split(LEFT)).pick("Live");
@@ -515,7 +545,7 @@ fn panes_split_every_way_and_go_resize_zoom_and_close() {
 
     // By number, by arrow, and closed: the one beside takes the room.
     tui.send(&alt('5')).send(&alt('w')).loses("Data");
-    tui.pane_at("4 Runs", (84, 0)).sees("No runs yet");
+    tui.pane_at("4 Runs", (84, 0)).sees("sma_cross  SPY");
     tui.send(&go(LEFT)).send(&alt('w')).loses("Strategies");
     tui.pane_at("2 Watchlist", (42, 0));
     tui.quit();
@@ -591,10 +621,14 @@ fn a_strategy_is_picked_from_its_pane_to_backtest() {
     tui.send(&split(RIGHT)).pick("Strategies");
     tui.sees("sma_cross").sees("fast=20").send(ENTER);
     tui.sees("Strategy").send(ESC).loses("Strategy");
-    // Its card asks for a backtest at once; Esc leaves the pane, to go on from.
+    // Its card shows the newest run, with none the sample it backtests to show; Enter asks for
+    // another, and Esc leaves it.
     tui.send(&split(BELOW)).pick("Backtest");
+    tui.sees("3 run #1")
+        .sees("sma_cross --symbols SPY")
+        .send(ENTER);
     tui.sees("Strategy").send(ESC).loses("Strategy");
-    tui.sees("No run yet");
+    tui.sees("3 run #1");
     tui.quit();
 }
 
@@ -603,7 +637,8 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
     let desk = Desk::new("sweep");
     let tui = desk.start();
     tui.send(&split(RIGHT)).pick("Sweep map");
-    // Its form tries values around the strategy's own.
+    // With no run, it sweeps the sample's, trying values around the strategy's own; e is its form.
+    tui.sees("25 backtests in ").send("e");
     tui.sees("New sweep · 25 backtests").sees("10,15,20,30,40");
     tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
     tui.send(DOWN).send(DOWN).send("\x155,10");
@@ -617,7 +652,7 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
     tui.send("\x1b[C")
         .sees("fast=10 slow=20")
         .sees("Sharpe 10.96");
-    tui.send(ENTER).sees("3 run #1");
+    tui.send(ENTER).sees("3 run #2");
     tui.until("the run with the cell's numbers", |text| {
         text.matches("Sharpe 10.96").count() == 2
     });
@@ -625,7 +660,7 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
 
     // Reopened, it says what it would sweep, and runs it only when asked to.
     let tui = desk.open();
-    tui.sees("Enter runs its 6 backtests.").sees("3 run #1");
+    tui.sees("Enter runs its 6 backtests.").sees("3 run #2");
     tui.send(&alt('2')).send(ENTER).sees("6 backtests in ");
     tui.quit();
 }
@@ -634,23 +669,23 @@ fn a_sweep_maps_its_parameters_and_a_cell_opens_as_a_run() {
 fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
     let desk = Desk::new("monte-carlo");
     let tui = desk.start();
-    tui.send(&split(RIGHT))
-        .pick("Backtest")
-        .sees("New backtest");
+    // The sample it backtests to show, and Enter for one of its own.
+    tui.send(&split(RIGHT)).pick("Backtest").sees("2 run #1");
+    tui.send(ENTER).sees("New backtest");
     tui.send(DOWN).send("\x15SPY").send(DOWN).send(DOWN);
     tui.send(DOWN).send(DOWN).send("\x155");
     tui.send(DOWN).send("\x1520").send(ENTER);
-    tui.sees("2 run #1").sees("Trades 3");
+    tui.sees("2 run #2").sees("Trades 3");
     // From the run, and it keeps no other.
     tui.send("m").sees("sma_cross Monte Carlo");
     tui.sees("3 trades drawn 10000 times in ");
     tui.sees("Chance of a loss ").sees("So few trades");
     tui.sees("0 trades").sees("return").sees("max drawdown");
     tui.send(ENTER).sees("3 trades drawn 10000 times in ");
-    tui.send(&split(BELOW)).pick("Runs").sees("▼#").sees("#1");
-    assert!(!tui.text().contains("#2 "), "{}", tui.text());
+    tui.send(&split(BELOW)).pick("Runs").sees("▼#").sees("#2");
+    assert!(!tui.text().contains("#3 "), "{}", tui.text());
     // The same run bar by bar, from the runs.
-    tui.send("p").sees("run #1 replay").sees("bar 1 of 300");
+    tui.send("p").sees("run #2 replay").sees("bar 1 of 300");
     tui.send("\x1b[C").sees("bar 2 of 300").sees("2022-01-09");
     tui.send("f")
         .sees("Long ")
@@ -667,10 +702,12 @@ fn a_backtest_goes_on_to_its_monte_carlo_and_its_replay() {
         .send("\x15spy")
         .send(ENTER);
     tui.sees("SPY 1d replay").sees("bar 1 of 300");
-    // Its form, for one of its own.
-    tui.send(&alt('t'))
-        .pick("Monte Carlo")
-        .sees("New Monte Carlo");
+    // Picked, it draws the newest run's trades at once; e is its form, for one of its own.
+    tui.send(&alt('t')).pick("Monte Carlo");
+    tui.until("it drawn as the other Monte Carlo is", |text| {
+        text.matches("3 trades drawn 100").count() == 2
+    });
+    tui.send("e").sees("New Monte Carlo");
     tui.sees("Times drawn").send(ESC).loses("Times drawn");
     tui.quit();
 }
@@ -765,7 +802,9 @@ fn the_watchlist_s_correlation_comes_from_daily_bars() {
 fn a_tape_says_which_symbols_have_one() {
     let desk = Desk::new("tape");
     let tui = desk.start();
+    // Bitcoin on Binance, until it's told another.
     tui.send(&split(RIGHT)).pick("Tape");
+    tui.sees("2 binance:BTCUSDT tape").send(ENTER);
     tui.sees("Follow a symbol's trades").send("spy").send(ENTER);
     tui.sees("Yahoo has no live trades: name a venue's, like alpaca:SPY");
     // One that needs keys, which this home hasn't: it says so in the pane, and the rest goes on.
@@ -791,10 +830,10 @@ fn a_shell_runs_commands_and_keeps_its_output_as_panes_come_and_go_around_it() {
     tui.send("\x1b[1;2C\x02").sees("^[[1;2C^B");
     tui.send("\x03");
     tui.send(&split(BELOW)).pick("Runs");
-    tui.sees("42-is-the-answer").sees("No runs yet");
+    tui.sees("42-is-the-answer").sees("sma_cross  SPY");
     tui.send(&split(RIGHT)).pick("System");
     tui.sees("42-is-the-answer").send(&alt('w'));
-    tui.send(&alt('w')).loses("No runs yet");
+    tui.send(&alt('w')).loses("sma_cross  SPY");
     tui.sees("42-is-the-answer");
     tui.resize(110, 30)
         .sees("42-is-the-answer")
@@ -852,7 +891,15 @@ fn an_agent_in_a_terminal_drives_the_app_and_real_money_waits_for_the_user() {
     tui.sees("Real money: type yes to let a terminal run quantika-cli live sma_cross");
     tui.send(ESC)
         .sees("not let to run: the user didn't type yes in Quantika");
-    // Outside Quantika's terminals, the user ran it themselves: nothing to ask.
+    // Unsetting the variable doesn't skip it: the app sees the command is one of its own.
+    tui.send(&format!(
+        "clear; env -u QUANTIKA_SOCKET {live} --max-drawdown 5 </dev/null"
+    ))
+    .send(ENTER);
+    tui.sees("Real money: type yes to let a terminal run quantika-cli live sma_cross");
+    tui.send(ESC)
+        .sees("not let to run: the user didn't type yes in Quantika");
+    // Without the variable, `app` commands don't know which Quantika to drive.
     tui.send("clear; unset QUANTIKA_SOCKET; $q app state")
         .send(ENTER);
     tui.sees("QUANTIKA_SOCKET isn't set");
@@ -1071,7 +1118,7 @@ fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
 fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
     let desk = Desk::new("back");
     let tui = desk.start();
-    tui.send(&split(RIGHT)).pick("Runs").sees("No runs yet");
+    tui.send(&split(RIGHT)).pick("Runs").sees("sma_cross  SPY");
     for _ in 0..20 {
         // A terminal forgets what was in the columns it loses.
         tui.resize(90, 40).resize(160, 40);
@@ -1079,7 +1126,7 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
             let first = text.lines().next().unwrap_or_default();
             first.starts_with('╭') && first.trim_end().chars().count() == 160
         });
-        tui.sees("No runs yet").sees("6,912.40");
+        tui.sees("sma_cross  SPY").sees("6,912.40");
     }
     tui.quit();
 }

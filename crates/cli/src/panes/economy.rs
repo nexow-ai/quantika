@@ -21,7 +21,7 @@ use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
 use super::pictures::{Lines, Pictures};
-use super::{Action, Cmd, Shared, View, hint};
+use super::{Action, Cmd, Shared, View, hint, keep, kept, kept_line};
 use crate::app::Event;
 use crate::chart::{Fill, Series};
 use crate::heat::{Grid, Placed, Scale, legend};
@@ -114,6 +114,11 @@ pub struct Economy {
     at: (usize, usize),
     rows: Option<Result<Vec<Row>, String>>,
     asked: Option<Receiver<Vec<Reading>>>,
+    /// Whether it asked for new figures, or looked for those kept, and when those shown were
+    /// kept, while they're shown.
+    sent: bool,
+    looked: bool,
+    kept: Option<i64>,
     yields: HashMap<String, Yields>,
     asking: Option<(String, Receiver<Yields>)>,
     placed: Placed,
@@ -129,6 +134,9 @@ impl Economy {
             at: (0, 0),
             rows: None,
             asked: None,
+            sent: false,
+            looked: false,
+            kept: None,
             yields: HashMap::new(),
             asking: None,
             placed: Placed::default(),
@@ -139,11 +147,16 @@ impl Economy {
 
     /// Shows the figures that came: none is an error.
     pub fn take(&mut self, readings: Vec<Reading>) {
+        self.asked = None;
+        // Those it has stay, rather than an error in their place.
+        if readings.is_empty() && matches!(self.rows, Some(Ok(_))) {
+            return;
+        }
         self.rows = Some(match readings.is_empty() {
             true => Err("No economy's figures could be had.".into()),
             false => Ok(table(readings)),
         });
-        self.asked = None;
+        self.kept = None;
     }
 
     /// Shows a country's yields as they came.
@@ -320,6 +333,31 @@ impl Economy {
     }
 }
 
+/// Readings as they're kept.
+fn to_json(readings: &[Reading]) -> Value {
+    (readings.iter())
+        .map(|r| json!([r.country, r.indicator, r.value, r.at, r.year_ago]))
+        .collect()
+}
+
+/// Readings as [`to_json`] kept them, of the countries and indicators it knows: none if any
+/// doesn't read.
+fn from_json(kept: &Value) -> Option<Vec<Reading>> {
+    (kept.as_array()?.iter())
+        .map(|r| {
+            let country = r[0].as_str()?;
+            let indicator = r[1].as_str()?;
+            Some(Reading {
+                country: library::countries().find(|known| *known == country)?,
+                indicator: INDICATORS.iter().find(|i| i.key == indicator)?.key,
+                value: r[2].as_f64()?,
+                at: r[3].as_i64()?,
+                year_ago: r[4].as_f64(),
+            })
+        })
+        .collect()
+}
+
 impl View for Economy {
     fn key(&self) -> &'static str {
         "economy"
@@ -352,7 +390,7 @@ impl View for Economy {
         match key.code {
             KeyCode::Char('v') => self.curving = !self.curving,
             KeyCode::Char('r') if self.curving => drop(self.yields.remove(&self.country)),
-            KeyCode::Char('r') => self.rows = None,
+            KeyCode::Char('r') => self.sent = false,
             KeyCode::Char(']') if self.curving => self.step(1),
             KeyCode::Char('[') if self.curving => self.step(-1),
             _ if self.curving => {}
@@ -400,6 +438,9 @@ impl View for Economy {
         if let Some(asked) = &self.asked {
             match asked.try_recv() {
                 Ok(readings) => {
+                    if !readings.is_empty() {
+                        keep(shared, "economy", to_json(&readings));
+                    }
                     self.take(readings);
                     changed = true;
                 }
@@ -418,11 +459,23 @@ impl View for Economy {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        if !self.looked {
+            self.looked = true;
+            if let Some((at, kept)) = kept(shared, "economy")
+                && let Some(readings) = from_json(&kept)
+                && self.rows.is_none()
+            {
+                self.take(readings);
+                self.kept = Some(at);
+                changed = true;
+            }
+        }
         if shared.offline {
             return changed;
         }
         let tx = shared.tx.clone();
-        if !self.curving && self.rows.is_none() && self.asked.is_none() {
+        if !self.curving && !self.sent && self.asked.is_none() {
+            self.sent = true;
             let (send, asked) = mpsc::channel();
             thread::spawn(move || {
                 if send.send(economy::readings()).is_ok() {
@@ -477,6 +530,18 @@ impl View for Economy {
             Some(Err(err)) => hint(frame, area, err),
             Some(Ok(rows)) => {
                 self.at.1 = self.at.1.min(rows.len() - 1);
+                // How old they are, under them, while they're those kept.
+                let area = match self.kept {
+                    Some(at) => {
+                        let [area, below] =
+                            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)])
+                                .areas(area);
+                        let line = Line::styled(kept_line(at, shared.offline), MUTED);
+                        frame.render_widget(Paragraph::new(line), below);
+                        area
+                    }
+                    None => area,
+                };
                 self.draw_table(frame, area, focused);
             }
         }

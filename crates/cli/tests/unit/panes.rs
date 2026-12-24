@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-use quantika_core::time::DAY;
+use quantika_core::time::{DAY, HOUR};
 use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
@@ -275,6 +275,56 @@ fn every_pane_reopens_as_it_was() {
 }
 
 #[test]
+fn a_pane_opened_with_nothing_named_shows_something_and_one_named_shows_that() {
+    let mut rig = Rig::new("blank");
+    let mut newest = run(7, 0.1, 0.1);
+    newest.spec = "sma_cross --symbols QQQ fast=10".into();
+    rig.shared.runs.push(newest);
+    let blank = |rig: &Rig, saved: Value| super::blank(&rig.shared, saved);
+    for (kind, key, shows) in [
+        ("chart", "symbol", json!("^GSPC")),
+        ("tape", "symbol", json!("binance:BTCUSDT")),
+        ("backtest", "run", json!(7)),
+        ("replay", "run", json!(7)),
+        (
+            "monte-carlo",
+            "spec",
+            json!("sma_cross --symbols QQQ fast=10"),
+        ),
+        ("browser", "url", json!("https://finviz.com/map")),
+    ] {
+        assert_eq!(blank(&rig, json!({"pane": kind}))[key], shows, "{kind}");
+        // Nor an empty one, as a pane that showed nothing saved it.
+        assert_eq!(
+            blank(&rig, json!({"pane": kind, key: ""}))[key],
+            shows,
+            "{kind}"
+        );
+    }
+    // A sweep tries values around the newest run's.
+    let sweep = blank(&rig, json!({"pane": "sweep"}));
+    let spec = sweep["spec"].as_str().unwrap();
+    assert!(
+        spec.starts_with("sma_cross") && spec.contains("QQQ"),
+        "{spec}"
+    );
+    assert!(spec.contains("fast=") && spec.contains(','), "{spec}");
+    // What's named stays, and a replay of bars isn't a run's.
+    let named = json!({"pane": "chart", "symbol": "SPY", "timeframe": "4h"});
+    assert_eq!(blank(&rig, named.clone()), named);
+    let bars = json!({"pane": "replay", "symbol": "SPY", "interval": "1d"});
+    assert_eq!(blank(&rig, bars.clone()), bars);
+    assert_eq!(
+        blank(&rig, json!({"pane": "runs"})),
+        json!({"pane": "runs"})
+    );
+    // With no runs, those that run one run the sample, and the rest wait for it.
+    rig.shared.runs.clear();
+    assert_eq!(blank(&rig, json!({"pane": "monte-carlo"}))["spec"], SAMPLE);
+    assert!(blank(&rig, json!({"pane": "backtest"}))["run"].is_null());
+}
+
+#[test]
 fn every_action_a_pane_names_does_something() {
     let mut rig = Rig::new("actions");
     // What an action runs says so, and stays until its pane closes.
@@ -291,8 +341,11 @@ fn every_action_a_pane_names_does_something() {
             let runs = asked(&rig);
             let cmd = rig.press(&mut pane, code);
             let told = !matches!(cmd, Cmd::None);
-            // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do.
-            let quiet = state["venues"] == true && code == KeyCode::Enter;
+            // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do. A replay
+            // opened with nothing named starts at the newest run's first bar, before which
+            // there's none to go back to.
+            let quiet = (state["venues"] == true && code == KeyCode::Enter)
+                || (state == json!({"pane": "replay"}) && code == KeyCode::Left);
             let after = rig.draw(&mut pane, 160, 40);
             if !(told || before != after || quiet) {
                 until(&format!("{name:?} in {state} does anything"), || {
@@ -1590,10 +1643,11 @@ fn a_run_s_monte_carlo_is_asked_from_its_pane_and_from_the_runs() {
         rig.press(&mut run, KeyCode::Char('m')),
         Cmd::MonteCarlo(1)
     ));
-    let mut none = rig.open(json!({"pane": "backtest"}));
+    // One opened with none named shows the newest.
+    let mut newest = rig.open(json!({"pane": "backtest"}));
     assert!(matches!(
-        rig.press(&mut none, KeyCode::Char('m')),
-        Cmd::None
+        rig.press(&mut newest, KeyCode::Char('m')),
+        Cmd::MonteCarlo(2)
     ));
     let mut runs = rig.open(json!({"pane": "runs"}));
     rig.rows(&mut runs, 100, 20);
@@ -2026,6 +2080,27 @@ fn alerts_show_how_far_their_prices_are_and_when_they_fired() {
     let mut pane = rig.open(json!({"pane": "alerts"}));
     let shown = rig.rows(&mut pane, 90, 12).join("\n");
     assert!(shown.contains("a adds an alert"), "{shown}");
+    // With none, round prices near the watched ones, which Enter asks to add.
+    let squeezed: Vec<String> = (shown.lines())
+        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    for row in [
+        "SPY over 103.00 100.00 +3.00% away",
+        "SPY under 97.00 100.00 -3.00% away",
+    ] {
+        assert!(
+            squeezed.iter().any(|shown| shown.contains(row)),
+            "{row}:\n{shown}"
+        );
+    }
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::AskAlert(Some(text)) if text == "SPY > 103.00")
+    );
+    rig.press(&mut pane, KeyCode::Down);
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::AskAlert(Some(text)) if text == "SPY < 97.00")
+    );
+    rig.press(&mut pane, KeyCode::Home);
     let catalog = &rig.shared.catalog;
     catalog.add_alert("NOPE", None, 5.0).unwrap();
     catalog.add_alert("EURUSD=X", Some(false), 1.0725).unwrap();
@@ -2227,7 +2302,7 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
     fs::create_dir_all(&folder).unwrap();
     let point = |name: &str, lon: f64, lat: f64, value: f64| {
         json!({"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
-               "properties": {"name": name, "value": value}})
+               "properties": {"name": name, "value": value, "open": "^GSPC"}})
     };
     // The plain map: no tiles asked for.
     let frame = json!({"title": "Exchanges", "charts": [{"type": "globe", "format": "percent",
@@ -2257,7 +2332,11 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
     ] {
         assert!(shown.contains(part), "no {part:?}:\n{shown}");
     }
+    // Enter opens nothing until a place is selected, then what that place says.
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
     rig.press(&mut pane, KeyCode::Char(']'));
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&opened, Cmd::Chart(symbol, None, true) if symbol == "^GSPC"));
     rig.press(&mut pane, KeyCode::Char('+'));
     let shown = screen(&mut rig, &mut pane);
     for part in ["▸ NYSE +1.20%", "plain · zoom 3.0"] {
@@ -2268,6 +2347,187 @@ fn a_widget_s_globe_shows_its_features_and_goes_from_one_to_the_next() {
     assert!(screen(&mut rig, &mut pane).contains("▸ LSE -0.40%"));
     rig.press(&mut pane, KeyCode::Char(']'));
     assert!(screen(&mut rig, &mut pane).contains("▸ NYSE"));
+    for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+    pane.close(&mut rig.shared);
+}
+
+#[test]
+fn a_tool_runs_quantika_s_own_command_unasked_and_r_fetches_it_anew() {
+    let mut rig = Rig::new("tool");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let frame =
+        json!({"title": "Movers on binance", "charts": [{"type": "text", "lines": ["up most"]}]});
+    stub(
+        &quantika,
+        &format!("#!/bin/sh\necho \"$@\" >> asked\nprintf '%s\\n' '{frame}'\nexec sleep 60\n"),
+    );
+    rig.shared.quantika = quantika;
+    // A project not let run its programs: its own, not Quantika's.
+    rig.shared.trusted = false;
+    let mut pane = rig.open(json!({"pane": "widget", "tool": "movers", "values": ["dex"]}));
+    assert!(matches!(pane.view.opened(), Cmd::None), "no trust asked");
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 20).join("\n")
+    };
+    until("drawn", || screen(&mut rig, &mut pane).contains("up most"));
+    let log = rig.root.join("asked");
+    let asked = || fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(asked(), "tool movers dex --follow\n");
+    assert!(screen(&mut rig, &mut pane).contains("r Fetch now"));
+    rig.press(&mut pane, KeyCode::Char('r'));
+    until("fetched anew", || {
+        asked().ends_with("tool movers dex --follow --now\n")
+    });
+    let saved = pane.view.saved(&rig.shared);
+    assert_eq!(saved, json!({"tool": "movers", "values": ["dex"]}));
+    // / asks for its values, says which there are, and runs it for those given, once checked.
+    let Cmd::AskLine(title, now) = rig.press(&mut pane, KeyCode::Char('/')) else {
+        panic!("/ asks for its values");
+    };
+    assert!(
+        title.contains("venue: binance, binance-usdm, hyperliquid"),
+        "{title}"
+    );
+    assert_eq!(now, "dex");
+    let widget = pane.is_mut::<Widget>().unwrap();
+    let wrong = widget.set_values("kraken", &rig.shared).unwrap_err();
+    assert!(wrong.contains("no \"kraken\""), "{wrong}");
+    widget.set_values(" hyperliquid ", &rig.shared).unwrap();
+    until("run for its new values", || {
+        screen(&mut rig, &mut pane);
+        asked().ends_with("tool movers hyperliquid --follow\n")
+    });
+    let saved = pane.view.saved(&rig.shared);
+    assert_eq!(saved, json!({"tool": "movers", "values": ["hyperliquid"]}));
+    let shows = json!({"pane": "widget", "tool": "movers", "values": ["hyperliquid"]});
+    assert!(pane.view.shows(&shows));
+    assert!(
+        !pane
+            .view
+            .shows(&json!({"pane": "widget", "tool": "movers"})),
+        "binance's"
+    );
+    assert!(
+        !pane
+            .view
+            .shows(&json!({"pane": "widget", "widget": "movers"}))
+    );
+    pane.close(&mut rig.shared);
+    // The defaults where none are given, and nothing run for a tool or a value there isn't.
+    let pane = rig.open(json!({"pane": "widget", "tool": "movers"}));
+    assert!(
+        pane.view
+            .shows(&json!({"pane": "widget", "tool": "movers", "values": ["binance"]}))
+    );
+    // Not even the project's own widget of that name, which would run unasked.
+    fs::create_dir_all(rig.root.join("widgets")).unwrap();
+    let nope = json!({"title": "Nope", "run": ["sh", "-c", "echo nope >> asked; sleep 60"]});
+    fs::write(rig.root.join("widgets/nope.json"), nope.to_string()).unwrap();
+    for (saved, why) in [
+        (
+            json!({"pane": "widget", "tool": "nope"}),
+            "No tool named nope",
+        ),
+        (
+            json!({"pane": "widget", "tool": "movers", "values": ["$(id)"]}),
+            "no \"$(id)\"",
+        ),
+    ] {
+        let mut pane = rig.open(saved.clone());
+        let shown = screen(&mut rig, &mut pane);
+        assert!(shown.contains(why), "no {why:?}:\n{shown}");
+        rig.press(&mut pane, KeyCode::Char('r'));
+        assert!(screen(&mut rig, &mut pane).contains(why));
+        let kept = pane.view.saved(&rig.shared);
+        assert_eq!(kept["tool"], saved["tool"], "kept as the tool it was");
+        assert!(kept["widget"].is_null());
+    }
+    thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(asked().lines().count(), 3, "nothing more ran: {}", asked());
+}
+
+#[test]
+fn a_widget_s_rows_open_what_they_name_and_its_title_says_when_its_data_is_from() {
+    let mut rig = Rig::new("opens");
+    let folder = rig.root.join("widgets");
+    fs::create_dir_all(&folder).unwrap();
+    let two_hours = quantika_core::time::now() / quantika_core::time::SECOND - 7_200;
+    let frame = json!({"title": "Movers", "at": two_hours, "charts": [{"type": "table",
+        "format": "percent", "columns": ["symbol", "price", "day"],
+        "formats": [null, "price", null],
+        "rows": [["PEPE", 0.001_846, 0.123], ["BTC", 61_234.5, -0.004], ["X", 1, 0]],
+        "open": ["binance:PEPEUSDT", {"pane": "options", "symbol": "BTC"}, null]}]});
+    let spec = json!({"title": "Movers", "run": ["sh", "widgets/movers.sh"]});
+    fs::write(folder.join("movers.json"), spec.to_string()).unwrap();
+    fs::write(
+        folder.join("movers.sh"),
+        format!("printf '%s\\n' '{frame}'\nexec sleep 60\n"),
+    )
+    .unwrap();
+    rig.shared.trusted = true;
+    let mut pane = rig.open(json!({"pane": "widget", "widget": "movers"}));
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 20).join("\n")
+    };
+    until("drawn", || screen(&mut rig, &mut pane).contains("PEPE"));
+    let shown = screen(&mut rig, &mut pane);
+    for part in ["0.001846", "+12.30%", "61,234.50", "-0.40%", "↵ Open"] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    let title = pane.title(&rig.shared);
+    assert!(
+        title.starts_with("Movers · from ") && title.ends_with("UTC, 2 h ago"),
+        "{title}"
+    );
+    // The first row's chart, the second's pane, and nothing from the third.
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&opened, Cmd::Chart(symbol, None, true) if symbol == "binance:PEPEUSDT"));
+    rig.press(&mut pane, KeyCode::Down);
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(
+        matches!(&opened, Cmd::Show(saved) if *saved == json!({"pane": "options", "symbol": "BTC"}))
+    );
+    rig.press(&mut pane, KeyCode::End);
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
+    // s sorts by each column in turn, words rising and numbers falling, and S turns it over;
+    // Enter opens the row shown.
+    let order = |rig: &mut Rig, pane: &mut Pane| {
+        let shown = screen(rig, pane);
+        let mut at: Vec<(usize, &str)> = (["PEPE", "BTC", "X "].iter())
+            .map(|name| (shown.find(name).unwrap(), *name))
+            .collect();
+        at.sort();
+        at.into_iter()
+            .map(|(_, name)| name.trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(order(&mut rig, &mut pane), "BTC PEPE X");
+    assert!(screen(&mut rig, &mut pane).contains("symbol▲"));
+    rig.press(&mut pane, KeyCode::Home);
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&opened, Cmd::Show(saved) if saved["pane"] == "options"));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(
+        order(&mut rig, &mut pane),
+        "BTC X PEPE",
+        "by price, falling"
+    );
+    rig.press(&mut pane, KeyCode::Char('S'));
+    assert_eq!(order(&mut rig, &mut pane), "PEPE X BTC");
+    assert!(screen(&mut rig, &mut pane).contains("price▲"));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(
+        order(&mut rig, &mut pane),
+        "PEPE BTC X",
+        "as it came, after the last"
+    );
     for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
         rig.rows(&mut pane, width, height);
     }
@@ -2290,7 +2550,7 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         &quantika,
         &format!("#!/bin/sh\necho \"$@\" >> asked\ncat <<'EOF'\n{read}\nEOF\n"),
     );
-    rig.shared.quantika = quantika;
+    rig.shared.quantika = quantika.clone();
     let mut pane = rig.open(json!({"pane": "portfolio"}));
     let screen = |rig: &mut Rig, pane: &mut Pane| {
         pane.view.tend(&mut rig.shared);
@@ -2323,4 +2583,144 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
     for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
         rig.rows(&mut pane, width, height);
     }
+
+    // One that fails, with no venue connected, waits its turn too: it isn't run again at once.
+    let log = rig.root.join("asked");
+    fs::remove_file(&log).unwrap();
+    stub(
+        &quantika,
+        "#!/bin/sh\necho \"$@\" >> asked\necho 'no venue connected' >&2\nexit 1\n",
+    );
+    let mut pane = rig.open(json!({"pane": "portfolio"}));
+    until("the failure shown", || {
+        screen(&mut rig, &mut pane).contains("no venue connected")
+    });
+    for _ in 0..10 {
+        screen(&mut rig, &mut pane);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert_eq!(fs::read_to_string(&log).unwrap(), "portfolio --json\n");
+}
+
+#[test]
+fn panes_open_on_what_they_were_last_told_and_say_how_old_it_is() {
+    let mut rig = Rig::new("kept");
+    rig.shared.offline = true;
+    let at = now() - 2 * HOUR;
+    let story = json!([[
+        "Gold climbs on rate bets",
+        "https://example.com/gold",
+        "Wire",
+        at
+    ]]);
+    keep(&rig.shared, "news+world", story);
+    keep(
+        &rig.shared,
+        "economy",
+        json!([["US", "RATE", 4.25, at, 5.5]]),
+    );
+    let seen = json!({"^GSPC": [6123.45, 2, 1.25, null, null, [6000.0, 6123.45]]});
+    keep(&rig.shared, "markets+indices+US", seen);
+    for (saved, says) in [
+        (json!({"pane": "news"}), "Gold climbs on rate bets"),
+        (json!({"pane": "economy"}), "United States: 4.2 in"),
+        (
+            json!({"pane": "markets", "category": "indices", "region": "US", "view": "list"}),
+            "6,123.45",
+        ),
+    ] {
+        let mut pane = rig.open(saved.clone());
+        assert!(pane.view.tend(&mut rig.shared), "{saved}");
+        let shown = rig.rows(&mut pane, 140, 30).join("\n");
+        let kept = shown.contains("Kept from") && shown.contains("offline");
+        assert!(shown.contains(says) && kept, "{saved}:\n{shown}");
+    }
+}
+
+#[test]
+fn the_projects_pane_lists_them_and_copies_renames_and_archives_one() {
+    let mut rig = Rig::new("projects");
+    let config = rig.shared.config.clone();
+    let folder = config.with_file_name("projects");
+    let tides = folder.join("tides");
+    fs::create_dir_all(tides.join(quantika_data::PROJECT_HOME)).unwrap();
+    let saved = json!({"root": tides, "layout": {"pane": "chart"}});
+    crate::session::save(&config, &tides, &saved).unwrap();
+    crate::session::save_config(&config, &json!({"projects": folder})).unwrap();
+    rig.shared.root = tides.clone();
+    let mut pane = rig.open(json!({"pane": "projects"}));
+    // Once a row starts with `first` and says `state`.
+    let rows = |rig: &mut Rig, pane: &mut Pane, first: &str, state: &str| {
+        until(first, || {
+            pane.view.tend(&mut rig.shared);
+            let rows = rig.rows(pane, 100, 8);
+            rows.iter()
+                .any(|row| row.starts_with(first) && row.contains(state))
+        });
+        rig.rows(pane, 100, 8)
+    };
+    let listed = rig.rows(&mut pane, 100, 8);
+    assert!(
+        listed[3].starts_with("tides") && listed[3].contains("here"),
+        "at once: {listed:#?}"
+    );
+    assert_eq!(listed[4].trim(), "", "{listed:#?}");
+
+    let Cmd::AskLine(title, copy) = rig.press(&mut pane, KeyCode::Char('c')) else {
+        panic!("no name asked");
+    };
+    assert_eq!(
+        (title.as_str(), copy.as_str()),
+        ("Copy tides as", "tides copy")
+    );
+    let projects = pane.is_mut::<Projects>().unwrap();
+    assert!(projects.answer("../away", &rig.shared).is_err());
+    rig.press(&mut pane, KeyCode::Char('c'));
+    let projects = pane.is_mut::<Projects>().unwrap();
+    assert!(matches!(
+        projects.answer("tides copy", &rig.shared),
+        Ok(Cmd::None)
+    ));
+    let listed = rows(&mut rig, &mut pane, "tides copy", "recent");
+    assert!(listed[1].starts_with("Copied as tides copy"), "{listed:#?}");
+    assert!(
+        listed[3].starts_with("tides copy"),
+        "the copy, selected: {listed:#?}"
+    );
+
+    // Another project is renamed at once.
+    rig.press(&mut pane, KeyCode::Char('R'));
+    let projects = pane.is_mut::<Projects>().unwrap();
+    assert!(matches!(
+        projects.answer("reef", &rig.shared),
+        Ok(Cmd::None)
+    ));
+    assert!(folder.join("reef").is_dir() && !folder.join("tides copy").exists());
+    // The one open here, once the app has closed.
+    rig.press(&mut pane, KeyCode::Down);
+    rig.press(&mut pane, KeyCode::Char('R'));
+    let projects = pane.is_mut::<Projects>().unwrap();
+    let Ok(Cmd::RenameHere(to)) = projects.answer("harbor", &rig.shared) else {
+        panic!("not renamed once closed");
+    };
+    assert_eq!(to, folder.join("harbor"));
+    assert!(tides.is_dir());
+
+    rig.press(&mut pane, KeyCode::Up);
+    rig.press(&mut pane, KeyCode::Char('a'));
+    let listed = rows(&mut rig, &mut pane, "reef", "archived");
+    assert!(listed[1].starts_with("Archived reef"), "{listed:#?}");
+    let Cmd::OpenProject(root) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("not opened");
+    };
+    assert_eq!(
+        root,
+        folder.join("reef"),
+        "the one archived, still selected"
+    );
+    assert!(
+        crate::projects::archived(&config).is_empty(),
+        "opened, it's back"
+    );
+    fs::remove_dir_all(config.parent().unwrap()).unwrap();
 }

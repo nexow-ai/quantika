@@ -239,7 +239,9 @@ A symbol names its venue: `SPY` is Yahoo's, `binance:BTCUSDT` Binance spot, and
 Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`. Every country's economic figures
 are symbols too, `econ:US.CPI`, from the BIS, the OECD and the IMF, and so are government bond
 yields, `curve:US10Y`, from nine treasuries and central banks: charts, `bars` and backtests take
-them like any other. The calendar is ForexFactory's, and the news Google's and Yahoo's. See
+them like any other. The calendar is ForexFactory's, and the news Google's and Yahoo's. What
+happens where, `quantika-cli world`, is UCDP's, GDELT's, GDACS's, IMF PortWatch's and the State
+Department's. See
 [Data](./docs/data.md).
 
 ## Commands
@@ -259,6 +261,7 @@ them like any other. The calendar is ForexFactory's, and the news Google's and Y
 | `economy [COUNTRY…] [--json]`, `curves [COUNTRY] [--json]` | Every country's latest figures; government bond yields by maturity |
 | `calendar [--impact low\|medium\|high] [--region R] [--json]` | This week's economic releases, times in UTC |
 | `news [SYMBOL] [--region R] [--find TEXT] [--json]` | The latest business headlines: the world's, a country's, a symbol's or a search's |
+| `world [war\|reports\|disasters\|straits\|warnings] [--json]` | What's happening where: wars, reports read by machine, disasters, ships through the straits and travel warnings, with the markets each place touches |
 | `strategies [--json]` | Quantika's strategies and the project's, and their parameters |
 | `backtest NAME --symbols A,B [options] [param=value…]` | Runs a strategy over stored bars, or with `--ticks` over the ticks live runs recorded, prints its metrics and keeps the run |
 | `sweep NAME --symbols A,B [options] param=5,10 param=50..200:50 … [--by sharpe] [--top 20] [--json]` | Backtests every combination of the parameters' values on every core, and lists the best by any metric: see [Tuning one](./docs/strategies.md#tuning-one) |

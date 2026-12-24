@@ -14,6 +14,7 @@ quantika-exec.workspace = true
 quantika-run.workspace = true
 quantika-agents.workspace = true
 crossterm.workspace = true
+libc.workspace = true
 portable-pty.workspace = true
 qrcode.workspace = true
 ratatui.workspace = true

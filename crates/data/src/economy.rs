@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::thread;
+use std::time::Duration;
 
 use quantika_core::time::{DAY, now};
 use quantika_core::{AssetClass, Instrument, InstrumentId, Interval, Price, Qty, Ts};
@@ -201,6 +202,59 @@ fn ours(code: &str) -> Option<&'static str> {
     }
 }
 
+/// The BIS's bulk file of `flow`, a row a series, as it was within 12 hours.
+fn bulk(flow: &str) -> Result<String, String> {
+    let path = crate::shared_home().join("bis").join(format!("{flow}.csv"));
+    let url = format!("https://data.bis.org/static/bulk/{flow}_csv_col.zip");
+    let fetch = || {
+        let zip = crate::download(&url)?.ok_or_else(|| format!("the BIS has no {flow}"))?;
+        Ok(String::from_utf8_lossy(&crate::unzip(&zip)?).into_owned())
+    };
+    let readable = |text: &str| match text.starts_with("FREQ,") {
+        true => Ok(()),
+        false => Err(format!("the BIS's {flow} isn't its table of series")),
+    };
+    crate::cached(&path, Duration::from_secs(12 * 3600), fetch, readable)
+}
+
+/// The observations in a bulk file's `table` of the series `key` names, as the BIS's API takes
+/// it, an empty part of it matching any: by area, the last `last` of each, or all.
+fn series<'a>(table: &'a [Vec<String>], key: &str, last: Option<usize>) -> Vec<(&'a str, Ts, f64)> {
+    let Some((header, rows)) = table.split_first() else {
+        return Vec::new();
+    };
+    let column = |name: &str| header.iter().position(|field| field == name);
+    let (Some(area), Some(named)) = (column("REF_AREA"), column("Series")) else {
+        return Vec::new();
+    };
+    let wanted: Vec<&str> = key.split('.').collect();
+    let mut found = Vec::new();
+    for row in rows {
+        let parts: Vec<&str> = row
+            .get(named)
+            .map_or("", String::as_str)
+            .split(':')
+            .collect();
+        let other = |(part, want): (&&str, &&str)| !want.is_empty() && part != want;
+        if parts.len() != wanted.len() || parts.iter().zip(&wanted).any(other) {
+            continue;
+        }
+        let Some(area) = row.get(area) else { continue };
+        let values: Vec<_> = (header.iter().zip(row).skip(named + 1))
+            .filter_map(|(at, value)| {
+                let value = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())?;
+                Some((area.as_str(), period(at)?, value))
+            })
+            .collect();
+        let old = last.map_or(0, |n| values.len().saturating_sub(n));
+        found.extend(values.into_iter().skip(old));
+    }
+    found
+}
+
 fn three_letters(country: &str) -> Result<&'static str, String> {
     (COUNTRIES.iter())
         .find(|(two, _)| *two == country)
@@ -215,6 +269,7 @@ fn fetch(
     country: Option<&str>,
     last: Option<usize>,
 ) -> Result<Vec<(&'static str, Ts, f64)>, String> {
+    let count = last;
     let last = last.map_or(String::new(), |n| format!("&lastNObservations={n}"));
     let ours = |found: Vec<(&str, Ts, f64)>| -> Vec<(&'static str, Ts, f64)> {
         (found.into_iter())
@@ -224,12 +279,15 @@ fn fetch(
     match source {
         Source::Bis(flow, key) => {
             let code = country.map_or("", |c| if c == "EU" { "XM" } else { c });
+            let key = key.replace("{}", code);
             let url = format!(
-                "https://stats.bis.org/api/v2/data/dataflow/BIS/{flow}/1.0/{}?format=csv{last}",
-                key.replace("{}", code)
+                "https://stats.bis.org/api/v2/data/dataflow/BIS/{flow}/1.0/{key}?format=csv{last}"
             );
-            let table = csv(&crate::text(&[&url], "the BIS")?, ',');
-            Ok(ours(observations(&table, "REF_AREA")))
+            match crate::text(&[&url], "the BIS") {
+                Ok(text) => Ok(ours(observations(&csv(&text, ','), "REF_AREA"))),
+                // Its API answers 503 for days at a time: its bulk files have the same series.
+                Err(_) => Ok(ours(series(&csv(&bulk(flow)?, ','), &key, count))),
+            }
         }
         Source::Oecd(flow, key, euro) => {
             let code = match country {
@@ -424,6 +482,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_bis_bulk_file_has_the_series_its_api_would_give() {
+        // As the BIS's bulk files lay them out: a row a series, a column a period.
+        let text = "FREQ,Frequency,REF_AREA,Reference area,UNIT_MEASURE,Unit,Series,2026-09,2026-10,2026-11\n\
+                    M,Monthly,US,United States,771,\"Year-on-year, %\",M:US:771,2.9,3.0,\n\
+                    M,Monthly,US,United States,628,Index,M:US:628,320,321,322\n\
+                    M,Monthly,XM,Euro area,771,\"Year-on-year, %\",M:XM:771,2.1,NaN,2.2\n\
+                    Q,Quarterly,US,United States,771,\"Year-on-year, %\",Q:US:771,3.1,,\n";
+        let table = csv(text, ',');
+        let month = |text: &str| period(text).unwrap();
+        assert_eq!(
+            series(&table, "M.US.771", None),
+            [("US", month("2026-09"), 2.9), ("US", month("2026-10"), 3.0)]
+        );
+        // Every area's, the last of each.
+        assert_eq!(
+            series(&table, "M..771", Some(1)),
+            [("US", month("2026-10"), 3.0), ("XM", month("2026-11"), 2.2)]
+        );
+        assert!(
+            series(&table, "M.US", None).is_empty(),
+            "a key of another shape"
+        );
+        assert!(series(&[], "M.US.771", None).is_empty());
+    }
 
     #[test]
     fn every_country_of_the_library_has_its_codes() {

@@ -17,7 +17,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use quantika_core::time::{HOUR, SECOND, fmt_rfc3339, now, parse_rfc3339};
 use quantika_core::{
     AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Trade, Ts,
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::ticks::Recorder;
 use crate::ws::{self, Message, Socket};
-use crate::{History, caught_up, next_poll, note};
+use crate::{History, caught_up, next_poll, note, quoted};
 
 pub const VENUE: &str = "alpaca";
 const KEY_VAR: &str = "QUANTIKA_ALPACA_KEY";
@@ -76,11 +76,10 @@ impl Keys {
 
     /// curl's config for the key's headers, which go on its stdin, where `ps` doesn't show it.
     fn config(&self) -> String {
-        let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
         format!(
-            "header = \"APCA-API-KEY-ID: {}\"\nheader = \"APCA-API-SECRET-KEY: {}\"\n",
-            quoted(&self.id),
-            quoted(&self.secret)
+            "header = {}\nheader = {}\n",
+            quoted(&format!("APCA-API-KEY-ID: {}", self.id)),
+            quoted(&format!("APCA-API-SECRET-KEY: {}", self.secret))
         )
     }
 
@@ -327,7 +326,7 @@ async fn stream(
     loop {
         match connect(keys, symbols).await {
             Ok(mut socket) => loop {
-                let found = match socket.next().await {
+                let found = match ws::next(&mut socket).await {
                     Some(Ok(Message::Text(text))) => match parse_message(&text, symbols) {
                         Ok(found) => found,
                         Err(why) => {
@@ -366,7 +365,7 @@ async fn connect(keys: &Keys, symbols: &[(String, InstrumentId)]) -> Result<Sock
     let sent = socket.send(Message::text(keys.auth().to_string())).await;
     sent.map_err(|err| err.to_string())?;
     let authenticated = async {
-        while let Some(message) = socket.next().await {
+        while let Some(message) = ws::next(&mut socket).await {
             let text = match message.map_err(|err| err.to_string())? {
                 Message::Text(text) => text,
                 _ => continue,

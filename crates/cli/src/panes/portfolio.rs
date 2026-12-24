@@ -28,6 +28,8 @@ pub struct Portfolio {
     live: bool,
     wait: Wait<Read>,
     read: Option<(Read, Instant)>,
+    /// When it was last read, or tried: a failure, no venue connected, waits its turn too.
+    asked: Option<Instant>,
 }
 
 impl Portfolio {
@@ -43,6 +45,7 @@ impl Portfolio {
         if self.live {
             words.push("--live");
         }
+        self.asked = Some(Instant::now());
         self.wait.start(shared, &words, parse);
     }
 }
@@ -85,7 +88,7 @@ impl View for Portfolio {
             self.read = Some((read, Instant::now()));
             return true;
         }
-        let due = (self.read.as_ref()).is_none_or(|(_, at)| at.elapsed() >= AGAIN);
+        let due = self.asked.is_none_or(|at| at.elapsed() >= AGAIN);
         if due && !self.wait.is_running() {
             self.start(shared);
             return true;

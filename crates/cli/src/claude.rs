@@ -10,8 +10,10 @@ use portable_pty::CommandBuilder;
 
 /// The models and efforts a new Claude can start with, chosen in the footer's Claude popover.
 /// `/model` and `/effort` change them within a session.
-pub const MODELS: [&str; 4] = [
+pub const MODELS: [&str; 6] = [
     "claude-fable-5-2",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
@@ -180,11 +182,25 @@ pub fn launch(
     let mut command = command("claude", "Claude Code", INSTALL, root, env);
     command.args(["--model", model, "--effort", effort]);
     command.args(["--append-system-prompt", RULES]);
+    command.args(["--settings", &hidden(&crate::keys::folder())]);
     command.args([if resume { "--resume" } else { "--session-id" }, id]);
     if let Some(prompt) = prompt {
         command.arg(prompt);
     }
     command
+}
+
+/// Claude Code's settings that keep it from the keys in `keys`, on top of the user's own: its
+/// file tools, and the shell's commands that read files, are refused there. Not a wall: a
+/// command Claude Code doesn't know as one that reads isn't stopped by it.
+pub fn hidden(keys: &Path) -> String {
+    // `//` starts an absolute path in a rule.
+    let under = format!(
+        "//{}/**",
+        keys.display().to_string().trim_start_matches('/')
+    );
+    let deny = [format!("Read({under})"), format!("Edit({under})")];
+    serde_json::json!({"permissions": {"deny": deny}}).to_string()
 }
 
 /// The command for `agent` in `root`, with `env` added to what it inherits. With `resume`,

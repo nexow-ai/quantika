@@ -7,7 +7,7 @@ use crate::term::{Kind, Term, spawn};
 use crossterm::event::KeyCode;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -224,6 +224,16 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
     assert!(resumed.contains("--append-system-prompt You are in Quantika's terminal app"));
     let new = words(launch(root, &[], DEFAULT, ("9a2b", false), None));
     assert!(new.ends_with("--session-id 9a2b"), "{new}");
+    // The keys are kept from it, in whatever folder they are: a test's is new each time.
+    let keys = r#"--settings {"permissions":{"deny":["Read(//"#;
+    assert!(
+        new.contains(keys) && new.contains(r#"/keys/**)"]}}"#),
+        "{new}"
+    );
+    assert_eq!(
+        hidden(Path::new("/home/me/.config/quantika/keys")),
+        r#"{"permissions":{"deny":["Read(//home/me/.config/quantika/keys/**)","Edit(//home/me/.config/quantika/keys/**)"]}}"#
+    );
     assert!(new.contains("--model claude-opus-5-5 --effort xhigh"));
     let picked = launch(
         root,

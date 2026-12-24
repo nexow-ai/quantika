@@ -23,12 +23,14 @@ mod modal;
 mod oanda;
 mod panes;
 mod portfolio;
+mod projects;
 mod session;
 mod shell;
 mod skills;
 mod surface;
 mod term;
 mod theme;
+mod tools;
 mod ui;
 mod usage;
 mod voice;
@@ -100,7 +102,7 @@ const CHANNEL_SIZE: usize = 32;
 /// quantika-cli's help: every command and how to use it.
 fn help() -> String {
     format!(
-        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
         commands::BACKTEST_USAGE,
         commands::SWEEP_USAGE,
         commands::WALK_USAGE,
@@ -115,17 +117,19 @@ fn help() -> String {
         quantika_run::world::CURVES_USAGE,
         quantika_run::world::NEWS_USAGE,
         quantika_run::world::CALENDAR_USAGE,
+        quantika_run::world::WORLD_USAGE,
         quantika_run::tape::USAGE,
         oanda::USAGE,
         control::USAGE,
         widget::USAGE,
+        tools::USAGE,
         keys::USAGE,
         portfolio::USAGE
     )
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 25] = [
+const COMMANDS: [&str; 27] = [
     "app",
     "bars",
     "fetch",
@@ -149,8 +153,10 @@ const COMMANDS: [&str; 25] = [
     "curves",
     "news",
     "calendar",
+    "world",
     "portfolio",
     "widget",
+    "tool",
 ];
 
 fn main() -> ExitCode {
@@ -297,6 +303,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "app" => control::command(args),
         "bars" => bars(args),
         "widget" => widget::command(args),
+        "tool" => tools::command(args),
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
         "library" => quantika_run::library::run(args),
@@ -308,6 +315,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "curves" => quantika_run::world::run_curves(args),
         "news" => quantika_run::world::run_news(args),
         "calendar" => quantika_run::world::run_calendar(args),
+        "world" => quantika_run::world::run_world(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {
@@ -320,8 +328,8 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             print!("{}", commands::bench(instruments.max(1), bars.max(2)));
             Ok(())
         }
-        // The ones that run a strategy, which may be the project's. Real money, asked for in a
-        // Quantika terminal, maybe by an agent, waits for the user's yes there.
+        // The ones that run a strategy, which may be the project's. Real money waits for the
+        // user's yes: in the Quantika it was started from, maybe by an agent, else on its terminal.
         command => {
             if command == "live" && args.iter().any(|arg| arg == "--mainnet") {
                 // Its words checked first: a yes to a run that can't start is a wasted one.
@@ -411,6 +419,10 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     let config = session::config_path();
     // An install that had projects before the examples came gets them now, once.
     let made = examples::upgrade(&config);
+    let said = std::env::var(welcome::SAID).ok();
+    // SAFETY: as above.
+    unsafe { std::env::remove_var(welcome::SAID) };
+    let made = said.or(made);
     let start = if welcome {
         None
     } else if folder.is_none() && session::nowhere(&root) {
@@ -462,7 +474,9 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     })
     .map_err(|err| err.to_string())?;
     match switch {
-        Some(folder) => Err(welcome::reexec(folder.as_deref()).to_string()),
+        Some((folder, said)) => {
+            Err(welcome::reexec(folder.as_deref(), said.as_deref()).to_string())
+        }
         None => Ok(()),
     }
 }
@@ -514,7 +528,7 @@ fn event_loop(
     root: PathBuf,
     catalog: Catalog,
     made: Option<String>,
-) -> io::Result<Option<Option<PathBuf>>> {
+) -> io::Result<Option<(Option<PathBuf>, Option<String>)>> {
     // OANDA's keys, for its account panes, which ask it from here: the programs the app starts
     // put the project's in their own environments.
     // SAFETY: before this process starts any thread.
@@ -614,5 +628,20 @@ fn event_loop(
     if pixels {
         execute!(stdout(), Print(media::PIXELS_OFF))?;
     }
-    Ok(app.switch)
+    let (switch, renaming) = (app.switch.take(), app.renaming.take());
+    let (root, config) = (app.shared.root.clone(), app.shared.config.clone());
+    // Closed first, so none of its programs is left in the folder, nor saves into it.
+    drop(app);
+    if let Some(to) = renaming {
+        let name = to
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        return Ok(Some(match projects::rename(&config, &root, &to) {
+            Ok(()) => (Some(to), Some(format!("The project is {name} now"))),
+            Err(err) => (Some(root), Some(format!("Not renamed: {err}"))),
+        }));
+    }
+    Ok(switch.map(|folder| (folder, None)))
 }

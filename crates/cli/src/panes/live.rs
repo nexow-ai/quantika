@@ -12,7 +12,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Wrap};
 
 use super::pictures::{Lines, Pictures, ago, money, short};
-use super::{Action, Cmd, Shared, View, right};
+use serde_json::{Value, json};
+
+use super::{Action, Chart, Cmd, Shared, View, right};
 use crate::chart::{Fill, Series};
 use crate::live::{Run, Update};
 use crate::theme::{FALL, MUTED, RISE};
@@ -81,11 +83,34 @@ impl LiveRun {
 #[derive(Default)]
 pub struct Live {
     pictures: Pictures,
+    /// With no run, the chart of the next one's first symbol, and the spec it's of.
+    chart: Option<(String, Chart)>,
+}
+
+/// The chart of `spec`'s first symbol at its interval, as a chart pane saves it.
+fn charted(spec: &str) -> Option<Value> {
+    let words: Vec<&str> = spec.split_whitespace().collect();
+    let after = |flag: &str| {
+        let at = words.iter().position(|word| *word == flag)?;
+        words.get(at + 1).copied()
+    };
+    let symbol = after("--symbols")?.split(',').next()?;
+    Some(
+        json!({"pane": "chart", "symbol": symbol, "timeframe": after("--interval").unwrap_or("1m")}),
+    )
 }
 
 impl View for Live {
     fn key(&self) -> &'static str {
         "live"
+    }
+
+    /// Its chart, while there's no run, comes as a chart pane's does.
+    fn tend(&mut self, shared: &mut Shared) -> bool {
+        match (&shared.live.run, &mut self.chart) {
+            (None, Some((_, chart))) => chart.tend(shared),
+            _ => false,
+        }
     }
 
     fn actions(&self) -> &'static [Action] {
@@ -119,6 +144,16 @@ impl View for Live {
         let Some(run) = &live.run else {
             let block = ui::block(" Next live run ");
             frame.render_widget(Paragraph::new(live.spec.as_str()).block(block), spec);
+            // Its market, under what it'd do.
+            if self.chart.as_ref().is_none_or(|(of, _)| *of != live.spec) {
+                let chart =
+                    charted(&live.spec).map(|saved| (live.spec.clone(), Chart::open(&saved)));
+                self.chart = chart;
+            }
+            let [rest, below] = match self.chart.is_some() {
+                true => Layout::vertical([Constraint::Length(7), Constraint::Fill(1)]).areas(rest),
+                false => [rest, Rect::default()],
+            };
             let hint = Paragraph::new(
                 "No live run yet. Enter starts the one above in a process of its own, which goes \
                  on after Quantika quits. --paper fills on the simulator, without it the venue's \
@@ -128,6 +163,9 @@ impl View for Live {
             .wrap(Wrap { trim: true })
             .style(Style::new().fg(MUTED));
             frame.render_widget(hint.block(ui::block(" Live ")), rest);
+            if let Some((_, chart)) = &mut self.chart {
+                chart.draw(frame, below, false, shared);
+            }
             return;
         };
 
@@ -267,5 +305,22 @@ impl View for Live {
             slot: 0,
         };
         self.pictures.lines(frame, inner, lines);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_run_is_charted_by_its_first_symbol_at_its_interval() {
+        assert_eq!(
+            charted(LIVE_SPEC),
+            Some(json!({"pane": "chart", "symbol": "binance:BTCUSDT", "timeframe": "1m"}))
+        );
+        let spec = "zscore --symbols hyperliquid:ETH,hyperliquid:BTC --interval 1h --paper";
+        assert_eq!(charted(spec).unwrap()["symbol"], "hyperliquid:ETH");
+        assert_eq!(charted(spec).unwrap()["timeframe"], "1h");
+        assert_eq!(charted("sma_cross --paper"), None, "no symbol, no chart");
     }
 }
