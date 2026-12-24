@@ -2418,6 +2418,41 @@ fn a_widget_s_rows_open_what_they_name_and_its_title_says_when_its_data_is_from(
     );
     rig.press(&mut pane, KeyCode::End);
     assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
+    // s sorts by each column in turn, words rising and numbers falling, and S turns it over;
+    // Enter opens the row shown.
+    let order = |rig: &mut Rig, pane: &mut Pane| {
+        let shown = screen(rig, pane);
+        let mut at: Vec<(usize, &str)> = (["PEPE", "BTC", "X "].iter())
+            .map(|name| (shown.find(name).unwrap(), *name))
+            .collect();
+        at.sort();
+        at.into_iter()
+            .map(|(_, name)| name.trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(order(&mut rig, &mut pane), "BTC PEPE X");
+    assert!(screen(&mut rig, &mut pane).contains("symbol▲"));
+    rig.press(&mut pane, KeyCode::Home);
+    let opened = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&opened, Cmd::Show(saved) if saved["pane"] == "options"));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(
+        order(&mut rig, &mut pane),
+        "BTC X PEPE",
+        "by price, falling"
+    );
+    rig.press(&mut pane, KeyCode::Char('S'));
+    assert_eq!(order(&mut rig, &mut pane), "PEPE X BTC");
+    assert!(screen(&mut rig, &mut pane).contains("price▲"));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    rig.press(&mut pane, KeyCode::Char('s'));
+    assert_eq!(
+        order(&mut rig, &mut pane),
+        "PEPE BTC X",
+        "as it came, after the last"
+    );
     for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
         rig.rows(&mut pane, width, height);
     }

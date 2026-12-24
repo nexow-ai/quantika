@@ -123,6 +123,8 @@ pub struct Widget {
     tool: Option<(&'static Tool, Vec<String>)>,
     /// Whether it's one of the project's widgets, whose program is the project's.
     own: bool,
+    /// How its tables are sorted.
+    sort: Sort,
     spec: Result<Spec, String>,
     feed: Option<Feed>,
     frame: Option<widget::Frame>,
@@ -180,6 +182,7 @@ impl Widget {
             name,
             tool,
             own,
+            sort: None,
             spec,
             feed: None,
             frame: None,
@@ -315,6 +318,57 @@ fn show(format: Format, x: f64) -> String {
     }
 }
 
+/// A table sorted by a column, falling if true, or as it came.
+type Sort = Option<(usize, bool)>;
+
+/// A table's rows, and what each opens.
+type Opens<'a> = (&'a [Vec<Cell>], &'a [Option<Open>]);
+
+const OPEN: Action = ("↵ Open", KeyCode::Enter);
+const SORT: Action = ("s Sort", KeyCode::Char('s'));
+const CHANGE: Action = ("/ Change", KeyCode::Char('/'));
+const FETCH: Action = ("r Fetch now", KeyCode::Char('r'));
+/// A tool's keys, by whether its rows open something (4), it has values (2) and a table (1).
+const TOOL_KEYS: [&[Action]; 8] = [
+    &[FETCH],
+    &[SORT, FETCH],
+    &[CHANGE, FETCH],
+    &[CHANGE, SORT, FETCH],
+    &[OPEN, FETCH],
+    &[OPEN, SORT, FETCH],
+    &[OPEN, CHANGE, FETCH],
+    &[OPEN, CHANGE, SORT, FETCH],
+];
+
+/// The order `rows` show in by `sort`: numbers before words, which go by their letters, and
+/// rows alike as they came.
+fn order(rows: &[Vec<Cell>], sort: Sort) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    if let Some((column, falling)) = sort {
+        let key = |at: usize| match rows[at].get(column) {
+            Some(Cell::Number(number)) => (0, *number, String::new()),
+            Some(Cell::Text(text)) => (1, 0.0, text.to_lowercase()),
+            None => (2, 0.0, String::new()),
+        };
+        order.sort_by(|&a, &b| {
+            let ((a_kind, a_number, a_text), (b_kind, b_number, b_text)) = (key(a), key(b));
+            let by = (a_number.total_cmp(&b_number)).then_with(|| a_text.cmp(&b_text));
+            a_kind
+                .cmp(&b_kind)
+                .then(if falling { by.reverse() } else { by })
+        });
+    }
+    order
+}
+
+/// What `s` sorts by after `sort`: the next of `columns`, numbers falling and words rising,
+/// and after the last, as it came.
+fn next_sort(sort: Sort, columns: usize, rows: &[Vec<Cell>]) -> Sort {
+    let column = sort.map_or(0, |(column, _)| column + 1);
+    let words = |row: &Vec<Cell>| matches!(row.get(column), Some(Cell::Text(_)));
+    (column < columns).then(|| (column, !rows.first().is_some_and(words)))
+}
+
 /// How `tool` runs for `values`: quantika-cli printing each frame, the first fetched anew if
 /// `now`.
 fn tool_spec(quantika: &Path, tool: &Tool, values: &[String], now: bool) -> Spec {
@@ -384,30 +438,20 @@ impl View for Widget {
     fn actions(&self) -> &'static [Action] {
         if let Some((tool, _)) = &self.tool {
             let values = !tool.params.is_empty();
-            return match (self.opens().is_some(), values) {
-                (true, true) => &[
-                    ("↵ Open", KeyCode::Enter),
-                    ("/ Change", KeyCode::Char('/')),
-                    ("r Fetch now", KeyCode::Char('r')),
-                ],
-                (true, false) => &[
-                    ("↵ Open", KeyCode::Enter),
-                    ("r Fetch now", KeyCode::Char('r')),
-                ],
-                (false, true) => &[
-                    ("/ Change", KeyCode::Char('/')),
-                    ("r Fetch now", KeyCode::Char('r')),
-                ],
-                (false, false) => &[("r Fetch now", KeyCode::Char('r'))],
-            };
+            let table = self.first_table().is_some();
+            return TOOL_KEYS[usize::from(self.opens().is_some()) * 4
+                + usize::from(values) * 2
+                + usize::from(table)];
         }
         match (self.name.is_empty(), self.asks) {
             (true, _) => &[],
             (false, true) => &[("↵ Run widgets", KeyCode::Enter)],
-            (false, false) if self.opens().is_some() => &[
-                ("↵ Open", KeyCode::Enter),
-                ("r Run again", KeyCode::Char('r')),
-            ],
+            (false, false) if self.opens().is_some() => {
+                &[OPEN, SORT, ("r Run again", KeyCode::Char('r'))]
+            }
+            (false, false) if self.first_table().is_some() => {
+                &[SORT, ("r Run again", KeyCode::Char('r'))]
+            }
             (false, false) if self.globe().is_some() => &[
                 ("+ Zoom", KeyCode::Char('+')),
                 ("t Tilt", KeyCode::Char('t')),
@@ -437,9 +481,20 @@ impl View for Widget {
         if self.turns() && self.turning.on_key(key.code, &shared.tx) {
             return Cmd::None;
         }
-        if let Some(len) = self.opens().map(<[_]>::len)
+        if let Some(len) = self.opens().map(|(_, opens)| opens.len())
             && self.list.on_key(key.code, len)
         {
+            return Cmd::None;
+        }
+        let sorted = match (key.code, self.first_table(), self.sort) {
+            (KeyCode::Char('s'), Some((columns, rows)), sort) => {
+                Some(next_sort(sort, columns.len(), rows))
+            }
+            (KeyCode::Char('S'), _, Some((column, falling))) => Some(Some((column, !falling))),
+            _ => None,
+        };
+        if let Some(sort) = sorted {
+            self.sort = sort;
             return Cmd::None;
         }
         if key.code == KeyCode::Enter
@@ -481,7 +536,7 @@ impl View for Widget {
 
     fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
         // A click on the row selected opens it.
-        if let Some(len) = self.opens().map(<[_]>::len)
+        if let Some(len) = self.opens().map(|(_, opens)| opens.len())
             && self.list.on_mouse(mouse, len) == Some(true)
             && let Some(open) = self.opening()
         {
@@ -644,6 +699,7 @@ impl View for Widget {
                 camera: &mut self.camera,
                 tiles: &mut *tiles,
                 list,
+                sort: self.sort,
             };
             drawing.chart(chart, *place);
             heat &= !matches!(chart.kind, Kind::Heatmap { .. });
@@ -667,17 +723,30 @@ impl Widget {
     }
 
     /// The rows' opens of the first table that opens something, if it has one.
-    fn opens(&self) -> Option<&[Option<Open>]> {
+    fn opens(&self) -> Option<Opens<'_>> {
         (self.frame.as_ref()?.charts.iter()).find_map(|chart| match &chart.kind {
-            Kind::Table { open, .. } if open.iter().any(Option::is_some) => Some(&open[..]),
+            Kind::Table { rows, open, .. } if open.iter().any(Option::is_some) => {
+                Some((&rows[..], &open[..]))
+            }
             _ => None,
         })
     }
 
-    /// What Enter opens: the selected row's, or else the globe's selected place's.
+    /// The first table's columns and rows, which `s` sorts by.
+    fn first_table(&self) -> Option<(&[String], &[Vec<Cell>])> {
+        (self.frame.as_ref()?.charts.iter()).find_map(|chart| match &chart.kind {
+            Kind::Table { columns, rows, .. } => Some((&columns[..], &rows[..])),
+            _ => None,
+        })
+    }
+
+    /// What Enter opens: the selected row's, as sorted, or else the globe's selected place's.
     fn opening(&self) -> Option<&Open> {
-        if let Some(opens) = self.opens() {
-            return opens.get(self.list.selected(opens.len())?)?.as_ref();
+        if let Some((rows, opens)) = self.opens() {
+            let shown = order(rows, self.sort);
+            return opens
+                .get(*shown.get(self.list.selected(opens.len())?)?)?
+                .as_ref();
         }
         let globe = self.globe()?;
         globe.features.get(self.camera.selected?)?.open.as_ref()
@@ -711,6 +780,7 @@ struct Drawing<'a, 'f> {
     tiles: &'a mut Tiles,
     /// The row selected, on the table whose rows open what Enter shows.
     list: Option<&'a mut List>,
+    sort: Sort,
 }
 
 impl Drawing<'_, '_> {
@@ -1076,6 +1146,18 @@ impl Drawing<'_, '_> {
     }
 
     fn table(&mut self, columns: &[String], rows: &[Vec<Cell>], formats: &[Format], area: Rect) {
+        let rows: Vec<&Vec<Cell>> = order(rows, self.sort)
+            .into_iter()
+            .map(|at| &rows[at])
+            .collect();
+        let columns: Vec<String> = (columns.iter().enumerate())
+            .map(|(at, name)| match self.sort {
+                Some((sorted, falling)) if sorted == at => {
+                    format!("{name}{}", if falling { "▼" } else { "▲" })
+                }
+                _ => name.clone(),
+            })
+            .collect();
         let texts: Vec<Vec<String>> = (rows.iter())
             .map(|row| {
                 let cells = row.iter().zip(formats);
