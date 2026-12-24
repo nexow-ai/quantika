@@ -94,15 +94,21 @@ pub struct Ticker {
 }
 
 impl Ticker {
-    /// How many decimals show its price: two of a high one, four digits of a low one.
+    /// How many decimals show its price: [`decimals`].
     pub fn decimals(&self) -> usize {
-        match self.price.abs() {
-            high if high >= 1000.0 => 2,
-            unit if unit >= 1.0 => 4,
-            0.0 => 2,
-            // At -3 for thousandths: 0.001846.
-            low => (3.0 - low.log10().floor()).min(12.0) as usize,
-        }
+        decimals(self.price)
+    }
+}
+
+/// How many decimals show `price`: two of a high one, four digits of a low one.
+pub fn decimals(price: f64) -> usize {
+    match price.abs() {
+        high if high >= 1000.0 => 2,
+        unit if unit >= 1.0 => 4,
+        0.0 => 2,
+        // At -3 for thousandths: 0.001846.
+        low if low.is_finite() => (3.0 - low.log10().floor()).min(12.0) as usize,
+        _ => 2,
     }
 }
 

@@ -49,6 +49,16 @@ pub fn split_symbol(text: &str) -> Result<(&str, &str), String> {
     }
 }
 
+/// Whether `text` could name a symbol, as [`split_symbol`] reads them, safely on a command line:
+/// at most 80 letters, digits and `^=._:&-`, none first a `-`. Not whether it trades.
+pub fn symbol_like(text: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "^=._:&-".contains(c);
+    (1..=80).contains(&text.len())
+        && !text.starts_with('-')
+        && text.chars().all(allowed)
+        && split_symbol(text).is_ok()
+}
+
 /// How `instrument` is named on the command line: [`split_symbol`]'s other way.
 pub fn label(instrument: &Instrument) -> String {
     match instrument.venue.as_str() {
@@ -2027,6 +2037,29 @@ mod tests {
                 .starts_with("no venue kraken")
         );
         assert_eq!(yahoo::fx_symbol("USDT", "USD"), "USDT-USD");
+        for good in [
+            "SPY",
+            "^GSPC",
+            "EURUSD=X",
+            "M&M.NS",
+            "oanda:EUR_USD",
+            "dex:solana:3EEz",
+        ] {
+            assert!(symbol_like(good), "{good}");
+        }
+        let long = format!("dex:solana:{}", "a".repeat(70));
+        for bad in [
+            "",
+            "-rf",
+            "SPY;ls",
+            "SPY BTC",
+            "$(id)",
+            "kraken:XBTUSD",
+            "a/b",
+            &long,
+        ] {
+            assert!(!symbol_like(bad), "{bad}");
+        }
     }
 
     #[test]

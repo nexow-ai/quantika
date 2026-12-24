@@ -94,6 +94,8 @@ pub struct Feature {
     pub name: String,
     pub value: Option<f64>,
     pub color: Option<[u8; 3]>,
+    /// What Enter opens when it's selected.
+    pub open: Option<crate::widget::Open>,
 }
 
 impl Feature {
@@ -1186,6 +1188,7 @@ mod tests {
             name: name.into(),
             value: Some(value),
             color: None,
+            open: None,
         };
         let path = Feature {
             shapes: vec![Shape::Path(vec![
