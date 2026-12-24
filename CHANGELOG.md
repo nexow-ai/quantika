@@ -4,6 +4,13 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.38.0-dev.11](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.10...v0.38.0-dev.11) (2026-12-24)
+
+### Features
+
+* **cli:** copy, rename and archive projects, and a Projects pane ([25ca4ad](https://github.com/nexow-ai/quantika/commit/25ca4ad098be6e09fb78c2da0d2c6d60bcc26b5d))
+* **data:** copy a project's data, and count its runs without opening it to write ([9f0aece](https://github.com/nexow-ai/quantika/commit/9f0aece4c977834ad78f93a1a26c78486dcca757))
+
 ## [0.38.0-dev.10](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.9...v0.38.0-dev.10) (2026-12-24)
 
 ### Features
