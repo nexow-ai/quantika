@@ -576,14 +576,20 @@ impl Shared {
 pub struct Pane {
     pub view: Box<dyn View>,
     pub name: Option<String>,
+    /// The link it's on, 1 to 4: a symbol a pane on it opens shows in each one on it.
+    pub link: Option<u8>,
     actions: TabHits,
 }
+
+/// The links' badges.
+pub const LINKS: [&str; 4] = ["①", "②", "③", "④"];
 
 impl Pane {
     pub fn new(view: Box<dyn View>) -> Pane {
         Pane {
             view,
             name: None,
+            link: None,
             actions: TabHits::default(),
         }
     }
@@ -599,6 +605,8 @@ impl Pane {
         let kind = kind(key).ok_or_else(|| format!("no pane shows {key:?}"))?;
         let mut pane = Pane::new((kind.open)(shared, saved)?);
         pane.name = saved["name"].as_str().map(str::to_owned);
+        let link = saved["link"].as_u64().filter(|link| (1..=4).contains(link));
+        pane.link = link.map(|link| link as u8);
         Ok(pane)
     }
 
@@ -621,6 +629,9 @@ impl Pane {
         saved["pane"] = json!(self.view.key());
         if let Some(name) = &self.name {
             saved["name"] = json!(name);
+        }
+        if let Some(link) = self.link {
+            saved["link"] = json!(link);
         }
         saved
     }
