@@ -74,6 +74,8 @@ make install
 bin=${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin
 built=$("$bin/quantika-cli" --version) || die "The build finished, but $bin/quantika-cli doesn't run."
 say "$built is installed in $bin"
+# Its tools' first frames, fetched meanwhile, so their panes open full. Never fails the install.
+(nohup "$bin/quantika-cli" tool warm >/dev/null 2>&1 &)
 case ":$PATH:" in
   *":$bin:"*) ;;
   *) say "Add it to your PATH: echo 'export PATH=\"$bin:\$PATH\"' >> ~/.profile, then open a new terminal" ;;

@@ -102,7 +102,7 @@ fn economy_text(readings: &[Reading]) -> String {
 }
 
 /// The maturities of the curves' matrix.
-const MATRIX: [&str; 7] = ["3M", "6M", "1Y", "2Y", "5Y", "10Y", "30Y"];
+pub const MATRIX: [&str; 7] = ["3M", "6M", "1Y", "2Y", "5Y", "10Y", "30Y"];
 
 pub fn run_curves(args: &[String]) -> Result<(), String> {
     let (as_json, rest) = json_or_text(args);
