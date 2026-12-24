@@ -2384,7 +2384,7 @@ fn a_tool_runs_quantika_s_own_command_unasked_and_r_fetches_it_anew() {
     let saved = pane.view.saved(&rig.shared);
     assert_eq!(saved, json!({"tool": "movers", "values": ["dex"]}));
     // / asks for its values, says which there are, and runs it for those given, once checked.
-    let Cmd::AskToolValues(title, now) = rig.press(&mut pane, KeyCode::Char('/')) else {
+    let Cmd::AskLine(title, now) = rig.press(&mut pane, KeyCode::Char('/')) else {
         panic!("/ asks for its values");
     };
     assert!(
@@ -2635,4 +2635,92 @@ fn panes_open_on_what_they_were_last_told_and_say_how_old_it_is() {
         let kept = shown.contains("Kept from") && shown.contains("offline");
         assert!(shown.contains(says) && kept, "{saved}:\n{shown}");
     }
+}
+
+#[test]
+fn the_projects_pane_lists_them_and_copies_renames_and_archives_one() {
+    let mut rig = Rig::new("projects");
+    let config = rig.shared.config.clone();
+    let folder = config.with_file_name("projects");
+    let tides = folder.join("tides");
+    fs::create_dir_all(tides.join(quantika_data::PROJECT_HOME)).unwrap();
+    let saved = json!({"root": tides, "layout": {"pane": "chart"}});
+    crate::session::save(&config, &tides, &saved).unwrap();
+    crate::session::save_config(&config, &json!({"projects": folder})).unwrap();
+    rig.shared.root = tides.clone();
+    let mut pane = rig.open(json!({"pane": "projects"}));
+    // Once a row starts with `first` and says `state`.
+    let rows = |rig: &mut Rig, pane: &mut Pane, first: &str, state: &str| {
+        until(first, || {
+            pane.view.tend(&mut rig.shared);
+            let rows = rig.rows(pane, 100, 8);
+            rows.iter()
+                .any(|row| row.starts_with(first) && row.contains(state))
+        });
+        rig.rows(pane, 100, 8)
+    };
+    let listed = rig.rows(&mut pane, 100, 8);
+    assert!(
+        listed[3].starts_with("tides") && listed[3].contains("here"),
+        "at once: {listed:#?}"
+    );
+    assert_eq!(listed[4].trim(), "", "{listed:#?}");
+
+    let Cmd::AskLine(title, copy) = rig.press(&mut pane, KeyCode::Char('c')) else {
+        panic!("no name asked");
+    };
+    assert_eq!(
+        (title.as_str(), copy.as_str()),
+        ("Copy tides as", "tides copy")
+    );
+    let projects = pane.is_mut::<Projects>().unwrap();
+    assert!(projects.answer("../away", &rig.shared).is_err());
+    rig.press(&mut pane, KeyCode::Char('c'));
+    let projects = pane.is_mut::<Projects>().unwrap();
+    assert!(matches!(
+        projects.answer("tides copy", &rig.shared),
+        Ok(Cmd::None)
+    ));
+    let listed = rows(&mut rig, &mut pane, "tides copy", "recent");
+    assert!(listed[1].starts_with("Copied as tides copy"), "{listed:#?}");
+    assert!(
+        listed[3].starts_with("tides copy"),
+        "the copy, selected: {listed:#?}"
+    );
+
+    // Another project is renamed at once.
+    rig.press(&mut pane, KeyCode::Char('R'));
+    let projects = pane.is_mut::<Projects>().unwrap();
+    assert!(matches!(
+        projects.answer("reef", &rig.shared),
+        Ok(Cmd::None)
+    ));
+    assert!(folder.join("reef").is_dir() && !folder.join("tides copy").exists());
+    // The one open here, once the app has closed.
+    rig.press(&mut pane, KeyCode::Down);
+    rig.press(&mut pane, KeyCode::Char('R'));
+    let projects = pane.is_mut::<Projects>().unwrap();
+    let Ok(Cmd::RenameHere(to)) = projects.answer("harbor", &rig.shared) else {
+        panic!("not renamed once closed");
+    };
+    assert_eq!(to, folder.join("harbor"));
+    assert!(tides.is_dir());
+
+    rig.press(&mut pane, KeyCode::Up);
+    rig.press(&mut pane, KeyCode::Char('a'));
+    let listed = rows(&mut rig, &mut pane, "reef", "archived");
+    assert!(listed[1].starts_with("Archived reef"), "{listed:#?}");
+    let Cmd::OpenProject(root) = rig.press(&mut pane, KeyCode::Enter) else {
+        panic!("not opened");
+    };
+    assert_eq!(
+        root,
+        folder.join("reef"),
+        "the one archived, still selected"
+    );
+    assert!(
+        crate::projects::archived(&config).is_empty(),
+        "opened, it's back"
+    );
+    fs::remove_dir_all(config.parent().unwrap()).unwrap();
 }

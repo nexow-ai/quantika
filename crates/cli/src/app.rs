@@ -91,6 +91,7 @@ const DEFAULT_OPACITY: u8 = 70;
 // The Project popover's rows that aren't commands. Its recent projects are paths.
 const SHELL: &str = "Switch from a shell: cd, then Ctrl+O";
 const REVEAL_ROOT: &str = "Open the project in the file manager";
+const ALL_PROJECTS: &str = "All projects: copy, rename or archive one";
 const COPY_ROOT: &str = "Copy the project's path";
 /// The right-click menu of a pane's title: each row's label, and the command it runs.
 const PANE_MENU: [(&str, &str); 9] = [
@@ -245,7 +246,7 @@ const IMPORT: &str = "↧ Open a dashboard file";
 /// `layout` with each pane that runs what's a project's own, a terminal, a coding agent,
 /// WhatsApp or the browser, as a new one: all that a dashboard kept for any project, or shared,
 /// brings of them, and all one opened from a file is let bring.
-fn bare(layout: &Value) -> Value {
+pub fn bare(layout: &Value) -> Value {
     match layout["parts"].as_array() {
         Some(parts) => {
             let mut split = layout.clone();
@@ -599,6 +600,8 @@ pub struct App {
     pub should_quit: bool,
     /// Set on quitting to reopen in another folder, or on the welcome with `Some(None)` (Alt+O).
     pub switch: Option<Option<PathBuf>>,
+    /// The folder the project goes to once the app has closed, to open there.
+    pub renaming: Option<PathBuf>,
     pub modal: Option<Modal>,
     /// Shown in the footer until the next key press, or for [`MESSAGE_SECONDS`].
     pub message: Option<String>,
@@ -687,11 +690,12 @@ pub struct App {
 
 impl App {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> App {
-        let config_path = session::config_path();
-        let config = session::load_config(&config_path);
         let watch = Arc::new(Mutex::new(needed(&catalog)));
+        let shared = Shared::new(root, catalog, tx);
+        let config_path = shared.config.clone();
+        let config = session::load_config(&config_path);
         let mut app = App {
-            shared: Shared::new(root, catalog, tx),
+            shared,
             config_path,
             config,
             layout: Tree::Pane(0),
@@ -720,6 +724,7 @@ impl App {
             needs_clear: false,
             should_quit: false,
             switch: None,
+            renaming: None,
             modal: None,
             message: None,
             message_seen: (None, 0),
@@ -943,7 +948,7 @@ impl App {
                     items.extend(command("New project tab: the welcome"));
                     items.extend(command("New window: the welcome"));
                 }
-                items.extend([REVEAL_ROOT, COPY_ROOT].map(str::to_owned));
+                items.extend([ALL_PROJECTS, REVEAL_ROOT, COPY_ROOT].map(str::to_owned));
                 items.extend(command("New terminal"));
                 let home = home();
                 let recent = session::recent(&self.config_path);
@@ -1145,6 +1150,10 @@ impl App {
             ALL_RUNS => {
                 self.modal = None;
                 self.show(json!({"pane": "runs"}), true);
+            }
+            ALL_PROJECTS => {
+                self.modal = None;
+                self.show(json!({"pane": "projects"}), true);
             }
             LIVE_RUN => {
                 self.modal = None;
@@ -2709,6 +2718,8 @@ impl App {
             Cmd::Show(saved) => {
                 self.show(saved, true);
             }
+            Cmd::OpenProject(root) => self.open_project(root),
+            Cmd::RenameHere(to) => self.leave(Then::RenameHere(to)),
             Cmd::Watch(watch) => {
                 self.message = Some(match self.shared.catalog.add_watch(&watch) {
                     Ok(()) => format!("Watching {}", watch.label),
@@ -2774,8 +2785,8 @@ impl App {
                 let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
                 self.modal = Some(Modal::input(title, "", Then::Chart));
             }
-            Cmd::AskToolValues(title, now) => {
-                self.modal = Some(Modal::input(&title, &now, Then::ToolValues));
+            Cmd::AskLine(title, now) => {
+                self.modal = Some(Modal::input(&title, &now, Then::Line));
             }
             Cmd::AskLowPass(period) => {
                 let title = "Low-pass filter over the closes: its period in bars, empty for none";
@@ -3407,6 +3418,7 @@ impl App {
                 "ok": true, "text": text, "panes": panes, "prompt": self.prompt(),
                 "message": self.message, "zoomed": self.zoom,
                 "dashboard": self.dashboard, "dashboards": self.dashboards(),
+                "root": self.shared.root.to_string_lossy(),
             }));
         }
     }
@@ -3463,6 +3475,7 @@ impl App {
         let what = match &then {
             Then::Switch(None) => "Open another folder?".to_owned(),
             Then::Switch(Some(dir)) => format!("Open {}?", welcome::tilde(dir, &home())),
+            Then::RenameHere(to) => format!("Rename the project {}?", welcome::tilde(to, &home())),
             _ => "Quit?".to_owned(),
         };
         let title = format!("The terminals and agents will be closed. {what}");
@@ -4091,11 +4104,20 @@ impl App {
                     chart.set_lowpass(period);
                 }
             }
-            Then::ToolValues => {
-                let id = self.focus;
-                if let Some(widget) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Widget>) {
+            Then::Line => {
+                let pane = self.panes.get_mut(&self.focus);
+                if let Some(widget) = pane.and_then(Pane::is_mut::<Widget>) {
                     widget.set_values(value, &self.shared)?;
+                } else if let Some(pane) = self.panes.get_mut(&self.focus)
+                    && let Some(projects) = pane.is_mut::<panes::Projects>()
+                {
+                    let cmd = projects.answer(value, &self.shared)?;
+                    self.run(cmd);
                 }
+            }
+            Then::RenameHere(to) => {
+                self.renaming = Some(to);
+                self.should_quit = true;
             }
             Then::Mainnet if value.trim() == "yes" => self.go_live(true),
             Then::Mainnet => self.message = Some("Not started".into()),

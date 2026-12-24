@@ -37,6 +37,8 @@ use crate::{examples, session, theme};
 
 /// Set to show the welcome whatever the folder: how Alt+O reopens quantika-cli.
 pub const VAR: &str = "QUANTIKA_WELCOME";
+/// What the app says first, once reopened: how a project renamed while open is told of.
+pub const SAID: &str = "QUANTIKA_SAID";
 
 /// How many folders deep under the home folder git repositories are looked for.
 const DEPTH: usize = 3;
@@ -146,7 +148,7 @@ fn clock() -> String {
 
 /// Starts quantika-cli again in this terminal, in `folder`, or else on the welcome. Returns only
 /// if that fails.
-pub fn reexec(folder: Option<&Path>) -> io::Error {
+pub fn reexec(folder: Option<&Path>, said: Option<&str>) -> io::Error {
     // By the name it was started with, so PATH finds a newer quantika-cli if one was installed.
     let program = env::args_os()
         .next()
@@ -156,6 +158,9 @@ pub fn reexec(folder: Option<&Path>) -> io::Error {
         Some(folder) => command.arg(folder).current_dir(folder),
         None => command.env(VAR, "1"),
     };
+    if let Some(said) = said {
+        command.env(SAID, said);
+    }
     command.exec()
 }
 
@@ -198,11 +203,13 @@ pub fn start_project(path: &Path) -> io::Result<()> {
     fs::write(path.join("CLAUDE.md"), "@AGENTS.md\n")
 }
 
-/// The projects to list: the recent ones, then those in `folder`, then the repositories in `home`.
-fn find_projects(
+/// The projects to list: the recent ones, then those in `folder`, then with `repos`, the
+/// repositories in `home`. None archived.
+pub fn find_projects(
     home: &Path,
     config: &Path,
     folder: Option<&Path>,
+    repos: bool,
 ) -> Vec<(PathBuf, &'static str)> {
     let mut inside: Vec<PathBuf> = (folder.and_then(|folder| fs::read_dir(folder).ok()))
         .into_iter()
@@ -218,9 +225,16 @@ fn find_projects(
         (examples::EXAMPLES.iter()).map(move |example| examples::path(folder, example))
     });
     let (kept, removed): (Vec<PathBuf>, Vec<PathBuf>) = shown.partition(|path| path.is_dir());
-    let mut repos = Vec::new();
-    find_repos(home, DEPTH, &mut repos);
-    repos.sort();
+    let repos = match repos {
+        true => {
+            let mut repos = Vec::new();
+            find_repos(home, DEPTH, &mut repos);
+            repos.sort();
+            repos
+        }
+        false => Vec::new(),
+    };
+    let archived = crate::projects::archived(config);
     let recent = session::recent(config);
     let mut projects: Vec<(PathBuf, &'static str)> = Vec::new();
     let found = [
@@ -232,7 +246,7 @@ fn find_projects(
     ];
     for (tag, found) in found {
         for path in found {
-            if !projects.iter().any(|(root, _)| *root == path) {
+            if !projects.iter().any(|(root, _)| *root == path) && !archived.contains(&path) {
                 projects.push((path, tag));
             }
         }
@@ -326,7 +340,7 @@ fn candidates(
 impl Welcome {
     fn new(home: PathBuf, config: PathBuf, folder: Option<PathBuf>) -> Welcome {
         let mut welcome = Welcome {
-            projects: find_projects(&home, &config, folder.as_deref()),
+            projects: find_projects(&home, &config, folder.as_deref(), true),
             home,
             config,
             asking: false,
@@ -371,7 +385,7 @@ impl Welcome {
         session::save_config(&self.config, &settings)?;
         let first = examples::create_all(&self.config, &folder)
             .map_err(|err| format!("The example projects couldn't be made: {err}"));
-        self.projects = find_projects(&self.home, &self.config, Some(&folder));
+        self.projects = find_projects(&self.home, &self.config, Some(&folder), true);
         self.folder = Some(folder);
         self.start_over();
         first

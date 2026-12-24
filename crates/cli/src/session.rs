@@ -79,6 +79,38 @@ pub fn save(config: &Path, root: &Path, session: &Value) -> io::Result<()> {
     write(&path, session)
 }
 
+/// Has the session of the project that was in `from` be that of `to`, where it is now, or with
+/// `copy`, of a copy of it there: one that brings none of the programs its panes ran. It's
+/// first in the list of projects worked in.
+pub fn moved(config: &Path, from: &Path, to: &Path, copy: bool) -> io::Result<()> {
+    let own = to.join(quantika_data::PROJECT_HOME).join("layout.json");
+    let (kept_from, kept_to) = (kept(config, from), kept(config, to));
+    for (read, write_to) in [(&own, &own), (&kept_from, &kept_to)] {
+        let saved = fs::read(read)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let Some(mut saved): Option<Value> = saved else {
+            continue;
+        };
+        saved["root"] = json!(to.to_string_lossy());
+        if copy && saved["layout"].is_object() {
+            saved["layout"] = crate::app::bare(&saved["layout"]);
+            for dashboard in saved["dashboards"].as_array_mut().into_iter().flatten() {
+                dashboard["layout"] = crate::app::bare(&dashboard["layout"]);
+            }
+            saved["closed"] = json!([]);
+        }
+        write(write_to, &saved)?;
+    }
+    match copy {
+        true => Ok(()),
+        false => fs::remove_file(kept_from).or_else(|err| match err.kind() {
+            io::ErrorKind::NotFound => Ok(()),
+            _ => Err(err),
+        }),
+    }
+}
+
 /// Where `root` is, where its session was kept.
 fn note(config: &Path, root: &Path) -> io::Result<()> {
     write(
