@@ -462,14 +462,16 @@ fn the_first_time_a_grid_asks_what_to_show() {
     let desk = Desk::new("first");
     let tui = desk.open();
     tui.sees(GRID).sees("tides");
-    for option in ["Chart", "Watchlist", "Strategies", "Claude Code"] {
+    for option in ["Chart", "Watchlist", "Movers", "Yield curves", "Strategies"] {
         tui.sees(option);
     }
     // The last section is below, at this size: the cards scroll to it.
-    for _ in 0..8 {
+    for _ in 0..12 {
         tui.send(DOWN);
     }
-    tui.sees("APPS & WIDGETS").sees("System");
+    tui.sees("Claude Code")
+        .sees("APPS & WIDGETS")
+        .sees("System");
     // Esc leaves the pane empty, and it says how to go on.
     tui.send(ESC).loses(GRID).sees("Alt+T picks");
     tui.send(&alt('t')).pick("Watchlist");

@@ -59,6 +59,8 @@ pub enum Then {
     Replay,
     /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
+    /// The values of the focused pane's tool, as words.
+    ToolValues,
     /// `yes`, to start a live run that trades real money.
     Mainnet,
     DeleteRun(i64),

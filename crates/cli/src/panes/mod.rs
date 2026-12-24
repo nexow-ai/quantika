@@ -417,6 +417,8 @@ pub enum Cmd {
     AskChart,
     /// Ask for the period of the chart's low-pass filter, which is this one's.
     AskLowPass(Option<usize>),
+    /// Ask for the focused tool's values: what to say they are, and the ones now.
+    AskToolValues(String, String),
     AskWatch,
     Unwatch(String),
     /// The watchlist's quotes, now.

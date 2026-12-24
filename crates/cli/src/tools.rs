@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 pub const USAGE: &str = "tool [NAME [VALUE…] [--cached | --now | --follow] | warm] [--json]
          Quantika's own tools, each a frame for a widget pane: lists them, or prints NAME's,
          the copy kept if it's fresh. --cached prints the kept one only, --now fetches anew, and
-         --follow keeps printing each new one. warm fetches every tool's that's stale.";
+         --follow keeps printing each new one, first the one kept, and with --now fetches the
+         first anew. warm fetches every tool's that's stale.";
 
 /// The version that made a kept frame: another's is fetched again.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -68,7 +69,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "indices",
-        desk: "Equities",
+        desk: "Markets",
         title: "World indices",
         about: "Every stock index in the library, and its day",
         params: &[],
@@ -77,7 +78,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "curve",
-        desk: "Rates",
+        desk: "Macro",
         title: "Yield curves",
         about: "Government bond yields: every country's by maturity, or one's against a month and a year ago",
         params: &[Param {
@@ -244,8 +245,8 @@ pub fn command(args: &[String]) -> Result<(), String> {
         (true, ..) => kept(&path(tool, &values))
             .map(|(line, _)| line)
             .ok_or_else(|| format!("no frame of {name} kept yet"))?,
+        (_, now, true) => return follow(tool, &values, now),
         (_, true, _) => frame(tool, &values, 0).map_err(|(why, _)| why)?,
-        (_, _, true) => return follow(tool, &values),
         _ => match frame(tool, &values, every) {
             Ok(line) => line,
             // The last one kept, said to be old by its time.
@@ -261,8 +262,9 @@ pub fn command(args: &[String]) -> Result<(), String> {
 }
 
 /// Prints `tool`'s frame for `values` at once, the kept one even if old, then each new one,
-/// as long as what reads them listens. A failure is said, and it waits longer each time.
-fn follow(tool: &Tool, values: &[String]) -> Result<(), String> {
+/// as long as what reads them listens, the first fetched anew if `now`. A failure is said, and
+/// it waits longer each time.
+fn follow(tool: &Tool, values: &[String], now: bool) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     let mut said = |line: &str| writeln!(out, "{line}").and_then(|()| out.flush()).is_ok();
     let mut last = kept(&path(tool, values)).map(|(line, _)| line);
@@ -273,8 +275,9 @@ fn follow(tool: &Tool, values: &[String]) -> Result<(), String> {
     }
     let every = tool.every.as_secs() as i64;
     let mut failed = 0;
+    let mut fresh = if now { 0 } else { every };
     loop {
-        let wait = match frame(tool, values, every) {
+        let wait = match frame(tool, values, std::mem::replace(&mut fresh, every)) {
             Ok(line) => {
                 failed = 0;
                 if last.as_ref() != Some(&line) {

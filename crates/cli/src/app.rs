@@ -48,7 +48,9 @@ use crate::live::{self, Run, Update};
 use crate::media;
 use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
-use crate::panes::{self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape};
+use crate::panes::{
+    self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape, Widget,
+};
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -1883,14 +1885,17 @@ impl App {
         let picked = match picked {
             grid::Outcome::Pick(kind) => Some(json!({"pane": kind.key})),
             grid::Outcome::Widget(name) => Some(json!({"pane": "widget", "widget": name})),
+            grid::Outcome::Tool(name) => Some(json!({"pane": "widget", "tool": name})),
             grid::Outcome::None | grid::Outcome::Cancel => None,
         };
         match picked {
             // The program it ran may have ended meanwhile, and its pane with it.
-            Some(saved) if !self.panes.contains_key(&grid.pane) => match &saved["widget"] {
-                Value::Null => self.open_kind(saved["pane"].as_str().unwrap_or_default()),
-                _ => drop(self.show(saved, true)),
-            },
+            Some(saved) if !self.panes.contains_key(&grid.pane) => {
+                match saved["widget"].is_null() && saved["tool"].is_null() {
+                    true => self.open_kind(saved["pane"].as_str().unwrap_or_default()),
+                    false => drop(self.show(saved, true)),
+                }
+            }
             Some(saved) => self.fill(grid.pane, &saved, true),
             None if grid.fresh => self.remove(grid.pane),
             None => {}
@@ -2388,6 +2393,9 @@ impl App {
             Cmd::AskChart => {
                 let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
                 self.modal = Some(Modal::input(title, "", Then::Chart));
+            }
+            Cmd::AskToolValues(title, now) => {
+                self.modal = Some(Modal::input(&title, &now, Then::ToolValues));
             }
             Cmd::AskLowPass(period) => {
                 let title = "Low-pass filter over the closes: its period in bars, empty for none";
@@ -3652,6 +3660,12 @@ impl App {
                 let id = self.focus;
                 if let Some(chart) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
                     chart.set_lowpass(period);
+                }
+            }
+            Then::ToolValues => {
+                let id = self.focus;
+                if let Some(widget) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Widget>) {
+                    widget.set_values(value, &self.shared)?;
                 }
             }
             Then::Mainnet if value.trim() == "yes" => self.go_live(true),
