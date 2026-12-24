@@ -211,6 +211,12 @@ pub const COMMANDS: &[Command] = &[
         &[(Char('l'), ALT)],
     ),
     keys(
+        "Dashboards: show another, or a desk of the gallery's, Crypto, Quant Lab…",
+        "Alt+D",
+        Here,
+        &[(Char('d'), ALT)],
+    ),
+    keys(
         "Move the focused pane: arrows swap it, R turns its split",
         "Alt+M",
         Here,

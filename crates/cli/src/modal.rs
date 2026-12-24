@@ -80,6 +80,9 @@ pub enum Then {
     OandaLive(Env, Act),
     /// F1's list: run the picked command.
     Command,
+    /// Alt+D's list: show the picked dashboard, or name a new one.
+    Dashboard,
+    NewDashboard,
     /// A footer popover: run the picked command, or change the picked setting and stay open.
     Popover(Popover),
 }

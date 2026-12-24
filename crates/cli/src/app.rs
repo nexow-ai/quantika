@@ -39,6 +39,7 @@ use crate::bots;
 use crate::claude;
 use crate::commands;
 use crate::control;
+use crate::examples;
 use crate::form::{self, Form};
 use crate::git;
 use crate::grid::{self, Grid};
@@ -226,6 +227,60 @@ fn walk(exe: &str, spec: &str) -> String {
 /// The key in a session with a backtest to run the first time it opens, as an example's is: its
 /// symbols' daily bars are fetched first, and its sweep and Monte Carlo panes run after.
 pub const FIRST: &str = "first";
+/// A project's dashboard before it has others.
+const MAIN: &str = "Main";
+/// After a desk's name in Alt+D's list, and its last line.
+const DESK: &str = "  · a desk to add";
+const NEW_DASHBOARD: &str = "+ A new, empty dashboard";
+
+/// A dashboard not shown.
+enum Parked {
+    /// As it was left, its panes' programs running.
+    Left(Box<Left>),
+    /// As the session saved it, or a desk is, until it's shown: its layout and focus.
+    Saved(Value),
+}
+
+/// What [`App`] has of the dashboard it shows, kept as it was.
+struct Left {
+    layout: Tree,
+    panes: BTreeMap<PaneId, Pane>,
+    focus: PaneId,
+    recent: Vec<PaneId>,
+    zoom: bool,
+}
+
+impl Left {
+    /// As a session saves it.
+    fn saved(&self, shared: &Shared) -> Value {
+        let order = self.layout.panes();
+        json!({
+            "layout": self.layout.save(&mut |id| self.panes[&id].saved(shared)),
+            "focus": order.iter().position(|&id| id == self.focus),
+        })
+    }
+
+    /// Takes away the pane of the program `number`, which ended unseen.
+    fn forget(&mut self, number: u64) {
+        let runs = |pane: &Pane| pane.is::<Program>().is_some_and(|p| p.number == number);
+        let Some(id) = (self.panes.iter())
+            .find(|(_, pane)| runs(pane))
+            .map(|(&id, _)| id)
+        else {
+            return;
+        };
+        self.panes.remove(&id);
+        match self.layout.close(id) {
+            Some(nearest) => {
+                self.recent.retain(|&pane| pane != id);
+                if self.focus == id {
+                    self.focus = nearest;
+                }
+            }
+            None => drop(self.panes.insert(id, Pane::empty())),
+        }
+    }
+}
 /// What the footer says while that runs.
 const FIRSTS: &str = "fetching this example's bars";
 /// What it says while [`panes::SAMPLE`] runs, shown only where a pane waits for it.
@@ -473,6 +528,9 @@ pub struct App {
     next_pane: PaneId,
     /// What reopens the panes that closed, the last last, for Alt+Shift+T.
     closed: Vec<Value>,
+    /// The dashboard shown, by name, and the project's others, as Alt+D lists them.
+    dashboard: String,
+    parked: Vec<(String, Parked)>,
     pub zoom: bool,
     /// The border being dragged, and the grab's offset from its edge.
     resizing: Option<(Border, u16)>,
@@ -607,6 +665,8 @@ impl App {
             recent: vec![0],
             next_pane: 1,
             closed: Vec::new(),
+            dashboard: MAIN.into(),
+            parked: Vec::new(),
             zoom: false,
             resizing: None,
             main: Rect::default(),
@@ -1476,6 +1536,13 @@ impl App {
         if let Some(saved) = saved {
             self.session = saved.clone();
             self.first = saved[FIRST].as_str().map(str::to_owned);
+            self.dashboard = saved["dashboard"].as_str().unwrap_or(MAIN).to_owned();
+            self.parked = (saved["dashboards"].as_array().into_iter().flatten())
+                .filter_map(|parked| {
+                    let name = parked["name"].as_str()?.to_owned();
+                    Some((name, Parked::Saved(parked.clone())))
+                })
+                .collect();
             self.restore_layout(&session::upgraded(saved, &self.config));
         }
         if let Some(spec) = self.first.clone() {
@@ -1488,7 +1555,9 @@ impl App {
     }
 
     fn restore_layout(&mut self, saved: &Value) {
-        self.closed = saved["closed"].as_array().cloned().unwrap_or_default();
+        if let Some(closed) = saved["closed"].as_array() {
+            self.closed = closed.clone();
+        }
         self.shared.terms.resume_last = claude::AGENTS.iter().collect();
         let mut panes = BTreeMap::new();
         let layout = Tree::restore(&saved["layout"], &mut |saved| {
@@ -1531,6 +1600,19 @@ impl App {
         });
         if let Some(first) = &self.first {
             now[FIRST] = json!(first); // Until it's run.
+        }
+        if self.dashboard != MAIN || !self.parked.is_empty() {
+            now["dashboard"] = json!(self.dashboard);
+            now["dashboards"] = (self.parked.iter())
+                .map(|(name, parked)| {
+                    let mut saved = match parked {
+                        Parked::Saved(saved) => saved.clone(),
+                        Parked::Left(left) => left.saved(&self.shared),
+                    };
+                    saved["name"] = json!(name);
+                    saved
+                })
+                .collect();
         }
         if now == self.session {
             return;
@@ -1994,8 +2076,100 @@ impl App {
     fn close_program(&mut self, number: u64) {
         match self.pane_of(number) {
             Some(id) => self.remove(id),
-            None => self.shared.terms.close(number),
+            None => {
+                self.shared.terms.close(number);
+                for (_, parked) in &mut self.parked {
+                    if let Parked::Left(left) = parked {
+                        left.forget(number);
+                    }
+                }
+            }
         }
+    }
+
+    /// Shows the dashboard `name`: another of the project's, or else a desk of the gallery's
+    /// added to it, or with `new`, an empty one. The one shown goes on unseen, its programs
+    /// running, until it's shown again.
+    fn show_dashboard(&mut self, name: &str, new: bool) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() || name.eq_ignore_ascii_case(&self.dashboard) {
+            return Ok(());
+        }
+        let had = (self.parked.iter()).position(|(had, _)| had.eq_ignore_ascii_case(name));
+        let (name, next) = match had {
+            Some(at) => self.parked.remove(at),
+            None => match examples::DESKS
+                .iter()
+                .find(|(desk, _)| desk.eq_ignore_ascii_case(name))
+            {
+                Some((desk, layout)) => (
+                    (*desk).to_owned(),
+                    Parked::Saved(json!({"layout": layout()})),
+                ),
+                None if new => (name.to_owned(), Parked::Saved(json!({}))),
+                None => {
+                    let desks: Vec<&str> = examples::DESKS.iter().map(|(desk, _)| *desk).collect();
+                    return Err(format!(
+                        "no dashboard {name:?}: one of the project's, {}, or a desk: {}",
+                        self.dashboards().join(", "),
+                        desks.join(", ")
+                    ));
+                }
+            },
+        };
+        let blank = self.next_pane;
+        self.next_pane += 1;
+        let left = Left {
+            layout: std::mem::replace(&mut self.layout, Tree::Pane(blank)),
+            panes: std::mem::replace(&mut self.panes, BTreeMap::from([(blank, Pane::empty())])),
+            focus: std::mem::replace(&mut self.focus, blank),
+            recent: std::mem::replace(&mut self.recent, vec![blank]),
+            zoom: self.zoom,
+        };
+        let was = std::mem::replace(&mut self.dashboard, name);
+        self.parked.push((was, Parked::Left(Box::new(left))));
+        (self.selection, self.zoom, self.moving) = (None, false, false);
+        match next {
+            Parked::Left(left) => {
+                let Left {
+                    layout,
+                    panes,
+                    focus,
+                    recent,
+                    zoom,
+                } = *left;
+                (self.layout, self.panes, self.recent, self.zoom) = (layout, panes, recent, zoom);
+                self.set_focus(focus);
+            }
+            Parked::Saved(saved) => self.restore_layout(&saved),
+        }
+        if self.pane().view.key().is_empty() && self.panes.len() == 1 {
+            self.ask_kind(true);
+        }
+        self.message = Some(format!("Dashboard {}: Alt+D shows another", self.dashboard));
+        (self.needs_draw, self.needs_clear) = (true, true);
+        Ok(())
+    }
+
+    /// The project's dashboards, by name: the one shown first.
+    fn dashboards(&self) -> Vec<String> {
+        let others = self.parked.iter().map(|(name, _)| name.clone());
+        std::iter::once(self.dashboard.clone())
+            .chain(others)
+            .collect()
+    }
+
+    /// Alt+D: the project's dashboards, then the gallery's desks it hasn't, to show one.
+    fn ask_dashboard(&mut self) {
+        let mine = self.dashboards();
+        let desks: Vec<String> = (examples::DESKS.iter())
+            .filter(|(desk, _)| !mine.iter().any(|name| name.eq_ignore_ascii_case(desk)))
+            .map(|(desk, _)| format!("{desk}{DESK}"))
+            .collect();
+        let mut items: Vec<String> = mine.into_iter().chain(desks).collect();
+        items.push(NEW_DASHBOARD.into());
+        let title = format!("Dashboards: {} is shown", self.dashboard);
+        self.modal = Some(Modal::pick(title, items, Then::Dashboard));
     }
 
     /// Shows `saved`, a pane as a session saves it, in the pane that shows it already, or else
@@ -2605,6 +2779,7 @@ impl App {
                 KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
                 KeyCode::Char('z') => self.zoom = !self.zoom,
                 KeyCode::Char('l') => self.next_link(),
+                KeyCode::Char('d') => self.ask_dashboard(),
                 KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
@@ -2778,6 +2953,12 @@ impl App {
                         .message
                         .take()
                         .unwrap_or_else(|| "no room for it".into()));
+                }
+            }
+            "dashboard" => {
+                let new = request["new"].as_bool() == Some(true);
+                if let Some(name) = request["name"].as_str() {
+                    self.show_dashboard(name, new)?;
                 }
             }
             "focus" => {
@@ -3054,6 +3235,7 @@ impl App {
             let _ = answer.send(json!({
                 "ok": true, "text": text, "panes": panes, "prompt": self.prompt(),
                 "message": self.message, "zoomed": self.zoom,
+                "dashboard": self.dashboard, "dashboards": self.dashboards(),
             }));
         }
     }
@@ -3077,6 +3259,15 @@ impl App {
                 )
             })
             .collect();
+        if !self.parked.is_empty() {
+            let others: Vec<&str> = self.parked.iter().map(|(name, _)| name.as_str()).collect();
+            let shown = format!(
+                "Dashboard {}; the others: {}",
+                self.dashboard,
+                others.join(", ")
+            );
+            lines.insert(0, shown);
+        }
         if self.zoom {
             lines.push("The focused pane is zoomed: the others are hidden.".into());
         }
@@ -3578,6 +3769,12 @@ impl App {
                 self.save_setting("background", json!(path));
                 self.to_terminal += &theme::wallpaper(&path);
             }
+            Then::Dashboard if value == NEW_DASHBOARD => {
+                let ask = "A name for the new dashboard";
+                self.modal = Some(Modal::input(ask, "", Then::NewDashboard));
+            }
+            Then::Dashboard => self.show_dashboard(value.trim_end_matches(DESK), false)?,
+            Then::NewDashboard => self.show_dashboard(value, true)?,
             Then::Watch => {
                 let symbol = symbol_text(value);
                 if symbol.is_empty() {
@@ -4987,6 +5184,94 @@ mod tests {
         }
         assert_eq!(again.app.panes.len(), 3, "all come back, and no more");
         again.check();
+    }
+
+    #[test]
+    fn dashboards_go_on_unseen_with_their_programs_and_are_saved_by_name() {
+        let mut rig = Rig::new("dashboards");
+        rig.show(json!({"pane": "terminal"}));
+        let number = rig.app.pane().is::<Program>().unwrap().number;
+        rig.key(KeyCode::Char('d'), KeyModifiers::ALT);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
+            panic!("no list");
+        };
+        assert_eq!(items[0], "Main", "the project's first");
+        assert!(items.contains(&format!("Quant Lab{DESK}")), "{items:?}");
+        assert_eq!(items.last().unwrap(), NEW_DASHBOARD);
+        rig.app.modal = None;
+
+        rig.app.show_dashboard("quant lab", false).unwrap();
+        rig.draw();
+        assert_eq!(rig.app.dashboard, "Quant Lab");
+        let kinds = ["strategies", "runs", "backtest", "sweep", "monte-carlo"];
+        assert_eq!(rig.kinds(), kinds);
+        assert!(
+            rig.app.shared.terms.get(number).is_some(),
+            "its program runs on, unseen"
+        );
+        rig.app.save_session();
+        let saved = &rig.app.session;
+        assert_eq!(saved["dashboard"], "Quant Lab");
+        assert_eq!(saved["dashboards"][0]["name"], "Main");
+        assert_eq!(saved["dashboards"][0]["layout"]["pane"], "terminal");
+
+        // Back, to the program as it was.
+        rig.app.show_dashboard("Main", false).unwrap();
+        assert_eq!(
+            rig.app.pane().is::<Program>().map(|p| p.number),
+            Some(number)
+        );
+        assert_eq!(rig.app.dashboards(), ["Main", "Quant Lab"]);
+        let wrong = rig.app.show_dashboard("Nope", false).unwrap_err();
+        assert!(wrong.starts_with("no dashboard \"Nope\""), "{wrong}");
+        rig.app.show_dashboard("Scratch", true).unwrap();
+        assert!(
+            matches!(rig.app.modal, Some(Modal::Grid(_))),
+            "asks what it shows"
+        );
+        rig.app.modal = None;
+
+        // One that ends unseen goes from its dashboard.
+        rig.app.close_program(number);
+        rig.app.show_dashboard("Main", false).unwrap();
+        assert!(rig.app.pane().is::<Program>().is_none());
+    }
+
+    #[test]
+    fn every_desk_opens_whole() {
+        fn leaves(layout: &Value) -> Vec<&Value> {
+            match layout["parts"].as_array() {
+                Some(parts) => parts.iter().flat_map(leaves).collect(),
+                None => vec![layout],
+            }
+        }
+        let mut rig = Rig::new("desks");
+        for (desk, layout) in examples::DESKS {
+            let layout = layout();
+            let leaves = leaves(&layout);
+            // Its markets' tabs are the library's.
+            for markets in leaves.iter().filter(|leaf| leaf["pane"] == "markets") {
+                use quantika_data::library::{self, Category};
+                let category = (markets["category"].as_str()).and_then(Category::from_key);
+                let regions = library::regions(category.unwrap());
+                assert!(
+                    regions.contains(&markets["region"].as_str().unwrap()),
+                    "{desk}: {markets}"
+                );
+            }
+            rig.app.show_dashboard(desk, false).unwrap();
+            assert_eq!(
+                rig.app.panes.len(),
+                leaves.len(),
+                "{desk}: {:?}",
+                rig.app.closed
+            );
+            assert!(
+                rig.app.closed.is_empty() && rig.app.modal.is_none(),
+                "{desk}"
+            );
+            rig.draw();
+        }
     }
 
     #[test]
