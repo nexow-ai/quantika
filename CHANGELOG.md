@@ -4,6 +4,13 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.38.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.4...v0.38.0-dev.5) (2026-12-24)
+
+### Features
+
+* **cli:** s and S sort a widget's tables ([d81d8b0](https://github.com/nexow-ai/quantika/commit/d81d8b0b303709e6b29d94ff492e63e4e3ecc0ca))
+* **cli:** tool panes, and the picker's sections a key apart ([f627b60](https://github.com/nexow-ai/quantika/commit/f627b60279d5456fc8eba6987c1a09705d46c004))
+
 ## [0.38.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.3...v0.38.0-dev.4) (2026-12-24)
 
 ### Features
