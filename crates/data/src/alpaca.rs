@@ -17,7 +17,7 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use quantika_core::time::{HOUR, SECOND, fmt_rfc3339, now, parse_rfc3339};
 use quantika_core::{
     AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Trade, Ts,
@@ -326,7 +326,7 @@ async fn stream(
     loop {
         match connect(keys, symbols).await {
             Ok(mut socket) => loop {
-                let found = match socket.next().await {
+                let found = match ws::next(&mut socket).await {
                     Some(Ok(Message::Text(text))) => match parse_message(&text, symbols) {
                         Ok(found) => found,
                         Err(why) => {
@@ -365,7 +365,7 @@ async fn connect(keys: &Keys, symbols: &[(String, InstrumentId)]) -> Result<Sock
     let sent = socket.send(Message::text(keys.auth().to_string())).await;
     sent.map_err(|err| err.to_string())?;
     let authenticated = async {
-        while let Some(message) = socket.next().await {
+        while let Some(message) = ws::next(&mut socket).await {
             let text = match message.map_err(|err| err.to_string())? {
                 Message::Text(text) => text,
                 _ => continue,

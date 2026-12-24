@@ -464,6 +464,7 @@ impl Session {
     /// is gone, true when the connection drops.
     async fn serve(&mut self, mut socket: Socket, outbox: &mut UnboundedReceiver<Request>) -> bool {
         let mut ping = tokio::time::interval(PING);
+        let mut heard = ws::Heard::default();
         loop {
             let send = tokio::select! {
                 request = outbox.recv() => match request {
@@ -472,11 +473,15 @@ impl Session {
                 },
                 message = socket.next() => match message {
                     Some(Ok(Message::Text(text))) => {
+                        heard.heard();
                         self.heard = now();
                         self.answer(&text);
                         None
                     }
-                    Some(Ok(_)) => None, // Pings, which tungstenite answers.
+                    Some(Ok(_)) => {
+                        heard.heard();
+                        None // Pings, which tungstenite answers.
+                    }
                     Some(Err(err)) => {
                         note(format!("hyperliquid: {err}"));
                         return true;
@@ -484,6 +489,14 @@ impl Session {
                     None => return true,
                 },
                 _ = ping.tick() => Some(json!({"method": "ping"})),
+                // The ping above, every 30 seconds, is answered before a minute is up.
+                alive = heard.quiet() => {
+                    if !alive {
+                        note("hyperliquid: silent for a minute".into());
+                        return true;
+                    }
+                    None
+                }
             };
             if let Some(message) = send
                 && socket

@@ -12,7 +12,6 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use quantika_core::time::{DAY, civil_from_days, days_from_civil, fmt_date, now};
 use quantika_core::{
     AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Side, Trade, Ts,
@@ -551,7 +550,7 @@ async fn stream(
                 {
                     return;
                 }
-                while let Some(message) = socket.next().await {
+                while let Some(message) = ws::next(&mut socket).await {
                     match message {
                         Ok(Message::Text(text)) => {
                             let received = now();
