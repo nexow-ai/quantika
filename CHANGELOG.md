@@ -4,6 +4,12 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.38.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.1...v0.38.0-dev.2) (2026-12-24)
+
+### Features
+
+* **cli:** frames carry their time, column formats and what a row opens ([d00e954](https://github.com/nexow-ai/quantika/commit/d00e954958273acd4d60e161d2ea16130533616f))
+
 ## [0.38.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.37.1-dev.1...v0.38.0-dev.1) (2026-12-24)
 
 ### Features
