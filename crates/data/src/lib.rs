@@ -9,6 +9,7 @@ pub mod curves;
 pub mod deribit;
 pub mod dex;
 pub mod economy;
+pub mod geo;
 pub mod hyperliquid;
 pub mod ibkr;
 pub mod library;
