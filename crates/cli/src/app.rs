@@ -228,6 +228,8 @@ fn walk(exe: &str, spec: &str) -> String {
 pub const FIRST: &str = "first";
 /// What the footer says while that runs.
 const FIRSTS: &str = "fetching this example's bars";
+/// What it says while [`panes::SAMPLE`] runs, shown only where a pane waits for it.
+const SAMPLES: &str = "backtesting a sample to show";
 
 /// What the user is asked before a project's widgets run its programs.
 const TRUST: &str = "This project's widgets run its programs, in widgets/. Run them?";
@@ -1589,11 +1591,20 @@ impl App {
                 }
             }
             Event::Done(result) => {
-                let first = self.busy.take().as_deref() == Some(FIRSTS) && result.is_ok();
+                let busy = self.busy.take();
+                let sample = busy.as_deref() == Some(SAMPLES);
+                let first = (busy.as_deref() == Some(FIRSTS) || sample) && result.is_ok();
+                if sample {
+                    self.first = None; // Not again, if it failed: the pane says what to do.
+                }
                 self.reload();
                 match result {
                     Ok((said, run)) => {
                         let shown = run.is_none_or(|id| {
+                            // The sample only where a backtest pane waits for it.
+                            if sample && self.last_of("backtest").is_none() {
+                                return true;
+                            }
                             let run = json!({"pane": "backtest", "run": id});
                             self.show(run, false).is_some()
                         });
@@ -1896,7 +1907,10 @@ impl App {
                     false => drop(self.show(saved, true)),
                 }
             }
-            Some(saved) => self.fill(grid.pane, &saved, true),
+            Some(saved) => {
+                self.fill(grid.pane, &saved, true);
+                self.run_picked();
+            }
             None if grid.fresh => self.remove(grid.pane),
             None => {}
         }
@@ -1917,7 +1931,34 @@ impl App {
         }
         if id == self.focus {
             self.set_focus(id); // For the program it may run.
-            let cmd = self.pane().view.opened();
+            self.run_opened();
+        }
+    }
+
+    /// A sweep or a Monte Carlo just picked, focused, runs, as it'd show nothing else: unless the
+    /// sample's bars are on their way, which it then runs on.
+    fn run_picked(&mut self) {
+        if self.first.is_none()
+            && let Some(pane) = self.panes.get_mut(&self.focus)
+            && matches!(pane.view.key(), "sweep" | "monte-carlo")
+        {
+            let cmd = pane.view.on_key(KeyCode::Enter.into(), &mut self.shared);
+            self.run(cmd);
+        }
+    }
+
+    /// Does what the focused pane asks for as it opens. One that shows runs, with none, has the
+    /// sample backtested, and doesn't ask for one meanwhile: it shows when it's done.
+    fn run_opened(&mut self) {
+        let shows_runs = panes::SHOW_RUNS.contains(&self.pane().view.key());
+        if shows_runs && self.shared.runs.is_empty() && self.first.is_none() && self.busy.is_none()
+        {
+            self.first = Some(panes::SAMPLE.into());
+            self.run_first(panes::SAMPLE.into());
+        }
+        let cmd = self.pane().view.opened();
+        let waits = matches!(cmd, Cmd::AskBacktest(None) | Cmd::AskReplay);
+        if !(waits && self.first.is_some()) {
             self.run(cmd);
         }
     }
@@ -2075,9 +2116,12 @@ impl App {
             Some(id) => self.set_focus(id),
             None => {
                 let was_empty = self.pane().view.key().is_empty();
-                if self.open_new(&json!({"pane": kind}), true).is_some() && !was_empty {
-                    let cmd = self.pane().view.opened();
-                    self.run(cmd);
+                let opened = self.open_new(&json!({"pane": kind}), true).is_some();
+                if opened && !was_empty {
+                    self.run_opened();
+                }
+                if opened {
+                    self.run_picked();
                 }
             }
         }
@@ -3758,8 +3802,17 @@ impl App {
 
     /// The session's first backtest, `spec`, once its symbols' daily bars are fetched.
     fn run_first(&mut self, spec: String) {
-        self.start(FIRSTS.to_owned(), move |catalog| {
+        let sample = spec == panes::SAMPLE;
+        let label = if sample { SAMPLES } else { FIRSTS };
+        self.start(label.to_owned(), move |catalog| {
             let words: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
+            // The sample on the bars there are, if they're enough: fetched only if not.
+            if sample && let Ok(ran) = commands::backtest(catalog, &words) {
+                return Ok((
+                    format!("Backtested a sample, run #{}", ran.id),
+                    Some(ran.id),
+                ));
+            }
             let at = words.iter().position(|word| word == "--symbols");
             let symbols = at
                 .and_then(|at| words.get(at + 1))
@@ -3777,8 +3830,19 @@ impl App {
         });
     }
 
-    /// The sweep and Monte Carlo panes, which waited for the first backtest's bars, run.
+    /// The sweep and Monte Carlo panes, which waited for the first backtest's bars, run, and a
+    /// replay that waited for it replays it.
     fn after_first(&mut self) {
+        let newest = self.shared.runs.iter().map(|run| run.id).max();
+        let replays: Vec<PaneId> = (self.panes.iter())
+            .filter(|(_, pane)| pane.view.key() == "replay")
+            .filter(|(_, pane)| pane.saved(&self.shared)["run"].is_null())
+            .filter(|(_, pane)| pane.saved(&self.shared)["symbol"].is_null())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in replays.into_iter().filter(|_| newest.is_some()) {
+            self.fill(id, &json!({"pane": "replay", "run": newest}), false);
+        }
         let waiting: Vec<PaneId> = (self.panes.iter())
             .filter(|(_, pane)| matches!(pane.view.key(), "sweep" | "monte-carlo"))
             .map(|(id, _)| *id)

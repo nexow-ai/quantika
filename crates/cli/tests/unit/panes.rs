@@ -275,6 +275,56 @@ fn every_pane_reopens_as_it_was() {
 }
 
 #[test]
+fn a_pane_opened_with_nothing_named_shows_something_and_one_named_shows_that() {
+    let mut rig = Rig::new("blank");
+    let mut newest = run(7, 0.1, 0.1);
+    newest.spec = "sma_cross --symbols QQQ fast=10".into();
+    rig.shared.runs.push(newest);
+    let blank = |rig: &Rig, saved: Value| super::blank(&rig.shared, saved);
+    for (kind, key, shows) in [
+        ("chart", "symbol", json!("^GSPC")),
+        ("tape", "symbol", json!("binance:BTCUSDT")),
+        ("backtest", "run", json!(7)),
+        ("replay", "run", json!(7)),
+        (
+            "monte-carlo",
+            "spec",
+            json!("sma_cross --symbols QQQ fast=10"),
+        ),
+        ("browser", "url", json!("https://finviz.com/map")),
+    ] {
+        assert_eq!(blank(&rig, json!({"pane": kind}))[key], shows, "{kind}");
+        // Nor an empty one, as a pane that showed nothing saved it.
+        assert_eq!(
+            blank(&rig, json!({"pane": kind, key: ""}))[key],
+            shows,
+            "{kind}"
+        );
+    }
+    // A sweep tries values around the newest run's.
+    let sweep = blank(&rig, json!({"pane": "sweep"}));
+    let spec = sweep["spec"].as_str().unwrap();
+    assert!(
+        spec.starts_with("sma_cross") && spec.contains("QQQ"),
+        "{spec}"
+    );
+    assert!(spec.contains("fast=") && spec.contains(','), "{spec}");
+    // What's named stays, and a replay of bars isn't a run's.
+    let named = json!({"pane": "chart", "symbol": "SPY", "timeframe": "4h"});
+    assert_eq!(blank(&rig, named.clone()), named);
+    let bars = json!({"pane": "replay", "symbol": "SPY", "interval": "1d"});
+    assert_eq!(blank(&rig, bars.clone()), bars);
+    assert_eq!(
+        blank(&rig, json!({"pane": "runs"})),
+        json!({"pane": "runs"})
+    );
+    // With no runs, those that run one run the sample, and the rest wait for it.
+    rig.shared.runs.clear();
+    assert_eq!(blank(&rig, json!({"pane": "monte-carlo"}))["spec"], SAMPLE);
+    assert!(blank(&rig, json!({"pane": "backtest"}))["run"].is_null());
+}
+
+#[test]
 fn every_action_a_pane_names_does_something() {
     let mut rig = Rig::new("actions");
     // What an action runs says so, and stays until its pane closes.
@@ -291,8 +341,11 @@ fn every_action_a_pane_names_does_something() {
             let runs = asked(&rig);
             let cmd = rig.press(&mut pane, code);
             let told = !matches!(cmd, Cmd::None);
-            // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do.
-            let quiet = state["venues"] == true && code == KeyCode::Enter;
+            // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do. A replay
+            // opened with nothing named starts at the newest run's first bar, before which
+            // there's none to go back to.
+            let quiet = (state["venues"] == true && code == KeyCode::Enter)
+                || (state == json!({"pane": "replay"}) && code == KeyCode::Left);
             let after = rig.draw(&mut pane, 160, 40);
             if !(told || before != after || quiet) {
                 until(&format!("{name:?} in {state} does anything"), || {
@@ -1590,10 +1643,11 @@ fn a_run_s_monte_carlo_is_asked_from_its_pane_and_from_the_runs() {
         rig.press(&mut run, KeyCode::Char('m')),
         Cmd::MonteCarlo(1)
     ));
-    let mut none = rig.open(json!({"pane": "backtest"}));
+    // One opened with none named shows the newest.
+    let mut newest = rig.open(json!({"pane": "backtest"}));
     assert!(matches!(
-        rig.press(&mut none, KeyCode::Char('m')),
-        Cmd::None
+        rig.press(&mut newest, KeyCode::Char('m')),
+        Cmd::MonteCarlo(2)
     ));
     let mut runs = rig.open(json!({"pane": "runs"}));
     rig.rows(&mut runs, 100, 20);
