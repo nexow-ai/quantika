@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-use quantika_core::time::DAY;
+use quantika_core::time::{DAY, HOUR};
 use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
@@ -2600,4 +2600,39 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
     assert_eq!(fs::read_to_string(&log).unwrap(), "portfolio --json\n");
+}
+
+#[test]
+fn panes_open_on_what_they_were_last_told_and_say_how_old_it_is() {
+    let mut rig = Rig::new("kept");
+    rig.shared.offline = true;
+    let at = now() - 2 * HOUR;
+    let story = json!([[
+        "Gold climbs on rate bets",
+        "https://example.com/gold",
+        "Wire",
+        at
+    ]]);
+    keep(&rig.shared, "news+world", story);
+    keep(
+        &rig.shared,
+        "economy",
+        json!([["US", "RATE", 4.25, at, 5.5]]),
+    );
+    let seen = json!({"^GSPC": [6123.45, 2, 1.25, null, null, [6000.0, 6123.45]]});
+    keep(&rig.shared, "markets+indices+US", seen);
+    for (saved, says) in [
+        (json!({"pane": "news"}), "Gold climbs on rate bets"),
+        (json!({"pane": "economy"}), "United States: 4.2 in"),
+        (
+            json!({"pane": "markets", "category": "indices", "region": "US", "view": "list"}),
+            "6,123.45",
+        ),
+    ] {
+        let mut pane = rig.open(saved.clone());
+        assert!(pane.view.tend(&mut rig.shared), "{saved}");
+        let shown = rig.rows(&mut pane, 140, 30).join("\n");
+        let kept = shown.contains("Kept from") && shown.contains("offline");
+        assert!(shown.contains(says) && kept, "{saved}:\n{shown}");
+    }
 }

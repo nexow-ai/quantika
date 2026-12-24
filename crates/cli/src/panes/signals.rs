@@ -525,7 +525,11 @@ impl View for Signals {
         let downs = self.found.len() - ups;
         said.push(Span::styled(format!("  ▼ {downs}"), Style::new().fg(FALL)));
         said.push(Span::styled(" · daily bars, the newest first", muted));
-        if self.failed > 0 {
+        if shared.offline
+            && let Some(offline) = shared.bars.offline(self.watch.iter().map(key))
+        {
+            said.push(Span::styled(format!(" · {offline}"), muted));
+        } else if self.failed > 0 {
             said.push(Span::styled(
                 format!(" · {} couldn't be had", self.failed),
                 muted,

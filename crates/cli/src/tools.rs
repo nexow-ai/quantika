@@ -138,15 +138,21 @@ fn path(tool: &Tool, values: &[String]) -> PathBuf {
 fn file(tool: &Tool, values: &[String]) -> String {
     let mut name = tool.name.to_owned();
     for value in values {
-        name.push('+');
-        for c in value.chars() {
-            match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                true => name.push(c),
-                false => name += &format!("%{:02X}", u32::from(c)),
-            }
-        }
+        name = name + "+" + &escape(value);
     }
     name + ".json"
+}
+
+/// `text` as a file's name: its characters but letters, digits, - and _ written as %XX.
+pub fn escape(text: &str) -> String {
+    (text.chars())
+        .map(
+            |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                true => c.to_string(),
+                false => format!("%{:02X}", u32::from(c)),
+            },
+        )
+        .collect()
 }
 
 /// The frame kept at `path`, if it reads, and when it was made, in unix milliseconds.
