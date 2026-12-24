@@ -58,6 +58,190 @@ fn pane(kind: &str, state: Value) -> Value {
     pane
 }
 
+/// A built-in tool's pane, of `values`.
+fn tool(name: &str, values: &[&str]) -> Value {
+    json!({"pane": "widget", "tool": name, "values": values})
+}
+
+/// A desk's name, and its layout, as a session saves one.
+pub type Desk = (&'static str, fn() -> Value);
+
+/// The gallery's dashboards, each of what Quantika has: Alt+D adds one to a project.
+pub const DESKS: [Desk; 11] = [
+    ("Overview", || {
+        across(
+            0.28,
+            pane("watchlist", json!({})),
+            across(
+                0.52,
+                down(
+                    0.6,
+                    chart("^GSPC", "1d", true),
+                    pane("news", json!({"topic": "world"})),
+                ),
+                down(0.55, tool("indices", &[]), tool("movers", &["binance"])),
+            ),
+        )
+    }),
+    ("Crypto", || {
+        across(
+            0.34,
+            down(
+                0.5,
+                tool("movers", &["binance"]),
+                tool("movers", &["hyperliquid"]),
+            ),
+            across(
+                0.6,
+                down(
+                    0.62,
+                    chart("binance:BTCUSDT", "1h", true),
+                    pane("tape", json!({"symbol": "binance:BTCUSDT"})),
+                ),
+                down(
+                    0.5,
+                    pane(
+                        "signals",
+                        json!({"category": "crypto", "region": "binance"}),
+                    ),
+                    pane("news", json!({"topic": "crypto"})),
+                ),
+            ),
+        )
+    }),
+    ("Equities", || {
+        across(
+            0.5,
+            down(
+                0.6,
+                markets("stocks", "US", "map"),
+                markets("indices", "US", "list"),
+            ),
+            down(
+                0.55,
+                chart("SPY", "1d", true),
+                across(
+                    0.5,
+                    pane("signals", json!({"category": "stocks", "region": "US"})),
+                    pane("news", json!({"topic": "US"})),
+                ),
+            ),
+        )
+    }),
+    ("Rates & Macro", || {
+        across(
+            0.5,
+            down(0.55, tool("curve", &["world"]), pane("economy", json!({}))),
+            down(
+                0.5,
+                pane("calendar", json!({"region": "all", "impact": "medium"})),
+                markets("bonds", "US", "list"),
+            ),
+        )
+    }),
+    ("FX & Commodities", || {
+        across(
+            0.4,
+            down(
+                0.5,
+                markets("forex", "EU", "list"),
+                markets("commodities", "metals", "list"),
+            ),
+            down(
+                0.5,
+                across(
+                    0.5,
+                    chart("EURUSD=X", "1d", true),
+                    chart("GC=F", "1d", true),
+                ),
+                across(
+                    0.5,
+                    markets("commodities", "energy", "list"),
+                    pane("calendar", json!({"region": "all", "impact": "high"})),
+                ),
+            ),
+        )
+    }),
+    ("World", || {
+        across(
+            0.55,
+            down(
+                0.6,
+                tool("indices", &[]),
+                pane("news", json!({"topic": "world"})),
+            ),
+            down(
+                0.5,
+                pane("economy", json!({})),
+                pane("calendar", json!({"region": "all", "impact": "medium"})),
+            ),
+        )
+    }),
+    ("Order Flow", || {
+        across(
+            0.5,
+            down(
+                0.6,
+                chart("binance:BTCUSDT", "1m", true),
+                pane("tape", json!({"symbol": "binance:BTCUSDT"})),
+            ),
+            down(
+                0.5,
+                pane("tape", json!({"symbol": "binance:ETHUSDT"})),
+                tool("movers", &["binance-usdm"]),
+            ),
+        )
+    }),
+    ("Quant Lab", || {
+        across(
+            0.34,
+            down(0.5, pane("strategies", json!({})), pane("runs", json!({}))),
+            down(
+                0.5,
+                pane("backtest", json!({})),
+                across(
+                    0.5,
+                    pane("sweep", json!({})),
+                    pane("monte-carlo", json!({})),
+                ),
+            ),
+        )
+    }),
+    ("Risk", || {
+        across(
+            0.5,
+            down(
+                0.5,
+                pane("portfolio", json!({})),
+                pane("account", json!({})),
+            ),
+            down(
+                0.5,
+                pane("correlation", json!({"days": 120})),
+                pane("monte-carlo", json!({})),
+            ),
+        )
+    }),
+    ("Bots", || {
+        across(
+            0.55,
+            down(0.6, pane("live", json!({})), pane("runs", json!({}))),
+            down(0.5, pane("account", json!({})), pane("alerts", json!({}))),
+        )
+    }),
+    ("Research", || {
+        across(
+            0.5,
+            down(
+                0.55,
+                pane("news", json!({"topic": "world"})),
+                pane("signals", json!({})),
+            ),
+            down(0.5, pane("kwami", json!({})), pane("browser", json!({}))),
+        )
+    }),
+];
+
 /// What a project started from the welcome shows: the markets, a chart and the news.
 pub fn dashboard() -> Value {
     across(

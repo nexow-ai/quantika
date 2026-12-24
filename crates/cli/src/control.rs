@@ -36,6 +36,9 @@ pub const USAGE: &str = "app VERB …   drives the Quantika this terminal is in 
     open KIND [JSON] [--new] [--beside N --side left|right|up|down]
                                 shows KIND (chart, watchlist, widget, … as Alt+T lists them),
                                 as JSON describes it: open chart '{\"symbol\":\"SPY\"}'
+    dashboard [NAME] [--new]    shows the project's dashboard NAME, or a desk of the gallery's
+                                (Overview, Crypto, Quant Lab, …), or with --new an empty one;
+                                state lists them
     focus N | close N | zoom N | turn N | swap N M | split N SIDE [KIND]
     tell N TEXT                 asks the coding agent in pane N TEXT, a line and Enter, once it
                                 says it waits: never a shell, nor an agent at work or at a prompt.
@@ -355,6 +358,13 @@ pub fn request(args: &[String]) -> Result<Value, String> {
                 "beside": beside, "side": option("--side"),
             })
         }
+        "dashboard" => {
+            let name: Vec<&str> = (rest.iter().map(String::as_str))
+                .filter(|arg| !arg.starts_with("--"))
+                .collect();
+            let name = (!name.is_empty()).then(|| name.join(" "));
+            json!({"verb": verb, "name": name, "new": rest.contains(&"--new".into())})
+        }
         "focus" | "close" | "zoom" | "turn" => json!({"verb": verb, "pane": number(0)?}),
         "tell" => {
             let text = rest
@@ -394,6 +404,14 @@ mod tests {
                 json!({"verb": "keys", "keys": ["alt+m", "right", "enter"]}),
             ),
             ("focus 3", json!({"verb": "focus", "pane": 3})),
+            (
+                "dashboard",
+                json!({"verb": "dashboard", "name": null, "new": false}),
+            ),
+            (
+                "dashboard Quant Lab --new",
+                json!({"verb": "dashboard", "name": "Quant Lab", "new": true}),
+            ),
             (
                 "tell 2 add tests",
                 json!({"verb": "tell", "pane": 2, "text": "add tests"}),
