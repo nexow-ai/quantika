@@ -575,6 +575,41 @@ impl Shared {
 }
 
 /// A pane: what it shows, the name it was given, if any, and where its actions were drawn.
+/// Backtested by itself when a pane that shows runs opens and there are none, for it to show.
+pub const SAMPLE: &str = "sma_cross --symbols SPY";
+
+/// The panes that show runs, which [`SAMPLE`] is for.
+pub const SHOW_RUNS: [&str; 5] = ["backtest", "replay", "monte-carlo", "sweep", "runs"];
+
+/// What a browser opens on when nothing says: every stock of the S&P 500 by its day.
+const MARKETS_PAGE: &str = "https://finviz.com/map";
+
+/// `saved`, with what its pane shows when it says nothing: a symbol everyone follows, the newest
+/// run, or [`SAMPLE`] for those that run one. Never nothing.
+fn blank(shared: &Shared, mut saved: Value) -> Value {
+    let none = |saved: &Value, key: &str| saved[key].is_null() || saved[key] == "";
+    let newest = shared.runs.iter().max_by_key(|run| run.id);
+    let spec = || newest.map_or(SAMPLE.to_owned(), |run| run.spec.clone());
+    match saved["pane"].as_str().unwrap_or_default() {
+        "chart" if none(&saved, "symbol") => saved["symbol"] = json!("^GSPC"),
+        "tape" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
+        "backtest" if none(&saved, "run") => saved["run"] = json!(newest.map(|run| run.id)),
+        "replay" if none(&saved, "run") && none(&saved, "symbol") => {
+            saved["run"] = json!(newest.map(|run| run.id));
+        }
+        "monte-carlo" if none(&saved, "spec") => saved["spec"] = json!(spec()),
+        // Each parameter tried around the one it has, as the form does.
+        "sweep" if none(&saved, "spec") => {
+            let form =
+                crate::form::Form::new(crate::form::Kind::Sweep, &spec(), shared.all_strategies());
+            saved["spec"] = json!(form.words().join(" "));
+        }
+        "browser" if none(&saved, "url") => saved["url"] = json!(MARKETS_PAGE),
+        _ => {}
+    }
+    saved
+}
+
 pub struct Pane {
     pub view: Box<dyn View>,
     pub name: Option<String>,
@@ -601,10 +636,11 @@ impl Pane {
         Pane::new(Box::new(Empty))
     }
 
-    /// Opens what `saved`, by [`Pane::saved`], says.
+    /// Opens what `saved`, by [`Pane::saved`], says, or what [`blank`] has it show.
     pub fn open(shared: &mut Shared, saved: &Value) -> Result<Pane, String> {
         let key = saved["pane"].as_str().unwrap_or_default();
         let kind = kind(key).ok_or_else(|| format!("no pane shows {key:?}"))?;
+        let saved = &blank(shared, saved.clone());
         let mut pane = Pane::new((kind.open)(shared, saved)?);
         pane.name = saved["name"].as_str().map(str::to_owned);
         let link = saved["link"].as_u64().filter(|link| (1..=4).contains(link));
