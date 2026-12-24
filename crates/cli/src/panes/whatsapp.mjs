@@ -358,6 +358,15 @@ const tell = () => {
   }
 }
 
+/** Groups' members by chat. Without them Baileys asks WhatsApp for a group's members on every
+ * message sent there, which its docs say leads to rate limits and bans. */
+const groups = new Map()
+const member = jid =>
+  sock
+    .groupMetadata(jid)
+    .then(group => (groups.set(jid, group), group))
+    .catch(() => undefined)
+
 const quiet = { level: 'silent', child: () => quiet, trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {} }
 const { state, saveCreds } = await useMultiFileAuthState('auth')
 // WhatsApp Web's version now, as WhatsApp turns old ones away, else the one Baileys came with.
@@ -371,6 +380,7 @@ const sock = makeWASocket({
   markOnlineOnConnect: false,
   shouldIgnoreJid: jid => !!jid && ignored(jid),
   getMessage: async () => undefined,
+  cachedGroupMetadata: async jid => groups.get(jid),
   autoConnect: false,
   reconnect: context => {
     const delay = defaultReconnectPolicy(context)
@@ -406,17 +416,18 @@ const name = () => {
   for (const kept of Object.values(store.chats)) {
     if (kept.name || !isJidGroup(kept.id) || asked.has(kept.id)) continue
     asked.add(kept.id)
-    sock
-      .groupMetadata(kept.id)
-      .then(group => {
-        kept.name = group.subject
-        changed()
-      })
-      .catch(() => {})
+    member(kept.id).then(group => {
+      if (!group) return
+      kept.name = group.subject
+      changed()
+    })
   }
 }
 
 sock.ev.on('creds.update', saveCreds)
+// A group's name or members changed: read again, for the next message sent there.
+sock.ev.on('groups.update', updates => updates.forEach(({ id }) => id && member(id)))
+sock.ev.on('group-participants.update', ({ id }) => member(id))
 sock.ev.on('connection.update', ({ connection, qr }) => {
   if (qr) say({ qr })
   if (connection === 'open') {
@@ -527,6 +538,7 @@ const send = async (id, text, file) => {
   if (!text.trim() && !file) return
   try {
     if (file && !fs.statSync(file).isFile()) throw new Error(`${file} isn't a file`)
+    if (isJidGroup(id) && !groups.has(id)) await member(id)
     const sent = await sock.sendMessage(id, file ? attachment(file, text) : { text })
     if (sent) add(sent)
     // Shown from where it is, not fetched back.

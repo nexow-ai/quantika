@@ -54,7 +54,8 @@ fn project_home_under(dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
 
 /// Gives the project in `root` data of its own, unless it has some: a copy of `shared`'s catalog
 /// and bars, so it has all there was, recorded ticks linked rather than copied, as they can be
-/// large, and a `.gitignore` that has git skip it all. Returns its folder.
+/// large, and a `.gitignore` that has git skip it all. Returns its folder. The alerts stay
+/// `shared`'s: copied, each would be told again by every project's Quantika.
 pub fn adopt(root: &Path, shared: &Path) -> Result<PathBuf> {
     let home = root.join(PROJECT_HOME);
     if home.is_dir() {
@@ -73,6 +74,7 @@ pub fn adopt(root: &Path, shared: &Path) -> Result<PathBuf> {
         from.busy_timeout(std::time::Duration::from_secs(5))?;
         let to = making.join("catalog.db");
         from.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+        Connection::open(&to)?.execute("DELETE FROM alerts", [])?;
     }
     copy(&shared.join("bars"), &making.join("bars"), false)?;
     copy(&shared.join("ticks"), &making.join("ticks"), true)?;
@@ -885,10 +887,9 @@ mod tests {
             "*\n"
         );
         let own = Catalog::open(&home).unwrap();
-        assert_eq!(
-            own.alerts().unwrap().len(),
-            1,
-            "the shared alerts, as they were"
+        assert!(
+            own.alerts().unwrap().is_empty(),
+            "the shared alerts, told once"
         );
         let bars = std::fs::read_to_string(home.join("bars/yahoo/SPY-1d.bin")).unwrap();
         assert_eq!(bars, "bars");
@@ -898,7 +899,7 @@ mod tests {
         own.add_alert("QQQ", None, 500.0).unwrap();
         assert_eq!(catalog.alerts().unwrap().len(), 1);
         assert_eq!(adopt(&root, &shared).unwrap(), home);
-        assert_eq!(Catalog::open(&home).unwrap().alerts().unwrap().len(), 2);
+        assert_eq!(Catalog::open(&home).unwrap().alerts().unwrap().len(), 1);
         // Nothing left of the making.
         let names: Vec<String> = (std::fs::read_dir(&root).unwrap().flatten())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
