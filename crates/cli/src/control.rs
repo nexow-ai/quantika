@@ -36,8 +36,11 @@ pub const USAGE: &str = "app VERB …   drives the Quantika this terminal is in 
     open KIND [JSON] [--new] [--beside N --side left|right|up|down]
                                 shows KIND (chart, watchlist, widget, … as Alt+T lists them),
                                 as JSON describes it: open chart '{\"symbol\":\"SPY\"}'
-    dashboard [NAME] [--new]    shows the project's dashboard NAME, or a desk of the gallery's
-                                (Overview, Crypto, Quant Lab, …), or with --new an empty one;
+    dashboard [NAME] [--new] [--template] [--export FILE] [--import FILE]
+                                shows the project's dashboard NAME, a desk of the gallery's
+                                (Overview, Crypto, Quant Lab, …), one of your templates, or with
+                                --new an empty one; --template keeps the one shown for any
+                                project, --export saves it to share, --import opens one shared;
                                 state lists them
     focus N | close N | zoom N | turn N | swap N M | split N SIDE [KIND]
     tell N TEXT                 asks the coding agent in pane N TEXT, a line and Enter, once it
@@ -359,11 +362,23 @@ pub fn request(args: &[String]) -> Result<Value, String> {
             })
         }
         "dashboard" => {
-            let name: Vec<&str> = (rest.iter().map(String::as_str))
-                .filter(|arg| !arg.starts_with("--"))
+            // Its name's words: neither a flag nor a flag's file.
+            let files = ["--export", "--import"];
+            let name: Vec<&str> = (rest.iter().enumerate())
+                .filter(|(at, arg)| {
+                    let file = at
+                        .checked_sub(1)
+                        .is_some_and(|at| files.contains(&rest[at].as_str()));
+                    !arg.starts_with("--") && !file
+                })
+                .map(|(_, arg)| arg.as_str())
                 .collect();
             let name = (!name.is_empty()).then(|| name.join(" "));
-            json!({"verb": verb, "name": name, "new": rest.contains(&"--new".into())})
+            json!({
+                "verb": verb, "name": name, "new": rest.contains(&"--new".into()),
+                "template": rest.contains(&"--template".into()),
+                "export": option("--export"), "import": option("--import"),
+            })
         }
         "focus" | "close" | "zoom" | "turn" => json!({"verb": verb, "pane": number(0)?}),
         "tell" => {
@@ -406,11 +421,13 @@ mod tests {
             ("focus 3", json!({"verb": "focus", "pane": 3})),
             (
                 "dashboard",
-                json!({"verb": "dashboard", "name": null, "new": false}),
+                json!({"verb": "dashboard", "name": null, "new": false, "template": false,
+                    "export": null, "import": null}),
             ),
             (
-                "dashboard Quant Lab --new",
-                json!({"verb": "dashboard", "name": "Quant Lab", "new": true}),
+                "dashboard Quant Lab --new --export a.json",
+                json!({"verb": "dashboard", "name": "Quant Lab", "new": true, "template": false,
+                    "export": "a.json", "import": null}),
             ),
             (
                 "tell 2 add tests",
