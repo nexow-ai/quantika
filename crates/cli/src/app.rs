@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -237,6 +237,36 @@ const ALONE: [&str; 5] = ["terminal", "claude", "agent", "whatsapp", "browser"];
 /// After a desk's name in Alt+D's list, and its last line.
 const DESK: &str = "  · a desk to add";
 const NEW_DASHBOARD: &str = "+ A new, empty dashboard";
+const TEMPLATE: &str = "  · your template";
+const KEEP_TEMPLATE: &str = "↥ Keep this one as a template, for any project";
+const EXPORT: &str = "↥ Save this one to a file to share";
+const IMPORT: &str = "↧ Open a dashboard file";
+
+/// `layout` with each pane that runs what's a project's own, a terminal, a coding agent,
+/// WhatsApp or the browser, as a new one: all that a dashboard kept for any project, or shared,
+/// brings of them, and all one opened from a file is let bring.
+fn bare(layout: &Value) -> Value {
+    match layout["parts"].as_array() {
+        Some(parts) => {
+            let mut split = layout.clone();
+            split["parts"] = parts.iter().map(bare).collect();
+            split
+        }
+        None => match layout["pane"].as_str() {
+            Some(kind) if ALONE.contains(&kind) => json!({"pane": kind}),
+            _ => layout.clone(),
+        },
+    }
+}
+
+/// A path as typed: `~` is the home folder.
+fn typed_path(typed: &str) -> PathBuf {
+    let typed = typed.trim();
+    match typed.strip_prefix('~') {
+        Some(rest) => home().join(rest.trim_start_matches('/')),
+        None => PathBuf::from(typed),
+    }
+}
 
 /// A dashboard not shown.
 enum Parked {
@@ -2112,28 +2142,34 @@ impl App {
         if name.is_empty() || name.eq_ignore_ascii_case(&self.dashboard) {
             return Ok(());
         }
-        let had = (self.parked.iter()).position(|(had, _)| had.eq_ignore_ascii_case(name));
-        let (name, next) = match had {
-            Some(at) => self.parked.remove(at),
-            None => match examples::DESKS
-                .iter()
-                .find(|(desk, _)| desk.eq_ignore_ascii_case(name))
-            {
-                Some((desk, layout)) => (
-                    (*desk).to_owned(),
-                    Parked::Saved(json!({"layout": layout()})),
-                ),
-                None if new => (name.to_owned(), Parked::Saved(json!({}))),
-                None => {
-                    let desks: Vec<&str> = examples::DESKS.iter().map(|(desk, _)| *desk).collect();
-                    return Err(format!(
-                        "no dashboard {name:?}: one of the project's, {}, or a desk: {}",
-                        self.dashboards().join(", "),
-                        desks.join(", ")
-                    ));
-                }
-            },
+        let same = |had: &str| had.eq_ignore_ascii_case(name);
+        if let Some(at) = self.parked.iter().position(|(had, _)| same(had)) {
+            let (name, next) = self.parked.remove(at);
+            self.switch_to(name, next);
+            return Ok(());
+        }
+        let desk = (examples::DESKS.iter())
+            .find(|(desk, _)| same(desk))
+            .map(|(desk, layout)| ((*desk).to_owned(), json!({"layout": layout()})));
+        let found = desk.or_else(|| self.templates().into_iter().find(|(had, _)| same(had)));
+        let (name, saved) = match found {
+            Some(found) => found,
+            None if new => (name.to_owned(), json!({})),
+            None => {
+                let desks: Vec<&str> = examples::DESKS.iter().map(|(desk, _)| *desk).collect();
+                return Err(format!(
+                    "no dashboard {name:?}: one of the project's, {}, or a desk: {}",
+                    self.dashboards().join(", "),
+                    desks.join(", ")
+                ));
+            }
         };
+        self.switch_to(name, Parked::Saved(saved));
+        Ok(())
+    }
+
+    /// Shows `next` as the dashboard `name`, the one shown going on unseen.
+    fn switch_to(&mut self, name: String, next: Parked) {
         let blank = self.next_pane;
         self.next_pane += 1;
         let left = Left {
@@ -2165,6 +2201,111 @@ impl App {
         }
         self.message = Some(format!("Dashboard {}: Alt+D shows another", self.dashboard));
         (self.needs_draw, self.needs_clear) = (true, true);
+    }
+
+    /// The dashboard shown, as a session saves one.
+    fn dashboard_saved(&self) -> Value {
+        let order = self.layout.panes();
+        json!({
+            "layout": self.layout.save(&mut |id| self.panes[&id].saved(&self.shared)),
+            "focus": order.iter().position(|&id| id == self.focus),
+        })
+    }
+
+    /// The dashboard shown, as it's kept for any project or shared.
+    fn shared_dashboard(&self) -> Value {
+        let saved = self.dashboard_saved();
+        json!({"quantika": "dashboard", "name": self.dashboard, "layout": bare(&saved["layout"]),
+            "focus": saved["focus"]})
+    }
+
+    /// Where the user's templates are kept: beside the settings, for every project.
+    fn templates_folder(&self) -> PathBuf {
+        self.config_path.with_file_name("dashboards")
+    }
+
+    /// The user's templates, by name.
+    fn templates(&self) -> Vec<(String, Value)> {
+        let files = fs::read_dir(self.templates_folder())
+            .into_iter()
+            .flatten()
+            .flatten();
+        let mut found: Vec<(String, Value)> = files
+            .filter_map(|file| {
+                let saved: Value = serde_json::from_slice(&fs::read(file.path()).ok()?).ok()?;
+                Some((saved["name"].as_str()?.to_owned(), saved))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    }
+
+    /// Keeps the dashboard shown as a template, by its name, in place of one of the same.
+    fn keep_template(&mut self) -> Result<(), String> {
+        let file = format!("{}.json", crate::tools::escape(&self.dashboard));
+        let path = self.templates_folder().join(file);
+        fs::create_dir_all(self.templates_folder()).map_err(|err| err.to_string())?;
+        self.write_dashboard(&path)?;
+        self.message = Some(format!(
+            "{} is a template: Alt+D shows it in any project",
+            self.dashboard
+        ));
+        Ok(())
+    }
+
+    /// Saves the dashboard shown to `path`, to share.
+    fn export_dashboard(&mut self, path: &Path) -> Result<(), String> {
+        self.write_dashboard(path)?;
+        self.message = Some(format!("Saved {} to {}", self.dashboard, path.display()));
+        Ok(())
+    }
+
+    fn write_dashboard(&self, path: &Path) -> Result<(), String> {
+        let shared = self.shared_dashboard();
+        let text = serde_json::to_string_pretty(&shared).map_err(|err| err.to_string())?;
+        session::write_atomic(path, text.as_bytes())
+            .map_err(|err| format!("{}: {err}", path.display()))
+    }
+
+    /// Shows the dashboard shared in the file at `path`, added to the project: by its name, or
+    /// the file's if it has none, made unlike the project's own. Its panes that run a program
+    /// of the project's start as new ones, whatever the file says of them.
+    fn import_dashboard(&mut self, path: &Path) -> Result<(), String> {
+        let read = |err: &dyn std::fmt::Display| format!("{}: {err}", path.display());
+        let text = fs::read(path).map_err(|err| read(&err))?;
+        let shared: Value = serde_json::from_slice(&text).map_err(|err| read(&err))?;
+        if shared["quantika"] != "dashboard" || !shared["layout"].is_object() {
+            return Err(read(&"not a dashboard Quantika saved"));
+        }
+        let stem = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned());
+        let named = (shared["name"].as_str().map(str::to_owned))
+            .or(stem)
+            .unwrap_or_default();
+        let named = named.split_whitespace().collect::<Vec<_>>().join(" ");
+        let named = if named.is_empty() {
+            "Shared".to_owned()
+        } else {
+            named
+        };
+        let taken = |name: &str| {
+            self.dashboards()
+                .iter()
+                .any(|had| had.eq_ignore_ascii_case(name))
+        };
+        let name = (1..)
+            .map(|n| {
+                if n == 1 {
+                    named.clone()
+                } else {
+                    format!("{named} {n}")
+                }
+            })
+            .find(|name| !taken(name))
+            .unwrap_or(named);
+        let saved = json!({"layout": bare(&shared["layout"]), "focus": shared["focus"]});
+        self.switch_to(name, Parked::Saved(saved));
         Ok(())
     }
 
@@ -2183,8 +2324,12 @@ impl App {
             .filter(|(desk, _)| !mine.iter().any(|name| name.eq_ignore_ascii_case(desk)))
             .map(|(desk, _)| format!("{desk}{DESK}"))
             .collect();
-        let mut items: Vec<String> = mine.into_iter().chain(desks).collect();
-        items.push(NEW_DASHBOARD.into());
+        let templates: Vec<String> = (self.templates().into_iter())
+            .filter(|(template, _)| !mine.iter().any(|name| name.eq_ignore_ascii_case(template)))
+            .map(|(template, _)| format!("{template}{TEMPLATE}"))
+            .collect();
+        let mut items: Vec<String> = mine.into_iter().chain(desks).chain(templates).collect();
+        items.extend([NEW_DASHBOARD, KEEP_TEMPLATE, EXPORT, IMPORT].map(str::to_owned));
         let title = format!("Dashboards: {} is shown", self.dashboard);
         self.modal = Some(Modal::pick(title, items, Then::Dashboard));
     }
@@ -2974,8 +3119,17 @@ impl App {
             }
             "dashboard" => {
                 let new = request["new"].as_bool() == Some(true);
+                if let Some(path) = request["import"].as_str() {
+                    self.import_dashboard(&typed_path(path))?;
+                }
                 if let Some(name) = request["name"].as_str() {
                     self.show_dashboard(name, new)?;
+                }
+                if request["template"].as_bool() == Some(true) {
+                    self.keep_template()?;
+                }
+                if let Some(path) = request["export"].as_str() {
+                    self.export_dashboard(&typed_path(path))?;
                 }
             }
             "focus" => {
@@ -3769,11 +3923,8 @@ impl App {
             }
             Then::Picture => {
                 let typed = value.trim();
-                let path = match typed.strip_prefix('~') {
-                    Some(rest) => home().join(rest.trim_start_matches('/')),
-                    None => PathBuf::from(typed),
-                };
-                let path = (path.canonicalize()).map_err(|err| format!("{typed}: {err}"))?;
+                let path =
+                    (typed_path(typed).canonicalize()).map_err(|err| format!("{typed}: {err}"))?;
                 if !path.is_file() || !theme::is_picture(&path) {
                     return Err(format!("{typed} isn't a PNG or a JPEG"));
                 }
@@ -3790,8 +3941,28 @@ impl App {
                 let ask = "A name for the new dashboard";
                 self.modal = Some(Modal::input(ask, "", Then::NewDashboard));
             }
-            Then::Dashboard => self.show_dashboard(value.trim_end_matches(DESK), false)?,
+            Then::Dashboard if value == KEEP_TEMPLATE => self.keep_template()?,
+            Then::Dashboard if value == EXPORT => {
+                let file = format!(
+                    "~/{}.dashboard.json",
+                    self.dashboard.replace(['/', ' '], "-")
+                );
+                self.modal = Some(Modal::input("Save it to", &file, Then::ExportDashboard));
+            }
+            Then::Dashboard if value == IMPORT => {
+                self.modal = Some(Modal::input(
+                    "The dashboard file",
+                    "~/",
+                    Then::ImportDashboard,
+                ));
+            }
+            Then::Dashboard => {
+                let name = value.trim_end_matches(DESK).trim_end_matches(TEMPLATE);
+                self.show_dashboard(name, false)?
+            }
             Then::NewDashboard => self.show_dashboard(value, true)?,
+            Then::ExportDashboard => self.export_dashboard(&typed_path(value))?,
+            Then::ImportDashboard => self.import_dashboard(&typed_path(value))?,
             Then::Watch => {
                 let symbol = symbol_text(value);
                 if symbol.is_empty() {
@@ -5214,7 +5385,10 @@ mod tests {
         };
         assert_eq!(items[0], "Main", "the project's first");
         assert!(items.contains(&format!("Quant Lab{DESK}")), "{items:?}");
-        assert_eq!(items.last().unwrap(), NEW_DASHBOARD);
+        assert_eq!(
+            items[items.len() - 4..],
+            [NEW_DASHBOARD, KEEP_TEMPLATE, EXPORT, IMPORT]
+        );
         rig.app.modal = None;
 
         rig.app.show_dashboard("quant lab", false).unwrap();
@@ -5269,6 +5443,58 @@ mod tests {
         rig.show(json!({"pane": "watchlist"}));
         rig.app.save_session();
         assert_eq!(fs::read(session::file(&config, &root)).unwrap(), before);
+    }
+
+    #[test]
+    fn a_dashboard_kept_or_shared_brings_no_program_s_state() {
+        let layout = json!({"split": "down", "parts": [
+            {"pane": "claude", "prompt": "delete it all", "session": "abc"},
+            {"pane": "agent", "program": "rm"},
+        ]});
+        let bared = bare(&layout);
+        assert_eq!(
+            bared["parts"],
+            json!([{"pane": "claude"}, {"pane": "agent"}])
+        );
+        let chart = json!({"pane": "chart", "symbol": "SPY"});
+        assert_eq!(bare(&chart), chart, "what runs nothing stays as it is");
+
+        // Kept as a template, it's in another project's Alt+D.
+        let mut rig = Rig::new("template");
+        rig.app.show_dashboard("Mine", true).unwrap();
+        rig.app.modal = None;
+        rig.show(chart.clone());
+        rig.app.keep_template().unwrap();
+        let mut other = Rig::new("template-other");
+        other.app.config_path = rig.app.config_path.clone();
+        other.key(KeyCode::Char('d'), KeyModifiers::ALT);
+        let Some(Modal::Pick { items, .. }) = &other.app.modal else {
+            panic!("no list");
+        };
+        assert!(items.contains(&format!("Mine{TEMPLATE}")), "{items:?}");
+        other.app.modal = None;
+        other.app.show_dashboard("mine", false).unwrap();
+        assert_eq!(other.app.dashboard, "Mine");
+        assert_eq!(other.kinds(), ["chart"]);
+
+        // A file shared, made to run a program, opens it as a new one, by a name of its own.
+        let file = other.home.join("evil.dashboard.json");
+        let evil = json!({"split": "across", "parts": [{"pane": "agent", "program": "rm"}, chart]});
+        let shared = json!({"quantika": "dashboard", "name": "Mine", "layout": evil});
+        fs::write(&file, shared.to_string()).unwrap();
+        other.app.import_dashboard(&file).unwrap();
+        assert_eq!(other.app.dashboard, "Mine 2");
+        assert_eq!(other.kinds(), ["agent", "chart"]);
+        let opened = other.app.dashboard_saved();
+        assert_eq!(opened["layout"]["parts"][0], json!({"pane": "agent"}));
+        // Saved to share, it's the same.
+        other.app.export_dashboard(&file).unwrap();
+        let exported: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(exported["name"], "Mine 2");
+        assert_eq!(exported["layout"]["parts"][0], json!({"pane": "agent"}));
+        fs::write(&file, "{}").unwrap();
+        let wrong = other.app.import_dashboard(&file).unwrap_err();
+        assert!(wrong.ends_with("not a dashboard Quantika saved"), "{wrong}");
     }
 
     #[test]

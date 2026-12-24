@@ -83,6 +83,9 @@ pub enum Then {
     /// Alt+D's list: show the picked dashboard, or name a new one.
     Dashboard,
     NewDashboard,
+    /// Where to save the dashboard shown, to share, and a file of one to open.
+    ExportDashboard,
+    ImportDashboard,
     /// A footer popover: run the picked command, or change the picked setting and stay open.
     Popover(Popover),
 }
