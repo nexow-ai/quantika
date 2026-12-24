@@ -205,6 +205,12 @@ pub const COMMANDS: &[Command] = &[
     keys("Choose what the focused pane shows", "Alt+T", Here, &[(Char('t'), ALT)]),
     keys("Zoom the focused pane", "Alt+Z", Here, &[(Char('z'), ALT)]),
     keys(
+        "Link the focused pane, ① to ④: a symbol opened on a link shows in each pane on it",
+        "Alt+L",
+        Here,
+        &[(Char('l'), ALT)],
+    ),
+    keys(
         "Move the focused pane: arrows swap it, R turns its split",
         "Alt+M",
         Here,

@@ -1981,6 +1981,53 @@ impl App {
         Some(id)
     }
 
+    /// Shows `symbol` in each other pane on the focused one's link that shows a symbol. Whether
+    /// one does.
+    fn follow_link(&mut self, symbol: &str) -> bool {
+        let Some(link) = self.pane().link else {
+            return false;
+        };
+        let on = |(id, pane): (&PaneId, &Pane)| *id != self.focus && pane.link == Some(link);
+        let ids: Vec<PaneId> = self
+            .panes
+            .iter()
+            .filter(|&pane| on(pane))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut shown = false;
+        for id in ids {
+            let mut saved = self.panes[&id].saved(&self.shared);
+            if !saved["symbol"].is_string() {
+                continue;
+            }
+            shown = true;
+            if saved["symbol"] != symbol {
+                saved["symbol"] = json!(symbol);
+                match Pane::open(&mut self.shared, &saved) {
+                    Ok(pane) => drop(self.panes.insert(id, pane)),
+                    Err(err) => self.message = Some(err),
+                }
+            }
+        }
+        shown
+    }
+
+    /// Puts the focused pane on the next link, and after the last, on none.
+    fn next_link(&mut self) {
+        let pane = self.panes.get_mut(&self.focus).expect("the focused pane");
+        pane.link = match pane.link {
+            None => Some(1),
+            Some(link) => Some(link + 1).filter(|&link| link <= 4),
+        };
+        self.message = Some(match pane.link {
+            Some(link) => format!(
+                "On link {}: a symbol a pane on it opens shows in each pane on it that shows one",
+                panes::LINKS[usize::from(link) - 1]
+            ),
+            None => "On no link".into(),
+        });
+    }
+
     /// Opens `saved` in a pane of its own: the focused one if it's empty, or else half of it, its
     /// longer one. Returns it, unless it couldn't, which it says.
     fn open_new(&mut self, saved: &Value, go: bool) -> Option<PaneId> {
@@ -2179,6 +2226,7 @@ impl App {
     fn run(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::None => {}
+            Cmd::Chart(symbol, _, _) if self.follow_link(&symbol) => {}
             Cmd::Chart(symbol, timeframe, go) => {
                 // An economy's figures are months or years apart: weekly bars reach years back.
                 let weekly = (symbol.split_once(':')).is_some_and(|(venue, _)| venue == "econ");
@@ -2504,6 +2552,7 @@ impl App {
             (KeyModifiers::ALT, None) => match key.code {
                 KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
                 KeyCode::Char('z') => self.zoom = !self.zoom,
+                KeyCode::Char('l') => self.next_link(),
                 KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
@@ -3956,7 +4005,11 @@ impl App {
     fn title_of(&self, id: PaneId) -> String {
         let order = self.layout.panes();
         let number = order.iter().position(|&pane| pane == id).unwrap_or(0) + 1;
-        format!(" {number} {} ", self.panes[&id].title(&self.shared))
+        let pane = &self.panes[&id];
+        let link = (pane.link).map_or(String::new(), |link| {
+            format!("{} ", panes::LINKS[usize::from(link) - 1])
+        });
+        format!(" {number} {link}{} ", pane.title(&self.shared))
     }
 
     /// Dragging in a program's pane selects text.
@@ -4723,6 +4776,51 @@ mod tests {
             "runs",
             "what it showed comes back"
         );
+        rig.check();
+    }
+
+    #[test]
+    fn a_symbol_opened_on_a_link_shows_in_each_pane_on_it_that_shows_one() {
+        let mut rig = Rig::new("links");
+        let chart = |symbol: &str| json!({"pane": "chart", "symbol": symbol});
+        let first = rig.show(chart("SPY")).unwrap();
+        let second =
+            (rig.app).open_new(&json!({"pane": "chart", "symbol": "QQQ", "link": 1}), true);
+        let off = rig.app.open_new(&chart("GLD"), true).unwrap();
+        let list = rig
+            .app
+            .open_new(&json!({"pane": "watchlist"}), true)
+            .unwrap();
+        rig.app.set_focus(first);
+        rig.key(KeyCode::Char('l'), ALT);
+        rig.app.set_focus(list);
+        rig.key(KeyCode::Char('l'), ALT);
+        assert!(rig.draw().contains(" 1 ① SPY"), "the badge in its title");
+        rig.app.run(Cmd::Chart("TLT".into(), None, true));
+        let symbol =
+            |rig: &Rig, id: PaneId| rig.app.panes[&id].saved(&rig.app.shared)["symbol"].clone();
+        for (id, shows) in [(first, "TLT"), (second.unwrap(), "TLT"), (off, "GLD")] {
+            assert_eq!(symbol(&rig, id), shows);
+        }
+        assert_eq!(rig.app.focus, list, "it stays where it was");
+        assert_eq!(rig.app.panes.len(), 4, "none opened");
+        // Kept as it's saved, and reopened on it.
+        let saved = rig.app.panes[&first].saved(&rig.app.shared);
+        assert_eq!(saved["link"], 1);
+        assert_eq!(
+            Pane::open(&mut rig.app.shared, &saved).unwrap().link,
+            Some(1)
+        );
+        // A link no pane that shows a symbol is on: as before, the last chart focused shows it.
+        rig.key(KeyCode::Char('l'), ALT);
+        rig.app.run(Cmd::Chart("IEF".into(), None, false));
+        assert_eq!(symbol(&rig, first), "IEF");
+        assert_eq!(symbol(&rig, second.unwrap()), "TLT");
+        // After ④, on none.
+        for _ in 0..3 {
+            rig.key(KeyCode::Char('l'), ALT);
+        }
+        assert_eq!(rig.app.pane().link, None);
         rig.check();
     }
 
