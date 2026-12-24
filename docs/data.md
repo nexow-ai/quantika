@@ -186,6 +186,23 @@ None of these needs a key.
   kept on disk for an hour, as it turns away those who ask more often.
 - **News**: `quantika-cli news` gives headlines from Google News, the world's business, a
   country's or a search's from the last week, or Yahoo's for a symbol.
+- **The world**: `quantika-cli world` places what happens on the map, each event dated by when
+  it happened and credited, every layer kept in `world/` of the shared data and failing alone:
+  - **wars**, the deaths of the last 90 days in UCDP's newest monthly file of events (Uppsala
+    University), by province, asked again daily;
+  - **reports read by machine** from GDELT's files of the last 12 hours: protests, assaults,
+    fighting and mass violence placed at a town and told by 3 sites or more. Fighting is kept
+    only where UCDP counts 25 deaths or the State Department says not to go, and even then a
+    place can be misread;
+  - **disasters** going on, GDACS's, every 10 minutes;
+  - **ships a day through 28 straits**, IMF PortWatch's, against the same week a year ago and
+    the 2019-24 average, a few days behind;
+  - **travel warnings**, the US State Department's, levels 1 to 4.
+
+  The country is found from where it happened, in Natural Earth's 1:110m borders, which draw
+  who controls a place. What a place touches, a strait's or a country's markets and its own
+  index and currency, is an exposure, never a forecast. The IMF asks to be asked before its
+  counts are used commercially.
 
 ## What `fetch` does
 

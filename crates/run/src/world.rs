@@ -6,6 +6,7 @@ use quantika_core::time::{DAY, fmt_date, fmt_ts, now};
 use quantika_data::calendar::{self, Event, Impact};
 use quantika_data::curves::{self, Tenor};
 use quantika_data::economy::{self, INDICATORS, Reading};
+use quantika_data::geo::{self, Layer};
 use quantika_data::library;
 use quantika_data::news::{self, About, Story};
 use serde_json::{Value, json};
@@ -23,6 +24,10 @@ pub const NEWS_USAGE: &str = "news [SYMBOL] [--region R] [--find TEXT] [--json]
          The latest business headlines: the world's, a country's, a symbol's or a search's.";
 pub const CALENDAR_USAGE: &str = "calendar [--impact low|medium|high] [--region R] [--json]
          This week's economic releases and holidays, times in UTC, with their forecasts.";
+pub const WORLD_USAGE: &str = "world [war|reports|disasters|straits|warnings] [--json]
+         What's happening where, keyless: wars, reports read by machine from the news,
+         disasters, ships through the straits and travel warnings, each dated, credited, and
+         with the markets its place touches: an exposure, never a forecast.";
 
 /// The words of `args` that aren't the options in `named`, and those options' values.
 fn options<'a, const N: usize>(
@@ -249,6 +254,90 @@ pub fn run_calendar(args: &[String]) -> Result<(), String> {
     }
 }
 
+pub fn run_world(args: &[String]) -> Result<(), String> {
+    let (as_json, rest) = json_or_text(args);
+    let (words, []) = options(&rest, [], "world")?;
+    let layers: Vec<Layer> = match words[..] {
+        [] => Layer::ALL.to_vec(),
+        [name] => vec![Layer::named(name).ok_or(format!("usage: quantika-cli {WORLD_USAGE}"))?],
+        _ => return Err(format!("usage: quantika-cli {WORLD_USAGE}")),
+    };
+    // Each on its own, all at once: one that fails takes no other with it.
+    let asked: Vec<(Layer, Result<Vec<geo::Event>, String>)> = std::thread::scope(|scope| {
+        let asking: Vec<_> = (layers.iter())
+            .map(|&layer| (layer, scope.spawn(move || geo::events(layer))))
+            .collect();
+        (asking.into_iter())
+            .map(|(layer, asked)| {
+                (
+                    layer,
+                    asked.join().unwrap_or_else(|_| Err("it failed".into())),
+                )
+            })
+            .collect()
+    });
+    match as_json {
+        true => say(Value::from_iter(asked.iter().map(|(layer, events)| {
+            let event = |event: &geo::Event| {
+                let touches = geo::touches(event).into_iter();
+                let touches = touches.map(|(why, symbols)| json!({"why": why, "symbols": symbols}));
+                json!({"at": fmt_ts(event.at), "lat": event.lat, "lon": event.lon,
+                    "country": event.country, "place": event.place, "title": event.title,
+                    "level": (event.level * 100.0).round() / 100.0, "link": event.link,
+                    "touches": touches.collect::<Vec<_>>()})
+            };
+            let (events, error) = match events {
+                Ok(events) => (events.iter().map(event).collect(), None),
+                Err(err) => (Vec::new(), Some(err)),
+            };
+            json!({"layer": layer.key(), "title": layer.title(), "credit": layer.credit(),
+                "events": events, "error": error})
+        }))),
+        false => say(world_text(&asked, layers.len() == 1, now())),
+    }
+}
+
+/// Each layer's most serious events, with how long ago, what they touch and where they're from.
+fn world_text(asked: &[(Layer, Result<Vec<geo::Event>, String>)], all: bool, now: Ts) -> String {
+    const SHOWN: usize = 8;
+    let mut text = String::new();
+    for (layer, events) in asked {
+        text += &format!("{} · {}\n", layer.title(), layer.credit());
+        let events = match events {
+            Ok(events) => events,
+            Err(err) => {
+                text += &format!("  couldn't be had: {err}\n\n");
+                continue;
+            }
+        };
+        for event in events.iter().take(if all { usize::MAX } else { SHOWN }) {
+            let days = (now - event.at).max(0) / DAY;
+            let age = match days {
+                0 => "today".to_owned(),
+                days => format!("{days} d ago"),
+            };
+            let symbols: Vec<&str> = geo::touches(event)
+                .into_iter()
+                .flat_map(|(_, symbols)| symbols)
+                .collect();
+            text += &format!("  {age:>9}  {}\n", event.title);
+            if !symbols.is_empty() {
+                text += &format!("             touches {}\n", symbols.join(" "));
+            }
+        }
+        if !all && events.len() > SHOWN {
+            text += &format!(
+                "  and {} more: quantika-cli world {}\n",
+                events.len() - SHOWN,
+                layer.key()
+            );
+        }
+        text.push('\n');
+    }
+    text += "What an event touches is an exposure, not a forecast. --json gives each one's link.";
+    text
+}
+
 /// The day of the week `ts` is in, by its name's first three letters.
 fn weekday(ts: Ts) -> &'static str {
     // 1970-01-01 was a Thursday.
@@ -369,5 +458,44 @@ mod tests {
             "{text}"
         );
         assert_eq!(*lines.last().unwrap(), "▶ next high impact in 3h 00m");
+    }
+
+    #[test]
+    fn the_world_says_what_touches_what_and_which_layer_failed() {
+        let day = parse_date("2026-12-24").unwrap();
+        let hormuz = geo::Event {
+            layer: Layer::Straits,
+            at: day - 4 * DAY,
+            lat: 26.3,
+            lon: 56.86,
+            country: "",
+            place: "Strait of Hormuz",
+            title: "Strait of Hormuz: 3.7 ships a day".into(),
+            level: 0.9,
+            link: String::new(),
+        };
+        let asked = vec![
+            (Layer::Straits, Ok(vec![hormuz; 9])),
+            (Layer::War, Err("UCDP: offline".to_owned())),
+        ];
+        let text = world_text(&asked, false, day + HOUR);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Straits, ships a day · IMF PortWatch");
+        assert_eq!(
+            words(lines[1]),
+            words("4 d ago Strait of Hormuz: 3.7 ships a day")
+        );
+        assert_eq!(words(lines[2]), words("touches BZ=F CL=F TTF=F"));
+        assert!(
+            text.contains("and 1 more: quantika-cli world straits"),
+            "{text}"
+        );
+        assert!(text.contains("couldn't be had: UCDP: offline"), "{text}");
+        assert!(
+            lines
+                .last()
+                .unwrap()
+                .starts_with("What an event touches is an exposure")
+        );
     }
 }

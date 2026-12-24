@@ -102,7 +102,7 @@ const CHANNEL_SIZE: usize = 32;
 /// quantika-cli's help: every command and how to use it.
 fn help() -> String {
     format!(
-        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
         commands::BACKTEST_USAGE,
         commands::SWEEP_USAGE,
         commands::WALK_USAGE,
@@ -117,6 +117,7 @@ fn help() -> String {
         quantika_run::world::CURVES_USAGE,
         quantika_run::world::NEWS_USAGE,
         quantika_run::world::CALENDAR_USAGE,
+        quantika_run::world::WORLD_USAGE,
         quantika_run::tape::USAGE,
         oanda::USAGE,
         control::USAGE,
@@ -128,7 +129,7 @@ fn help() -> String {
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 27] = [
     "app",
     "bars",
     "fetch",
@@ -152,6 +153,7 @@ const COMMANDS: [&str; 26] = [
     "curves",
     "news",
     "calendar",
+    "world",
     "portfolio",
     "widget",
     "tool",
@@ -313,6 +315,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "curves" => quantika_run::world::run_curves(args),
         "news" => quantika_run::world::run_news(args),
         "calendar" => quantika_run::world::run_calendar(args),
+        "world" => quantika_run::world::run_world(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {
