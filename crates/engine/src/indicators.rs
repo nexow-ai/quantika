@@ -30,7 +30,7 @@ impl Sma {
 
     /// `None` until `n` values have come.
     pub fn value(&self) -> Option<f64> {
-        self.filled.then(|| self.sum / self.window.len() as f64)
+        self.filled.then_some(self.sum / self.window.len() as f64)
     }
 }
 
@@ -186,7 +186,7 @@ impl ZScore {
         let mean = self.sum / n;
         let deviation = (self.squares / n - mean * mean).max(0.0).sqrt();
         let last = self.window[(self.next + self.window.len() - 1) % self.window.len()];
-        (deviation > 1e-12 * mean.abs().max(1.0)).then(|| (last - mean) / deviation)
+        (deviation > 1e-12 * mean.abs().max(1.0)).then_some((last - mean) / deviation)
     }
 }
 
