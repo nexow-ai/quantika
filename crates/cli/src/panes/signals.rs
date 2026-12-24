@@ -274,9 +274,9 @@ fn day(ts: Ts) -> i64 {
     (ts + 3 * HOUR).div_euclid(DAY)
 }
 
-/// How long ago a bar of `at` was, in days.
-fn age(at: Ts, today: Ts) -> String {
-    match day(today) - day(at) {
+/// How long ago a bar of `at` was, in days: `now`'s UTC day less the bar's.
+fn age(at: Ts, now: Ts) -> String {
+    match now.div_euclid(DAY) - day(at) {
         ..=0 => "today".into(),
         1 => "1 day".into(),
         days => format!("{days} days"),
@@ -697,5 +697,7 @@ mod tests {
         assert_eq!(age(20_100 * DAY - 2 * HOUR, today), "today");
         assert_eq!(age(20_099 * DAY, today), "1 day");
         assert_eq!(age(20_093 * DAY, today), "7 days");
+        // Late in the day, today's bar is still today's.
+        assert_eq!(age(20_100 * DAY, 20_100 * DAY + 22 * HOUR), "today");
     }
 }

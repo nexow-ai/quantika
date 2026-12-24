@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.36.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.36.0...v0.36.1-dev.1) (2026-12-24)
+
+### Bug Fixes
+
+* **cli:** keep the Signals pane's bars of today at today late in the day ([a21d034](https://github.com/nexow-ai/quantika/commit/a21d0346c185f374dc51b997c59e0a333f415721))
+* **cli:** stop the pane picker's icons hiding its cards in the window ([7281774](https://github.com/nexow-ai/quantika/commit/7281774d6bd499a950ebe9971b4aa818c0a84827))
+
+### Tests
+
+* **cli:** make the calendar test independent of the time of day ([81a2b52](https://github.com/nexow-ai/quantika/commit/81a2b528b7487b80a94d7944a45ccac1623d2776))
+
+### Styles
+
+* **cli:** format the picture test ([482ee2d](https://github.com/nexow-ai/quantika/commit/482ee2dd67fa156ac4ab1c6eaa5b28999ab4ff7f))
+
 ## [0.36.0](https://github.com/nexow-ai/quantika/compare/v0.35.0...v0.36.0) (2026-12-23)
 
 ### Features
