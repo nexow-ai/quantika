@@ -1019,15 +1019,14 @@ fn the_calendar_counts_down_to_the_next_release_and_keeps_to_a_country_s() {
     ];
     pane.is_mut::<calendar::Calendar>().unwrap().take(Ok(week));
     let rows = rig.rows(&mut pane, 120, 30).join("\n");
-    for shown in [
-        "times UTC",
-        "ECB rate in 2h",
-        "Core PCE m/m",
-        "est 0.3%",
-        "was 0.2%",
-    ] {
+    for shown in ["times UTC", "ECB rate in 2h", "est 0.3%", "was 0.2%"] {
         assert!(rows.contains(shown), "no {shown:?}:\n{rows}");
     }
+    // The one before is a line up: above the screen when the next is tomorrow, after 21:30 UTC.
+    rig.press(&mut pane, KeyCode::Up);
+    let rows = rig.rows(&mut pane, 120, 30).join("\n");
+    assert!(rows.contains("Core PCE m/m"), "{rows}");
+    rig.press(&mut pane, KeyCode::Down);
     // The next is selected: Enter shows its news.
     let Cmd::Show(news) = rig.press(&mut pane, KeyCode::Enter) else {
         panic!("no news");

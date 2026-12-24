@@ -26,7 +26,7 @@ use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
-use ratatui::buffer::{Buffer as ScreenBuffer, CellDiffOption};
+use ratatui::buffer::Buffer as ScreenBuffer;
 use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -53,7 +53,7 @@ use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
 use crate::theme;
-use crate::ui::{Clicks, TabHits, tab_line};
+use crate::ui::{self, Clicks, TabHits, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
 use crate::widget;
@@ -4060,12 +4060,7 @@ impl App {
         // Over a picture, the Quantika window has the picture's marks under the popup, which
         // its blank cells wouldn't cover once all is drawn again from clear: each is written.
         if media::pixels() && self.modal.is_some() {
-            let buffer = frame.buffer_mut();
-            for position in self.modal_area.positions() {
-                if let Some(cell) = buffer.cell_mut(position) {
-                    cell.set_diff_option(CellDiffOption::AlwaysUpdate);
-                }
-            }
+            ui::write_always(frame.buffer_mut(), self.modal_area);
         }
         // A picture's cells are left as they are, so a popup that shrinks or closes over one
         // stays drawn there until all is drawn again.

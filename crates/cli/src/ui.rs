@@ -238,6 +238,20 @@ pub fn mark_flags(buffer: &mut Buffer) {
     }
 }
 
+/// Has every cell in `area` written each frame, as a popup's over a picture, whose marks the
+/// Quantika window keeps under it. Not a picture's own cells: their option says how wide their
+/// escape is, or that it covers them, and without it ratatui skips as many cells as the escape
+/// has characters.
+pub fn write_always(buffer: &mut Buffer, area: Rect) {
+    for position in area.positions() {
+        if let Some(cell) = buffer.cell_mut(position)
+            && cell.diff_option == CellDiffOption::None
+        {
+            cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+        }
+    }
+}
+
 pub fn direction_color(change: f64) -> Color {
     if change > 0.0 {
         RISE
@@ -265,6 +279,29 @@ mod tests {
         let mut again = flag.clone();
         mark_flags(&mut again);
         assert!(flag.diff(&again).is_empty());
+    }
+
+    #[test]
+    fn a_popup_written_each_frame_keeps_its_pictures_one_cell_wide() {
+        let area = Rect::new(0, 0, 8, 2);
+        let mut popup = Buffer::empty(area);
+        // A picture at the top left, as ratatui-image leaves one, and a word after it.
+        let width = CellDiffOption::ForcedWidth(std::num::NonZeroU16::MIN);
+        popup[(0, 0)]
+            .set_symbol("\x1b]1337;File=:AAAA\x07")
+            .set_diff_option(width);
+        popup[(1, 0)].set_diff_option(CellDiffOption::Skip);
+        popup.set_string(2, 0, "Chart", Style::new());
+        write_always(&mut popup, area);
+        // Sent though nothing changed: every cell but the picture's, which stays as it was.
+        let sent: Vec<(u16, u16)> = (popup.diff(&popup.clone()).iter())
+            .map(|(x, y, _)| (*x, *y))
+            .collect();
+        let rest: Vec<(u16, u16)> = (2..8)
+            .map(|x| (x, 0))
+            .chain((0..8).map(|x| (x, 1)))
+            .collect();
+        assert_eq!(sent, rest);
     }
 
     #[test]
