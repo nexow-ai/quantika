@@ -549,10 +549,15 @@ pub fn quotes(watch: &[Watch], timeframe: usize) -> Option<(Vec<Quote>, Vec<Last
             TIMEFRAMES[timeframe].2,
             symbols.join(",")
         );
-        if let Ok(json) = get(&url) {
-            any = true;
-            all.extend(parse_spark(&json, chunk, now, timeframe));
-            prices.extend(parse_prices(&json));
+        match get(&url) {
+            Ok(json) => {
+                any = true;
+                all.extend(parse_spark(&json, chunk, now, timeframe));
+                prices.extend(parse_prices(&json));
+            }
+            // Offline, or Yahoo down: said after one request's tries, not after every chunk's.
+            Err(_) if !any => break,
+            Err(_) => {}
         }
     }
     any.then_some((all, prices))
