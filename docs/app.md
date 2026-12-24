@@ -105,9 +105,11 @@ is behind its `…`.
 ### Choosing what a pane shows
 
 `Alt+Shift+` an arrow splits the focused pane that way, and a grid asks "What should this pane
-show?": a card for every [kind of pane](#panes), and for each of the project's widgets. Type to
-filter the cards, by name or else by what they're for; the arrows move, `Enter` picks, and `Esc`
-closes the pane just split off. `Alt+T` asks again for the focused pane.
+show?": a card for every [kind of pane](#panes), and for each of the project's widgets, in
+sections: Markets, Macro, Research, Trading, Agents, and Apps & widgets. Type to filter the cards,
+by name or else by what they're for, best first; the arrows move, `Enter` picks, and `Esc` closes
+the pane just split off. `Alt+T` asks again for the focused pane. In the Quantika window the
+selected card is glass, its edge glowing.
 
 ### Keys
 
