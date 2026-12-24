@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.38.0-dev.12](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.11...v0.38.0-dev.12) (2026-12-24)
+
+### Features
+
+* **data:** wars, disasters, straits and travel warnings by place, with the markets each touches ([2356d23](https://github.com/nexow-ai/quantika/commit/2356d23076090f20a38c592aadf6ca734a425884))
+* **run:** quantika-cli world ([08e5507](https://github.com/nexow-ai/quantika/commit/08e5507b3b59ba56727b816c6eb2dadb017db117))
+
+### Bug Fixes
+
+* **data:** two threads keeping the same copy of a feed write apart ([327d9bd](https://github.com/nexow-ai/quantika/commit/327d9bd8373553c8a6b80149a9172d889817c6bd))
+
 ## [0.38.0-dev.11](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.10...v0.38.0-dev.11) (2026-12-24)
 
 ### Features
