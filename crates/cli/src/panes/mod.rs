@@ -640,6 +640,9 @@ impl Pane {
     /// Opens what `saved`, by [`Pane::saved`], says, or what [`blank`] has it show.
     pub fn open(shared: &mut Shared, saved: &Value) -> Result<Pane, String> {
         let key = saved["pane"].as_str().unwrap_or_default();
+        if key.is_empty() {
+            return Ok(Pane::empty()); // As it was left.
+        }
         let kind = kind(key).ok_or_else(|| format!("no pane shows {key:?}"))?;
         let saved = &blank(shared, saved.clone());
         let mut pane = Pane::new((kind.open)(shared, saved)?);

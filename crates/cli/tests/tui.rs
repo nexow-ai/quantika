@@ -120,6 +120,15 @@ impl Desk {
         fs::write(desk.bin().join("spark.json"), spark().to_string()).unwrap();
         fs::write(desk.bin().join("chart.json"), chart().to_string()).unwrap();
         seed(&desk.data());
+        // Opened before, and left with one empty pane: it starts by asking what that shows.
+        let root = desk.project().to_string_lossy().into_owned();
+        let name: String = (root.chars())
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let sessions = desk.0.join("config/quantika/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        let session = json!({"root": root, "layout": {"pane": ""}, "focus": 0, "closed": []});
+        fs::write(sessions.join(format!("{name}.json")), session.to_string()).unwrap();
         desk
     }
 
@@ -455,6 +464,24 @@ impl Tui {
             thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+#[test]
+fn a_folder_never_opened_shows_the_overview_desk() {
+    let desk = Desk::new("overview");
+    fs::remove_dir_all(desk.0.join("config/quantika/sessions")).unwrap();
+    let tui = desk.open();
+    for title in [
+        "Watchlist",
+        "^GSPC 1d",
+        "News, World",
+        "World indices",
+        "5 Movers",
+    ] {
+        tui.sees(title);
+    }
+    tui.sees("SP500").sees("6,912.40");
+    tui.send(&alt('d')).sees("Dashboards: Overview is shown");
 }
 
 #[test]

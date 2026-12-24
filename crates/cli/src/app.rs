@@ -229,6 +229,11 @@ fn walk(exe: &str, spec: &str) -> String {
 pub const FIRST: &str = "first";
 /// A project's dashboard before it has others.
 const MAIN: &str = "Main";
+/// What a folder never opened shows: the gallery's first desk.
+const FIRST_DESK: usize = 0;
+/// What runs something of a project's own that two can't share: a second tab on the project,
+/// opened on its dashboard, leaves them to the first.
+const ALONE: [&str; 5] = ["terminal", "claude", "agent", "whatsapp", "browser"];
 /// After a desk's name in Alt+D's list, and its last line.
 const DESK: &str = "  · a desk to add";
 const NEW_DASHBOARD: &str = "+ A new, empty dashboard";
@@ -1524,18 +1529,26 @@ impl App {
         }
     }
 
-    /// Reopens the layout that was here last time, or asks what the first pane shows.
+    /// Reopens the layout that was here last time, or in a folder never opened, the gallery's
+    /// first desk. A second tab on the project, `fresh`, shows its dashboard too, but for what
+    /// only one runs, and saves nothing.
     pub fn restore_session(&mut self) {
         self.read_window(); // Before the first frame, which draws its tabs.
         let path = session::file(&self.config_path, &self.shared.root);
         let saved = (fs::read(&path).ok())
-            .filter(|_| !self.fresh)
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             // Not another folder's, whose name came out the same.
             .filter(|saved| saved["root"].as_str() == Some(&self.shared.root.to_string_lossy()));
+        if saved.is_none() {
+            let (desk, layout) = examples::DESKS[FIRST_DESK];
+            self.dashboard = desk.into();
+            self.restore_layout(&json!({"layout": layout()}));
+        }
         if let Some(saved) = saved {
             self.session = saved.clone();
-            self.first = saved[FIRST].as_str().map(str::to_owned);
+            if !self.fresh {
+                self.first = saved[FIRST].as_str().map(str::to_owned);
+            }
             self.dashboard = saved["dashboard"].as_str().unwrap_or(MAIN).to_owned();
             self.parked = (saved["dashboards"].as_array().into_iter().flatten())
                 .filter_map(|parked| {
@@ -1560,7 +1573,11 @@ impl App {
         }
         self.shared.terms.resume_last = claude::AGENTS.iter().collect();
         let mut panes = BTreeMap::new();
+        let fresh = self.fresh;
         let layout = Tree::restore(&saved["layout"], &mut |saved| {
+            if fresh && ALONE.contains(&saved["pane"].as_str().unwrap_or_default()) {
+                return None;
+            }
             match Pane::open(&mut self.shared, saved) {
                 Ok(pane) => {
                     let id = self.next_pane;
@@ -5235,6 +5252,23 @@ mod tests {
         rig.app.close_program(number);
         rig.app.show_dashboard("Main", false).unwrap();
         assert!(rig.app.pane().is::<Program>().is_none());
+    }
+
+    #[test]
+    fn a_second_tab_shows_the_dashboard_but_what_only_one_runs_and_saves_nothing() {
+        let mut rig = Rig::new("fresh");
+        let (config, root) = (rig.app.config_path.clone(), rig.app.shared.root.clone());
+        let layout = json!({"split": "across", "parts": [{"pane": "terminal"}, {"pane": "runs"}]});
+        let saved = json!({"root": root.to_string_lossy(), "layout": layout, FIRST: "sma_cross"});
+        session::save(&config, &root, &saved).unwrap();
+        let before = fs::read(session::file(&config, &root)).unwrap();
+        rig.app.fresh = true;
+        rig.app.restore_session();
+        assert_eq!(rig.kinds(), ["runs"], "the first tab has the terminal");
+        assert_eq!(rig.app.first, None, "the first tab runs it");
+        rig.show(json!({"pane": "watchlist"}));
+        rig.app.save_session();
+        assert_eq!(fs::read(session::file(&config, &root)).unwrap(), before);
     }
 
     #[test]
