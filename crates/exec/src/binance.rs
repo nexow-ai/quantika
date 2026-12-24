@@ -304,7 +304,7 @@ impl Session {
         let logon = Message::text(self.keys.logon(now() / MS));
         socket.send(logon).await.map_err(|err| fail(&err))?;
         let answer = loop {
-            match socket.next().await {
+            match ws::next(&mut socket).await {
                 Some(Ok(Message::Text(text))) => break text,
                 Some(Ok(_)) => {}
                 Some(Err(err)) => return Err(fail(&err)),
@@ -354,6 +354,7 @@ impl Session {
         // A futures listen key lasts an hour unless it's kept alive.
         let mut keepalive = tokio::time::interval(Duration::from_secs(30 * 60));
         keepalive.tick().await; // The first tick is now.
+        let mut heard = ws::Heard::default();
         loop {
             tokio::select! {
                 request = outbox.recv() => {
@@ -365,14 +366,25 @@ impl Session {
                     }
                 }
                 message = socket.next() => match message {
-                    Some(Ok(Message::Text(text))) => self.answer(&text, private),
-                    Some(Ok(_)) => {} // Pings, which tungstenite answers.
+                    Some(Ok(Message::Text(text))) => {
+                        heard.heard();
+                        self.answer(&text, private);
+                    }
+                    Some(Ok(_)) => heard.heard(), // Pings, which tungstenite answers.
                     Some(Err(err)) => {
                         note(format!("binance: {err}"));
                         return true;
                     }
                     None => return true,
                 },
+                // Quiet, as an account with no orders is: pinged, and given up if it says nothing.
+                alive = heard.quiet() => {
+                    let ping = Message::Ping(Default::default());
+                    if !alive || socket.send(ping).await.is_err() {
+                        note("binance: silent for a minute".into());
+                        return true;
+                    }
+                }
                 _ = keepalive.tick(), if self.market == Market::UsdM => {
                     let params = json!({"apiKey": self.keys.api_key});
                     let ping = json!({"id": "ping", "method": "userDataStream.ping", "params": params});
@@ -515,7 +527,7 @@ impl Session {
                             let _ = requests.send(request);
                         }
                     }
-                    while let Some(message) = socket.next().await {
+                    while let Some(message) = ws::next(&mut socket).await {
                         let text = match message {
                             Ok(Message::Text(text)) => text,
                             Ok(_) => continue,

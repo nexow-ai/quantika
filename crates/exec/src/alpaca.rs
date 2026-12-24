@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::SinkExt;
 use quantika_core::time::{now, parse_rfc3339};
 use quantika_core::{
     Event, Fill, Instrument, Money, Order, OrderId, OrderKind, Price, Qty, Side, Ts,
@@ -394,7 +394,7 @@ impl Updates {
                         return;
                     }
                     loop {
-                        match socket.next().await {
+                        match ws::next(&mut socket).await {
                             Some(Ok(Message::Binary(bytes))) => self.update(&bytes),
                             Some(Ok(Message::Text(text))) => self.update(text.as_bytes()),
                             Some(Ok(_)) => {}
@@ -455,7 +455,7 @@ impl Updates {
 
 /// The data of the next message on `stream`, as both of Alpaca's acknowledgements come.
 async fn answer(socket: &mut Socket, stream: &str) -> Result<Value, String> {
-    while let Some(message) = socket.next().await {
+    while let Some(message) = ws::next(socket).await {
         let bytes = match message.map_err(|err| err.to_string())? {
             Message::Binary(bytes) => bytes.to_vec(),
             Message::Text(text) => text.as_bytes().to_vec(),
