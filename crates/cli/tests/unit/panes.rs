@@ -2290,7 +2290,7 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         &quantika,
         &format!("#!/bin/sh\necho \"$@\" >> asked\ncat <<'EOF'\n{read}\nEOF\n"),
     );
-    rig.shared.quantika = quantika;
+    rig.shared.quantika = quantika.clone();
     let mut pane = rig.open(json!({"pane": "portfolio"}));
     let screen = |rig: &mut Rig, pane: &mut Pane| {
         pane.view.tend(&mut rig.shared);
@@ -2323,4 +2323,21 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
     for (width, height) in [(1, 1), (18, 4), (80, 24), (200, 60)] {
         rig.rows(&mut pane, width, height);
     }
+
+    // One that fails, with no venue connected, waits its turn too: it isn't run again at once.
+    let log = rig.root.join("asked");
+    fs::remove_file(&log).unwrap();
+    stub(
+        &quantika,
+        "#!/bin/sh\necho \"$@\" >> asked\necho 'no venue connected' >&2\nexit 1\n",
+    );
+    let mut pane = rig.open(json!({"pane": "portfolio"}));
+    until("the failure shown", || {
+        screen(&mut rig, &mut pane).contains("no venue connected")
+    });
+    for _ in 0..10 {
+        screen(&mut rig, &mut pane);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert_eq!(fs::read_to_string(&log).unwrap(), "portfolio --json\n");
 }
