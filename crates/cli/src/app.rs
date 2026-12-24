@@ -473,6 +473,8 @@ pub struct App {
     /// Commands that would trade real money, waiting for the user's yes: by their number.
     allowing: Vec<(u64, control::Answer)>,
     next_allow: u64,
+    /// The app's own live runs, which the user said yes to before they started: their process ids.
+    approved: Vec<u32>,
     pub needs_draw: bool,
     /// The terminal changed size: draw it all again, as it may have lost some of what it showed,
     /// even if it's back to the size it had.
@@ -594,6 +596,7 @@ impl App {
             from_socket: false,
             allowing: Vec::new(),
             next_allow: 0,
+            approved: Vec::new(),
             needs_draw: true,
             needs_clear: false,
             should_quit: false,
@@ -2404,6 +2407,8 @@ impl App {
                 return;
             }
         };
+        // Asked before it started: when it asks again, as real money does, it's let at once.
+        self.approved.push(child.id());
         // Running from now, so a second Enter doesn't start another before this one serves.
         self.shared.live.run = Some(Run::new(spec));
         self.message = Some("Starting the live run".into());
@@ -2802,7 +2807,21 @@ impl App {
 
     /// A command run in a terminal that would trade real money asks the user first, unless
     /// another prompt is open, which it waits for.
+    /// Whoever runs it, from any of the app's terminals or programs: the socket says which
+    /// process asks, so unsetting QUANTIKA_SOCKET doesn't skip this.
     fn ask_allow(&mut self, request: &Value, answer: control::Answer) {
+        if let Some(pid) = request["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())
+        {
+            if let Some(at) = self.approved.iter().position(|&ours| ours == pid) {
+                self.approved.swap_remove(at);
+                return drop(answer.send(json!({"ok": true, "text": "confirmed"})));
+            }
+            if !control::descends(pid, std::process::id()) {
+                return drop(answer.send(control::failed(control::NOT_MINE)));
+            }
+        }
         if self.modal.is_some() {
             return drop(answer.send(control::failed(control::BUSY)));
         }
@@ -5141,6 +5160,23 @@ mod tests {
             assert_eq!(answered.try_recv().unwrap()["error"], control::REFUSED);
         }
         assert!(rig.app.modal.is_none() && rig.app.allowing.is_empty());
+
+        // The socket says which process asks. One that none of this app's terminals or programs
+        // started isn't its to ask about; its own live run, said yes to as it started, is let
+        // at once, and only once.
+        let from = |pid: u32| json!({"verb": "confirm", "what": "quantika-cli live x --mainnet", "pid": pid});
+        assert_eq!(ask(&mut rig, from(1))["error"], control::NOT_MINE);
+        rig.app.approved.push(1);
+        assert_eq!(ask(&mut rig, from(1))["ok"], true);
+        assert!(rig.app.modal.is_none());
+        assert_eq!(ask(&mut rig, from(1))["error"], control::NOT_MINE);
+        // One of its own, as a command in a terminal with QUANTIKA_SOCKET unset is: asked.
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app
+            .handle(Event::Control(from(std::process::id()), answer));
+        assert!(rig.draw().contains("Real money: type yes"));
+        rig.key(KeyCode::Esc, NONE);
+        assert_eq!(answered.try_recv().unwrap()["error"], control::REFUSED);
 
         // And the app's own real-money prompt: the agent can't type into it.
         let mainnet = "--mainnet trades real money. Type yes to start";

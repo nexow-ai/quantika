@@ -7,7 +7,8 @@
 
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -96,9 +97,14 @@ fn serve(stream: UnixStream, tx: &SyncSender<Event>) {
     let Ok(mut out) = stream.try_clone() else {
         return;
     };
+    let pid = peer(&stream);
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
         let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => {
+            Ok(mut request) => {
+                // Who asks, whatever the request says.
+                if let Some(request) = request.as_object_mut() {
+                    request.insert("pid".into(), pid.map_or(Value::Null, Value::from));
+                }
                 let (answer, answered) = mpsc::channel();
                 if tx.send(Event::Control(request, answer)).is_err() {
                     return;
@@ -122,26 +128,141 @@ pub fn failed(why: &str) -> Value {
 /// Where an answer goes once it's ready.
 pub type Answer = Sender<Value>;
 
-/// Before a command that trades real money runs in a Quantika terminal, where an agent may have
-/// run it: asks the user there, and waits for their yes. Outside one, the user ran it. Errs
-/// unless they said yes, or when that Quantika can't be asked.
+/// Before a command that trades real money runs: every Quantika running is asked, not only the
+/// one QUANTIKA_SOCKET names, which an agent could unset. The one it was started from, however
+/// far down, asks the user there and waits for their yes. Started from none, it asks on the
+/// terminal it runs in, and with none, it doesn't run.
 pub fn allow(what: &str) -> Result<(), String> {
-    let Some(path) = std::env::var_os(VAR) else {
-        return Ok(());
-    };
-    eprintln!("This trades real money: asking the user in Quantika to type yes");
+    eprintln!("This trades real money: it waits for the user's yes");
     let request = json!({"verb": "confirm", "what": what});
-    loop {
-        let answer = ask_at(Path::new(&path), &request)?;
-        match (answer["ok"].as_bool(), answer["error"].as_str()) {
-            (Some(true), _) => return Ok(()),
-            (_, Some(BUSY)) => thread::sleep(Duration::from_secs(1)),
-            (_, error) => return Err(error.unwrap_or(REFUSED).to_owned()),
+    for path in sockets() {
+        loop {
+            // A socket left by an app that ended, or one that can't be asked: the next.
+            let Ok(answer) = ask_at(&path, &request) else {
+                break;
+            };
+            match (answer["ok"].as_bool(), answer["error"].as_str()) {
+                (Some(true), _) => return Ok(()),
+                (_, Some(BUSY)) => thread::sleep(Duration::from_secs(1)),
+                (_, Some(NOT_MINE)) => break,
+                (_, error) => return Err(error.unwrap_or(REFUSED).to_owned()),
+            }
         }
+    }
+    ask_on(Path::new("/dev/tty"), what)
+}
+
+/// What an app answers a command that none of its terminals or programs started.
+pub const NOT_MINE: &str = "not started from this Quantika";
+
+/// Every app's socket: in this user's folder, and in the one their login gives them, should
+/// XDG_RUNTIME_DIR be unset or changed. QUANTIKA_SOCKET's first, if it's set.
+fn sockets() -> Vec<PathBuf> {
+    let mut dirs = vec![folder()];
+    if let Ok(me) = fs::metadata("/proc/self") {
+        dirs.push(PathBuf::from(format!("/run/user/{}/quantika", me.uid())));
+    }
+    let mut paths: Vec<PathBuf> = std::env::var_os(VAR)
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    for entry in dirs
+        .iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("app-") && name.ends_with(".sock") {
+            paths.push(entry.path());
+        }
+    }
+    // The same socket twice, through two names of its folder, would be asked twice.
+    let mut seen = Vec::new();
+    paths.retain(|path| {
+        let real = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let new = !seen.contains(&real);
+        seen.push(real);
+        new
+    });
+    paths
+}
+
+/// Asks on `tty`, the terminal the command runs in, for a typed yes.
+fn ask_on(tty: &Path, what: &str) -> Result<(), String> {
+    let no_one = || {
+        format!(
+            "{what} trades real money, and there's no one to say yes: run it in Quantika or in \
+             a terminal"
+        )
+    };
+    // Apart: on a file, as in tests, the prompt goes after what's read.
+    let mut out = fs::OpenOptions::new()
+        .append(true)
+        .open(tty)
+        .map_err(|_| no_one())?;
+    let input = fs::File::open(tty).map_err(|_| no_one())?;
+    write!(out, "{what} trades real money. Type yes to run it: ").map_err(|_| no_one())?;
+    let mut line = String::new();
+    BufReader::new(input)
+        .read_line(&mut line)
+        .map_err(|_| no_one())?;
+    match line.trim() {
+        "yes" => Ok(()),
+        _ => Err("not run: yes wasn't typed".to_owned()),
     }
 }
 
-/// `quantika-cli app …`: sends `args` to the app this terminal is in, and prints its answer.
+/// Whether process `pid` is `from`, or was started by it however far down: from its parents in
+/// /proc. A process whose parent ended is taken by another, and isn't `from`'s any more.
+pub fn descends(mut pid: u32, from: u32) -> bool {
+    for _ in 0..256 {
+        if pid == from {
+            return true;
+        }
+        if pid <= 1 {
+            return false;
+        }
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        // After its name, which may hold spaces and parentheses: its state, then its parent.
+        let parent = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
+            .and_then(|parent| parent.parse().ok());
+        match parent {
+            Some(parent) => pid = parent,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// The process on the other end of `stream`, as the kernel says: what it sends can't change it.
+fn peer(stream: &UnixStream) -> Option<u32> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED writes one ucred, which `cred` is, and `len` says so.
+    let done = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &raw mut len,
+        )
+    };
+    (done == 0)
+        .then(|| u32::try_from(cred.pid).ok())
+        .flatten()
+        .filter(|&pid| pid > 0)
+}
+
 pub fn command(args: &[String]) -> Result<(), String> {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
         println!("quantika-cli {USAGE}");
@@ -354,13 +475,15 @@ mod tests {
                 panic!("a request comes");
             };
             answer
-                .send(json!({"ok": true, "text": request["verb"]}))
+                .send(json!({"ok": true, "text": request["verb"], "pid": request["pid"]}))
                 .unwrap();
             // The app quits with this one unanswered.
             let _ = rx.recv();
         });
-        let answer = ask_at(&listening.0, &json!({"verb": "state"})).unwrap();
+        // Who asks is the kernel's to say, not the request's.
+        let answer = ask_at(&listening.0, &json!({"verb": "state", "pid": 1})).unwrap();
         assert_eq!(answer["text"], "state");
+        assert_eq!(answer["pid"], std::process::id());
         let gone = ask_at(&listening.0, &json!({"verb": "state"})).unwrap();
         assert_eq!(gone["error"], "Quantika has quit");
         app.join().unwrap();
@@ -379,6 +502,47 @@ mod tests {
                 .unwrap_err()
                 .contains("can't reach")
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn real_money_asks_whoever_started_it_and_with_no_one_it_doesnt_run() {
+        // A process and its own: however far down, and not the other way.
+        let me = std::process::id();
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .unwrap();
+        assert!(descends(child.id(), me) && descends(me, me));
+        assert!(!descends(me, child.id()) && !descends(1, me));
+        assert!(!descends(u32::MAX, me), "a process that isn't there");
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        // Started from no Quantika: its terminal is asked, and with none it doesn't run.
+        let dir = std::env::temp_dir().join(format!("quantika-tty-{me}"));
+        fs::create_dir_all(&dir).unwrap();
+        let none = ask_on(&dir.join("none"), "quantika-cli live x --mainnet").unwrap_err();
+        assert!(none.contains("there's no one to say yes"), "{none}");
+        let tty = dir.join("tty");
+        for (typed, runs) in [
+            ("yes\n", true),
+            (" yes \n", true),
+            ("y\n", false),
+            ("", false),
+        ] {
+            fs::write(&tty, typed).unwrap();
+            assert_eq!(
+                ask_on(&tty, "quantika-cli live x --mainnet").is_ok(),
+                runs,
+                "{typed:?}"
+            );
+            let shown = fs::read_to_string(&tty).unwrap();
+            assert!(
+                shown.ends_with("trades real money. Type yes to run it: "),
+                "{shown}"
+            );
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }

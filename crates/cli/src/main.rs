@@ -320,8 +320,8 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             print!("{}", commands::bench(instruments.max(1), bars.max(2)));
             Ok(())
         }
-        // The ones that run a strategy, which may be the project's. Real money, asked for in a
-        // Quantika terminal, maybe by an agent, waits for the user's yes there.
+        // The ones that run a strategy, which may be the project's. Real money waits for the
+        // user's yes: in the Quantika it was started from, maybe by an agent, else on its terminal.
         command => {
             if command == "live" && args.iter().any(|arg| arg == "--mainnet") {
                 // Its words checked first: a yes to a run that can't start is a wasted one.

@@ -2575,6 +2575,7 @@ dependencies = [
  "crossterm",
  "futures-util",
  "image",
+ "libc",
  "portable-pty",
  "qrcode",
  "quantika-agents",
