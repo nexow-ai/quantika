@@ -1,7 +1,8 @@
 //! The grid that asks what a pane shows: a card for each of [`KINDS`], and for each of the
-//! project's widgets, with its icon, its name and what it's for.
+//! project's widgets, with its icon, its name and what it's for, in sections by what they're for.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
@@ -17,13 +18,141 @@ use crate::panes::{KINDS, Kind};
 use crate::theme::{self, MUTED};
 use crate::ui::TabHits;
 
-/// The narrowest and widest a card gets, and its rows, with its border: five fit in 160 columns.
-const CARD_WIDTH: (u16, u16) = (31, 40);
-const CARD_HEIGHT: u16 = 5;
+/// The narrowest and widest a card gets, with its border: five fit in 174 columns.
+const CARD_WIDTH: (u16, u16) = (34, 40);
+/// A card's rows: its name on its top border, its icon and what it's for, its bottom border.
+const CARD_HEIGHT: u16 = 4;
 /// The most cards in a row.
 const COLUMNS: u16 = 5;
 /// An icon's cells, about square, and the column after it.
 const ICON: Size = Size::new(4, 2);
+/// A section's icon, at the start of its title.
+const SECTION_ICON: Size = Size::new(2, 1);
+
+/// A section of the grid: its name, its icon, drawn as the kinds' are, a glyph in its place where
+/// the terminal draws no pictures, and its kinds, in order.
+struct Section {
+    name: &'static str,
+    glyph: &'static str,
+    icon: &'static str,
+    kinds: &'static [&'static str],
+}
+
+const SECTIONS: [Section; 6] = [
+    Section {
+        name: "Markets",
+        glyph: "↗",
+        icon: r#"<path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>"#,
+        kinds: &[
+            "chart",
+            "watchlist",
+            "markets",
+            "surface",
+            "options",
+            "tape",
+            "correlation",
+            "signals",
+        ],
+    },
+    Section {
+        name: "Macro",
+        glyph: "⌂",
+        icon: r#"<path d="M3 21h18"/><path d="M6 17v-6M10 17v-6M14 17v-6M18 17v-6"/><path d="M12 3l9 5H3z"/>"#,
+        kinds: &["economy", "calendar", "news"],
+    },
+    Section {
+        name: "Research",
+        glyph: "∿",
+        icon: r#"<path d="M9 3h6"/><path d="M10 3v6l-5.4 9.5A2 2 0 0 0 6.3 21.5h11.4a2 2 0 0 0 1.7-3L14 9V3"/><path d="M7.5 15h9"/>"#,
+        kinds: &[
+            "strategies",
+            "backtest",
+            "sweep",
+            "monte-carlo",
+            "runs",
+            "replay",
+            "data",
+        ],
+    },
+    Section {
+        name: "Trading",
+        glyph: "ϟ",
+        icon: r#"<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>"#,
+        kinds: &["live", "portfolio", "account", "alerts"],
+    },
+    Section {
+        name: "Agents",
+        glyph: "✦",
+        icon: r#"<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>"#,
+        kinds: &["claude", "agent", "kwami", "terminal"],
+    },
+    Section {
+        name: "Apps & widgets",
+        glyph: "▦",
+        icon: r#"<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>"#,
+        kinds: &["whatsapp", "browser", "system", "widget"],
+    },
+];
+
+/// The section, and the place in it, of `card`: the project's widgets are where the widget kind
+/// is, and a kind no section lists goes last, in the last.
+fn place(card: &Card) -> (usize, usize) {
+    let key = match card {
+        Card::Kind(kind) => kind.key,
+        Card::Widget { .. } => "widget",
+    };
+    (SECTIONS.iter().enumerate())
+        .find_map(|(at, section)| Some((at, section.kinds.iter().position(|&k| k == key)?)))
+        .unwrap_or((SECTIONS.len() - 1, usize::MAX))
+}
+
+/// `items` in their sections, by their places in them.
+fn sectioned(items: &[Card]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&at| place(&items[at]));
+    order
+}
+
+/// A row of the grid: a section's title, or cards, by their positions in what's shown.
+enum Row {
+    Title(usize),
+    Cards(Range<usize>),
+}
+
+impl Row {
+    fn height(&self) -> u16 {
+        match self {
+            Row::Title(_) => 1,
+            Row::Cards(_) => CARD_HEIGHT,
+        }
+    }
+}
+
+/// The rows of `shown`'s cards, `columns` to a row: under their sections' titles when
+/// `in_sections`, each section's starting a row of its own.
+fn rows(items: &[Card], shown: &[usize], in_sections: bool, columns: usize) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut at = 0;
+    while at < shown.len() {
+        let end = match in_sections {
+            true => {
+                let section = place(&items[shown[at]]).0;
+                rows.push(Row::Title(section));
+                let same = shown[at..]
+                    .iter()
+                    .take_while(|&&item| place(&items[item]).0 == section);
+                at + same.count()
+            }
+            false => shown.len(),
+        };
+        while at < end {
+            let next = (at + columns.max(1)).min(end);
+            rows.push(Row::Cards(at..next));
+            at = next;
+        }
+    }
+    rows
+}
 
 /// What a key or click did to the grid.
 pub enum Outcome {
@@ -83,7 +212,10 @@ pub struct Grid {
     /// How many cards a row had, and where each was, from the last draw.
     columns: usize,
     cards: TabHits,
+    /// The first of the rows' lines in sight.
+    scroll: u16,
     icons: HashMap<usize, Option<Shown>>,
+    section_icons: HashMap<usize, Option<Shown>>,
 }
 
 impl Grid {
@@ -101,12 +233,40 @@ impl Grid {
             pane,
             fresh,
             filter: String::new(),
-            shown: (0..items.len()).collect(),
+            shown: sectioned(&items),
             items,
             selected: 0,
             columns: 1,
             cards: TabHits::default(),
+            scroll: 0,
             icons: HashMap::new(),
+            section_icons: HashMap::new(),
+        }
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        rows(
+            &self.items,
+            &self.shown,
+            self.filter.is_empty(),
+            self.columns,
+        )
+    }
+
+    /// To the row of cards above or below, `by` rows, as near the same column as it has.
+    fn vertical(&mut self, by: isize) {
+        let rows: Vec<Range<usize>> = (self.rows().into_iter())
+            .filter_map(|row| match row {
+                Row::Cards(cards) => Some(cards),
+                Row::Title(_) => None,
+            })
+            .collect();
+        let Some(now) = rows.iter().position(|cards| cards.contains(&self.selected)) else {
+            return;
+        };
+        if let Some(next) = now.checked_add_signed(by).and_then(|at| rows.get(at)) {
+            let column = self.selected - rows[now].start;
+            self.selected = (next.start + column).min(next.end - 1);
         }
     }
 
@@ -118,8 +278,13 @@ impl Grid {
         }
     }
 
-    /// Shows the options `text` matches: by name, or if none does, by what they're for.
+    /// Shows the options `text` matches, best first: by name, or if none does, by what they're
+    /// for. With no text, all of them, in their sections.
     fn set_filter(&mut self, text: String) {
+        if text.is_empty() {
+            (self.shown, self.filter, self.selected) = (sectioned(&self.items), text, 0);
+            return;
+        }
         let by = |item: &dyn Fn(&Card) -> &str| {
             let items: Vec<String> = self
                 .items
@@ -146,21 +311,13 @@ impl Grid {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Outcome {
-        let row = self.columns as isize;
         match key.code {
             KeyCode::Esc => return Outcome::Cancel,
             KeyCode::Enter => return self.pick(),
             KeyCode::Left => self.step(-1),
             KeyCode::Right => self.step(1),
-            // Up from the first row stays in it.
-            KeyCode::Up if self.selected >= self.columns => self.step(-row),
-            KeyCode::Down if self.selected + self.columns < self.shown.len() => self.step(row),
-            // Onto a last row that's shorter.
-            KeyCode::Down
-                if self.selected / self.columns < (self.shown.len().max(1) - 1) / self.columns =>
-            {
-                self.step(isize::MAX);
-            }
+            KeyCode::Up => self.vertical(-1),
+            KeyCode::Down => self.vertical(1),
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.step(isize::MAX),
             // Before any filter, as kalipso's Alt+T 1, 2 and 3: a terminal, Claude Code, an agent.
@@ -209,14 +366,20 @@ impl Grid {
         let room = screen.width.saturating_sub(4);
         let columns = (room / CARD_WIDTH.0).clamp(1, COLUMNS);
         let card = (room / columns).min(CARD_WIDTH.1);
-        // As tall as every option needs, so it doesn't jump as the filter narrows them, but two
-        // rows short of the screen's top and bottom: the tabs, the pane's title and the footer
-        // stay in sight, and the cards scroll.
-        let rows = (self.items.len() as u16).div_ceil(columns) * CARD_HEIGHT;
+        // As tall as every option needs in their sections, so it doesn't jump as the filter narrows
+        // them, but two rows short of the screen's top and bottom: the tabs, the pane's title and
+        // the footer stay in sight, and the cards scroll.
+        let all = rows(
+            &self.items,
+            &sectioned(&self.items),
+            true,
+            usize::from(columns),
+        );
+        let lines: u16 = all.iter().map(Row::height).sum();
         let most = screen.height.saturating_sub(4).max(CARD_HEIGHT + 2);
         let (width, height) = (
             (columns * card + 4).min(screen.width),
-            (rows + 2).min(most).min(screen.height),
+            (lines + 2).min(most).min(screen.height),
         );
         let area = Rect::new(
             screen.x + (screen.width - width) / 2,
@@ -249,40 +412,123 @@ impl Grid {
             let none = Paragraph::new(" Nothing matches").style(Style::new().fg(MUTED));
             frame.render_widget(none, inner);
         }
-        let visible = usize::from(inner.height / CARD_HEIGHT).max(1);
-        let top = (self.selected / self.columns + 1).saturating_sub(visible);
-        let on_screen = (self.shown.iter().enumerate())
-            .skip(top * self.columns)
-            .take(visible * self.columns);
-        for (at, &item) in on_screen {
-            let (row, column) = (at / self.columns - top, at % self.columns);
-            let rect = Rect::new(
-                inner.x + 1 + column as u16 * card,
-                inner.y + row as u16 * CARD_HEIGHT,
-                card,
-                CARD_HEIGHT,
-            )
-            .intersection(inner);
-            let card = &self.items[item];
-            let icon = self.icons.entry(item).or_insert_with(|| icon(card.kind()));
-            draw_card(frame, rect, card, icon, at == self.selected);
-            self.cards.0.push((at, rect));
+        let rows = self.rows();
+        let starts: Vec<u16> = (rows.iter())
+            .scan(0, |line, row| {
+                let start = *line;
+                *line += row.height();
+                Some(start)
+            })
+            .collect();
+        // The selected card's row in sight, with its section's title when it's under it, the
+        // rows' tops at the top.
+        let selected = rows
+            .iter()
+            .position(|row| matches!(row, Row::Cards(cards) if cards.contains(&self.selected)));
+        if let Some(at) = selected {
+            let titled = at > 0 && matches!(rows[at - 1], Row::Title(_));
+            let from = starts[at - usize::from(titled)];
+            let to = starts[at] + CARD_HEIGHT;
+            if from < self.scroll {
+                self.scroll = from;
+            } else if to > self.scroll + inner.height {
+                let first = starts.iter().find(|&&start| start + inner.height >= to);
+                self.scroll = first.copied().unwrap_or(starts[at]);
+            }
+        }
+        if starts.last().is_none_or(|&last| last < self.scroll) {
+            self.scroll = 0;
+        }
+        for (row, &start) in rows.iter().zip(&starts) {
+            let Some(y) = start.checked_sub(self.scroll) else {
+                continue;
+            };
+            if y >= inner.height {
+                break;
+            }
+            match row {
+                Row::Title(section) => {
+                    let line =
+                        Rect::new(inner.x + 1, inner.y + y, inner.width.saturating_sub(2), 1);
+                    self.draw_title(frame, line.intersection(inner), *section);
+                }
+                Row::Cards(cards) => {
+                    for at in cards.clone() {
+                        let column = (at - cards.start) as u16;
+                        let rect =
+                            Rect::new(inner.x + 1 + column * card, inner.y + y, card, CARD_HEIGHT)
+                                .intersection(inner);
+                        let item = self.shown[at];
+                        let icon = (self.icons.entry(item))
+                            .or_insert_with(|| icon(self.items[item].kind().icon));
+                        draw_card(frame, rect, &self.items[item], icon, at == self.selected);
+                        self.cards.0.push((at, rect));
+                    }
+                }
+            }
         }
         area
     }
+
+    /// A section's title: its icon, its name, how many of its cards are shown, and a rule.
+    fn draw_title(&mut self, frame: &mut Frame, area: Rect, at: usize) {
+        let section = &SECTIONS[at];
+        let accent = Style::new().fg(theme::accent());
+        let picture = Rect {
+            width: SECTION_ICON.width.min(area.width),
+            ..area
+        };
+        let icon = (self.section_icons.entry(at)).or_insert_with(|| {
+            (media::pixels())
+                .then(|| media::svg(&svg(section.icon, &accent_hex()), SECTION_ICON).ok())
+                .flatten()
+        });
+        match icon {
+            Some(icon) => media::draw(frame, picture, icon),
+            None => frame.render_widget(Line::styled(section.glyph, accent), picture),
+        }
+        let count = (self.shown.iter())
+            .filter(|&&item| place(&self.items[item]).0 == at)
+            .count();
+        let name = section.name.to_uppercase();
+        let used = name.chars().count() + count.to_string().len() + 2;
+        let rule =
+            usize::from(area.width).saturating_sub(usize::from(SECTION_ICON.width) + 2 + used);
+        let text = Rect {
+            x: area.x + SECTION_ICON.width + 1,
+            width: area.width.saturating_sub(SECTION_ICON.width + 1),
+            ..area
+        };
+        let line = Line::from(vec![
+            Span::styled(name, accent.add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {count} "), Style::new().fg(MUTED)),
+            Span::styled("─".repeat(rule), Style::new().fg(Color::DarkGray)),
+        ]);
+        frame.render_widget(line, text);
+    }
 }
 
+/// A card: its name on its top border, its icon and what it's for inside. The selected one is
+/// glass in Quantika's window, its edge glowing.
 fn draw_card(frame: &mut Frame, area: Rect, card: &Card, icon: &mut Option<Shown>, selected: bool) {
     let accent = Style::new().fg(theme::accent());
+    let (edge, name) = match selected {
+        true => (accent, accent.add_modifier(Modifier::BOLD)),
+        // The text's own color: the title would take the edge's gray.
+        false => (
+            Style::new().fg(Color::DarkGray),
+            Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD),
+        ),
+    };
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(if selected {
-            accent
-        } else {
-            Style::new().fg(Color::DarkGray)
-        });
+        .border_style(edge)
+        .title(Span::styled(format!(" {} ", card.name()), name));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    if selected && area.width > 1 && area.height > 1 {
+        theme::panel(area);
+    }
     let picture = Rect {
         x: inner.x + 1,
         width: ICON.width,
@@ -300,43 +546,35 @@ fn draw_card(frame: &mut Frame, area: Rect, card: &Card, icon: &mut Option<Shown
             picture,
         ),
     }
-    let text = Rect {
+    let about = Rect {
         x: inner.x + ICON.width + 2,
         width: inner.width.saturating_sub(ICON.width + 2),
         ..inner
     };
-    let name = match selected {
-        true => accent.add_modifier(Modifier::BOLD),
-        false => Style::new().add_modifier(Modifier::BOLD),
-    };
-    frame.render_widget(Line::styled(card.name(), name), text);
-    let about = Rect {
-        y: text.y + 1,
-        height: text.height.saturating_sub(1),
-        ..text
-    };
-    let muted = Style::new().fg(MUTED);
     frame.render_widget(
         Paragraph::new(card.about())
-            .style(muted)
+            .style(Style::new().fg(MUTED))
             .wrap(Wrap { trim: true }),
         about,
     );
 }
 
-/// `kind`'s icon in the accent color, where the terminal draws pictures.
-fn icon(kind: &Kind) -> Option<Shown> {
+/// The accent, as SVG takes a color.
+fn accent_hex() -> String {
     let [red, green, blue] = theme::pixel(theme::accent());
-    let color = format!("#{red:02x}{green:02x}{blue:02x}");
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
+/// A card's icon, of SVG `shapes`, in the accent color, where the terminal draws pictures.
+fn icon(shapes: &str) -> Option<Shown> {
     (media::pixels())
-        .then(|| media::svg(&svg(kind, &color), ICON).ok())
+        .then(|| media::svg(&svg(shapes, &accent_hex()), ICON).ok())
         .flatten()
 }
 
-fn svg(kind: &Kind, color: &str) -> String {
+fn svg(shapes: &str, color: &str) -> String {
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" color="{color}" stroke="{color}" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,
-        kind.icon
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" color="{color}" stroke="{color}" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{shapes}</svg>"#
     )
 }
 
@@ -374,7 +612,7 @@ mod tests {
     #[test]
     fn every_option_s_icon_draws_and_its_words_fit_the_narrowest_card() {
         for kind in KINDS {
-            let picture = media::svg(&svg(kind, "#aee2ff"), Size::new(8, 8));
+            let picture = media::svg(&svg(kind.icon, "#aee2ff"), Size::new(8, 8));
             assert!(picture.is_ok(), "{}: {:?}", kind.key, picture.err());
             assert_eq!(kind.glyph.chars().count(), 1, "{}", kind.key);
             let mut grid = Grid::new(1, true, Vec::new());
@@ -441,6 +679,12 @@ mod tests {
         press(&mut grid, KeyCode::Up);
         press(&mut grid, KeyCode::Up);
         assert_eq!(grid.selected, 1, "the first row has none above");
+        // Markets' eight cards end on a row of two, and Macro's start a row of their own.
+        press(&mut grid, KeyCode::Down);
+        press(&mut grid, KeyCode::Down);
+        assert_eq!(grid.selected, 7, "onto the shorter row, as near as it has");
+        press(&mut grid, KeyCode::Down);
+        assert_eq!(grid.items[grid.shown[grid.selected]].name(), "Calendar");
         press(&mut grid, KeyCode::End);
         assert_eq!(grid.selected, KINDS.len() - 1);
         press(&mut grid, KeyCode::Down);
@@ -492,6 +736,56 @@ mod tests {
         grid.on_mouse(mouse(MouseEventKind::Moved));
         assert_eq!(grid.selected, 4);
         let picked = grid.on_mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
-        assert!(matches!(picked, Outcome::Pick(kind) if kind.key == KINDS[4].key));
+        let fifth = grid.items[grid.shown[4]].kind().key;
+        assert!(matches!(picked, Outcome::Pick(kind) if kind.key == fifth));
+    }
+
+    #[test]
+    fn the_cards_are_in_sections_under_their_titles_until_a_filter_is_typed() {
+        for kind in KINDS {
+            let listed = SECTIONS
+                .iter()
+                .filter(|section| section.kinds.contains(&kind.key));
+            assert_eq!(listed.count(), 1, "{} is in one section", kind.key);
+        }
+        for section in &SECTIONS {
+            let picture = media::svg(&svg(section.icon, "#aee2ff"), Size::new(8, 8));
+            assert!(picture.is_ok(), "{}: {:?}", section.name, picture.err());
+            assert_eq!(section.glyph.chars().count(), 1, "{}", section.name);
+        }
+        let mut grid = Grid::new(1, true, Vec::new());
+        let screen = drawn(&mut grid, 200, 60);
+        for title in [
+            "MARKETS 8",
+            "MACRO 3",
+            "RESEARCH 7",
+            "TRADING 4",
+            "AGENTS 4",
+        ] {
+            assert!(screen.contains(title), "{title}:\n{screen}");
+        }
+        let at = |text: &str| screen.find(text).unwrap();
+        assert!(at("MARKETS") < at("Watchlist") && at("Watchlist") < at("MACRO"));
+        assert!(at("MACRO") < at("Calendar") && at("Calendar") < at("RESEARCH"));
+        grid.paste("cal");
+        let screen = drawn(&mut grid, 200, 60);
+        assert!(
+            screen.contains("Calendar") && !screen.contains("MACRO"),
+            "{screen}"
+        );
+        // A project's widgets are in the last section, where the widget kind would be.
+        let widgets = vec![("fx".into(), "FX baskets".into(), "Majors".into())];
+        let mut grid = Grid::new(1, true, widgets);
+        let screen = drawn(&mut grid, 200, 60);
+        assert!(
+            at_of(&screen, "APPS & WIDGETS") < at_of(&screen, "FX baskets"),
+            "{screen}"
+        );
+    }
+
+    fn at_of(screen: &str, text: &str) -> usize {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("no {text} in:\n{screen}"))
     }
 }
