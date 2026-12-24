@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.38.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.8...v0.38.0-dev.9) (2026-12-24)
+
+### Features
+
+* **cli:** a folder never opened shows the Overview desk, a second tab the dashboard ([b3865c7](https://github.com/nexow-ai/quantika/commit/b3865c7d09e2b7e9ccce4bb997c32ef3072245d9))
+
+### Bug Fixes
+
+* **cli:** a session's empty pane reopens empty ([3c19a4f](https://github.com/nexow-ai/quantika/commit/3c19a4f6b3419aa73bff2148f2b7b640fc0b31ad))
+
 ## [0.38.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.38.0-dev.7...v0.38.0-dev.8) (2026-12-24)
 
 ### Features
