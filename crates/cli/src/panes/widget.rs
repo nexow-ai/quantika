@@ -390,7 +390,7 @@ fn tool_spec(quantika: &Path, tool: &Tool, values: &[String], now: bool) -> Spec
 
 /// When a frame's data is from, and how long ago, `now`: `from 12:01 UTC, 2 h ago`, with the
 /// day if it isn't today's.
-fn since(at: i64, now: i64) -> String {
+pub fn since(at: i64, now: i64) -> String {
     let when = fmt_ts(at * SECOND);
     let today = (at * SECOND).div_euclid(DAY) == (now * SECOND).div_euclid(DAY);
     let when = if today { &when[11..] } else { &when[..] };

@@ -3,14 +3,15 @@
 //! fails, the catalog's series shows.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::SyncSender;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use quantika_core::num::SCALE;
-use quantika_core::time::now;
+use quantika_core::time::{fmt_date, now};
 use quantika_core::{Bar, Interval, Price};
-use quantika_data::Catalog;
+use quantika_data::{Catalog, History};
 
 use crate::app::Event;
 use crate::commands;
@@ -50,11 +51,22 @@ pub struct Cache {
     pending: HashSet<Key>,
     /// Why a fetch failed, and when, to try again after [`REFRESH`] rather than every second.
     failed: HashMap<Key, (String, Instant)>,
+    /// Those it looked for among the bars kept.
+    looked: HashSet<Key>,
 }
 
 impl Cache {
     pub fn get(&self, key: &Key) -> Option<&Bars> {
         self.bars.get(key)
+    }
+
+    /// What a pane reading `keys`' bars says of how old they are while offline: the day of the
+    /// newest.
+    pub fn offline(&self, keys: impl IntoIterator<Item = Key>) -> Option<String> {
+        let newest = keys
+            .into_iter()
+            .filter_map(|key| self.get(&key)?.bars.last().map(|bar| bar.ts));
+        Some(format!("offline, bars to {}", fmt_date(newest.max()?)))
     }
 
     pub fn is_pending(&self, key: &Key) -> bool {
@@ -79,7 +91,11 @@ impl Cache {
     pub fn tend(&mut self, key: Key, catalog: &Catalog, tx: &SyncSender<Event>) -> bool {
         let mut changed = false;
         if !self.bars.contains_key(&key)
-            && let Some(stored) = stored(catalog, &key)
+            && let Some(stored) = (stored(catalog, &key).filter(|had| !had.bars.is_empty()))
+                .or_else(|| {
+                    let first = self.looked.insert(key.clone());
+                    first.then(|| stored(&Catalog::open(&kept(catalog)).ok()?, &key))?
+                })
         {
             self.bars.insert(key.clone(), stored);
             changed = true;
@@ -93,13 +109,16 @@ impl Cache {
             return changed;
         }
         self.pending.insert(key.clone());
-        let (tx, (symbol, interval)) = (tx.clone(), key);
+        let (tx, (symbol, interval), kept) = (tx.clone(), key, kept(catalog));
         // Enough for the widest timeframe made of these bars, 4h of 1h.
         let most = TIMEFRAMES.iter().filter(|t| t.1 == interval).map(|t| t.2);
         let span = BARS * most.max().unwrap_or(1) as i64 * interval.nanos();
         thread::spawn(move || {
-            let result = commands::history(&symbol, interval, now() - span, now())
-                .map(|history| (history.bars, decimals(history.instrument.tick)));
+            let result = commands::history(&symbol, interval, now() - span, now());
+            if let Ok(history) = &result {
+                keep(&kept, history, interval);
+            }
+            let result = result.map(|history| (history.bars, decimals(history.instrument.tick)));
             let _ = tx.send(Event::Bars {
                 symbol,
                 interval,
@@ -141,6 +160,23 @@ impl Cache {
     }
 }
 
+/// Where the bars last fetched of each market are kept: a catalog of their own in the project's
+/// data, never its own catalog, which they'd leave holes in, as they're only the latest.
+fn kept(catalog: &Catalog) -> PathBuf {
+    catalog.home().join("kept")
+}
+
+/// Keeps `history`'s bars of `interval` in the catalog at `kept`, in place of those kept before.
+fn keep(kept: &Path, history: &History, interval: Interval) {
+    if let Ok(catalog) = Catalog::open(kept)
+        && let Ok(id) = catalog.put_instrument(&history.instrument)
+        && !history.bars.is_empty()
+    {
+        let venue = &history.instrument.venue;
+        let _ = catalog.save_bars(id, interval, &history.bars, venue, true);
+    }
+}
+
 /// `symbol`'s bars of `interval` in the catalog, the last that a chart shows, if it has them.
 fn stored(catalog: &Catalog, (symbol, interval): &Key) -> Option<Bars> {
     let (venue, name) = commands::split_symbol(symbol).ok()?;
@@ -168,6 +204,55 @@ pub fn decimals(tick: Price) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars_fetched_are_kept_apart_and_shown_where_the_catalog_has_none() {
+        use quantika_core::{AssetClass, Instrument, InstrumentId, Qty};
+        let home = std::env::temp_dir().join(format!("quantika-kept-{}", std::process::id()));
+        let catalog = Catalog::open(&home).unwrap();
+        let instrument = Instrument {
+            id: InstrumentId::default(),
+            symbol: "SPY".into(),
+            venue: "yahoo".into(),
+            asset_class: AssetClass::Etf,
+            currency: "USD".into(),
+            tick: Price::from_f64(0.01),
+            lot: Qty::from_f64(1.0),
+            multiplier: 1,
+            name: "SPDR S&P 500".into(),
+        };
+        let close = Price::from_f64(690.0);
+        let bars = vec![Bar {
+            ts: 20_000 * quantika_core::time::DAY,
+            close,
+            ..Bar::default()
+        }];
+        keep(
+            &kept(&catalog),
+            &History {
+                instrument,
+                bars: bars.clone(),
+            },
+            Interval::D1,
+        );
+        assert!(
+            catalog.instrument("SPY", "yahoo").unwrap().is_none(),
+            "never in its catalog"
+        );
+        let (tx, _rx) = std::sync::mpsc::sync_channel(4);
+        let (mut cache, key): (Cache, Key) = (Cache::default(), ("SPY".into(), Interval::D1));
+        cache.pending.insert(key.clone()); // Asks no one.
+        assert!(cache.tend(key.clone(), &catalog, &tx));
+        let shown = cache.get(&key).unwrap();
+        assert_eq!(
+            (&shown.bars, shown.decimals, shown.at),
+            (&bars, 2, None),
+            "due again"
+        );
+        let offline = cache.offline([key.clone(), ("QQQ".into(), Interval::D1)]);
+        assert_eq!(offline.as_deref(), Some("offline, bars to 2024-10-04"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn a_tick_gives_its_decimals() {

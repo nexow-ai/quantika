@@ -348,6 +348,10 @@ impl View for Correlation {
                 Some(Span::styled(format!("{} of {all} in", all - coming), gray))
             }
         };
+        let offline = (shared.offline)
+            .then(|| shared.bars.offline(self.watch.iter().map(key)))
+            .flatten();
+        let state = offline.map(|said| Span::styled(said, gray)).or(state);
         let labels: Vec<String> = (0..self.watch.len()).map(name).collect();
         let widest = labels.iter().map(|label| label.chars().count()).max();
         let cell = |(column, row): (usize, usize)| {

@@ -41,6 +41,7 @@ use std::sync::mpsc::SyncSender;
 use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use quantika_core::time::{SECOND, now};
 use quantika_core::{Interval, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{LastPrice, Quote};
@@ -771,6 +772,45 @@ impl View for Empty {
 fn hint(frame: &mut Frame, area: Rect, text: &str) {
     let text = Paragraph::new(text).style(Style::new().fg(MUTED));
     frame.render_widget(text.wrap(Wrap { trim: true }), area);
+}
+
+/// Where a pane keeps what it was last told of `name`: in its project's data.
+fn kept_path(shared: &Shared, name: &str) -> PathBuf {
+    let file = format!("{}.json", crate::tools::escape(name));
+    shared.catalog.home().join("kept").join(file)
+}
+
+/// What a pane was last told of `name`, as it kept it, and when, in unix seconds: to open on,
+/// offline too.
+fn kept(shared: &Shared, name: &str) -> Option<(i64, Value)> {
+    let text = std::fs::read_to_string(kept_path(shared, name)).ok()?;
+    let mut json: Value = serde_json::from_str(&text).ok()?;
+    Some((json["at"].as_i64()?, json["kept"].take()))
+}
+
+/// Keeps `value` as what a pane was told of `name` now, for [`kept`]. Written whole beside it,
+/// then put in its place, so a reader never finds half of it.
+fn keep(shared: &Shared, name: &str, value: Value) {
+    let path = kept_path(shared, name);
+    let line = json!({"at": now() / SECOND, "kept": value}).to_string();
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    let written = (path.parent().map_or(Ok(()), std::fs::create_dir_all))
+        .and_then(|()| std::fs::write(&part, line))
+        .and_then(|()| std::fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+}
+
+/// How old what's shown is, when it's what was kept at `at`.
+fn kept_line(at: i64, offline: bool) -> String {
+    let since = widget::since(at, now() / SECOND);
+    let then = if offline {
+        "offline"
+    } else {
+        "asking again…"
+    };
+    format!("Kept {since} · {then}")
 }
 
 /// A table's selected row, and where its rows were drawn, for clicks.

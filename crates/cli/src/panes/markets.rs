@@ -18,7 +18,7 @@ use quantika_data::library::{self, Category, Market};
 use quantika_data::yahoo::{self, format_price};
 use quantika_run::listings;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph};
@@ -27,7 +27,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::bars::Key;
 use super::job::Wait;
-use super::{Action, Cmd, List, Shared, View, muted, right};
+use super::{Action, Cmd, List, Shared, View, keep, kept, kept_line, muted, right};
 use crate::app::Event;
 use crate::heat::{Grid, Placed, Scale, legend};
 use crate::theme::{self, MUTED};
@@ -101,6 +101,31 @@ impl Seen {
     }
 }
 
+/// What was seen of a market, as it's kept.
+fn to_json(seen: &Seen) -> Value {
+    json!([
+        seen.price,
+        seen.decimals,
+        seen.change,
+        seen.cap,
+        seen.traded,
+        seen.spark
+    ])
+}
+
+/// What [`to_json`] kept, if it reads.
+fn from_json(kept: &Value) -> Option<Seen> {
+    let spark = kept[5].as_array()?.iter().map(Value::as_f64);
+    Some(Seen {
+        price: kept[0].as_f64()?,
+        decimals: kept[1].as_u64()? as usize,
+        change: kept[2].as_f64()?,
+        cap: kept[3].as_f64(),
+        traded: kept[4].as_f64(),
+        spark: spark.collect::<Option<_>>()?,
+    })
+}
+
 pub struct Markets {
     category: Category,
     /// Its region's code: one of `library::regions(category)`.
@@ -113,6 +138,10 @@ pub struct Markets {
     /// The map's tile selected, by rank.
     tile: usize,
     seen: HashMap<&'static str, Seen>,
+    /// The tab it last looked for what was kept of, and when what's shown was kept, until more
+    /// comes.
+    looked: Option<(Category, &'static str)>,
+    kept: Option<i64>,
     /// When each was asked for, with its size or without.
     asked: HashMap<(&'static str, bool), Instant>,
     answer: Option<Receiver<Vec<(&'static str, Seen)>>>,
@@ -145,6 +174,8 @@ impl Markets {
             list: List::default(),
             tile: 0,
             seen: HashMap::new(),
+            looked: None,
+            kept: None,
             asked: HashMap::new(),
             answer: None,
             yahoo: Default::default(),
@@ -344,7 +375,7 @@ impl Markets {
                     for (symbol, seen) in found {
                         self.seen.entry(symbol).or_default().update(seen);
                     }
-                    changed = true;
+                    (changed, self.kept) = (true, None);
                 }
                 Err(TryRecvError::Empty) => return changed,
                 Err(TryRecvError::Disconnected) => {
@@ -499,7 +530,39 @@ impl View for Markets {
     }
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
-        let mut changed = self.take();
+        let came = self.take();
+        let mut changed = came;
+        // What a tab of the library had is kept, to open on.
+        let tab = (self.find.trim().is_empty()).then_some((self.category, self.region));
+        let name =
+            |(category, region): (Category, &str)| format!("markets+{}+{region}", category.key());
+        if let Some(tab) = tab
+            && self.looked != Some(tab)
+        {
+            self.looked = Some(tab);
+            if let Some((at, kept)) = kept(shared, &name(tab)) {
+                let mut more = false;
+                for market in self.markets() {
+                    if !self.seen.contains_key(market.symbol)
+                        && let Some(seen) = from_json(&kept[market.symbol])
+                    {
+                        self.seen.insert(market.symbol, seen);
+                        more = true;
+                    }
+                }
+                if more {
+                    (changed, self.kept) = (true, Some(at));
+                }
+            }
+        }
+        if came && let Some(tab) = tab {
+            let kept: serde_json::Map<String, Value> = (self.markets().iter())
+                .filter_map(|m| Some((m.symbol.to_owned(), to_json(self.seen.get(m.symbol)?))))
+                .collect();
+            if !kept.is_empty() {
+                keep(shared, &name(tab), Value::Object(kept));
+            }
+        }
         let fetching = self.fetching.is_running();
         self.fetching.poll();
         changed |= fetching && !self.fetching.is_running();
@@ -602,6 +665,17 @@ impl View for Markets {
         if markets.is_empty() {
             return;
         }
+        // How old they are, under them, while they're those kept.
+        let body = match self.kept {
+            Some(at) if self.show != Show::Deltas => {
+                let [body, below] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                let line = Line::styled(kept_line(at, shared.offline), Style::new().fg(MUTED));
+                frame.render_widget(Paragraph::new(line), below);
+                body
+            }
+            _ => body,
+        };
         match self.show {
             Show::List => self.draw_list(frame, body, focused, &markets),
             Show::Deltas => self.draw_deltas(frame, body, focused, &markets, shared),
