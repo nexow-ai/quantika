@@ -245,6 +245,24 @@ pub fn fx_symbol(from: &str, to: &str) -> String {
     }
 }
 
+/// What the markets that Yahoo names no currency for are priced in.
+const CURRENCIES: [(&str, &str); 8] = [
+    ("^STOXX50E", "EUR"),
+    ("^990100-USD-STRD", "USD"),
+    ("^892400-USD-STRD", "USD"),
+    ("^891800-USD-STRD", "USD"),
+    ("^KS200", "KRW"),
+    ("^NKVI.OS", "JPY"),
+    ("HSTECH.HK", "HKD"),
+    ("EURRON=X", "RON"),
+];
+
+/// What `symbol` is priced in: what Yahoo `said`, or what's known where it says nothing.
+fn currency<'a>(symbol: &str, said: &'a Value) -> Option<&'a str> {
+    let known = || Some(CURRENCIES.iter().find(|(known, _)| *known == symbol)?.1);
+    said.as_str().filter(|said| !said.is_empty()).or_else(known)
+}
+
 fn get(url: &str) -> Result<Value, String> {
     crate::get(url, "Yahoo")
 }
@@ -334,8 +352,7 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
         ));
     }
     let meta = &result["meta"];
-    let currency = meta["currency"]
-        .as_str()
+    let currency = currency(symbol, &meta["currency"])
         .ok_or_else(|| format!("{symbol}: Yahoo gives no currency for it"))?;
     // London quotes in pence, Johannesburg in cents and Tel Aviv in agorot.
     let (currency, scale) = match currency {
@@ -391,6 +408,8 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
         ) else {
             continue; // A holiday, or a gap in Yahoo's data.
         };
+        // The last day of some indices has only its close, and zeros for the rest.
+        let [open, high, low] = [open, high, low].map(|x| if x == 0.0 { close } else { x });
         let ts = time * SECOND;
         if ts + length > now {
             continue; // Still forming.
@@ -1214,6 +1233,15 @@ mod tests {
         );
         let all = parse_chart(&json, "SPY", Interval::D1, 6 * DAY).unwrap();
         assert_eq!(all.bars.len(), 4, "day 4 has closed");
+        // Of an index's last day Yahoo may have only the close, and zeros.
+        let mut index = json.clone();
+        for column in ["open", "high", "low"] {
+            index["chart"]["result"][0]["indicators"]["quote"][0][column][4] = json!(0.0);
+        }
+        let last = parse_chart(&index, "^STOXX", Interval::D1, 6 * DAY)
+            .unwrap()
+            .bars[3];
+        assert_eq!([last.open, last.high, last.low], [last.close; 3]);
     }
 
     #[test]
@@ -1281,7 +1309,11 @@ mod tests {
         let err = parse_chart(&json, "NOPE", Interval::D1, 0).unwrap_err();
         assert_eq!(err, "NOPE: No data found, symbol may be delisted");
         let mut no_currency = chart(json!({}));
-        no_currency["chart"]["result"][0]["meta"]["currency"] = Value::Null;
-        assert!(parse_chart(&no_currency, "X", Interval::D1, 0).is_err());
+        for none in [Value::Null, json!("")] {
+            no_currency["chart"]["result"][0]["meta"]["currency"] = none;
+            assert!(parse_chart(&no_currency, "X", Interval::D1, 0).is_err());
+            let known = parse_chart(&no_currency, "EURRON=X", Interval::D1, 0).unwrap();
+            assert_eq!(known.instrument.currency, "RON");
+        }
     }
 }
