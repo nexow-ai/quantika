@@ -1,7 +1,7 @@
 //! The world on a globe: each country the color of its stock market's move today, and over it
 //! wars, reports read from the news, disasters, straits and travel warnings as columns as tall as
 //! each is serious, with a list of them beside. Enter charts the first market one touches, `n`
-//! shows its news and `o` its source. It turns only when asked.
+//! shows its news, `o` its source and `c` its country's page. It turns only when asked.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -50,6 +50,7 @@ const KEYS: &[Action] = &[
     ("↵ Chart", KeyCode::Enter),
     ("n News", KeyCode::Char('n')),
     ("o Source", KeyCode::Char('o')),
+    ("c Country", KeyCode::Char('c')),
     ("] Next", KeyCode::Char(']')),
     ("l Layer", KeyCode::Char('l')),
     ("m Map", KeyCode::Char('m')),
@@ -259,6 +260,18 @@ impl World {
         }
     }
 
+    /// The page of the country the event selected is in.
+    fn country(&self) -> Cmd {
+        match self.selected() {
+            None => none_yet(),
+            Some(event) if event.country.is_empty() => Cmd::Say(format!(
+                "{} is in no country: at sea, or off any border",
+                place(event)
+            )),
+            Some(event) => Cmd::Show(json!({"pane": "country", "code": event.country})),
+        }
+    }
+
     /// Shows the next layer alone, or after the last, all.
     fn next_layer(&mut self) {
         let at = self
@@ -306,6 +319,7 @@ impl View for World {
             KeyCode::Enter => return self.chart(),
             KeyCode::Char('n') => return self.news(),
             KeyCode::Char('o') => return self.source(shared.offline),
+            KeyCode::Char('c') => return self.country(),
             code => {
                 self.camera.on_key(code, &self.globe, &shared.tx);
             }
@@ -657,6 +671,7 @@ mod tests {
             json!({"pane": "browser", "url": "https://example.com/hormuz"})
         );
         assert!(matches!(world.source(true), Cmd::Say(_)), "not offline");
+        assert!(matches!(world.country(), Cmd::Say(_)), "Hormuz is at sea");
         world.next_layer();
         assert_eq!(world.layer, Some(Layer::Warnings));
         assert!(world.shown.is_empty(), "no warnings came");
@@ -664,12 +679,15 @@ mod tests {
         assert_eq!(world.layer, Some(Layer::Odds));
         let odds = geo::Event {
             symbol: "odds:KXCANAL-29".into(),
+            country: "PA",
             ..event(Layer::Odds, "Canal", 0.5)
         };
         came(&mut world, Layer::Odds, vec![odds]);
         let charted =
             |cmd: Cmd| matches!(cmd, Cmd::Chart(symbol, None, true) if symbol == "odds:KXCANAL-29");
         assert!(charted(world.chart()), "odds chart themselves");
+        let page = json!({"pane": "country", "code": "PA"});
+        assert!(matches!(world.country(), Cmd::Show(shown) if shown == page));
         world.next_layer();
         assert_eq!(world.layer, None, "after the last, all");
         assert_eq!(world.shown.len(), 2);

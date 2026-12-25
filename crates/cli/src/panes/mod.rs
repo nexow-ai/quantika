@@ -9,6 +9,7 @@ mod browser;
 mod calendar;
 mod chart;
 mod correlation;
+mod country;
 mod data;
 mod economy;
 mod globe;
@@ -163,6 +164,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<circle cx="11" cy="13" r="8"/><path d="M3 13h16M11 5c2.400 2.200 3.500 4.900 3.500 8s-1.100 5.800-3.500 8c-2.400-2.200-3.500-4.900-3.500-8s1.100-5.800 3.500-8z"/><path d="M20 2v6" stroke-width="2.500"/>"#,
         glyph: "♁",
         open: |_, saved| Ok(Box::new(globe::World::open(saved))),
+    },
+    Kind {
+        key: "country",
+        name: "Country",
+        about: "A country's warnings, markets, odds and news",
+        icon: r#"<path d="M5 21V3"/><path d="M5 4h12l-2.500 4L17 12H5"/>"#,
+        glyph: "⚑",
+        open: |_, saved| Ok(Box::new(country::Page::open(saved))),
     },
     Kind {
         key: "signals",

@@ -83,8 +83,8 @@ long ago. Its charts share the pane, side by side when it's wide and else stacke
 
 An OPEN is a symbol, as "binance:BTCUSDT" or "SPY", which Enter charts, or a pane as saved,
 which Enter shows: {"pane": "chart", "symbol": "SPY"}, of chart, markets, surface, options,
-tape, correlation, signals, economy, calendar, globe or widget. No other pane opens from a
-frame.
+tape, correlation, signals, economy, calendar, globe, country or widget. No other pane opens
+from a frame.
 
 For example, a heatmap of returns:
 
@@ -228,7 +228,7 @@ pub enum Open {
 
 /// The panes a frame may open: those that only show data. What runs programs, trades, types or
 /// signs in, such as a terminal, a live run or the browser, is never opened from a frame.
-pub const OPENS: [&str; 11] = [
+pub const OPENS: [&str; 12] = [
     "chart",
     "markets",
     "surface",
@@ -239,6 +239,7 @@ pub const OPENS: [&str; 11] = [
     "economy",
     "calendar",
     "globe",
+    "country",
     "widget",
 ];
 
