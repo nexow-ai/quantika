@@ -11,6 +11,7 @@ mod chart;
 mod correlation;
 mod data;
 mod economy;
+mod globe;
 mod job;
 mod kwami;
 mod live;
@@ -154,6 +155,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>"#,
         glyph: "¶",
         open: |_, saved| Ok(Box::new(news::News::open(saved))),
+    },
+    Kind {
+        key: "globe",
+        name: "Globe",
+        about: "Wars, disasters, straits and markets on the Earth",
+        icon: r#"<circle cx="11" cy="13" r="8"/><path d="M3 13h16M11 5c2.400 2.200 3.500 4.900 3.500 8s-1.100 5.800-3.500 8c-2.400-2.200-3.500-4.900-3.500-8s1.100-5.800 3.500-8z"/><path d="M20 2v6" stroke-width="2.500"/>"#,
+        glyph: "♁",
+        open: |_, saved| Ok(Box::new(globe::World::open(saved))),
     },
     Kind {
         key: "signals",

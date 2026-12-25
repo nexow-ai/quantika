@@ -364,25 +364,22 @@ pub fn touches(event: &Event) -> Vec<(&'static str, Vec<&'static str>)> {
         .filter(|(place, _, _)| [event.place, event.country].contains(place) && !place.is_empty())
         .map(|(_, why, symbols)| (*why, symbols.to_vec()))
         .collect();
-    let first = |category| {
-        let mut markets = library::all()
-            .iter()
-            .filter(move |market| market.category == category);
-        markets
-            .find(|market| market.region == event.country)
-            .map(|market| market.symbol)
-    };
-    if let Some(index) = first(library::Category::Indices).filter(|_| !event.country.is_empty()) {
+    if let Some(index) = market(library::Category::Indices, event.country) {
         touched.push(("its stock market", vec![index]));
     }
     let euro = EURO.contains(&event.country).then_some("EURUSD=X");
-    if let Some(money) = first(library::Category::Forex)
-        .or(euro)
-        .filter(|_| !event.country.is_empty())
-    {
+    if let Some(money) = market(library::Category::Forex, event.country).or(euro) {
         touched.push(("its currency", vec![money]));
     }
     touched
+}
+
+/// The library's first market of `category` in the country with ISO code `country`: its stock
+/// market, or its currency.
+pub fn market(category: library::Category, country: &str) -> Option<&'static str> {
+    let mut markets = (library::all().iter()).filter(|market| market.category == category);
+    let found = markets.find(|market| market.region == country && !country.is_empty());
+    found.map(|market| market.symbol)
 }
 
 fn kept(folder: &Path, name: &str) -> PathBuf {
