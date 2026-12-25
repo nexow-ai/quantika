@@ -28,9 +28,11 @@ Every command below takes `--json`, and needs no key.
   crypto, crypto-futures, crypto-options, memes, economy) and region (US, JP, metals, binance…).
 - `quantika-cli bars SYMBOL`: any symbol's bars, from Yahoo (`SPY`, `^GSPC`, `EURUSD=X`) or a
   venue (`binance:BTCUSDT`, `hyperliquid:BTC`, `deribit:BTC-PERPETUAL`, `dex:solana:POOL`), and
-  figures as bars: `econ:US.CPI`, a country's figure, and `curve:US10Y`, a bond yield.
+  figures as bars: `econ:US.CPI`, a country's figure, and `curve:US10Y`, a bond yield. Shares'
+  are adjusted for dividends and splits: `--raw` has the prices they traded at.
 - `quantika-cli quote`, `search`, `tickers VENUE`: prices now, symbols by name, and all a venue
-  trades with funding and open interest.
+  trades with funding and open interest. Most exchanges' quotes are 10 to 20 minutes late: `time`
+  says of when, and `open` whether the market trades. `GBp` is pence, `USX` US cents.
 - `quantika-cli options SYMBOL [--expiry YYYY-MM-DD]`: an options chain with implied volatility
   and the greeks, from Yahoo, Binance or Deribit.
 - `quantika-cli economy`, `curves`, `calendar`, `news`: every country's figures, yield curves,

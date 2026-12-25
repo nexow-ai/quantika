@@ -136,7 +136,7 @@ fn post(url: &str, body: &str, from: &str) -> std::result::Result<Value, String>
 }
 
 fn curl(args: &[&str], from: &str) -> std::result::Result<Value, String> {
-    let out = curl_out(args)?;
+    let out = curl_out(&[&["--compressed"], args].concat())?;
     serde_json::from_slice(&out).map_err(|_| {
         let body = String::from_utf8_lossy(&out);
         format!(

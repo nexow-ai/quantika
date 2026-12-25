@@ -165,6 +165,15 @@ library by category and region as a list, a heat map of returns over a day to a 
 sized by market value or trading. `quote`, `search` and `tickers VENUE` give prices now, symbols by
 name, and all a venue trades with its funding and open interest.
 
+A quote says when it was the price and whether its market trades. Yahoo's come live for currencies,
+crypto and a few exchanges, and 10 to 20 minutes late for the others, with the time of the trade,
+not the time they came. They're in what each market quotes: `GBp` is pence, `ZAc` and `USX` cents.
+With `--json`, a future's quote names the contract it stands for now, `GCG27.CMX` for `GC=F`, and
+the day it expires.
+
+`quantika-cli bars SYMBOL --raw` prints a market's bars at the prices they traded at, in what it
+quotes, and with `--json` the dividends and splits since `--from`, which other bars are adjusted for.
+
 ## Options, figures, curves, the calendar and news
 
 None of these needs a key.
@@ -231,11 +240,11 @@ from where the series ends, so running it again only adds what is new.
 **Yahoo** history is fetched with `curl`. Daily and weekly series are fetched whole, from `--from`
 or the start, and **replace** what was stored: a dividend adjusts every bar before it, so stored
 history goes stale. Bars are split- and dividend-adjusted, gaps and duplicates are left out, and
-so is the bar still forming. Prices quoted in pence, cents or agorot (London, Johannesburg, Tel
-Aviv) are converted to pounds, rand and shekels. A currency's daily bar (`EURUSD=X`) closes where the
-next day opens: what Yahoo calls its close has been its price as the day starts since about 2010.
-Daily currencies fetched with v0.22.0 or before have it that way, so fetch them again. Intraday history only goes back as far as Yahoo
-keeps it:
+so is the bar still forming. Prices quoted in pence, cents, agorot or fils (London, Johannesburg,
+Chicago's grains, Tel Aviv, Kuwait) are converted to pounds, rand, dollars, shekels and dinars. A
+currency's daily bar (`EURUSD=X`) closes where the next day opens: what Yahoo calls its close has
+been its price as the day starts since about 2010. Daily currencies fetched with v0.22.0 or before
+have it that way, so fetch them again. Intraday history only goes back as far as Yahoo keeps it:
 
 | Interval | How far back |
 |---|---|

@@ -259,7 +259,7 @@ Department's and Kalshi's. See
 | `bars SYMBOL [--interval 1d] [--from] [--to] [--json]` | A symbol's bars from any venue, printed and not stored: what a widget's program reads |
 | `library [CATEGORY] [--region R] [--find TEXT] [--json]` | The markets Quantika knows, by category and region; `library check` says which don't answer |
 | `tickers VENUE [--json]` | All a venue trades, the busiest first, with funding and open interest for perpetuals |
-| `quote SYMBOL… [--json]`, `search [TEXT] [--region R] [--json]` | Where Yahoo's symbols are now; symbols by name, or those trending in a country |
+| `quote SYMBOL… [--json]`, `search [TEXT] [--region R] [--json]` | Where Yahoo's symbols are now, when that was and whether they trade; symbols by name, or those trending in a country |
 | `options SYMBOL [--expiry YYYY-MM-DD] [--json]` | An options chain's expiries, or with `--expiry` its contracts with implied volatility and Greeks |
 | `economy [COUNTRY…] [--json]`, `curves [COUNTRY] [--json]` | Every country's latest figures; government bond yields by maturity |
 | `calendar [--impact low\|medium\|high] [--region R] [--json]` | This week's economic releases, times in UTC |
@@ -334,6 +334,7 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 | [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, the symbols, the library of markets, options, figures, curves, the calendar and news, what `fetch` does per source |
 | [Strategies](./docs/strategies.md) | Writing one, registering it, its indicators, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
 | [Live trading](./docs/live.md) | Testnet, paper and mainnet; keys and a project's connections; bots; OANDA practice and live accounts and the `oanda` command; replaying a run's ticks; the live daemon and its socket |
+| [Roadmap](./docs/roadmap.md) | From virtual accounts that trade every market to one margin account over real ones: the stages, the licences, best execution, agents' limits |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Branches, Conventional Commits, the test lanes, CI, releases |
 | [SECURITY.md](./SECURITY.md) | Reporting a vulnerability, and handling exchange keys |
 | [CHANGELOG.md](./CHANGELOG.md) | Every version, generated from the commit history |
