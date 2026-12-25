@@ -6,11 +6,15 @@
 //! Where Polymarket is blocked, as from some countries and networks, only its list of markets
 //! answers, not their prices: its slugs don't chart there, and Kalshi's tickers still do.
 
+use std::collections::HashMap;
+use std::thread;
+use std::time::Duration;
+
 use quantika_core::time::{MINUTE, SECOND, now, parse_rfc3339};
 use quantika_core::{
     AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty, Ts, resample,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::curves::flat;
 use crate::{History, get, made_of, rows};
@@ -23,6 +27,15 @@ const CLOB: &str = "https://clob.polymarket.com";
 
 /// The most candles, or points, asked for in one request: Kalshi answers no more.
 const MOST: i64 = 5000;
+
+/// Kalshi's kinds of question never put on the map, though they name a country: games and shows.
+const NOT: [&str; 2] = ["Sports", "Entertainment"];
+
+/// Pages of Kalshi's open events looked through at most, of 200 each.
+const PAGES: usize = 60;
+
+/// How long between two requests to Kalshi when going through all it has: it turns away more.
+const PACE: Duration = Duration::from_millis(300);
 
 /// `name`'s `interval` bars that opened in `from..to`: a Kalshi ticker's or a Polymarket slug's.
 pub fn history(name: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
@@ -187,10 +200,95 @@ fn polymarket_bars(json: &Value, step: Ts) -> Vec<Bar> {
     resample(&points, step)
 }
 
+/// Kalshi's open questions that `country` finds a country in, but for games and shows: of each
+/// country, the `each` changed last that are traded, each with its most traded answer. As JSON, a
+/// list of objects with `title`, `answer`, `chance` from 0 to 1, `ticker`, `series`, `volume`,
+/// the contracts traded over all its answers, and `at`, when it last changed, in RFC 3339. Asked
+/// slowly, as all of Kalshi's questions are gone through to find them.
+pub(crate) fn questions(
+    country: impl Fn(&str) -> Option<&'static str>,
+    each: usize,
+) -> Result<String, String> {
+    let mut found = Vec::new();
+    let mut cursor = String::new();
+    for page in 0..PAGES {
+        if page > 0 {
+            thread::sleep(PACE);
+        }
+        let url = format!("{KALSHI}/events?status=open&limit=200&cursor={cursor}");
+        let json = kalshi_get(&url)?;
+        for event in rows(&json["events"]) {
+            let about = event["category"].as_str().unwrap_or_default();
+            let title = event["title"].as_str().unwrap_or_default();
+            if let Some(code) = country(title).filter(|_| !NOT.contains(&about)) {
+                found.push((code, event.clone()));
+            }
+        }
+        cursor = json["cursor"].as_str().unwrap_or_default().to_owned();
+        if cursor.is_empty() {
+            break;
+        }
+    }
+    let mut asked = Vec::new();
+    for event in latest(found, each) {
+        thread::sleep(PACE);
+        let (Some(ticker), Some(title)) = (event["event_ticker"].as_str(), event["title"].as_str())
+        else {
+            continue;
+        };
+        let Ok(markets) = kalshi_get(&format!("{KALSHI}/markets?event_ticker={ticker}")) else {
+            continue;
+        };
+        let traded = |market: &Value| number(&market["volume_fp"]).unwrap_or(0.0);
+        let markets = rows(&markets["markets"]);
+        let volume: f64 = markets.iter().map(traded).sum();
+        let most = (markets.iter())
+            .filter_map(|market| Some((traded(market), chance(market)?, market)))
+            .max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        if let Some((_, chance, market)) = most.filter(|_| volume > 0.0) {
+            asked.push(json!({
+                "title": title,
+                "answer": market["yes_sub_title"].as_str().unwrap_or_default(),
+                "chance": chance,
+                "ticker": market["ticker"],
+                "series": event["series_ticker"],
+                "volume": volume,
+                "at": market["updated_time"],
+            }));
+        }
+    }
+    Ok(Value::Array(asked).to_string())
+}
+
+/// Of the events `found`, each with its country's code, the `each` of each country that changed
+/// last, the last first.
+fn latest(mut found: Vec<(&str, Value)>, each: usize) -> Vec<Value> {
+    let changed = |event: &Value| event["last_updated_ts"].as_str().and_then(parse_rfc3339);
+    found.sort_by_key(|(_, event)| std::cmp::Reverse(changed(event)));
+    let mut taken: HashMap<&str, usize> = HashMap::new();
+    let mut take = |code| {
+        let taken = taken.entry(code).or_default();
+        *taken += 1;
+        *taken <= each
+    };
+    (found.into_iter())
+        .filter_map(|(code, event)| take(code).then_some(event))
+        .collect()
+}
+
+/// A Kalshi market's chance, from 0 to 1: its last price, or where nothing traded, between its
+/// best bid and ask.
+fn chance(market: &Value) -> Option<f64> {
+    let last = number(&market["last_price_dollars"]).filter(|last| *last > 0.0);
+    let between =
+        || Some((number(&market["yes_bid_dollars"])? + number(&market["yes_ask_dollars"])?) / 2.0);
+    last.or_else(between)
+        .filter(|chance| (0.0..=1.0).contains(chance))
+}
+
 #[cfg(test)]
 mod tests {
     use quantika_core::time::HOUR;
-    use serde_json::json;
 
     use super::*;
 
@@ -240,5 +338,31 @@ mod tests {
             ]
         );
         assert_eq!(spans(5, 5, MINUTE).count(), 0);
+    }
+
+    #[test]
+    fn of_each_country_only_those_changed_last_are_asked_of() {
+        let event = |ticker: &str, at: &str| json!({"event_ticker": ticker, "last_updated_ts": at});
+        let found = vec![
+            ("MX", event("MX-OLD", "2026-11-30T23:22:10.994921Z")),
+            ("MX", event("MX-NEW", "2026-12-23T15:57:27.510066Z")),
+            ("GB", event("GB", "2026-12-01T00:00:00Z")),
+            ("MX", event("MX-MID", "2026-12-20T00:00:00Z")),
+        ];
+        let tickers: Vec<_> = (latest(found, 2).iter())
+            .map(|event| event["event_ticker"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(tickers, ["MX-NEW", "MX-MID", "GB"]);
+    }
+
+    #[test]
+    fn a_market_s_chance_is_its_last_price_or_between_bid_and_ask() {
+        let traded = json!({"last_price_dollars": "0.0700", "yes_bid_dollars": "0.0300"});
+        assert_eq!(chance(&traded), Some(0.07));
+        let quoted = json!({"last_price_dollars": "0.0000", "yes_bid_dollars": "0.0100",
+            "yes_ask_dollars": "0.0600"});
+        let between = chance(&quoted).unwrap();
+        assert!((between - 0.035).abs() < 1e-12, "{between}");
+        assert_eq!(chance(&json!({"last_price_dollars": "0.0000"})), None);
     }
 }

@@ -1,7 +1,8 @@
 //! Where in the world things happen, keyless: wars (UCDP), reports read by machine from the
 //! news (GDELT), disasters (GDACS), traffic through the straits (IMF PortWatch) and travel
-//! warnings (the US State Department). Each event is placed, dated by when it happened, and
-//! credited, with the markets its place touches: an exposure, never a forecast.
+//! warnings (the US State Department), and the odds of questions that name a country (Kalshi).
+//! Each event is placed, dated by when it happened, and credited, with the markets its place
+//! touches: an exposure, never a forecast.
 //!
 //! Each source's last good copy is kept in `world/` of the shared data, so it's there offline
 //! and on a second start, and one source failing takes no other with it.
@@ -26,15 +27,17 @@ pub enum Layer {
     Disasters,
     Straits,
     Warnings,
+    Odds,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 5] = [
+    pub const ALL: [Layer; 6] = [
         Layer::War,
         Layer::Reports,
         Layer::Disasters,
         Layer::Straits,
         Layer::Warnings,
+        Layer::Odds,
     ];
 
     pub fn key(self) -> &'static str {
@@ -44,6 +47,7 @@ impl Layer {
             Layer::Disasters => "disasters",
             Layer::Straits => "straits",
             Layer::Warnings => "warnings",
+            Layer::Odds => "odds",
         }
     }
 
@@ -58,6 +62,7 @@ impl Layer {
             Layer::Disasters => "Disasters",
             Layer::Straits => "Straits, ships a day",
             Layer::Warnings => "Travel warnings",
+            Layer::Odds => "Odds of what's asked of a country",
         }
     }
 
@@ -69,6 +74,7 @@ impl Layer {
             Layer::Disasters => "GDACS, the European Commission and the United Nations",
             Layer::Straits => "IMF PortWatch",
             Layer::Warnings => "US Department of State",
+            Layer::Odds => "Kalshi",
         }
     }
 
@@ -78,7 +84,7 @@ impl Layer {
             Layer::War | Layer::Warnings => Duration::from_secs(24 * 3600),
             Layer::Reports => Duration::from_secs(15 * 60),
             Layer::Disasters => Duration::from_secs(10 * 60),
-            Layer::Straits => Duration::from_secs(6 * 3600),
+            Layer::Straits | Layer::Odds => Duration::from_secs(6 * 3600),
         }
     }
 }
@@ -98,6 +104,8 @@ pub struct Event {
     /// How serious it is, from 0 to 1, by its layer's own measure.
     pub level: f64,
     pub link: String,
+    /// What charts it, where it's a price of its own, as odds are: else "".
+    pub symbol: String,
 }
 
 /// The events of `layer`, the most serious first: from the copy kept if it's young enough, else
@@ -110,6 +118,7 @@ pub fn events(layer: Layer) -> Result<Vec<Event>, String> {
         Layer::Disasters => disasters(&folder)?,
         Layer::Straits => straits(&folder, now())?,
         Layer::Warnings => warnings(&folder)?,
+        Layer::Odds => odds(&folder)?,
     };
     for event in &mut events {
         if event.place.is_empty() {
@@ -188,6 +197,53 @@ pub fn countries() -> &'static [Country] {
 /// The country with ISO code `code`.
 pub fn country(code: &str) -> Option<&'static Country> {
     (!code.is_empty()).then(|| countries().iter().find(|country| country.code == code))?
+}
+
+/// Names a question may give a country beside its own, and those of US states a country shares,
+/// which are no country's.
+const CALLED: [(&str, &str); 22] = [
+    ("Russia", "RU"),
+    ("South Korea", "KR"),
+    ("North Korea", "KP"),
+    ("Laos", "LA"),
+    ("Czechia", "CZ"),
+    ("Ivory Coast", "CI"),
+    ("Türkiye", "TR"),
+    ("Gaza", "PS"),
+    ("UK", "GB"),
+    ("U.K.", "GB"),
+    ("Britain", "GB"),
+    ("England", "GB"),
+    ("Scotland", "GB"),
+    ("Wales", "GB"),
+    ("Northern Ireland", "GB"),
+    ("New South Wales", "AU"),
+    ("US", "US"),
+    ("U.S.", "US"),
+    ("USA", "US"),
+    ("America", "US"),
+    ("New Mexico", ""),
+    ("Georgia", ""),
+];
+
+/// The country `text` names first, as a word: of two names there, the one that starts first, and
+/// of two that start there, the longer, so New Mexico is no Mexico.
+fn country_named(text: &str) -> Option<&'static Country> {
+    let at = |name: &str| {
+        let word = |&(at, _): &(usize, &str)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + name.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        };
+        text.match_indices(name).find(word).map(|(at, _)| at)
+    };
+    let names = (countries().iter())
+        .map(|country| (country.name, country.code))
+        .chain(CALLED);
+    let (_, _, code) = names
+        .filter_map(|(name, code)| Some((at(name)?, std::cmp::Reverse(name.len()), code)))
+        .min()?;
+    country(code)
 }
 
 /// The country a place is in, or for one off a coast, the one within about 100 km.
@@ -544,6 +600,7 @@ fn war_events(text: &str) -> Vec<Event> {
                 thousands(place.deaths)
             ),
             level: ((place.deaths as f64).log10() / 3.0).clamp(0.0, 1.0),
+            symbol: String::new(),
             link: format!("https://ucdp.uu.se/country/{}", place.id),
         }
     };
@@ -752,6 +809,7 @@ fn report_events(kept: &[String], fighting: &HashSet<&str>) -> Vec<Event> {
             place: "",
             title,
             level: (seen.sites.len() as f64 / 10.0).min(1.0),
+            symbol: String::new(),
             link: link.to_owned(),
         })
     };
@@ -844,6 +902,7 @@ fn disaster_events(json: &Value) -> Vec<Event> {
                 Some("Orange") => 0.6,
                 _ => 0.3,
             },
+            symbol: String::new(),
             link: about["url"]["report"]
                 .as_str()
                 .unwrap_or_default()
@@ -933,6 +992,7 @@ fn strait_events(json: &Value) -> Vec<Event> {
             level: before
                 .filter(|before| *before > 0.0)
                 .map_or(0.0, |before| (1.0 - now / before).clamp(0.0, 1.0)),
+            symbol: String::new(),
             link: "https://portwatch.imf.org".to_owned(),
         })
     };
@@ -980,6 +1040,7 @@ fn warning_events(json: &Value) -> Vec<Event> {
             place: "",
             title: title.to_owned(),
             level: ((level - 1.0) / 3.0).clamp(0.0, 1.0),
+            symbol: String::new(),
             link: advice["Link"].as_str().unwrap_or_default().to_owned(),
         })
     };
@@ -988,6 +1049,59 @@ fn warning_events(json: &Value) -> Vec<Event> {
         .flatten()
         .filter_map(event)
         .collect()
+}
+
+/// At most so many questions put on a country: those changed last.
+const ASKED: usize = 2;
+
+fn odds(folder: &Path) -> Result<Vec<Event>, String> {
+    let named = |title: &str| country_named(title).map(|country| country.code);
+    let fetch = || crate::odds::questions(named, ASKED);
+    let readable = |text: &str| json_list(text, "", "Kalshi");
+    let text = cached(
+        &kept(folder, "odds.json"),
+        Layer::Odds.every(),
+        fetch,
+        readable,
+    )?;
+    Ok(odds_events(
+        &serde_json::from_str(&text).unwrap_or_default(),
+    ))
+}
+
+/// Each question's odds on the country it names, as high as it's traded: the most traded's, 1,
+/// and on a log scale down from it.
+fn odds_events(json: &Value) -> Vec<Event> {
+    let traded = |question: &Value| question["volume"].as_f64().unwrap_or(0.0).max(0.0).ln_1p();
+    let asked = json.as_array().map_or(&[][..], Vec::as_slice);
+    let most = asked.iter().map(traded).fold(0.0, f64::max);
+    let event = |question: &Value| {
+        let title = question["title"].as_str()?;
+        let country = country_named(title)?;
+        let chance = question["chance"].as_f64()?;
+        let (ticker, series) = (question["ticker"].as_str()?, question["series"].as_str()?);
+        let title = match question["answer"].as_str().unwrap_or_default() {
+            "" | "Yes" => format!("{title} {:.0}%", chance * 100.0),
+            answer => format!("{title} {answer}: {:.0}%", chance * 100.0),
+        };
+        Some(Event {
+            layer: Layer::Odds,
+            at: question["at"].as_str().and_then(parse_rfc3339)?,
+            lat: country.lat,
+            lon: country.lon,
+            country: country.code,
+            place: "",
+            title,
+            level: if most > 0.0 {
+                traded(question) / most
+            } else {
+                0.0
+            },
+            link: format!("https://kalshi.com/markets/{}", series.to_lowercase()),
+            symbol: format!("{}:{ticker}", crate::odds::VENUE),
+        })
+    };
+    asked.iter().filter_map(event).collect()
 }
 
 #[cfg(test)]
@@ -1044,6 +1158,7 @@ mod tests {
             place,
             title: String::new(),
             level: 0.0,
+            symbol: String::new(),
             link: String::new(),
         };
         let touched = touches(&event("", "Strait of Hormuz"));
@@ -1181,5 +1296,61 @@ mod tests {
         );
         let long = headline(&format!("https://x.com/{}", ["word"; 40].join("-")));
         assert!(long.len() <= 90 && long.ends_with("word"), "{long}");
+    }
+
+    #[test]
+    fn a_question_is_put_on_the_country_it_names_first() {
+        let named = |text| country_named(text).map(|country| country.code);
+        assert_eq!(
+            named("Claudia Sheinbaum out as President of Mexico?"),
+            Some("MX")
+        );
+        assert_eq!(
+            named("Who will be the next Prime Minister of the UK?"),
+            Some("GB")
+        );
+        assert_eq!(
+            named("Who will be Israel's next Leader of the Opposition?"),
+            Some("IL")
+        );
+        assert_eq!(
+            named("Will Northern Ireland announce a referendum?"),
+            Some("GB")
+        );
+        assert_eq!(
+            named("Will Niger leave ECOWAS?"),
+            Some("NE"),
+            "a word, not Nigeria's start"
+        );
+        assert_eq!(
+            named("New Mexico Senate District 4 winner?"),
+            None,
+            "a US state"
+        );
+        assert_eq!(named("Georgia House District 9 winner?"), None);
+        assert_eq!(named("Who will be named as Xi Jinping's successor?"), None);
+    }
+
+    #[test]
+    fn odds_stand_on_their_country_as_high_as_they_re_traded_and_chart_themselves() {
+        let question = |title: &str, volume: f64| {
+            serde_json::json!({"title": title, "answer": "Before Jan 1, 2028", "chance": 0.07,
+                "ticker": "KXSHEINBAUMOUT-26OCT-28JAN01", "series": "KXSHEINBAUMOUT",
+                "volume": volume, "at": "2026-12-23T17:03:33.901222Z"})
+        };
+        let asked = vec![
+            question("Claudia Sheinbaum out as President of Mexico?", 99.0),
+            question("Who will be the next Prime Minister of the UK?", 9999.0),
+            question("Who will be named as Xi Jinping's successor?", 9.0),
+        ];
+        let events = odds_events(&Value::Array(asked));
+        assert_eq!(events.len(), 2, "one names no country");
+        let mexico = &events[0];
+        let title = "Claudia Sheinbaum out as President of Mexico? Before Jan 1, 2028: 7%";
+        assert_eq!((mexico.title.as_str(), mexico.country), (title, "MX"));
+        assert!((mexico.level - 0.5).abs() < 0.01, "{}", mexico.level);
+        assert_eq!(events[1].level, 1.0, "the most traded");
+        assert_eq!(mexico.symbol, "odds:KXSHEINBAUMOUT-26OCT-28JAN01");
+        assert_eq!(mexico.link, "https://kalshi.com/markets/kxsheinbaumout");
     }
 }

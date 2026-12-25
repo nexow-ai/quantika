@@ -24,10 +24,11 @@ pub const NEWS_USAGE: &str = "news [SYMBOL] [--region R] [--find TEXT] [--json]
          The latest business headlines: the world's, a country's, a symbol's or a search's.";
 pub const CALENDAR_USAGE: &str = "calendar [--impact low|medium|high] [--region R] [--json]
          This week's economic releases and holidays, times in UTC, with their forecasts.";
-pub const WORLD_USAGE: &str = "world [war|reports|disasters|straits|warnings] [--json]
+pub const WORLD_USAGE: &str = "world [war|reports|disasters|straits|warnings|odds] [--json]
          What's happening where, keyless: wars, reports read by machine from the news,
-         disasters, ships through the straits and travel warnings, each dated, credited, and
-         with the markets its place touches: an exposure, never a forecast.";
+         disasters, ships through the straits, travel warnings and Kalshi's odds of what's
+         asked of a country, each dated, credited, and with the markets its place touches:
+         an exposure, never a forecast. Odds chart as odds:TICKER.";
 
 /// The words of `args` that aren't the options in `named`, and those options' values.
 fn options<'a, const N: usize>(
@@ -284,6 +285,7 @@ pub fn run_world(args: &[String]) -> Result<(), String> {
                 json!({"at": fmt_ts(event.at), "lat": event.lat, "lon": event.lon,
                     "country": event.country, "place": event.place, "title": event.title,
                     "level": (event.level * 100.0).round() / 100.0, "link": event.link,
+                    "symbol": (!event.symbol.is_empty()).then_some(&event.symbol),
                     "touches": touches.collect::<Vec<_>>()})
             };
             let (events, error) = match events {
@@ -321,6 +323,9 @@ fn world_text(asked: &[(Layer, Result<Vec<geo::Event>, String>)], all: bool, now
                 .flat_map(|(_, symbols)| symbols)
                 .collect();
             text += &format!("  {age:>9}  {}\n", event.title);
+            if !event.symbol.is_empty() {
+                text += &format!("             charts {}\n", event.symbol);
+            }
             if !symbols.is_empty() {
                 text += &format!("             touches {}\n", symbols.join(" "));
             }
@@ -473,6 +478,7 @@ mod tests {
             title: "Strait of Hormuz: 3.7 ships a day".into(),
             level: 0.9,
             link: String::new(),
+            symbol: String::new(),
         };
         let asked = vec![
             (Layer::Straits, Ok(vec![hormuz; 9])),

@@ -222,11 +222,15 @@ impl World {
         self.shown.get(self.camera.selected.unwrap_or(0))
     }
 
-    /// Charts the first market the event selected touches.
+    /// Charts the event selected, where it's a price of its own, as odds are: else the first
+    /// market it touches.
     fn chart(&self) -> Cmd {
         let Some(event) = self.selected() else {
             return none_yet();
         };
+        if !event.symbol.is_empty() {
+            return Cmd::Chart(event.symbol.clone(), None, true);
+        }
         let mut touched = geo::touches(event)
             .into_iter()
             .flat_map(|(_, symbols)| symbols);
@@ -489,6 +493,7 @@ fn color(layer: Layer) -> [u8; 3] {
         Layer::Disasters => [0xFF, 0xE8, 0x6E],
         Layer::Straits => [0x5E, 0xD6, 0xF0],
         Layer::Warnings => [0xC3, 0x8E, 0xFF],
+        Layer::Odds => [0x7C, 0xF2, 0xA6],
     }
 }
 
@@ -500,6 +505,7 @@ fn short(layer: Layer) -> &'static str {
         Layer::Disasters => "disasters",
         Layer::Straits => "straits",
         Layer::Warnings => "warnings",
+        Layer::Odds => "odds",
     }
 }
 
@@ -587,6 +593,7 @@ mod tests {
             title: title.into(),
             level,
             link: "https://example.com/hormuz".into(),
+            symbol: String::new(),
         }
     }
 
@@ -654,8 +661,18 @@ mod tests {
         assert_eq!(world.layer, Some(Layer::Warnings));
         assert!(world.shown.is_empty(), "no warnings came");
         world.next_layer();
+        assert_eq!(world.layer, Some(Layer::Odds));
+        let odds = geo::Event {
+            symbol: "odds:KXCANAL-29".into(),
+            ..event(Layer::Odds, "Canal", 0.5)
+        };
+        came(&mut world, Layer::Odds, vec![odds]);
+        let charted =
+            |cmd: Cmd| matches!(cmd, Cmd::Chart(symbol, None, true) if symbol == "odds:KXCANAL-29");
+        assert!(charted(world.chart()), "odds chart themselves");
+        world.next_layer();
         assert_eq!(world.layer, None, "after the last, all");
-        assert_eq!(world.shown.len(), 1);
+        assert_eq!(world.shown.len(), 2);
     }
 
     #[test]
