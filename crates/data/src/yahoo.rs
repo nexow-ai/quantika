@@ -756,6 +756,11 @@ pub struct Snapshot {
     pub year_high: Option<f64>,
     /// Its price over its last year's earnings.
     pub pe: Option<f64>,
+    /// What an option is on, or the contract a future's symbol stands for now: `GCG27.CMX` for
+    /// `GC=F`.
+    pub underlying: Option<String>,
+    /// The day it expires, UTC's midnight: ask of the contract itself, as `=F`'s can be the last's.
+    pub expires: Option<Ts>,
     /// `EQUITY`, `ETF`, `INDEX`, `CURRENCY`, `FUTURE`, `CRYPTOCURRENCY`…
     pub kind: String,
     pub exchange: String,
@@ -765,7 +770,7 @@ pub struct Snapshot {
 const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMarketTime,\
     exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
     regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,marketCap,fiftyTwoWeekLow,\
-    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName";
+    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName,underlyingSymbol,expireDate";
 
 /// What Yahoo has now of each of `symbols` it knows, in their order.
 pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
@@ -825,6 +830,8 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
                 year_low: some(row, "fiftyTwoWeekLow"),
                 year_high: some(row, "fiftyTwoWeekHigh"),
                 pe: number(row, "trailingPE"),
+                underlying: row["underlyingSymbol"].as_str().map(str::to_owned),
+                expires: row["expireDate"].as_i64().map(|at| at * SECOND),
                 kind: text(row, "quoteType"),
                 exchange: text(row, "fullExchangeName"),
             })
@@ -1046,9 +1053,14 @@ mod tests {
                 "regularMarketOpen": 2750.0, "regularMarketDayHigh": 2751.5},
             {"symbol": "^STOXX50E", "regularMarketPrice": 6257.19, "marketState": "CLOSED",
                 "regularMarketDayHigh": 0.0},
+            {"symbol": "GC=F", "regularMarketPrice": 3654.7, "currency": "USD",
+                "underlyingSymbol": "GCG27.CMX", "expireDate": 1803427200},
             {"symbol": "NOPRICE"}]}});
         let got = parse_quote(&json, 0);
-        assert_eq!(got.len(), 2);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[2].underlying.as_deref(), Some("GCG27.CMX"));
+        assert_eq!(got[2].expires, time::parse_date("2027-02-24"));
+        assert_eq!((&got[0].underlying, got[0].expires), (&None, None));
         assert_eq!(
             (got[0].at, got[0].delay, got[0].open),
             (1_798_115_700 * SECOND, 15, true)

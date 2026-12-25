@@ -168,6 +168,8 @@ name, and all a venue trades with its funding and open interest.
 A quote says when it was the price and whether its market trades. Yahoo's come live for currencies,
 crypto and a few exchanges, and 10 to 20 minutes late for the others, with the time of the trade,
 not the time they came. They're in what each market quotes: `GBp` is pence, `ZAc` and `USX` cents.
+With `--json`, a future's quote names the contract it stands for now, `GCG27.CMX` for `GC=F`, and
+the day it expires.
 
 ## Options, figures, curves, the calendar and news
 
