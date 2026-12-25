@@ -340,11 +340,16 @@ pub struct Ticker(Arc<AtomicBool>);
 
 impl Ticker {
     pub fn start(tx: &SyncSender<Event>) -> Ticker {
+        Ticker::every(tx, SPIN_FRAME)
+    }
+
+    /// Wakes the app every `period` instead.
+    pub fn every(tx: &SyncSender<Event>, period: Duration) -> Ticker {
         let on = Arc::new(AtomicBool::new(true));
         let (going, tx) = (on.clone(), tx.clone());
         thread::spawn(move || {
             while going.load(Ordering::Relaxed) && tx.send(Event::Wake).is_ok() {
-                thread::sleep(SPIN_FRAME);
+                thread::sleep(period);
             }
         });
         Ticker(on)
