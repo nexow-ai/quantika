@@ -4,6 +4,32 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.41.0](https://github.com/nexow-ai/quantika/compare/v0.40.0...v0.41.0) (2026-12-25)
+
+### Features
+
+* **cli:** a Country pane, opened from the globe with c ([14c5201](https://github.com/nexow-ai/quantika/commit/14c52019ea6aaa52fe30732d5bbcc8501b7789ee))
+* **cli:** an intelligence brief from the globe ([29196a6](https://github.com/nexow-ai/quantika/commit/29196a6d04536265365cd1f25c802448a567f0b3))
+* **cli:** the World desk shows a country's page ([0ffadd0](https://github.com/nexow-ai/quantika/commit/0ffadd005c168d21d9e5319d94bdefbb9431c407))
+* **data:** prediction markets' odds as symbols ([8c12f3c](https://github.com/nexow-ai/quantika/commit/8c12f3c46cf7017f50b02e206ada547fe84ba9f8))
+* **run:** quantika-cli country, all that's known of a country on one page ([1c6efef](https://github.com/nexow-ai/quantika/commit/1c6efefc6598b79c1af72dd31c62412a88de016b))
+* **world:** the odds of what's asked of a country, on the globe and in world ([621c645](https://github.com/nexow-ai/quantika/commit/621c6450b3594631b398c3a5142e19d057db85c1))
+
+### Bug Fixes
+
+* **data:** a war's deaths are in the country UCDP says ([19a3f9d](https://github.com/nexow-ai/quantika/commit/19a3f9d84ee307b6e5b1a05a1bf6209614473cff))
+* show each frame whole, so pictures don't blink ([9fc5263](https://github.com/nexow-ai/quantika/commit/9fc5263b33938804d1bb7a1f86d9301050d8bfb9))
+
+### Code Refactoring
+
+* **data:** a country's trade and currency, and which economy sources failed ([307a378](https://github.com/nexow-ai/quantika/commit/307a378022c4d61d88cdf8a497e0c2cfb8e051eb))
+
+### Documentation
+
+* odds symbols and the odds layer ([cea8a5f](https://github.com/nexow-ai/quantika/commit/cea8a5fe34046348aa2b6d040db233655b28c8dd))
+* the Country pane and quantika-cli country ([4e14bad](https://github.com/nexow-ai/quantika/commit/4e14bade69d96e84a209edd85d18b81ce7d26abc))
+* the globe's intelligence brief ([c0f7c0f](https://github.com/nexow-ai/quantika/commit/c0f7c0f28eed362f90f58c431f00b560f91ca77f))
+
 ## [0.41.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.41.0-dev.2...v0.41.0-dev.3) (2026-12-25)
 
 ### Bug Fixes
