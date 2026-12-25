@@ -135,7 +135,7 @@ impl SimVenue {
                 if rank != pass {
                     return true;
                 }
-                let Some(price) = fill_price(order, bar, slip) else {
+                let Some(price) = fill_price(order.side, order.kind, bar, slip) else {
                     return true;
                 };
                 fills.push(fill(order, bar.ts, price, self.fees, instrument.multiplier));
@@ -288,12 +288,12 @@ fn fill(order: &Order, ts: Ts, price: Price, fees: Fees, multiplier: i64) -> Fil
     }
 }
 
-/// Where `bar` fills `order`, if it does. A gap past a limit fills at the better open, and past
-/// a stop at the worse one.
-fn fill_price(order: &Order, bar: &Bar, slip: Price) -> Option<Price> {
-    let buy = order.side == Side::Buy;
+/// Where `bar` fills an order of `kind`, if it does. A gap past a limit fills at the better open,
+/// and past a stop at the worse one.
+pub fn fill_price(side: Side, kind: OrderKind, bar: &Bar, slip: Price) -> Option<Price> {
+    let buy = side == Side::Buy;
     let worse = |price: Price| if buy { price + slip } else { price - slip };
-    match order.kind {
+    match kind {
         OrderKind::Market => Some(worse(bar.open)),
         OrderKind::Limit(limit) if buy => match () {
             _ if bar.open <= limit => Some(bar.open),

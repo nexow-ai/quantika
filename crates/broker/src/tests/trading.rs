@@ -1,0 +1,922 @@
+//! Orders, from the moment they're sent to what they do to an account.
+
+use quantika_core::Bar;
+use quantika_core::time::{HOUR, MINUTE, SECOND, parse_rfc3339};
+use quantika_data::yahoo::Action;
+
+use super::*;
+
+/// An account open at a broker, and the time there.
+struct Desk {
+    broker: Broker,
+    account: i64,
+    now: Ts,
+}
+
+fn at(time: &str) -> Ts {
+    parse_rfc3339(&format!("2026-12-{time}:00Z")).unwrap()
+}
+
+fn p(price: f64) -> Price {
+    Price::from_f64(price)
+}
+
+fn q(qty: f64) -> Qty {
+    Qty::from_f64(qty)
+}
+
+fn buy(qty: f64) -> Order {
+    Order::new(Side::Buy, Some(q(qty)), "you")
+}
+
+fn sell(qty: f64) -> Order {
+    Order::new(Side::Sell, Some(q(qty)), "you")
+}
+
+/// All of a position that's long.
+fn sell_all() -> Order {
+    Order::new(Side::Sell, None, "you")
+}
+
+impl Desk {
+    /// An account in euros, at 1.0716 dollars each, on a Wednesday at 15:00.
+    fn open(kind: AccountKind, cash: f64) -> Desk {
+        let now = at("16T15:00");
+        let mut broker = Broker::over(Store::scratch()).unwrap();
+        let account = broker.open_account("Main", "EUR", kind, money(cash), now);
+        let account = account.unwrap().id;
+        broker.set_rates([("EUR".to_owned(), 2.0), ("USD".to_owned(), 3.65)].into());
+        let mut desk = Desk {
+            broker,
+            account,
+            now,
+        };
+        desk.see("EUR=X", 1.0 / 1.0716);
+        desk
+    }
+
+    fn margin(cash: f64) -> Desk {
+        Desk::open(AccountKind::Margin, cash)
+    }
+
+    /// A look at `symbol`, live and open, a second after the last.
+    fn see(&mut self, symbol: &str, price: f64) {
+        self.now += SECOND;
+        let look = Look {
+            price: p(price),
+            at: self.now,
+            open: true,
+            ..Look::default()
+        };
+        self.look(symbol, look);
+    }
+
+    fn look(&mut self, symbol: &str, look: Look) {
+        self.broker
+            .look(&[(symbol.to_owned(), look)], self.now)
+            .unwrap();
+    }
+
+    fn send(&mut self, symbol: &str, order: Order) -> Result<Order> {
+        let class = match symbol {
+            "BTC-USD" => AssetClass::Crypto,
+            "GC=F" => AssetClass::Future,
+            "^GSPC" => AssetClass::Index,
+            _ if symbol.ends_with("=X") => AssetClass::Fx,
+            _ => AssetClass::Equity,
+        };
+        let product = offered(symbol, class, "USD", symbol).unwrap().remove(0);
+        self.broker.place(self.account, &product, order, self.now)
+    }
+
+    fn sent(&mut self, symbol: &str, order: Order) -> Order {
+        self.send(symbol, order).unwrap()
+    }
+
+    fn refused(&mut self, symbol: &str, order: Order) -> String {
+        self.send(symbol, order).unwrap_err().to_string()
+    }
+
+    fn order(&self, order: &Order) -> Order {
+        self.broker.store().order(order.id).unwrap().unwrap()
+    }
+
+    fn dealer(&self) -> &Dealer {
+        self.broker
+            .dealers()
+            .find(|dealer| dealer.account.id == self.account)
+            .unwrap()
+    }
+
+    /// Where the orders that wait would fill, by kind.
+    fn waiting(&self) -> Vec<(Option<f64>, Option<f64>, Option<f64>)> {
+        let price = |price: Option<Price>| price.map(Price::to_f64);
+        let orders = self.dealer().orders.iter();
+        orders
+            .map(|one| (one.qty.map(Qty::to_f64), price(one.stop), price(one.limit)))
+            .collect()
+    }
+
+    fn held(&self, symbol: &str) -> f64 {
+        let products = &self.broker.world().products;
+        let held = self.dealer().book.positions();
+        held.filter(|(id, _)| products[id].symbol == symbol)
+            .map(|(_, one)| one.qty.to_f64())
+            .sum()
+    }
+
+    fn stands(&self) -> Standing {
+        self.dealer().standing(self.broker.world()).unwrap()
+    }
+
+    /// To the cent, as a float says it.
+    fn cash(&self, currency: &str) -> f64 {
+        (self.dealer().book.cash(currency).to_f64() * 100.0).round() / 100.0
+    }
+}
+
+#[test]
+fn an_order_on_a_live_market_fills_as_its_sent_at_the_price_now() {
+    let mut desk = Desk::margin(10_000.0);
+    desk.see("AAPL", 345.67);
+    let order = desk.sent("AAPL", buy(10.0));
+    assert_eq!(
+        (order.status, order.price),
+        (Status::Filled, Some(p(345.67)))
+    );
+    assert_eq!((desk.held("AAPL"), desk.cash("USD")), (10.0, -3456.70));
+    // A price that's a while old isn't the price now: the next one is.
+    desk.now += 2 * MINUTE;
+    let order = desk.sent("AAPL", sell_all());
+    assert_eq!(order.status, Status::Working);
+    desk.see("AAPL", 350.0);
+    assert_eq!(desk.order(&order).price, Some(p(350.0)));
+    assert_eq!((desk.held("AAPL"), desk.cash("USD")), (0.0, 43.30));
+    let made = desk.stands();
+    close(made.closed, money(43.30 / 1.0716), 0.001, "in euros");
+    assert_eq!(made.used, Money::ZERO);
+}
+
+#[test]
+fn on_a_late_market_an_order_waits_for_the_price_of_the_moment_it_was_sent() {
+    let mut desk = Desk::margin(10_000.0);
+    let late = |price: f64, time: &str| Look {
+        price: p(price),
+        at: at(time),
+        delay: 15 * MINUTE,
+        open: true,
+        day: None,
+    };
+    desk.now = at("16T15:15");
+    desk.look("AAPL", late(100.0, "16T15:00"));
+    let order = desk.sent("AAPL", buy(10.0));
+    assert_eq!(order.status, Status::Working);
+    for (now, price, time) in [
+        ("16T15:20", 101.0, "16T15:05"),
+        ("16T15:29", 102.0, "16T15:14"),
+    ] {
+        desk.now = at(now);
+        desk.look("AAPL", late(price, time));
+        assert_eq!(
+            desk.order(&order).status,
+            Status::Working,
+            "that was before it was sent"
+        );
+    }
+    desk.now = at("16T15:31");
+    desk.look("AAPL", late(103.0, "16T15:16"));
+    let order = desk.order(&order);
+    assert_eq!(
+        (order.price, order.done),
+        (Some(p(103.0)), Some(at("16T15:16")))
+    );
+
+    // With nothing traded since, the last price still stands, once that's sure.
+    let order = desk.sent("AAPL", sell_all());
+    desk.now = at("16T15:50");
+    desk.look("AAPL", late(103.0, "16T15:16"));
+    assert_eq!(desk.order(&order).status, Status::Working);
+    desk.now = at("16T15:51");
+    desk.look("AAPL", late(103.0, "16T15:16"));
+    assert_eq!(desk.order(&order).price, Some(p(103.0)));
+}
+
+#[test]
+fn on_a_shut_market_it_waits_for_the_next_session_and_fills_at_its_open() {
+    let mut desk = Desk::margin(10_000.0);
+    let look = |price: f64, time: &str, open: bool, day: [f64; 3]| Look {
+        price: p(price),
+        at: at(time),
+        delay: 15 * MINUTE,
+        open,
+        day: Some(day.map(p)),
+    };
+    let wednesday = [100.0, 106.0, 99.0];
+    desk.now = at("16T22:00");
+    desk.look("AAPL", look(105.0, "16T21:00", false, wednesday));
+    let order = desk.sent("AAPL", buy(10.0));
+    let over = Order {
+        until: Some(at("17T00:00")),
+        ..buy(1.0)
+    };
+    let over = desk.sent("AAPL", over);
+    // Open since 14:30, though its first price isn't here yet.
+    desk.now = at("17T14:44");
+    desk.look("AAPL", look(105.0, "16T21:00", true, wednesday));
+    assert_eq!(desk.order(&order).status, Status::Working);
+    let expired = desk.order(&over);
+    assert_eq!(
+        (expired.status, expired.done),
+        (Status::Expired, over.until)
+    );
+    desk.now = at("17T14:47");
+    desk.look("AAPL", look(111.0, "17T14:32", true, [110.0, 112.0, 109.0]));
+    assert_eq!(
+        desk.order(&order).price,
+        Some(p(110.0)),
+        "the open, not what came after"
+    );
+}
+
+#[test]
+fn a_position_has_one_stop_loss_and_one_take_profit_and_either_ends_the_other() {
+    let mut desk = Desk::margin(100_000.0);
+    desk.see("AAPL", 100.0);
+    let with = |order: Order, stop: f64, target: f64| Order {
+        stop_loss: Some(p(stop)),
+        take_profit: Some(p(target)),
+        ..order
+    };
+    desk.sent("AAPL", with(buy(10.0), 95.0, 110.0));
+    assert_eq!(
+        desk.waiting(),
+        [(None, None, Some(110.0)), (None, Some(95.0), None)]
+    );
+    // More, with others: they replace those, and are for all of it.
+    desk.sent("AAPL", with(buy(5.0), 96.0, 111.0));
+    assert_eq!(
+        desk.waiting(),
+        [(None, None, Some(111.0)), (None, Some(96.0), None)]
+    );
+    desk.see("AAPL", 97.0);
+    desk.see("AAPL", 95.5);
+    assert_eq!((desk.held("AAPL"), desk.waiting()), (0.0, vec![]));
+    let orders = desk.broker.store().orders(desk.account, true).unwrap();
+    let [.., target, stop] = &orders[..] else {
+        panic!("{orders:?}")
+    };
+    assert_eq!((stop.status, stop.price), (Status::Filled, Some(p(96.0))));
+    assert_eq!(
+        (target.status, target.reason.as_str()),
+        (Status::Cancelled, "Its position was closed")
+    );
+
+    // One's changed by placing another, and taken away by cancelling it.
+    desk.sent("AAPL", with(sell(10.0), 105.0, 80.0));
+    let back = |stop: f64| Order {
+        stop: Some(p(stop)),
+        ..Order::new(Side::Buy, None, "you")
+    };
+    let stop = desk.sent("AAPL", back(103.0));
+    assert_eq!(
+        desk.waiting(),
+        [(None, None, Some(80.0)), (None, Some(103.0), None)]
+    );
+    desk.broker.cancel(desk.account, stop.id, desk.now).unwrap();
+    assert_eq!(desk.waiting(), [(None, None, Some(80.0))]);
+    // A gap past it fills at what the market opens at.
+    desk.sent("AAPL", back(103.0));
+    desk.now += HOUR;
+    desk.see("AAPL", 104.0);
+    assert_eq!((desk.held("AAPL"), desk.waiting()), (0.0, vec![]));
+}
+
+#[test]
+fn an_order_that_closes_never_opens_the_other_way() {
+    let mut desk = Desk::margin(100_000.0);
+    desk.see("AAPL", 100.0);
+    desk.sent("AAPL", buy(10.0));
+    let limit = |qty: f64, limit: f64| Order {
+        limit: Some(p(limit)),
+        ..sell(qty)
+    };
+    let first = desk.sent("AAPL", limit(6.0, 105.0));
+    let second = desk.sent("AAPL", limit(6.0, 106.0));
+    let third = desk.sent("AAPL", limit(1.0, 107.0));
+    desk.see("AAPL", 106.0);
+    assert_eq!(desk.order(&first).status, Status::Filled);
+    assert_eq!(
+        desk.order(&second).status,
+        Status::Filled,
+        "for the 4 that were left"
+    );
+    assert_eq!(
+        (desk.held("AAPL"), desk.order(&third).status),
+        (0.0, Status::Cancelled)
+    );
+    // One for more than is held turns it round, and says so by its size.
+    desk.sent("AAPL", buy(10.0));
+    desk.sent("AAPL", sell(25.0));
+    assert_eq!(desk.held("AAPL"), -15.0);
+}
+
+#[test]
+fn one_sent_to_open_that_only_closes_by_then_leaves_no_stop_loss() {
+    let mut desk = Desk::margin(100_000.0);
+    desk.see("AAPL", 100.0);
+    let dips = Order {
+        limit: Some(p(98.0)),
+        stop_loss: Some(p(90.0)),
+        take_profit: Some(p(110.0)),
+        ..buy(5.0)
+    };
+    desk.sent("AAPL", dips);
+    desk.sent("AAPL", sell(10.0));
+    desk.see("AAPL", 97.0);
+    assert_eq!((desk.held("AAPL"), desk.waiting()), (-5.0, vec![]));
+}
+
+#[test]
+fn a_trailing_stop_is_kept_as_it_moves() {
+    let mut desk = Desk::margin(100_000.0);
+    desk.see("AAPL", 100.0);
+    desk.sent("AAPL", buy(10.0));
+    let trail = Order {
+        trail: Some(p(5.0)),
+        ..sell_all()
+    };
+    let trail = desk.sent("AAPL", trail);
+    assert_eq!(trail.stop, Some(p(95.0)), "from the price now");
+    for (price, stop) in [(108.0, 103.0), (104.0, 103.0), (109.0, 104.0)] {
+        desk.see("AAPL", price);
+        assert_eq!(desk.order(&trail).stop, Some(p(stop)));
+    }
+    desk.see("AAPL", 103.5);
+    assert_eq!(desk.order(&trail).price, Some(p(104.0)));
+}
+
+#[test]
+fn an_order_that_makes_no_sense_or_costs_too_much_is_refused_with_the_reason() {
+    let mut desk = Desk::margin(1_000.0);
+    assert!(
+        desk.refused("AAPL", buy(1.0))
+            .contains("no price for AAPL yet")
+    );
+    desk.see("AAPL", 100.0);
+    let price = |price: f64| Some(p(price));
+    for (order, why) in [
+        (buy(0.0), "How many?"),
+        (buy(-1.0), "How many?"),
+        (sell_all(), "There's no AAPL to sell"),
+        (buy(0.001), "An order is for 1 USD or more"),
+        (buy(1e14), "less than 1e15"),
+        (
+            Order {
+                stop: price(99.0),
+                ..buy(1.0)
+            },
+            "A stop to buy goes over the price, which is 100",
+        ),
+        (
+            Order {
+                stop: price(101.0),
+                ..sell(1.0)
+            },
+            "A stop to sell goes under the price",
+        ),
+        (
+            Order {
+                limit: price(-1.0),
+                ..buy(1.0)
+            },
+            "A price is over 0",
+        ),
+        (
+            Order {
+                stop_loss: price(101.0),
+                ..buy(1.0)
+            },
+            "The stop loss goes under 100, not at 101",
+        ),
+        (
+            Order {
+                take_profit: price(90.0),
+                ..buy(1.0)
+            },
+            "The take profit goes over 100, not at 90",
+        ),
+        (
+            Order {
+                stop_loss: price(99.0),
+                ..sell(1.0)
+            },
+            "The stop loss goes over 100, not at 99",
+        ),
+        (
+            Order {
+                until: Some(desk.now),
+                ..buy(1.0)
+            },
+            "That time is over",
+        ),
+        (
+            buy(30.0),
+            "Needs 1,399.78 EUR of margin and 1,000.00 EUR is free: you can buy 21",
+        ),
+        (sell(30.0), "you can sell 21"),
+    ] {
+        let said = desk.refused("AAPL", order);
+        assert!(said.contains(why), "{said:?} isn't {why:?}");
+    }
+    assert_eq!(desk.broker.store().orders(desk.account, true).unwrap(), []);
+    // One that waits holds its margin; one that closes needs none, however little is left.
+    desk.sent("AAPL", buy(15.0));
+    let waits = Order {
+        limit: price(90.0),
+        ..buy(5.0)
+    };
+    desk.sent("AAPL", waits);
+    close(
+        desk.stands().reserved,
+        money(5.0 * 45.0 / 1.0716),
+        0.001,
+        "held for it",
+    );
+    let said = desk.refused("AAPL", buy(5.0));
+    assert!(said.contains("90.15 EUR is free: you can buy 1"), "{said}");
+    // To turn it round takes only what the other side is more.
+    let said = desk.refused("AAPL", sell(40.0));
+    assert!(said.contains("you can sell 31"), "{said}");
+    assert_eq!(desk.sent("AAPL", sell(31.0)).status, Status::Filled);
+}
+
+#[test]
+fn an_order_that_cant_be_paid_for_once_its_reached_is_rejected() {
+    let mut desk = Desk::margin(1_000.0);
+    desk.see("AAPL", 100.0);
+    desk.see("BTC-USD", 1_000.0);
+    let rises = Order {
+        stop: Some(p(110.0)),
+        ..buy(9.0)
+    };
+    let rises = desk.sent("AAPL", rises);
+    desk.sent("BTC-USD", buy(1.0));
+    desk.see("BTC-USD", 850.0);
+    desk.see("AAPL", 111.0);
+    let order = desk.order(&rises);
+    assert_eq!(order.status, Status::Rejected);
+    assert!(
+        order.reason.starts_with("Needs 466.13 EUR of margin and"),
+        "{}",
+        order.reason
+    );
+    assert_eq!((desk.held("AAPL"), desk.waiting()), (0.0, vec![]));
+}
+
+#[test]
+fn a_cash_account_owns_what_it_buys_and_owes_nothing() {
+    let mut desk = Desk::open(AccountKind::Cash, 1_000.0);
+    desk.see("AAPL", 100.0);
+    desk.see("^GSPC", 7_430.0);
+    assert!(
+        desk.refused("^GSPC", buy(0.01))
+            .contains("nobody owns a CFD")
+    );
+    assert!(
+        desk.refused("EUR=X", buy(1.0))
+            .contains("nobody owns a pair")
+    );
+    assert!(
+        desk.refused("AAPL", sell(1.0))
+            .contains("only sells what it has: 0 AAPL")
+    );
+    let said = desk.refused("AAPL", buy(11.0));
+    assert_eq!(
+        said,
+        "Costs 1,026.50 EUR and 1,000.00 EUR is there: you can buy 10"
+    );
+    // Its euros are converted for it.
+    desk.sent("AAPL", buy(10.0));
+    assert_eq!((desk.cash("USD"), desk.cash("EUR")), (0.0, 66.82));
+    desk.sent("AAPL", sell(4.0));
+    assert_eq!(desk.cash("USD"), 400.0);
+    let usd = |desk: &mut Desk, amount: f64| {
+        desk.broker
+            .convert(desk.account, ("USD", "EUR"), money(amount), desk.now)
+    };
+    let said = usd(&mut desk, 401.0).unwrap_err().to_string();
+    assert_eq!(said, "There's 400.00 USD to convert");
+    assert_eq!(usd(&mut desk, 200.0).unwrap(), money(186.64));
+    let mut pay = |amount: f64| desk.broker.deposit(desk.account, money(amount), desk.now);
+    assert_eq!(
+        pay(-300.0).unwrap_err().to_string(),
+        "253.46 EUR can be taken out"
+    );
+    pay(-253.46).unwrap();
+    assert_eq!(
+        (desk.cash("EUR"), desk.stands().borrowed.0),
+        (0.0, Money::ZERO)
+    );
+}
+
+#[test]
+fn an_account_out_of_margin_is_closed_one_position_at_a_time_and_never_owes_the_broker() {
+    let mut desk = Desk::margin(10_000.0);
+    desk.see("^GSPC", 7_000.0);
+    desk.see("GC=F", 3_600.0);
+    desk.sent("^GSPC", buy(20.0));
+    desk.sent("GC=F", buy(5.0));
+    desk.see("^GSPC", 6_700.0);
+    assert!(desk.stands().free() < Money::ZERO, "a margin call");
+    assert_eq!(desk.held("^GSPC"), 20.0);
+    assert!(desk.refused("GC=F", buy(1.0)).contains("0.00 EUR is free"));
+    desk.see("^GSPC", 6_640.0);
+    assert_eq!((desk.held("^GSPC"), desk.held("GC=F")), (0.0, 5.0));
+    let orders = desk.broker.store().orders(desk.account, true).unwrap();
+    let closed = orders.last().unwrap();
+    assert_eq!(
+        (closed.who.as_str(), closed.reason.as_str()),
+        ("broker", "Its margin ran out")
+    );
+    assert!(desk.stands().level().unwrap() > 1.0);
+
+    // Gold opens so low on Monday that the account is worth less than nothing.
+    let waits = Order {
+        limit: Some(p(6_000.0)),
+        ..buy(0.1)
+    };
+    let waits = desk.sent("^GSPC", waits);
+    desk.now += 10 * HOUR;
+    desk.see("GC=F", 2_800.0);
+    desk.see("GC=F", 2_800.0);
+    assert!(desk.broker.dealers().next().is_none(), "it ended");
+    let store = desk.broker.store();
+    assert!(store.accounts().unwrap()[0].ended.is_some());
+    assert_eq!(desk.order(&waits).status, Status::Cancelled);
+    let book = store.book(desk.account).unwrap();
+    assert_eq!(
+        (book.cash("EUR"), book.cash("USD")),
+        (Money::ZERO, Money::ZERO)
+    );
+    let entries = store.entries(desk.account, 0).unwrap();
+    let last = &entries.last().unwrap().1;
+    assert_eq!(last.what, What::WriteOff);
+    assert!(last.postings[0].amount > money(300.0), "{last:?}");
+    assert!(desk.send("GC=F", buy(1.0)).is_err());
+}
+
+#[test]
+fn a_position_whose_market_is_shut_is_closed_as_it_opens() {
+    let mut desk = Desk::margin(10_000.0);
+    desk.see("^GSPC", 7_000.0);
+    desk.see("BTC-USD", 10_000.0);
+    desk.sent("^GSPC", buy(20.0));
+    desk.sent("BTC-USD", buy(0.5));
+    let shut = Look {
+        price: p(6_580.0),
+        at: desk.now + SECOND,
+        open: false,
+        ..Look::default()
+    };
+    desk.now += 2 * SECOND;
+    desk.look("^GSPC", shut);
+    // The coin made it no loss, but it's all that can be closed.
+    assert_eq!((desk.held("^GSPC"), desk.held("BTC-USD")), (20.0, 0.0));
+    desk.see("BTC-USD", 10_001.0);
+    assert_eq!(desk.held("^GSPC"), 20.0);
+    desk.see("^GSPC", 6_570.0);
+    assert_eq!(desk.held("^GSPC"), 0.0);
+}
+
+#[test]
+fn a_currency_owed_is_paid_back_once_margin_runs_out() {
+    let mut desk = Desk::margin(10_000.0);
+    let convert = |desk: &mut Desk, amount: f64| {
+        desk.broker
+            .convert(desk.account, ("EUR", "USD"), money(amount), desk.now)
+    };
+    let said = convert(&mut desk, 400_000.0).unwrap_err().to_string();
+    assert_eq!(said, "That takes 2,999.87 EUR more of margin than is free");
+    convert(&mut desk, 210_000.0).unwrap();
+    assert_eq!(desk.cash("EUR"), -200_000.0);
+    desk.see("EUR=X", 1.0 / 1.0716 * 0.96);
+    let now = desk.stands();
+    assert_eq!((now.used, now.borrowed.0), (Money::ZERO, Money::ZERO));
+    close(
+        now.equity,
+        money(10_000.0 - 210_000.0 * 0.04),
+        0.1,
+        "it lost the 4%",
+    );
+    assert_eq!(desk.cash("EUR"), 0.0);
+}
+
+/// Bars of a minute from `start`, each opening where the last closed.
+fn minutes(start: &str, closes: &[f64]) -> Vec<(Ts, Event)> {
+    let start = at(start);
+    let bar = |(i, pair): (usize, &[f64])| {
+        let ts = start + i as i64 * MINUTE;
+        let bar = Bar {
+            open: p(pair[0]),
+            high: p(pair[0].max(pair[1])),
+            low: p(pair[0].min(pair[1])),
+            ..prices::point(ts, p(pair[1]))
+        };
+        (ts + MINUTE, Event::Bar("AAPL".to_owned(), bar))
+    };
+    closes.windows(2).enumerate().map(bar).collect()
+}
+
+#[test]
+fn a_stop_loss_reached_in_the_bar_that_opened_its_position_is_taken_to_have_come_after() {
+    let mut desk = Desk::margin(10_000.0);
+    desk.see("AAPL", 101.0);
+    let dips = Order {
+        limit: Some(p(100.0)),
+        stop_loss: Some(p(98.0)),
+        take_profit: Some(p(100.5)),
+        ..buy(10.0)
+    };
+    let dips = desk.sent("AAPL", dips);
+    let bar = Bar {
+        open: p(101.0),
+        high: p(102.0),
+        low: p(97.0),
+        ..prices::point(at("16T15:01"), p(101.5))
+    };
+    let event = Event::Bar("AAPL".to_owned(), bar);
+    desk.broker.advance(&[(at("16T15:02"), event)]).unwrap();
+    assert_eq!(desk.order(&dips).price, Some(p(100.0)));
+    assert_eq!((desk.held("AAPL"), desk.waiting()), (0.0, vec![]));
+    close(
+        desk.stands().closed,
+        money(-20.0 / 1.0716),
+        0.001,
+        "2 a share",
+    );
+}
+
+#[test]
+fn looking_all_along_or_catching_up_at_once_in_parts_or_twice_is_the_same() {
+    for seed in 0..5 {
+        let mut random = Random(seed);
+        let mut price = 100.0;
+        let walk: Vec<f64> = std::iter::once(price)
+            .chain((0..400).map(|_| {
+                price = (price * (1.0 + random.around() * 0.01) * 100.0).round() / 100.0;
+                price
+            }))
+            .collect();
+        let desk = || {
+            let mut desk = Desk::margin(10_000.0);
+            desk.see("AAPL", 100.0);
+            let order = |order: Order, stop: f64, target: f64| Order {
+                stop_loss: Some(p(stop)),
+                take_profit: Some(p(target)),
+                ..order
+            };
+            let limit = |order: Order, limit: f64| Order {
+                limit: Some(p(limit)),
+                ..order
+            };
+            desk.sent("AAPL", order(limit(buy(20.0), 98.0), 95.0, 103.0));
+            desk.sent("AAPL", order(limit(buy(20.0), 94.0), 91.0, 99.0));
+            desk.sent("AAPL", limit(sell(70.0), 104.0));
+            let trail = Order {
+                trail: Some(p(2.5)),
+                ..buy(5.0)
+            };
+            desk.sent("AAPL", trail);
+            desk
+        };
+        let events = minutes("16T15:01", &walk);
+        let state = |desk: &Desk| {
+            let store = desk.broker.store();
+            let entries = store.entries(desk.account, 0).unwrap();
+            // Its own opening has the time it was opened at, to the nanosecond.
+            let fills: Vec<_> = entries
+                .into_iter()
+                .skip(1)
+                .map(|(_, entry)| entry)
+                .collect();
+            (
+                fills,
+                store.orders(desk.account, true).unwrap(),
+                desk.dealer().book.clone(),
+            )
+        };
+
+        let mut whole = desk();
+        whole.broker.advance(&events).unwrap();
+        let expected = state(&whole);
+        whole.broker.advance(&events).unwrap();
+        assert_eq!(state(&whole), expected, "twice, seed {seed}");
+
+        let mut parts = desk();
+        let half = random.below(400) as usize;
+        parts.broker.advance(&events[..half]).unwrap();
+        parts.broker.advance(&events[half..]).unwrap();
+        assert_eq!(state(&parts), expected, "in two parts, seed {seed}");
+
+        let mut live = desk();
+        for (ts, price) in events.iter().map(|(ts, _)| *ts).zip(&walk[1..]) {
+            live.now = ts;
+            let look = Look {
+                price: p(*price),
+                at: ts,
+                open: true,
+                ..Look::default()
+            };
+            live.look("AAPL", look);
+        }
+        let (fills, orders, book) = state(&live);
+        let prices = |orders: &[Order]| -> Vec<_> {
+            orders
+                .iter()
+                .map(|order| (order.status, order.price))
+                .collect()
+        };
+        assert_eq!(prices(&orders), prices(&expected.1), "live, seed {seed}");
+        assert_eq!((fills.len(), book), (expected.0.len(), expected.2.clone()));
+    }
+}
+
+#[test]
+fn a_dividend_a_split_and_a_night_come_once_and_as_they_were_held() {
+    let mut desk = Desk::margin(100_000.0);
+    desk.see("AAPL", 100.0);
+    desk.sent("AAPL", buy(100.0));
+    let stop = Order {
+        stop: Some(p(80.0)),
+        ..sell_all()
+    };
+    let stop = desk.sent("AAPL", stop);
+    let dips = Order {
+        limit: Some(p(90.0)),
+        stop_loss: Some(p(85.0)),
+        ..buy(10.0)
+    };
+    let dips = desk.sent("AAPL", dips);
+
+    let open = at("17T14:30");
+    let paid = |amount| Event::Action("AAPL".to_owned(), Action::Dividend(amount));
+    let split = Event::Action("AAPL".to_owned(), Action::Split(4, 1));
+    let night = (at("17T00:00"), Event::Night);
+    let events = [night, (open, paid(0.26)), (open, split.clone())];
+    for _ in 0..2 {
+        desk.broker.advance(&events).unwrap();
+        assert_eq!(desk.held("AAPL"), 400.0);
+        // 10,000 dollars owed, and 100,000 euros earning, for a night.
+        assert_eq!(desk.cash("USD"), -10_000.0 - 1.0 + 26.0);
+        assert_eq!(desk.cash("EUR"), 100_000.0 + 5.48);
+    }
+    assert_eq!(desk.order(&stop).stop, Some(p(20.0)));
+    let dips = desk.order(&dips);
+    let prices = (dips.qty, dips.limit, dips.stop_loss);
+    assert_eq!(prices, (Some(q(40.0)), Some(p(22.5)), Some(p(21.25))));
+    let world = desk.broker.world();
+    assert_eq!(world.marks.0["AAPL"].look.price, p(25.0));
+    // The price after it is no fall, and one heard of a day late is for who held it then.
+    desk.now = open + MINUTE;
+    desk.see("AAPL", 24.0);
+    assert_eq!(desk.held("AAPL"), 400.0);
+    desk.sent("AAPL", sell_all());
+    let before = desk.cash("USD");
+    let late = Event::Action("AAPL".to_owned(), Action::Dividend(0.1));
+    desk.broker.advance(&[(at("17T14:31"), late)]).unwrap();
+    assert_eq!(desk.cash("USD"), before, "that day's is paid already");
+
+    desk.broker.set_rates(HashMap::new());
+    let night = [(at("18T00:00"), Event::Night)];
+    let said = desk.broker.advance(&night).unwrap_err().to_string();
+    assert!(said.contains("rates"), "{said}");
+    assert_eq!(
+        desk.dealer().account.night,
+        at("17T00:00"),
+        "it's still to come"
+    );
+    let days = desk.broker.store().days(desk.account).unwrap();
+    let days: Vec<_> = days.iter().map(|(day, _)| *day).collect();
+    assert_eq!(days, [at("16T00:00"), at("17T00:00")]);
+}
+
+#[test]
+fn an_order_can_be_changed_while_it_waits() {
+    let mut desk = Desk::margin(1_000.0);
+    desk.see("AAPL", 100.0);
+    let limit = |qty: f64, limit: f64| Order {
+        limit: Some(p(limit)),
+        ..buy(qty)
+    };
+    let order = desk.sent("AAPL", limit(20.0, 90.0));
+    let change =
+        |desk: &mut Desk, new: Order| desk.broker.change(desk.account, order.id, &new, desk.now);
+    // Its own margin is free for it.
+    let changed = change(&mut desk, limit(21.0, 95.0)).unwrap();
+    assert_eq!(
+        (changed.id, changed.qty, changed.limit),
+        (order.id, Some(q(21.0)), Some(p(95.0)))
+    );
+    assert!(change(&mut desk, limit(99.0, 95.0)).is_err());
+    assert_eq!(
+        desk.waiting(),
+        [(Some(21.0), None, Some(95.0))],
+        "as it was"
+    );
+    let filled = change(&mut desk, limit(21.0, 100.0)).unwrap();
+    assert_eq!(
+        (filled.status, filled.price),
+        (Status::Filled, Some(p(100.0)))
+    );
+    assert!(change(&mut desk, limit(1.0, 90.0)).is_err());
+}
+
+/// Anything at all, on markets that move, stop and jump: what holds of any account still does.
+#[test]
+fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
+    for seed in 0..9 {
+        let mut random = Random(seed);
+        let kind = if seed % 3 == 0 {
+            AccountKind::Cash
+        } else {
+            AccountKind::Margin
+        };
+        let mut desk = Desk::open(kind, 10_000.0);
+        let mut prices = [
+            ("AAPL", 100.0),
+            ("BTC-USD", 5_000.0),
+            ("^GSPC", 7_000.0),
+            ("GC=F", 3_600.0),
+        ];
+        for (symbol, price) in prices {
+            desk.see(symbol, price);
+        }
+        for _ in 0..150 {
+            let (symbol, price) = &mut prices[random.below(4) as usize];
+            let (symbol, last) = (*symbol, *price);
+            let away = |random: &mut Random| Some(p(last * (1.0 + random.around() * 0.05)));
+            let some = |random: &mut Random| match random.below(3) {
+                0 => away(random),
+                _ => None,
+            };
+            if random.below(3) == 0 {
+                let qty = q(random.below(30_000) as f64 / last);
+                let side = if random.below(2) == 0 {
+                    Side::Buy
+                } else {
+                    Side::Sell
+                };
+                let order = Order {
+                    limit: some(&mut random),
+                    stop: some(&mut random),
+                    stop_loss: some(&mut random),
+                    take_profit: some(&mut random),
+                    ..Order::new(side, (random.below(4) > 0).then_some(qty), "you")
+                };
+                let before = desk.stands();
+                if let Ok(order) = desk.send(symbol, order) {
+                    let now = desk.stands();
+                    if order.status == Status::Filled && now.used > before.used {
+                        assert!(now.equity >= now.used, "seed {seed}: {order:?}\n{now:?}");
+                    }
+                }
+            } else {
+                let jump = if random.below(20) == 0 { 0.3 } else { 0.02 };
+                *price = (last * (1.0 + random.around() * jump)).max(1.0);
+                let price = *price;
+                desk.see(symbol, price);
+                desk.see(symbol, price);
+            }
+            if desk.broker.dealers().next().is_none() {
+                break;
+            }
+            let (dealer, now) = (desk.dealer(), desk.stands());
+            for order in dealer.orders.iter().filter(|order| order.reduce) {
+                let held = dealer.book.position(order.product).qty;
+                assert!(
+                    held.0.signum() == -order.side.sign(),
+                    "seed {seed}: {order:?}"
+                );
+            }
+            assert!(
+                now.level().is_none_or(|level| level >= CLOSE_OUT),
+                "seed {seed}: {now:?}"
+            );
+            assert!(now.equity >= Money::ZERO, "seed {seed}: {now:?}");
+            if kind == AccountKind::Cash {
+                let owes = |(_, _, has): (_, _, Money)| has < money(-0.01);
+                assert!(!dealer.book.of(Ledger::Cash).any(owes), "seed {seed}");
+                assert!(
+                    !now.lines.iter().any(|line| line.qty < Qty::ZERO),
+                    "seed {seed}"
+                );
+            }
+            let made = now.open + now.closed + now.income + now.currency;
+            close(now.equity, now.paid_in + made, 1e-4, "the results add up");
+        }
+        let kept = desk.broker.store().book(desk.account).unwrap();
+        if let Some(dealer) = desk.broker.dealers().next() {
+            assert_eq!(dealer.book, kept, "the journal says it all");
+        }
+    }
+}

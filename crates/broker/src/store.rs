@@ -6,11 +6,14 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::Path;
 use std::time::Duration;
 
-use quantika_core::{Money, Price, Qty, Ts};
+use quantika_core::time::DAY;
+use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_data::catalog::wal;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
+};
 
-use crate::{Book, CURRENCIES, Entry, Posting, Product, Result};
+use crate::{Book, CURRENCIES, Entry, Look, Mark, Marks, Order, Posting, Product, Result};
 
 named! {
     /// What an account may do.
@@ -31,8 +34,20 @@ pub struct Account {
     pub currency: String,
     pub kind: AccountKind,
     pub opened: Ts,
+    /// The last midnight that its interest was posted for.
+    pub night: Ts,
     /// When it was closed for good, by its owner or with nothing left in it.
     pub ended: Option<Ts>,
+}
+
+/// What an account was worth as a day ended, or is by now, in its currency.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Day {
+    pub equity: Money,
+    /// The least it was.
+    pub low: Money,
+    /// What had been paid in by then.
+    pub paid_in: Money,
 }
 
 const SCHEMA: &str = "
@@ -43,6 +58,7 @@ CREATE TABLE accounts (
     currency TEXT NOT NULL,
     kind TEXT NOT NULL,
     opened_at INTEGER NOT NULL,
+    night INTEGER NOT NULL,
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX accounts_open ON accounts (name COLLATE NOCASE) WHERE ended_at IS NULL;
@@ -75,6 +91,48 @@ CREATE TABLE postings (
     qty BLOB NOT NULL
 );
 CREATE INDEX postings_entry ON postings (entry_id);
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts (id),
+    product_id INTEGER NOT NULL REFERENCES products (id),
+    buy INTEGER NOT NULL,
+    qty BLOB,
+    limit_price INTEGER,
+    stop_price INTEGER,
+    trail INTEGER,
+    stop_loss INTEGER,
+    take_profit INTEGER,
+    reduce INTEGER NOT NULL,
+    until INTEGER,
+    who TEXT NOT NULL,
+    placed_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    price INTEGER,
+    done_at INTEGER
+);
+CREATE INDEX orders_account ON orders (account_id, status);
+CREATE TABLE marks (
+    symbol TEXT PRIMARY KEY,
+    price INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    delay INTEGER NOT NULL,
+    open INTEGER NOT NULL,
+    day_open INTEGER,
+    day_high INTEGER,
+    day_low INTEGER,
+    looked_at INTEGER NOT NULL,
+    doubt INTEGER
+);
+-- What each account was worth as each day ended, and the least it was.
+CREATE TABLE days (
+    account_id INTEGER NOT NULL REFERENCES accounts (id),
+    day INTEGER NOT NULL,
+    equity BLOB NOT NULL,
+    low BLOB NOT NULL,
+    paid_in BLOB NOT NULL,
+    PRIMARY KEY (account_id, day)
+);
 ";
 
 pub struct Store {
@@ -88,6 +146,10 @@ impl Store {
         let conn = Connection::open(dir.join("accounts.db"))?;
         conn.busy_timeout(Duration::from_secs(5))?;
         wal(&conn)?;
+        Store::on(conn)
+    }
+
+    fn on(conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "foreign_keys", true)?;
         let store = Store { conn };
         store.write(|store| {
@@ -102,12 +164,24 @@ impl Store {
         Ok(store)
     }
 
+    /// Accounts that are gone with it, for a test.
+    #[cfg(test)]
+    pub(crate) fn scratch() -> Store {
+        Store::on(Connection::open_in_memory().unwrap()).unwrap()
+    }
+
     /// Does `act` all at once, or if it fails none of it, with no one else writing meanwhile.
     pub fn write<T>(&self, act: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let done = act(self)?;
         tx.commit()?;
         Ok(done)
+    }
+
+    /// Reads with `act`, of one moment, whatever others write meanwhile.
+    pub fn read<T>(&self, act: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+        let _tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
+        act(self)
     }
 
     /// Opens an account called `name` with `cash` in it.
@@ -133,12 +207,13 @@ impl Store {
             if store.account(name)?.is_some() {
                 return Err(format!("there's an account called {name} already").into());
             }
+            let night = now.div_euclid(DAY) * DAY;
             let random = RandomState::new().build_hasher().finish();
             let number = format!("QK-{:04}-{:04}", random % 10_000, random / 10_000 % 10_000);
             store.conn.execute(
-                "INSERT INTO accounts (number, name, currency, kind, opened_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![number, name, currency, kind, now],
+                "INSERT INTO accounts (number, name, currency, kind, opened_at, night)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![number, name, currency, kind, now, night],
             )?;
             let account = Account {
                 id: store.conn.last_insert_rowid(),
@@ -147,6 +222,7 @@ impl Store {
                 currency: currency.to_owned(),
                 kind,
                 opened: now,
+                night,
                 ended: None,
             };
             let deposit = Entry::deposit(now, currency, cash);
@@ -168,7 +244,7 @@ impl Store {
 
     fn accounts_where(&self, filter: &str, given: &str) -> Result<Vec<Account>> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT id, number, name, currency, kind, opened_at, ended_at, ?1 FROM accounts
+            "SELECT id, number, name, currency, kind, opened_at, night, ended_at, ?1 FROM accounts
              WHERE {filter}"
         ))?;
         let rows = statement.query_map([given], |row| {
@@ -179,7 +255,8 @@ impl Store {
                 currency: row.get(3)?,
                 kind: row.get(4)?,
                 opened: row.get(5)?,
-                ended: row.get(6)?,
+                night: row.get(6)?,
+                ended: row.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -231,9 +308,9 @@ impl Store {
             .map_err(Into::into)
     }
 
-    /// Adds `entry` to `account` and to its `book`. Returns whether it did: one with the key of
-    /// another that's there already is that one, and changes nothing.
-    pub fn post(&self, account: i64, book: &mut Book, entry: &Entry) -> Result<bool> {
+    /// Adds `entry` to `account` and to its `book`, and returns its id. None if one with its key is
+    /// there already: it's that one, and changes nothing.
+    pub fn post(&self, account: i64, book: &mut Book, entry: &Entry) -> Result<Option<i64>> {
         let id: Option<i64> = (self.conn)
             .prepare_cached(
                 "INSERT INTO entries (account_id, ts, what, product_id, order_id, price, key)
@@ -254,7 +331,7 @@ impl Store {
             )
             .optional()?;
         let Some(id) = id else {
-            return Ok(false);
+            return Ok(None);
         };
         book.apply(entry)?;
         let mut insert =
@@ -269,7 +346,7 @@ impl Store {
                 { posting.qty.0 }
             ])?;
         }
-        Ok(true)
+        Ok(Some(id))
     }
 
     /// `account`'s entries after the one with the id `after`, in the order they were posted, each
@@ -301,6 +378,182 @@ impl Store {
         Ok(entries)
     }
 
+    /// How much of `product` was held in `account` before `ts`.
+    pub(crate) fn held(&self, account: i64, product: i64, ts: Ts) -> Result<Qty> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT p.qty FROM postings p JOIN entries e ON e.id = p.entry_id
+             WHERE e.account_id = ?1 AND p.product_id = ?2 AND e.ts < ?3",
+        )?;
+        let rows = statement.query_map([account, product, ts], |row| row.get(0))?;
+        let mut held = Qty::ZERO;
+        for qty in rows {
+            held += Qty(qty?);
+        }
+        Ok(held)
+    }
+
+    /// Keeps `order`, as a new one if it has no id yet.
+    pub(crate) fn save_order(&self, order: &mut Order) -> Result<()> {
+        let raw = |price: Option<Price>| price.map(|price| price.0);
+        let id: i64 = (self.conn)
+            .prepare_cached(
+                "INSERT OR REPLACE INTO orders VALUES (nullif(?1, 0), ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                 ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) RETURNING id",
+            )?
+            .query_row(
+                params![
+                    order.id,
+                    order.account,
+                    order.product,
+                    order.side == Side::Buy,
+                    order.qty.map(|qty| qty.0),
+                    raw(order.limit),
+                    raw(order.stop),
+                    raw(order.trail),
+                    raw(order.stop_loss),
+                    raw(order.take_profit),
+                    order.reduce,
+                    order.until,
+                    order.who,
+                    order.placed,
+                    order.status,
+                    order.reason,
+                    raw(order.price),
+                    order.done
+                ],
+                |row| row.get(0),
+            )?;
+        order.id = id;
+        Ok(())
+    }
+
+    /// `account`'s orders, the oldest first: those that wait, or with `all` every one it had.
+    pub fn orders(&self, account: i64, all: bool) -> Result<Vec<Order>> {
+        self.orders_where(
+            "account_id = ?1 AND (?2 OR status = 'working')",
+            [account, all as i64],
+        )
+    }
+
+    pub fn order(&self, id: i64) -> Result<Option<Order>> {
+        Ok(self.orders_where("id = ?1", [id])?.pop())
+    }
+
+    fn orders_where(&self, filter: &str, given: impl Params) -> Result<Vec<Order>> {
+        let sql = format!("SELECT * FROM orders WHERE {filter} ORDER BY id");
+        let mut statement = self.conn.prepare_cached(&sql)?;
+        let rows = statement.query_map(given, |row| {
+            Ok(Order {
+                id: row.get(0)?,
+                account: row.get(1)?,
+                product: row.get(2)?,
+                side: if row.get(3)? { Side::Buy } else { Side::Sell },
+                qty: row.get::<_, Option<i128>>(4)?.map(Qty),
+                limit: price(row, 5)?,
+                stop: price(row, 6)?,
+                trail: price(row, 7)?,
+                stop_loss: price(row, 8)?,
+                take_profit: price(row, 9)?,
+                reduce: row.get(10)?,
+                until: row.get(11)?,
+                who: row.get(12)?,
+                placed: row.get(13)?,
+                status: row.get(14)?,
+                reason: row.get(15)?,
+                price: price(row, 16)?,
+                done: row.get(17)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn save_mark(&self, symbol: &str, mark: &Mark) -> Result<()> {
+        let look = &mark.look;
+        let day = |at: usize| look.day.map(|day| day[at].0);
+        (self.conn)
+            .prepare_cached(
+                "INSERT OR REPLACE INTO marks VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            )?
+            .execute(params![
+                symbol,
+                look.price.0,
+                look.at,
+                look.delay,
+                look.open,
+                day(0),
+                day(1),
+                day(2),
+                mark.looked,
+                mark.doubt.map(|price| price.0)
+            ])?;
+        Ok(())
+    }
+
+    pub fn marks(&self) -> Result<Marks> {
+        let mut statement = self.conn.prepare_cached("SELECT * FROM marks")?;
+        let rows = statement.query_map([], |row| {
+            let day = [price(row, 5)?, price(row, 6)?, price(row, 7)?];
+            let look = Look {
+                price: Price(row.get(1)?),
+                at: row.get(2)?,
+                delay: row.get(3)?,
+                open: row.get(4)?,
+                day: match day {
+                    [Some(open), Some(high), Some(low)] => Some([open, high, low]),
+                    _ => None,
+                },
+            };
+            let mark = Mark {
+                look,
+                looked: row.get(8)?,
+                doubt: price(row, 9)?,
+            };
+            Ok((row.get(0)?, mark))
+        })?;
+        Ok(Marks(rows.collect::<rusqlite::Result<_>>()?))
+    }
+
+    /// Notes that `account`'s interest is posted up to the midnight `night`.
+    pub(crate) fn save_night(&self, account: i64, night: Ts) -> Result<()> {
+        let sql = "UPDATE accounts SET night = ?2 WHERE id = ?1";
+        self.conn.prepare_cached(sql)?.execute([account, night])?;
+        Ok(())
+    }
+
+    /// Notes what `account` was worth on the day of `ts`, and the least it was since last noted.
+    pub(crate) fn save_day(&self, account: i64, ts: Ts, day: &Day) -> Result<()> {
+        (self.conn)
+            .prepare_cached(
+                "INSERT INTO days VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE
+                 SET equity = excluded.equity, paid_in = excluded.paid_in,
+                     low = min(low, excluded.low)",
+            )?
+            .execute(params![
+                account,
+                ts.div_euclid(DAY),
+                day.equity.0,
+                day.low.0,
+                day.paid_in.0
+            ])?;
+        Ok(())
+    }
+
+    /// What `account` was worth each day, the first one first, by the midnight it started at.
+    pub fn days(&self, account: i64) -> Result<Vec<(Ts, Day)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT day, equity, low, paid_in FROM days WHERE account_id = ?1 ORDER BY day",
+        )?;
+        let rows = statement.query_map([account], |row| {
+            let day = Day {
+                equity: Money(row.get(1)?),
+                low: Money(row.get(2)?),
+                paid_in: Money(row.get(3)?),
+            };
+            Ok((row.get::<_, i64>(0)? * DAY, day))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// What `account`'s entries add up to.
     pub fn book(&self, account: i64) -> Result<Book> {
         let mut book = Book::default();
@@ -311,13 +564,17 @@ impl Store {
     }
 }
 
+fn price(row: &Row, at: usize) -> rusqlite::Result<Option<Price>> {
+    Ok(row.get::<_, Option<i64>>(at)?.map(Price))
+}
+
 fn entry_from(row: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         ts: row.get(1)?,
         what: row.get(2)?,
         product: row.get(3)?,
         order: row.get(4)?,
-        price: row.get::<_, Option<i64>>(5)?.map(Price),
+        price: price(row, 5)?,
         key: row.get(6)?,
         postings: Vec::new(),
     })

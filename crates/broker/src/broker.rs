@@ -1,0 +1,247 @@
+//! The accounts together, over the file they're kept in: what people, agents and the markets do
+//! to them. Each act is one transaction, so any number of windows and commands can share them.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+use quantika_core::{Money, Ts};
+use quantika_data::yahoo::Action;
+
+use crate::{Account, AccountKind, Dealer, Event, Look, Order, Product, Result, Store, World};
+
+pub struct Broker {
+    store: Store,
+    dealers: BTreeMap<i64, Dealer>,
+    world: World,
+}
+
+type Dealers = BTreeMap<i64, Dealer>;
+
+fn dealer(dealers: &mut Dealers, account: i64) -> Result<&mut Dealer> {
+    Ok((dealers.get_mut(&account)).ok_or("That account isn't open")?)
+}
+
+/// Reads what others did since the last time.
+fn refresh(store: &Store, dealers: &mut Dealers, world: &mut World) -> Result<()> {
+    let open: Vec<Account> = (store.accounts()?.into_iter())
+        .filter(|account| account.ended.is_none())
+        .collect();
+    dealers.retain(|id, _| open.iter().any(|account| account.id == *id));
+    for account in open {
+        let dealer = (dealers.entry(account.id)).or_insert_with(|| Dealer::new(account.clone()));
+        dealer.account = account;
+        dealer.refresh(store)?;
+    }
+    (world.products, world.marks) = (store.products()?, store.marks()?);
+    Ok(())
+}
+
+impl Broker {
+    /// The accounts kept in `dir`.
+    pub fn open(dir: &Path) -> Result<Broker> {
+        Broker::over(Store::open(dir)?)
+    }
+
+    pub(crate) fn over(store: Store) -> Result<Broker> {
+        let mut broker = Broker {
+            store,
+            dealers: BTreeMap::new(),
+            world: World::default(),
+        };
+        broker.read()?;
+        Ok(broker)
+    }
+
+    /// Reads what others did since the last time.
+    pub fn read(&mut self) -> Result<()> {
+        let Broker {
+            store,
+            dealers,
+            world,
+        } = self;
+        store.read(|store| refresh(store, dealers, world))
+    }
+
+    /// The accounts that are open, with what they hold.
+    pub fn dealers(&self) -> impl Iterator<Item = &Dealer> {
+        self.dealers.values()
+    }
+
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    /// What's kept: every account's entries, orders and days.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Sets each central bank's rate, in percent a year, by its currency. No night is paid without.
+    pub fn set_rates(&mut self, rates: HashMap<String, f64>) {
+        self.world.rates = rates;
+    }
+
+    /// Does `act` on what's there now, all of it or, if it fails, none.
+    fn act<T>(
+        &mut self,
+        act: impl FnOnce(&Store, &mut Dealers, &mut World) -> Result<T>,
+    ) -> Result<T> {
+        let Broker {
+            store,
+            dealers,
+            world,
+        } = self;
+        let done = store.write(|store| {
+            refresh(store, dealers, world)?;
+            act(store, dealers, world)
+        });
+        match done {
+            Ok(_) => dealers.retain(|_, dealer| dealer.account.ended.is_none()),
+            Err(_) => {
+                // What's in memory went further than what's kept. If it can't be read either, the
+                // next act does.
+                dealers.clear();
+                let _ = self.read();
+            }
+        }
+        done
+    }
+
+    pub fn open_account(
+        &mut self,
+        name: &str,
+        currency: &str,
+        kind: AccountKind,
+        cash: Money,
+        now: Ts,
+    ) -> Result<Account> {
+        let account = (self.store).open_account(name, currency, kind, cash, now)?;
+        self.read()?;
+        Ok(account)
+    }
+
+    /// Ends `account` for good: it can be read, and that's all.
+    pub fn end(&mut self, account: i64, now: Ts) -> Result<()> {
+        self.act(|store, dealers, _| dealer(dealers, account)?.end(store, now))
+    }
+
+    /// Pays `amount` into `account` in its currency, or with less than zero takes it out.
+    pub fn deposit(&mut self, account: i64, amount: Money, now: Ts) -> Result<()> {
+        self.act(|store, dealers, world| {
+            dealer(dealers, account)?.deposit(store, world, amount, now)
+        })
+    }
+
+    /// Gives `amount` of a currency for as much of another as it's worth now, which it returns.
+    pub fn convert(
+        &mut self,
+        account: i64,
+        (from, to): (&str, &str),
+        amount: Money,
+        now: Ts,
+    ) -> Result<Money> {
+        self.act(|store, dealers, world| {
+            dealer(dealers, account)?.convert(store, world, (from, to), amount, now)
+        })
+    }
+
+    /// Places `order` for `product` in `account`, or says why it can't be. Returns it as it
+    /// stands: filled already, where the market is live.
+    pub fn place(
+        &mut self,
+        account: i64,
+        product: &Product,
+        order: Order,
+        now: Ts,
+    ) -> Result<Order> {
+        self.act(|store, dealers, world| {
+            let mut product = product.clone();
+            product.id = store.put_product(&product)?;
+            world.products.insert(product.id, product.clone());
+            dealer(dealers, account)?.place(store, world, &product, order, now)
+        })
+    }
+
+    /// Changes the prices, the quantity and the time of an order that waits to those of `new`.
+    pub fn change(&mut self, account: i64, order: i64, new: &Order, now: Ts) -> Result<Order> {
+        self.act(|store, dealers, world| {
+            dealer(dealers, account)?.change(store, world, order, new, now)
+        })
+    }
+
+    pub fn cancel(&mut self, account: i64, order: i64, now: Ts) -> Result<()> {
+        self.act(|store, dealers, _| dealer(dealers, account)?.cancel(store, order, now))
+    }
+
+    /// What a look at markets, each by its symbol, does to every account. Currencies come first,
+    /// as the others are worth what they say.
+    pub fn look(&mut self, looks: &[(String, Look)], now: Ts) -> Result<()> {
+        self.act(|store, dealers, world| {
+            for (symbol, look) in looks {
+                let news = world.marks.see(symbol, *look, now);
+                if let Some(mark) = world.marks.0.get(symbol) {
+                    store.save_mark(symbol, mark)?;
+                }
+                let Some((since, bar)) = news else {
+                    continue;
+                };
+                for dealer in dealers.values_mut() {
+                    dealer.bar(store, world, symbol, (since, bar.ts), &bar)?;
+                }
+            }
+            for dealer in dealers.values_mut() {
+                dealer.wait(store, world, now)?;
+                dealer.note_day(store, world, now)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What happened while nobody looked, in the order it did, to every account. Of what's known
+    /// already, nothing happens twice.
+    pub fn advance(&mut self, events: &[(Ts, Event)]) -> Result<()> {
+        let Some((last, _)) = events.last() else {
+            return Ok(());
+        };
+        self.act(|store, dealers, world| {
+            for (ts, event) in events {
+                match event {
+                    Event::Bar(symbol, bar) => {
+                        let known = world
+                            .marks
+                            .0
+                            .get(symbol)
+                            .map_or(Ts::MIN, |mark| mark.look.at);
+                        if *ts <= known {
+                            continue;
+                        }
+                        world.marks.pass(symbol, *ts, bar);
+                        for dealer in dealers.values_mut() {
+                            dealer.bar(store, world, symbol, (bar.ts, *ts), bar)?;
+                        }
+                    }
+                    Event::Action(symbol, action) => {
+                        for dealer in dealers.values_mut() {
+                            dealer.action(store, world, symbol, *ts, *action)?;
+                        }
+                        if let Action::Split(new, old) = *action {
+                            world.marks.split(symbol, *ts, (new, old));
+                        }
+                    }
+                    Event::Night => {
+                        for dealer in dealers.values_mut() {
+                            dealer.night(store, world, *ts)?;
+                        }
+                    }
+                }
+            }
+            for (symbol, mark) in &world.marks.0 {
+                store.save_mark(symbol, mark)?;
+            }
+            for dealer in dealers.values_mut() {
+                dealer.note_day(store, world, *last)?;
+            }
+            Ok(())
+        })
+    }
+}

@@ -7,41 +7,7 @@ use quantika_core::time::fmt_date;
 use quantika_core::{Money, Price, Qty, Ts};
 
 use crate::product::fx_margin;
-use crate::{Book, Entry, Kind, Ledger, Product, Result};
-
-/// The prices of a moment.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Marks {
-    /// Each product's, in what it's quoted in.
-    pub prices: HashMap<i64, Price>,
-    /// How much of each currency a dollar buys.
-    pub per_dollar: HashMap<String, f64>,
-}
-
-impl Marks {
-    /// What one of the currency `from` is worth in `to`.
-    pub fn rate(&self, from: &str, to: &str) -> Result<f64> {
-        if from == to {
-            return Ok(1.0);
-        }
-        let of = |currency: &str| match currency {
-            "USD" => Ok(1.0),
-            _ => (self.per_dollar.get(currency).copied())
-                .filter(|rate| *rate > 0.0 && rate.is_finite())
-                .ok_or_else(|| format!("no rate for {currency} yet")),
-        };
-        Ok(of(to)? / of(from)?)
-    }
-
-    pub fn convert(&self, amount: Money, from: &str, to: &str) -> Result<Money> {
-        Ok(amount * self.rate(from, to)?)
-    }
-
-    pub fn price(&self, product: &Product) -> Result<Price> {
-        let price = self.prices.get(&product.id).copied();
-        Ok(price.ok_or_else(|| format!("no price for {} yet", product.symbol))?)
-    }
-}
+use crate::{Book, Entry, Kind, Ledger, Marks, Product, Result};
 
 /// A position as it stands, its amounts in the account's currency.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +29,8 @@ pub struct Standing {
     pub equity: Money,
     /// The part of that its positions, and the currencies it owes, tie up.
     pub used: Money,
+    /// The part that the orders waiting to open more will.
+    pub reserved: Money,
     pub paid_in: Money,
     /// What it made since, each at the rates now. They and what was paid in make its equity.
     pub open: Money,
@@ -70,7 +38,10 @@ pub struct Standing {
     pub income: Money,
     pub currency: Money,
     pub lines: Vec<Line>,
-    /// What's owed in currencies beyond what's held in them, and the margin of that.
+    /// All it has in each currency, in that currency: cash, what it owns and its contracts'
+    /// results.
+    pub within: Vec<(String, Money)>,
+    /// What's owed in those where that's below zero, and the margin of it.
     pub borrowed: (Money, Money),
 }
 
@@ -80,7 +51,7 @@ pub const CLOSE_OUT: f64 = 0.5;
 impl Standing {
     /// What it can still put up for more, below zero in a margin call.
     pub fn free(&self) -> Money {
-        self.equity - self.used
+        self.equity - self.used - self.reserved
     }
 
     /// Its equity over the margin it uses: under 1 is a margin call, under [`CLOSE_OUT`] the end
@@ -95,11 +66,9 @@ impl Standing {
         if self.level().is_none_or(|level| level >= CLOSE_OUT) {
             return None;
         }
-        let owed = (self.borrowed.0 > Money::ZERO).then_some((
-            self.currency,
-            self.borrowed.1,
-            Worst::Currencies,
-        ));
+        // With nothing of its own left, it has no currency to pay another back with.
+        let owes = self.borrowed.0 > Money::ZERO && self.equity > Money::ZERO;
+        let owed = owes.then_some((self.currency, self.borrowed.1, Worst::Currencies));
         (self.lines.iter())
             .filter(|line| open(line.product))
             .map(|line| (line.result, line.margin, Worst::Position(line.product)))
@@ -127,7 +96,6 @@ pub fn standing(
     marks: &Marks,
 ) -> Result<Standing> {
     let mut now = Standing::default();
-    // All it has in each currency: cash, what it owns and its contracts' results.
     let mut within: BTreeMap<&str, Money> = BTreeMap::new();
     for (_, cash_in, amount) in book.of(Ledger::Cash) {
         *within.entry(cash_in).or_default() += amount;
@@ -170,8 +138,9 @@ pub fn standing(
         .fold(Money::ZERO, |sum, line| sum + line.result);
 
     let mut part = 0;
-    for (one, amount) in within.iter().filter(|(_, amount)| !amount.is_zero()) {
-        let worth = marks.convert(*amount, one, currency)?;
+    for (one, amount) in within.into_iter().filter(|(_, amount)| !amount.is_zero()) {
+        let worth = marks.convert(amount, one, currency)?;
+        now.within.push((one.to_owned(), amount));
         now.equity += worth;
         now.borrowed.0 += (-worth).max(Money::ZERO);
         part = part.max(fx_margin(one, currency));

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use quantika_core::num::SCALE;
 use quantika_core::{Money, Price, Qty, Ts};
 
-use crate::margin::Marks;
 use crate::{Product, Result};
 
 named! {
@@ -115,22 +114,23 @@ impl Entry {
             .post(Ledger::Capital, currency, -amount, Qty::ZERO)
     }
 
-    /// `amount` of the currency `from` for as much of `to` as it's worth.
+    /// An amount of one currency given for one of another. `why` tells it from any other between
+    /// the two.
     pub fn conversion(
-        ts: Ts,
-        (from, to): (&str, &str),
-        amount: Money,
-        marks: &Marks,
-    ) -> Result<Entry> {
-        let amount = rounded(amount, from);
-        let bought = rounded(marks.convert(amount, from, to)?, to);
-        Ok(
-            Entry::new(ts, What::Conversion, format!("conversion:{from}:{to}:{ts}"))
-                .post(Ledger::Cash, from, -amount, Qty::ZERO)
-                .post(Ledger::Exchange, from, amount, Qty::ZERO)
-                .post(Ledger::Cash, to, bought, Qty::ZERO)
-                .post(Ledger::Exchange, to, -bought, Qty::ZERO),
+        (ts, why): (Ts, &str),
+        (from, given): (&str, Money),
+        (to, taken): (&str, Money),
+    ) -> Entry {
+        let (given, taken) = (rounded(given, from), rounded(taken, to));
+        Entry::new(
+            ts,
+            What::Conversion,
+            format!("conversion:{why}:{from}:{to}"),
         )
+        .post(Ledger::Cash, from, -given, Qty::ZERO)
+        .post(Ledger::Exchange, from, given, Qty::ZERO)
+        .post(Ledger::Cash, to, taken, Qty::ZERO)
+        .post(Ledger::Exchange, to, -taken, Qty::ZERO)
     }
 
     /// `qty` of `product`, to which `position` is what's held already, bought at `price`, or
@@ -234,15 +234,19 @@ impl Entry {
     }
 }
 
-/// `amount` to the smallest coin of `currency`, halves away from zero, as ISO 4217 has them.
-pub fn rounded(amount: Money, currency: &str) -> Money {
-    let places = match currency {
+/// The decimals of `currency`, as ISO 4217 has them.
+pub fn places(currency: &str) -> usize {
+    match currency {
         "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
         | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         _ => 2,
-    };
-    let coin = i128::from(SCALE) / 10_i128.pow(places);
+    }
+}
+
+/// `amount` to the smallest coin of `currency`, halves away from zero.
+pub fn rounded(amount: Money, currency: &str) -> Money {
+    let coin = i128::from(SCALE) / 10_i128.pow(places(currency) as u32);
     let half = coin / 2 * amount.0.signum();
     Money((amount.0 + half) / coin * coin)
 }

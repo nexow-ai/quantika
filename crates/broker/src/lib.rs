@@ -3,6 +3,10 @@
 //! positions are what they add up to ([`Book`]); what it's worth, its margin and how near it is to
 //! being closed out come from those and the prices now ([`Standing`]).
 //!
+//! A [`Broker`] holds the accounts together. Orders wait in them for what the markets do, which
+//! is told in one of two ways: a look at the prices now, or all that happened since the last one,
+//! from history. Both do the same to an account.
+//!
 //! It's a perfect world: no commission, no slippage and no spread. The rest is as a broker's:
 //! a balance in each currency, borrowed below zero, margin by what's held, interest every night
 //! at each central bank's rate, dividends, splits, and a close-out when margin runs out.
@@ -45,14 +49,22 @@ macro_rules! named {
 }
 
 mod book;
+mod broker;
+mod dealer;
 mod margin;
+mod orders;
+mod prices;
 mod product;
 mod store;
 
-pub use book::{Book, Entry, Ledger, Position, Posting, What};
-pub use margin::{CLOSE_OUT, Line, Marks, Standing, Worst, night, standing};
+pub use book::{Book, Entry, Ledger, Position, Posting, What, places};
+pub use broker::Broker;
+pub use dealer::{Dealer, Event, World};
+pub use margin::{CLOSE_OUT, Line, Standing, Worst, night, standing};
+pub use orders::{Order, Status};
+pub use prices::{Look, Mark, Marks, rate_symbol};
 pub use product::{Kind, Product, offered};
-pub use store::{Account, AccountKind, Store};
+pub use store::{Account, AccountKind, Day, Store};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
