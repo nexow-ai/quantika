@@ -2607,6 +2607,7 @@ dependencies = [
 name = "quantika-data"
 version = "0.38.0"
 dependencies = [
+ "base64ct",
  "bytemuck",
  "futures-util",
  "ibapi",
