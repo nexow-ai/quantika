@@ -390,7 +390,15 @@ fn readings_of(indicator: &'static Indicator) -> Result<Vec<Reading>, String> {
 /// Every country's latest of every indicator, each asked for on a thread of its own. One whose
 /// source fails is noted and left out.
 pub fn readings() -> Vec<Reading> {
-    let mut all = Vec::new();
+    let (all, failed) = readings_and_failures();
+    failed.into_iter().for_each(note);
+    all
+}
+
+/// [`readings`], and what each source that failed said, so that what's missing for having
+/// failed isn't taken for what's missing for being unknown.
+pub fn readings_and_failures() -> (Vec<Reading>, Vec<String>) {
+    let (mut all, mut failed) = (Vec::new(), Vec::new());
     thread::scope(|scope| {
         let asked: Vec<_> = (INDICATORS.iter())
             .map(|indicator| (indicator.key, scope.spawn(move || readings_of(indicator))))
@@ -398,12 +406,12 @@ pub fn readings() -> Vec<Reading> {
         for (key, asked) in asked {
             match asked.join() {
                 Ok(Ok(found)) => all.extend(found),
-                Ok(Err(err)) => note(err),
-                Err(_) => note(format!("{key}: its thread failed")),
+                Ok(Err(err)) => failed.push(err),
+                Err(_) => failed.push(format!("{key}: its thread failed")),
             }
         }
     });
-    all
+    (all, failed)
 }
 
 /// Every country's latest of each, with its change in a year, in percent.

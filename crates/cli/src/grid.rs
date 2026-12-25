@@ -66,7 +66,7 @@ const SECTIONS: [Section; 7] = [
         name: "Macro",
         glyph: "⌂",
         icon: r#"<path d="M3 21h18"/><path d="M6 17v-6M10 17v-6M14 17v-6M18 17v-6"/><path d="M12 3l9 5H3z"/>"#,
-        kinds: &["economy", "calendar", "news", "globe"],
+        kinds: &["economy", "calendar", "news", "globe", "country"],
     },
     Section {
         name: "Research",
@@ -848,7 +848,7 @@ mod tests {
         for title in [
             "MARKETS 9",
             "CRYPTO 1",
-            "MACRO 5",
+            "MACRO 6",
             "RESEARCH 7",
             "TRADING 4",
             "AGENTS 4",

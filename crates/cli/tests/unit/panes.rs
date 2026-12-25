@@ -226,6 +226,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "calendar", "region": "all", "impact": "medium"}),
         json!({"pane": "news", "topic": "JP"}),
         json!({"pane": "globe", "layer": "war", "map": "night"}),
+        json!({"pane": "country", "code": "UA"}),
         json!({"pane": "signals", "category": "indices", "region": "US", "kind": "52-week"}),
     ]);
     states

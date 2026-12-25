@@ -3,6 +3,7 @@
 //! strategies are built into: see [`project`].
 
 pub mod commands;
+pub mod country;
 pub mod library;
 pub mod listings;
 pub mod live;
