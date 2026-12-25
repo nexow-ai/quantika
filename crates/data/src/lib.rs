@@ -3,6 +3,7 @@
 pub mod alpaca;
 pub mod binance;
 pub mod binance_options;
+pub mod book;
 pub mod calendar;
 pub mod catalog;
 pub mod curves;
