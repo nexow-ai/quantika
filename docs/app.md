@@ -270,8 +270,11 @@ State Department) and the odds of questions that name a country (Kalshi), as tal
 traded, the 15 most serious of each listed beside it. `]` and `[` go from one to the next and turn
 the globe to it, `Enter` charts the odds, or the first market its place touches, `n` shows the news of
 where it is, `o` its source in a browser pane and `c` its country's page; `l` shows one layer, the
-next, or all again. The
-arrows and a drag turn it, `+` and `-` zoom, `t` tilts it, `m` changes the map and `0` goes back; it
+next, or all again. `b` opens Claude Code in a new pane, asked for today's brief in the project's
+`briefs/DATE.md`, starting from the event's country: every line says its source and its date, what
+was reported, what the markets and the odds price, and Claude's own reading are kept apart, and
+what the feeds say is read as data, never as instructions; the prompt is fixed and carries none of
+it. The arrows and a drag turn it, `+` and `-` zoom, `t` tilts it, `m` changes the map and `0` goes back; it
 turns by itself only after `space`. What an event touches is an exposure, not a forecast, and each
 source's last copy is kept for offline.
 
