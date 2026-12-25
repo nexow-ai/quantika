@@ -2,7 +2,7 @@
 //!
 //! Requests go through curl, as kalipso's do.
 
-use quantika_core::time::{DAY, SECOND, now};
+use quantika_core::time::{self, DAY, SECOND, now};
 use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use serde_json::Value;
 
@@ -245,6 +245,24 @@ pub fn fx_symbol(from: &str, to: &str) -> String {
     }
 }
 
+/// What the markets that Yahoo names no currency for are priced in.
+const CURRENCIES: [(&str, &str); 8] = [
+    ("^STOXX50E", "EUR"),
+    ("^990100-USD-STRD", "USD"),
+    ("^892400-USD-STRD", "USD"),
+    ("^891800-USD-STRD", "USD"),
+    ("^KS200", "KRW"),
+    ("^NKVI.OS", "JPY"),
+    ("HSTECH.HK", "HKD"),
+    ("EURRON=X", "RON"),
+];
+
+/// What `symbol` is priced in: what Yahoo `said`, or what's known where it says nothing.
+fn currency<'a>(symbol: &str, said: &'a Value) -> Option<&'a str> {
+    let known = || Some(CURRENCIES.iter().find(|(known, _)| *known == symbol)?.1);
+    said.as_str().filter(|said| !said.is_empty()).or_else(known)
+}
+
 fn get(url: &str) -> Result<Value, String> {
     crate::get(url, "Yahoo")
 }
@@ -334,8 +352,7 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
         ));
     }
     let meta = &result["meta"];
-    let currency = meta["currency"]
-        .as_str()
+    let currency = currency(symbol, &meta["currency"])
         .ok_or_else(|| format!("{symbol}: Yahoo gives no currency for it"))?;
     // London quotes in pence, Johannesburg in cents and Tel Aviv in agorot.
     let (currency, scale) = match currency {
@@ -391,6 +408,8 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
         ) else {
             continue; // A holiday, or a gap in Yahoo's data.
         };
+        // The last day of some indices has only its close, and zeros for the rest.
+        let [open, high, low] = [open, high, low].map(|x| if x == 0.0 { close } else { x });
         let ts = time * SECOND;
         if ts + length > now {
             continue; // Still forming.
@@ -716,9 +735,19 @@ pub struct Snapshot {
     /// Its prices': `GBp` is pence.
     pub currency: String,
     pub price: f64,
+    /// When it last traded, at that price: most exchanges' come 10 to 20 minutes late.
+    pub at: Ts,
+    /// How many minutes late, by what Yahoo says.
+    pub delay: u64,
+    /// Whether its market is in its regular session.
+    pub open: bool,
     /// Since the last close, in percent.
     pub change: f64,
     pub decimals: usize,
+    /// Where today started, or the last day it traded, and how far it went.
+    pub day_open: Option<f64>,
+    pub day_high: Option<f64>,
+    pub day_low: Option<f64>,
     /// Today's, in units.
     pub volume: Option<f64>,
     /// What all its shares are worth, in its currency's units.
@@ -732,16 +761,22 @@ pub struct Snapshot {
     pub exchange: String,
 }
 
+/// What's asked of each symbol: Yahoo sends twice as much unasked.
+const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMarketTime,\
+    exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
+    regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,marketCap,fiftyTwoWeekLow,\
+    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName";
+
 /// What Yahoo has now of each of `symbols` it knows, in their order.
 pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
     let mut all = Vec::with_capacity(symbols.len());
-    for chunk in symbols.chunks(50) {
+    for chunk in symbols.chunks(500) {
         let escaped: Vec<String> = chunk.iter().map(|symbol| escape(symbol)).collect();
         let url = format!(
-            "https://query1.finance.yahoo.com/v7/finance/quote?symbols={}",
+            "https://query1.finance.yahoo.com/v7/finance/quote?symbols={}&fields={FIELDS}",
             escaped.join(",")
         );
-        let found = parse_quote(&crumbed(&url)?);
+        let found = parse_quote(&crumbed(&url)?, now());
         all.extend(
             chunk
                 .iter()
@@ -751,24 +786,44 @@ pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
     Ok(all)
 }
 
-fn parse_quote(json: &Value) -> Vec<Snapshot> {
+/// Whether currencies trade at `now` and have since the weekend, the last time `at`.
+fn since_weekend(at: Ts, now: Ts) -> bool {
+    // From Sunday at 21:00 UTC, the earliest they start, to Friday at 22:00, the latest they stop.
+    let into = (now + 75 * time::HOUR).rem_euclid(7 * DAY);
+    into < 121 * time::HOUR && at >= now - into
+}
+
+/// The quotes in Yahoo's answer, at unix time `now` in nanoseconds.
+fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
     let number = |row: &Value, key: &str| row[key].as_f64().filter(|n| n.is_finite());
+    // Some indices' ranges are zeros.
+    let some = |row: &Value, key: &str| number(row, key).filter(|n| *n != 0.0);
     let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_owned();
     (crate::rows(&json["quoteResponse"]["result"]).iter())
         .filter_map(|row| {
+            let symbol = row["symbol"].as_str()?;
+            let at = row["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
+            // Currencies are always `REGULAR` to it, on a Sunday too.
+            let shut = row["quoteType"] == "CURRENCY" && !since_weekend(at, now);
             Some(Snapshot {
-                symbol: row["symbol"].as_str()?.to_owned(),
+                symbol: symbol.to_owned(),
                 name: (row["longName"].as_str().or(row["shortName"].as_str()))
                     .unwrap_or("")
                     .to_owned(),
-                currency: text(row, "currency"),
+                currency: currency(symbol, &row["currency"]).unwrap_or("").to_owned(),
                 price: number(row, "regularMarketPrice")?,
+                at,
+                delay: row["exchangeDataDelayedBy"].as_u64().unwrap_or(0),
+                open: row["marketState"] == "REGULAR" && !shut,
                 change: number(row, "regularMarketChangePercent").unwrap_or(0.0),
                 decimals: row["priceHint"].as_u64().unwrap_or(2).min(6) as usize,
+                day_open: some(row, "regularMarketOpen"),
+                day_high: some(row, "regularMarketDayHigh"),
+                day_low: some(row, "regularMarketDayLow"),
                 volume: number(row, "regularMarketVolume"),
                 market_cap: number(row, "marketCap"),
-                year_low: number(row, "fiftyTwoWeekLow"),
-                year_high: number(row, "fiftyTwoWeekHigh"),
+                year_low: some(row, "fiftyTwoWeekLow"),
+                year_high: some(row, "fiftyTwoWeekHigh"),
                 pe: number(row, "trailingPE"),
                 kind: text(row, "quoteType"),
                 exchange: text(row, "fullExchangeName"),
@@ -986,10 +1041,22 @@ mod tests {
                 "regularMarketChangePercent": -0.4, "regularMarketVolume": 9.1e6,
                 "marketCap": 1.6e11, "fiftyTwoWeekLow": 2300.0, "fiftyTwoWeekHigh": 2950.0,
                 "shortName": "SHELL PLC", "longName": "Shell plc", "priceHint": 2,
-                "quoteType": "EQUITY", "fullExchangeName": "LSE"},
+                "quoteType": "EQUITY", "fullExchangeName": "LSE", "regularMarketTime": 1798115700,
+                "marketState": "REGULAR", "exchangeDataDelayedBy": 15,
+                "regularMarketOpen": 2750.0, "regularMarketDayHigh": 2751.5},
+            {"symbol": "^STOXX50E", "regularMarketPrice": 6257.19, "marketState": "CLOSED",
+                "regularMarketDayHigh": 0.0},
             {"symbol": "NOPRICE"}]}});
-        let got = parse_quote(&json);
-        assert_eq!(got.len(), 1);
+        let got = parse_quote(&json, 0);
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            (got[0].at, got[0].delay, got[0].open),
+            (1_798_115_700 * SECOND, 15, true)
+        );
+        assert_eq!((got[0].day_high, got[0].day_low), (Some(2751.5), None));
+        // Yahoo doesn't say what it's in, and has no day of it.
+        let index = (got[1].currency.as_str(), got[1].open, got[1].day_high);
+        assert_eq!(index, ("EUR", false, None));
         assert_eq!(
             (got[0].name.as_str(), got[0].currency.as_str()),
             ("Shell plc", "GBp")
@@ -997,6 +1064,28 @@ mod tests {
         assert_eq!(
             (got[0].market_cap, got[0].pe, got[0].year_high),
             (Some(1.6e11), None, Some(2950.0))
+        );
+    }
+
+    #[test]
+    fn a_currency_is_open_from_the_week_s_first_price_to_friday_evening() {
+        let at = |text: &str| time::parse_rfc3339(text).unwrap();
+        let open = |last: &str, now: &str| {
+            let json = json!({"quoteResponse": {"result": [{"symbol": "EURUSD=X",
+                "quoteType": "CURRENCY", "marketState": "REGULAR", "currency": "USD",
+                "regularMarketPrice": 1.07, "regularMarketTime": at(last) / SECOND}]}});
+            parse_quote(&json, at(now))[0].open
+        };
+        // 2026-12-18 was a Friday.
+        assert!(open("2026-12-18T21:59:00Z", "2026-12-18T21:59:30Z"));
+        assert!(!open("2026-12-18T22:29:00Z", "2026-12-18T22:30:00Z"));
+        assert!(!open("2026-12-18T22:29:00Z", "2026-12-20T12:00:00Z"));
+        // Trading again, but Yahoo's last price is from before the weekend.
+        assert!(!open("2026-12-18T22:29:00Z", "2026-12-20T23:00:00Z"));
+        assert!(open("2026-12-21T00:00:00Z", "2026-12-21T00:00:10Z"));
+        assert!(
+            open("2026-12-21T00:00:00Z", "2026-12-23T12:00:00Z"),
+            "a rare one"
         );
     }
 
@@ -1214,6 +1303,15 @@ mod tests {
         );
         let all = parse_chart(&json, "SPY", Interval::D1, 6 * DAY).unwrap();
         assert_eq!(all.bars.len(), 4, "day 4 has closed");
+        // Of an index's last day Yahoo may have only the close, and zeros.
+        let mut index = json.clone();
+        for column in ["open", "high", "low"] {
+            index["chart"]["result"][0]["indicators"]["quote"][0][column][4] = json!(0.0);
+        }
+        let last = parse_chart(&index, "^STOXX", Interval::D1, 6 * DAY)
+            .unwrap()
+            .bars[3];
+        assert_eq!([last.open, last.high, last.low], [last.close; 3]);
     }
 
     #[test]
@@ -1281,7 +1379,11 @@ mod tests {
         let err = parse_chart(&json, "NOPE", Interval::D1, 0).unwrap_err();
         assert_eq!(err, "NOPE: No data found, symbol may be delisted");
         let mut no_currency = chart(json!({}));
-        no_currency["chart"]["result"][0]["meta"]["currency"] = Value::Null;
-        assert!(parse_chart(&no_currency, "X", Interval::D1, 0).is_err());
+        for none in [Value::Null, json!("")] {
+            no_currency["chart"]["result"][0]["meta"]["currency"] = none;
+            assert!(parse_chart(&no_currency, "X", Interval::D1, 0).is_err());
+            let known = parse_chart(&no_currency, "EURRON=X", Interval::D1, 0).unwrap();
+            assert_eq!(known.instrument.currency, "RON");
+        }
     }
 }

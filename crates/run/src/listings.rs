@@ -3,7 +3,7 @@
 
 use quantika_core::Ts;
 use quantika_core::num::compact;
-use quantika_core::time::{DAY, fmt_date, now, parse_date};
+use quantika_core::time::{DAY, fmt_date, fmt_rfc3339, fmt_ts, now, parse_date};
 use quantika_data::binance::{self, Market};
 use quantika_data::options::{Chain, Contract};
 use quantika_data::yahoo::format_price;
@@ -25,8 +25,9 @@ pub const OPTIONS_USAGE: &str = "options SYMBOL [--expiry YYYY-MM-DD] [--json]
          --expiry its contracts. binance:BTCUSDT has Binance's, deribit:BTC-PERPETUAL Deribit's,
          and Yahoo has US stocks', funds' and indices': SPY, ^SPX.";
 pub const QUOTE_USAGE: &str = "quote SYMBOL… [--json]
-         Where Yahoo's symbols are now: price, change today, volume, market value, the year's
-         range and price to earnings.";
+         Where Yahoo's symbols are now: price, change today, when that was (most exchanges' come
+         10 to 20 minutes late) and whether they trade, volume, market value, the year's range
+         and price to earnings.";
 pub const SEARCH_USAGE: &str = "search [TEXT] [--region US] [--json]
          The symbols Yahoo finds for TEXT, a name or a symbol, or with none those trending in a
          country.";
@@ -283,7 +284,9 @@ fn quotes_json(found: &[Snapshot]) -> Value {
     (found.iter())
         .map(|q| {
             json!({"symbol": q.symbol, "name": q.name, "currency": q.currency, "price": q.price,
-                "change": q.change, "volume": q.volume, "market_cap": q.market_cap,
+                "time": fmt_rfc3339(q.at), "delay_minutes": q.delay, "open": q.open,
+                "change": q.change, "day_open": q.day_open, "day_high": q.day_high,
+                "day_low": q.day_low, "volume": q.volume, "market_cap": q.market_cap,
                 "year_low": q.year_low, "year_high": q.year_high, "pe": q.pe, "kind": q.kind,
                 "exchange": q.exchange})
         })
@@ -295,8 +298,8 @@ fn quotes_text(found: &[Snapshot]) -> String {
         .unwrap_or(0)
         .max(6);
     let mut text = format!(
-        "{:<width$} {:>12} {:<4} {:>8} {:>8} {:>8} {:>23} {:>6}\n",
-        "symbol", "price", "ccy", "today", "volume", "value", "year's range", "p/e"
+        "{:<width$} {:>12} {:<4} {:>8} {:<21} {:>8} {:>8} {:>23} {:>6}\n",
+        "symbol", "price", "ccy", "today", "at, UTC", "volume", "value", "year's range", "p/e"
     );
     for q in found {
         let price = |p: Option<f64>| p.map_or("".into(), |p| format_price(p, q.decimals));
@@ -305,11 +308,13 @@ fn quotes_text(found: &[Snapshot]) -> String {
             (low, high) => format!("{} - {}", price(low), price(high)),
         };
         let line = format!(
-            "{:<width$} {:>12} {:<4} {:>+7.2}% {:>8} {:>8} {:>23} {:>6} {}",
+            "{:<width$} {:>12} {:<4} {:>+7.2}% {} {:<4} {:>8} {:>8} {:>23} {:>6} {}",
             q.symbol,
             format_price(q.price, q.decimals),
             q.currency,
             q.change,
+            fmt_ts(q.at),
+            if q.open { "open" } else { "shut" },
             q.volume.map_or("".into(), compact),
             q.market_cap.map_or("".into(), compact),
             range,
@@ -407,6 +412,32 @@ mod tests {
         assert!(run_options(&[]).unwrap_err().contains("options SYMBOL"));
         let said = run_options(&words("deribit:BTC-PERPETUAL --expiry soon")).unwrap_err();
         assert_eq!(said, "soon isn't a YYYY-MM-DD date");
+    }
+
+    #[test]
+    fn a_quote_says_when_it_was_the_price_and_whether_its_market_trades() {
+        let quote = Snapshot {
+            symbol: "SHEL.L".into(),
+            name: "Shell plc".into(),
+            currency: "GBp".into(),
+            price: 2741.5,
+            at: parse_date("2026-12-24").unwrap() + DAY / 2,
+            delay: 15,
+            decimals: 2,
+            ..Snapshot::default()
+        };
+        let text = quotes_text(std::slice::from_ref(&quote));
+        let line: Vec<&str> = text.lines().last().unwrap().split_whitespace().collect();
+        let whens = ["2026-12-24", "12:00", "shut", "Shell", "plc"];
+        assert_eq!(line[..4], ["SHEL.L", "2,741.50", "GBp", "+0.00%"]);
+        assert_eq!(line[4..], whens);
+        let json = &quotes_json(&[quote])[0];
+        assert_eq!(json["time"], "2026-12-24T12:00:00Z");
+        assert_eq!(
+            (&json["delay_minutes"], &json["open"]),
+            (&json!(15), &json!(false))
+        );
+        assert_eq!(json["day_high"], Value::Null);
     }
 
     #[test]
