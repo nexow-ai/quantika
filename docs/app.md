@@ -178,6 +178,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `calendar` | Calendar | This week's economic releases |
 | `news` | News | Headlines of the world, a country or a symbol |
 | `globe` | Globe | Wars, disasters, straits and markets on the Earth |
+| `country` | Country | A country's warnings, markets, odds and news |
 | `signals` | Signals | Crosses, breakouts and spikes |
 | `tape` | Tape | A symbol's live quotes and trades |
 | `correlation` | Correlation | How the watchlist moves together |
@@ -268,10 +269,20 @@ as tall as each is serious: wars of the last 90 days (UCDP), reports read by mac
 State Department) and the odds of questions that name a country (Kalshi), as tall as they're
 traded, the 15 most serious of each listed beside it. `]` and `[` go from one to the next and turn
 the globe to it, `Enter` charts the odds, or the first market its place touches, `n` shows the news of
-where it is and `o` its source in a browser pane; `l` shows one layer, the next, or all again. The
+where it is, `o` its source in a browser pane and `c` its country's page; `l` shows one layer, the
+next, or all again. The
 arrows and a drag turn it, `+` and `-` zoom, `t` tilts it, `m` changes the map and `0` goes back; it
 turns by itself only after `space`. What an event touches is an exposure, not a forecast, and each
 source's last copy is kept for offline.
+
+**Country** is a country on one page, what
+[`quantika-cli country`](data.md#options-figures-curves-the-calendar-and-news) gives, each part
+shown as it comes: its travel warning, the deaths of the last 90 days, its stock market and
+currency today, its central bank's rate, inflation and other figures, its government bond yields,
+this week's releases, the odds of what's asked of it, its headlines and what it ships, grows or
+digs. `Enter` charts a line's market or opens its story, `o` opens a line's source in a browser
+pane and `n` the country's news; `]` and `[` go to the next country and back, the library's first,
+then the world's by name. What it was last told of each country is kept for offline.
 
 **News** is the headlines of the world's business, a country's, the coins', a symbol's or a
 search's, the newest first, asked for again every five minutes, with those new since then marked.

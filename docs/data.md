@@ -216,6 +216,12 @@ None of these needs a key.
   who controls a place. What a place touches, a strait's or a country's markets and its own
   index and currency, is an exposure, never a forecast. The IMF asks to be asked before its
   counts are used commercially.
+- **A country**: `quantika-cli country CODE` puts all of the above that's of one country on a
+  page: its travel warning and deaths, its stock market and currency now, its figures, its
+  curve where it has one, this week's releases of its currency or the euro, the odds of what's
+  asked of it, its headlines and what it ships, grows or digs. CODE is ISO's two letters, or EU
+  for the euro area. Each part is asked for on its own, so one that fails says why and the rest
+  still come; `--json` gives each line's symbol and link.
 
 ## What `fetch` does
 

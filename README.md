@@ -146,7 +146,8 @@ A pane shows one of these:
 | Economy | Every country's rate, inflation, unemployment, 10-year yield, house prices and growth, colored by column, and yield curves now, a month and a year ago |
 | Calendar | This week's economic releases by day, with their impact, forecast and the time to the next |
 | News | The headlines of the world, a country or crypto |
-| Globe | The Earth, each country the color of its stock market's move today, with wars, reports read from the news, disasters, straits, travel warnings and the odds of what's asked of a country standing on it as columns: Enter charts a market one touches, or the odds, `n` shows its news and `o` its source |
+| Globe | The Earth, each country the color of its stock market's move today, with wars, reports read from the news, disasters, straits, travel warnings and the odds of what's asked of a country standing on it as columns: Enter charts a market one touches, or the odds, `n` shows its news, `o` its source and `c` its country's page |
+| Country | A country on one page: its travel warning, deaths, stock market and currency today, figures, yields, this week's releases, odds, headlines and what it trades. Enter charts a line's market or opens its story, `]` and `[` go to the next country |
 | Signals | What a group's markets did lately, from their daily bars: moving-average crosses, RSI extremes, 52-week highs and lows, stretches, volume spikes and turns |
 | Tape | A symbol's live quotes and trades |
 | Correlation | How the watchlist's symbols, or a library group's, moved together |
@@ -264,6 +265,7 @@ Department's and Kalshi's. See
 | `calendar [--impact low\|medium\|high] [--region R] [--json]` | This week's economic releases, times in UTC |
 | `news [SYMBOL] [--region R] [--find TEXT] [--json]` | The latest business headlines: the world's, a country's, a symbol's or a search's |
 | `world [war\|reports\|disasters\|straits\|warnings\|odds] [--json]` | What's happening where: wars, reports read by machine, disasters, ships through the straits, travel warnings and Kalshi's odds of what's asked of a country, with the markets each place touches |
+| `country CODE [--json]` | All that's known of a country on one page, each part asked on its own: its travel warning, deaths, markets, figures, yields, releases, odds, headlines and what it trades |
 | `strategies [--json]` | Quantika's strategies and the project's, and their parameters |
 | `backtest NAME --symbols A,B [options] [param=value…]` | Runs a strategy over stored bars, or with `--ticks` over the ticks live runs recorded, prints its metrics and keeps the run |
 | `sweep NAME --symbols A,B [options] param=5,10 param=50..200:50 … [--by sharpe] [--top 20] [--json]` | Backtests every combination of the parameters' values on every core, and lists the best by any metric: see [Tuning one](./docs/strategies.md#tuning-one) |
