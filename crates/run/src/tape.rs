@@ -179,8 +179,9 @@ fn start(symbol: &str, events: Sender<Event>) -> Result<Option<oanda::Feed>, Str
             binance::feed(market, false, symbols, next, interval, events, None);
         }
         None if venue == hyperliquid::VENUE => {
-            hyperliquid::asset(&hyperliquid::meta(false)?, name)
-                .ok_or_else(|| format!("hyperliquid has no {name}: its names look like BTC"))?;
+            hyperliquid::asset(&hyperliquid::meta_of(false, name)?, name).ok_or_else(|| {
+                format!("hyperliquid has no {name}: its names look like BTC, or xyz:TSLA")
+            })?;
             hyperliquid::feed(false, symbols, next, interval, events, None);
         }
         None if venue == alpaca::VENUE => {

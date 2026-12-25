@@ -6,7 +6,8 @@
 //! missed, which it fetches when it connects.
 //!
 //! ponytail: Hyperliquid keeps the latest 5000 candles of each interval, so history starts at
-//! most 5000 bars back. Spot and builder-deployed perpetuals aren't here.
+//! most 5000 bars back. Spot isn't here, and builder-deployed perpetuals, named as `xyz:TSLA`,
+//! have prices but no orders.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -57,6 +58,15 @@ pub fn info(testnet: bool, request: &Value) -> Result<Value, String> {
 /// The perpetuals' metadata, which numbers them for orders.
 pub fn meta(testnet: bool) -> Result<Value, String> {
     info(testnet, &json!({"type": "meta"}))
+}
+
+/// The metadata of the perpetuals `coin` is listed with: Hyperliquid's own, or for one named
+/// as `xyz:TSLA`, those its builder deployed.
+pub fn meta_of(testnet: bool, coin: &str) -> Result<Value, String> {
+    match coin.split_once(':') {
+        Some((dex, _)) => info(testnet, &json!({"type": "meta", "dex": dex})),
+        None => meta(testnet),
+    }
 }
 
 /// Every perpetual that can be traded.
@@ -135,7 +145,7 @@ fn parse_instrument(meta: &Value, coin: &str) -> Result<Instrument, String> {
 
 /// `coin`'s finished `interval` bars from `from` to `to`, from mainnet.
 pub fn history(coin: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
-    let instrument = parse_instrument(&meta(false)?, coin)?;
+    let instrument = parse_instrument(&meta_of(false, coin)?, coin)?;
     let bars = candles(false, coin, interval, from, to)?;
     Ok(History { instrument, bars })
 }
