@@ -237,11 +237,11 @@ from where the series ends, so running it again only adds what is new.
 **Yahoo** history is fetched with `curl`. Daily and weekly series are fetched whole, from `--from`
 or the start, and **replace** what was stored: a dividend adjusts every bar before it, so stored
 history goes stale. Bars are split- and dividend-adjusted, gaps and duplicates are left out, and
-so is the bar still forming. Prices quoted in pence, cents or agorot (London, Johannesburg, Tel
-Aviv) are converted to pounds, rand and shekels. A currency's daily bar (`EURUSD=X`) closes where the
-next day opens: what Yahoo calls its close has been its price as the day starts since about 2010.
-Daily currencies fetched with v0.22.0 or before have it that way, so fetch them again. Intraday history only goes back as far as Yahoo
-keeps it:
+so is the bar still forming. Prices quoted in pence, cents, agorot or fils (London, Johannesburg,
+Chicago's grains, Tel Aviv, Kuwait) are converted to pounds, rand, dollars, shekels and dinars. A
+currency's daily bar (`EURUSD=X`) closes where the next day opens: what Yahoo calls its close has
+been its price as the day starts since about 2010. Daily currencies fetched with v0.22.0 or before
+have it that way, so fetch them again. Intraday history only goes back as far as Yahoo keeps it:
 
 | Interval | How far back |
 |---|---|

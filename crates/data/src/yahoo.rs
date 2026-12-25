@@ -279,6 +279,20 @@ fn limits(interval: Interval) -> (Option<Ts>, Ts) {
     }
 }
 
+/// The currency that what a market quotes is part of, and how many make one of it: London quotes
+/// in pence, Johannesburg in cents, Tel Aviv in agorot, Kuwait in fils and Chicago's grains in US
+/// cents. Any other currency is itself.
+pub fn unit(quoted: &str) -> (&str, i64) {
+    match quoted {
+        "GBp" => ("GBP", 100),
+        "ZAc" => ("ZAR", 100),
+        "ILA" => ("ILS", 100),
+        "USX" => ("USD", 100),
+        "KWF" => ("KWD", 1000),
+        currency => (currency, 1),
+    }
+}
+
 /// `symbol`'s bars of `interval` that opened in `from..to` and have closed by now, split- and
 /// dividend-adjusted. `from` is moved up to as far back as Yahoo keeps that interval.
 pub fn history(symbol: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
@@ -354,13 +368,8 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
     let meta = &result["meta"];
     let currency = currency(symbol, &meta["currency"])
         .ok_or_else(|| format!("{symbol}: Yahoo gives no currency for it"))?;
-    // London quotes in pence, Johannesburg in cents and Tel Aviv in agorot.
-    let (currency, scale) = match currency {
-        "GBp" => ("GBP", 0.01),
-        "ZAc" => ("ZAR", 0.01),
-        "ILA" => ("ILS", 0.01),
-        other => (other, 1.0),
-    };
+    let (currency, per) = unit(currency);
+    let scale = 1.0 / per as f64;
     let hint = meta["priceHint"].as_u64().unwrap_or(2).min(9) as i32;
     let class = asset_class(meta["instrumentType"].as_str().unwrap_or(""));
     let name = (meta["longName"].as_str())
@@ -1378,11 +1387,18 @@ mod tests {
     #[test]
     fn history_without_adjusted_closes_or_in_pence() {
         let mut json = chart(json!({}));
-        json["chart"]["result"][0]["meta"]["currency"] = json!("GBp");
-        let history = parse_chart(&json, "VOD.L", Interval::D1, 10 * DAY).unwrap();
-        assert_eq!(history.instrument.currency, "GBP");
-        assert_eq!(history.instrument.tick, Price::from_f64(0.0001));
-        assert_eq!(history.bars[0].close.to_f64(), 0.1, "10 pence");
+        for (quoted, currency, per) in [
+            ("GBp", "GBP", 100.0),
+            ("USX", "USD", 100.0),
+            ("KWF", "KWD", 1000.0),
+            ("USD", "USD", 1.0),
+        ] {
+            json["chart"]["result"][0]["meta"]["currency"] = json!(quoted);
+            let history = parse_chart(&json, "VOD.L", Interval::D1, 10 * DAY).unwrap();
+            assert_eq!(history.instrument.currency, currency);
+            assert_eq!(history.instrument.tick, Price::from_f64(0.01 / per));
+            assert_eq!(history.bars[0].close.to_f64(), 10.0 / per, "10 {quoted}");
+        }
     }
 
     #[test]

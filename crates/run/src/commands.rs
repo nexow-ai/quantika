@@ -105,7 +105,7 @@ pub fn fetch(
     let (venue, symbol) = split_symbol(given)?;
     let yahoo = venue == yahoo::VENUE;
     let whole = yahoo && matches!(interval, Interval::D1 | Interval::W1);
-    let known = catalog.instrument(symbol, venue).map_err(text)?;
+    let known = known(catalog, symbol, venue)?;
     let last = match &known {
         Some((id, _)) if !whole => catalog
             .series_of(*id, interval)
@@ -150,6 +150,39 @@ pub fn fetch(
         fmt_date(series.first),
         fmt_date(series.last)
     ))
+}
+
+/// The instrument `symbol` at `venue` in the catalog, and its id. One an older version kept in
+/// cents or fils is put in dollars or dinars first, as they come now, with all its bars.
+fn known(
+    catalog: &Catalog,
+    symbol: &str,
+    venue: &str,
+) -> Result<Option<(i64, Instrument)>, String> {
+    let Some((id, mut instrument)) = catalog.instrument(symbol, venue).map_err(text)? else {
+        return Ok(None);
+    };
+    let (currency, per) = yahoo::unit(&instrument.currency);
+    if per > 1 {
+        let currency = currency.to_owned();
+        for had in catalog.series().map_err(text)? {
+            if had.id != id {
+                continue;
+            }
+            let series = catalog.open_series(id, had.interval).map_err(text)?;
+            let mut bars = series.bars().to_vec();
+            for bar in &mut bars {
+                for price in [&mut bar.open, &mut bar.high, &mut bar.low, &mut bar.close] {
+                    price.0 /= per;
+                }
+            }
+            (catalog.save_bars(id, had.interval, &bars, venue, true)).map_err(text)?;
+        }
+        instrument.currency = currency;
+        instrument.tick.0 /= per;
+        catalog.put_instrument(&instrument).map_err(text)?;
+    }
+    Ok(Some((id, instrument)))
 }
 
 /// `old` bars with those of the time `new` covers replaced by it.
@@ -401,7 +434,7 @@ pub fn instruments(
     let mut found = Vec::new();
     for given in symbols {
         let (venue, symbol) = split_symbol(given)?;
-        let known = catalog.instrument(symbol, venue).map_err(text)?;
+        let known = known(catalog, symbol, venue)?;
         let have = match &known {
             Some((id, _)) => catalog.series_of(*id, interval).map_err(text)?.is_some(),
             None => false,
@@ -2079,6 +2112,41 @@ mod tests {
             .map(|bar| (bar.ts, bar.volume.to_f64()))
             .collect();
         assert_eq!(volumes, [(1, 1.0), (2, 2e13), (3, 3.0), (4, 4.0), (5, 5.0)]);
+    }
+
+    #[test]
+    fn bars_kept_in_cents_are_put_in_dollars_once() {
+        let home = std::env::temp_dir().join(format!("quantika-cents-{}", std::process::id()));
+        let catalog = Catalog::open(&home).unwrap();
+        let corn = Instrument {
+            id: InstrumentId::default(),
+            symbol: "ZC=F".into(),
+            venue: yahoo::VENUE.into(),
+            asset_class: AssetClass::Future,
+            currency: "USX".into(),
+            tick: Price::from_f64(0.01),
+            lot: Qty::from_f64(1.0),
+            multiplier: 1,
+            name: "Corn".into(),
+        };
+        let id = catalog.put_instrument(&corn).unwrap();
+        let bar = Bar {
+            close: Price::from_f64(445.75),
+            ..Bar::default()
+        };
+        for interval in [Interval::D1, Interval::H1] {
+            (catalog.save_bars(id, interval, &[bar], yahoo::VENUE, true)).unwrap();
+        }
+        for _ in 0..2 {
+            let found = instruments(&catalog, &["ZC=F".into()], Interval::D1).unwrap();
+            assert_eq!(found[0].1.currency, "USD");
+            assert_eq!(found[0].1.tick, Price::from_f64(0.0001));
+            for interval in [Interval::D1, Interval::H1] {
+                let series = catalog.open_series(id, interval).unwrap();
+                assert_eq!(series.bars()[0].close, Price::from_f64(4.4575));
+            }
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
