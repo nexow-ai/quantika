@@ -123,17 +123,17 @@ fn names(keys: &Path) -> Vec<String> {
     names
 }
 
-/// Kwami's voice: the first ElevenLabs key by name, its API key and its voice ID, or none.
+/// Kwami's voice: the first ElevenLabs key by name, its API key, and the voice picked in the Kwami
+/// pane, else the key's, else the default. None without a key.
 pub fn voice() -> Option<(String, String)> {
     let keys = folder();
     let key = (names(&keys).iter())
         .filter_map(|name| read(&keys, name).ok())
         .find(|key| key.venue == "elevenlabs")?;
     let secret = fs::read_to_string(&key.secret).ok()?.trim().to_owned();
-    let voice = match key.key.is_empty() {
-        true => crate::voice::VOICE.to_owned(),
-        false => key.key,
-    };
+    let named = (!key.key.is_empty()).then_some(key.key);
+    let voice =
+        (crate::face::settings().voice.or(named)).unwrap_or_else(|| crate::voice::VOICE.to_owned());
     (!secret.is_empty()).then_some((secret, voice))
 }
 

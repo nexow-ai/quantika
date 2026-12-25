@@ -10,6 +10,7 @@ mod chart;
 mod claude;
 mod control;
 mod examples;
+mod face;
 mod form;
 mod git;
 mod globe;

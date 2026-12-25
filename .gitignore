@@ -2,6 +2,7 @@
 # Strategies written in a checkout opened as a project are its user's, not Quantika's.
 /strategies/
 /site/node_modules/
+/crates/cli/face/node_modules/
 /site/dist/
 /site/.astro/
 /site/.wrangler/
