@@ -264,9 +264,10 @@ more, `Enter` shows the news of the release selected, and `r` asks again.
 **Globe** is the Earth with each country the color of its stock market's move today, and over it
 what [`quantika-cli world`](data.md#options-figures-curves-the-calendar-and-news) knows, as columns
 as tall as each is serious: wars of the last 90 days (UCDP), reports read by machine from the news
-(GDELT), disasters (GDACS), ships through the straits (IMF PortWatch) and travel warnings (the US
-State Department), the 15 most serious of each listed beside it. `]` and `[` go from one to the next
-and turn the globe to it, `Enter` charts the first market its place touches, `n` shows the news of
+(GDELT), disasters (GDACS), ships through the straits (IMF PortWatch), travel warnings (the US
+State Department) and the odds of questions that name a country (Kalshi), as tall as they're
+traded, the 15 most serious of each listed beside it. `]` and `[` go from one to the next and turn
+the globe to it, `Enter` charts the odds, or the first market its place touches, `n` shows the news of
 where it is and `o` its source in a browser pane; `l` shows one layer, the next, or all again. The
 arrows and a drag turn it, `+` and `-` zoom, `t` tilts it, `m` changes the map and `0` goes back; it
 turns by itself only after `space`. What an event touches is an exposure, not a forecast, and each
