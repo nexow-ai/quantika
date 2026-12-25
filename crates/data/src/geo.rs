@@ -416,18 +416,32 @@ const EURO: [&str; 20] = [
 /// What `event` touches, and why: by its place, its country, and the country's own index and
 /// currency. Exposure, not direction.
 pub fn touches(event: &Event) -> Vec<(&'static str, Vec<&'static str>)> {
-    let mut touched: Vec<(&'static str, Vec<&'static str>)> = (TOUCHES.iter())
-        .filter(|(place, _, _)| [event.place, event.country].contains(place) && !place.is_empty())
-        .map(|(_, why, symbols)| (*why, symbols.to_vec()))
+    let mut touched: Vec<(&'static str, Vec<&'static str>)> = [event.place, event.country]
+        .into_iter()
+        .flat_map(trade)
+        .map(|(why, symbols)| (why, symbols.to_vec()))
         .collect();
     if let Some(index) = market(library::Category::Indices, event.country) {
         touched.push(("its stock market", vec![index]));
     }
-    let euro = EURO.contains(&event.country).then_some("EURUSD=X");
-    if let Some(money) = market(library::Category::Forex, event.country).or(euro) {
+    if let Some(money) = currency(event.country) {
         touched.push(("its currency", vec![money]));
     }
     touched
+}
+
+/// What the strait or the country `at` ships, grows or digs, and the markets of it.
+pub fn trade(at: &str) -> impl Iterator<Item = (&'static str, &'static [&'static str])> + '_ {
+    (TOUCHES.iter())
+        .filter(move |(place, _, _)| *place == at && !at.is_empty())
+        .map(|(_, why, symbols)| (*why, *symbols))
+}
+
+/// The library's market of the country's currency against the dollar: the euro's for those that
+/// pay in it.
+pub fn currency(country: &str) -> Option<&'static str> {
+    let euro = EURO.contains(&country).then_some("EURUSD=X");
+    market(library::Category::Forex, country).or(euro)
 }
 
 /// The library's first market of `category` in the country with ISO code `country`: its stock

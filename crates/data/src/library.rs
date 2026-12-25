@@ -248,7 +248,7 @@ pub fn region(code: &str) -> (String, &str) {
 }
 
 /// A country's flag, by its two-letter code: two letters of the emoji alphabet flags are made of.
-fn flag(code: &str) -> String {
+pub fn flag(code: &str) -> String {
     (code.bytes())
         .filter_map(|letter| char::from_u32(0x1F1E6 + u32::from(letter.checked_sub(b'A')?)))
         .collect()
