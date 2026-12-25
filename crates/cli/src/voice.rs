@@ -24,8 +24,73 @@ use crate::kwami::Talk;
 const API: &str = "wss://api.elevenlabs.io";
 /// LEX's: the fastest of the models the Text to Dialogue socket takes.
 const MODEL: &str = "eleven_v4_turbo";
-/// LEX's default voice, for a key that names none.
+/// The default voice, for a key that names none: ElevenLabs' George.
 pub const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
+/// The voices the Kwami pane offers: George, then LexDictum's Castilian ones (the kwami library's
+/// `ELEVEN_VOICES`), each with how it sounds.
+pub const VOICES: [(&str, &str, &str); 13] = [
+    ("George", VOICE, "English man: warm and steady"),
+    (
+        "Alex",
+        "7ilYbYb99yBZGMUUKSaf",
+        "Spanish man: neutral, clear and calm",
+    ),
+    (
+        "Gabriela",
+        "ERYLdjEaddaiN9sDjaMX",
+        "Spanish woman: bright and professional",
+    ),
+    (
+        "Emilio",
+        "ZCh4e9eZSUf41K4cmCEL",
+        "Spanish man: warm, firm and convincing",
+    ),
+    (
+        "Sara",
+        "KHCvMklQZZo0O30ERnVn",
+        "Spanish woman: kind and full of nuance",
+    ),
+    (
+        "Jesús",
+        "5IDdqnXnlsZ1FCxoOFYg",
+        "Spanish man: deep, firm and reassuring",
+    ),
+    (
+        "Lydia",
+        "SDVJaMLoJa7wc3s2sn7d",
+        "Spanish woman: warm, energetic and confident",
+    ),
+    (
+        "David",
+        "y6WtESLj18d0diFRruBs",
+        "Spanish young man: clear, calm and elegant",
+    ),
+    (
+        "Raquel",
+        "1eHrpOW5l98cxiSRjbzJ",
+        "Spanish young woman: bright and cheerful",
+    ),
+    (
+        "Jaime",
+        "43h7ymOnaaYdWr3dRbsS",
+        "Spanish man: confident, clear and warm",
+    ),
+    (
+        "Eva",
+        "RgXx32WYOGrd7gFNifSf",
+        "Spanish woman: warm, soft and convincing",
+    ),
+    (
+        "Carmelo",
+        "5egO01tkUjEzu7xSSE8M",
+        "Spanish older man: deep and unhurried",
+    ),
+    (
+        "Alegría",
+        "9oWKy782oltLmeuOUdq7",
+        "Spanish older woman: diplomatic and confident",
+    ),
+];
 /// How long a pause ends what the user says: LEX's.
 const PAUSE: f64 = 1.3;
 /// How long it listens to nothing before it stops.

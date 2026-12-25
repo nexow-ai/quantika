@@ -17,21 +17,48 @@ use unicode_width::UnicodeWidthChar;
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View};
 use crate::blob::{Blob, Mood};
+use crate::face::{self, Face, Settings};
 use crate::kwami::{self, Said};
 use crate::media;
 use crate::modal::LineInput;
 use crate::surface::Ticker;
 use crate::theme::{self, MUTED, NOTE, RISE};
+use crate::voice::{VOICE, VOICES};
 
 /// Kwami's pink, of its blob.
 const PINK: Color = Color::Rgb(0xFF, 0x00, 0x66);
 /// How often the blob is drawn: about 15 times a second.
 const FRAME: Duration = Duration::from_millis(66);
 
-const ACTIONS: &[Action] = &[("↵ Send", KeyCode::Enter), ("Esc Stop", KeyCode::Esc)];
+const ACTIONS: &[Action] = &[
+    ("↵ Send", KeyCode::Enter),
+    ("Esc Stop", KeyCode::Esc),
+    ("F2 Look", KeyCode::F(2)),
+    ("F3 Voice", KeyCode::F(3)),
+];
+
+/// The kinds of look, as the library names them and as the list does.
+const KINDS: [(&str, &str); 3] = [
+    ("blob", "Kwami"),
+    ("eleven", "Eleven orb"),
+    ("jarvis", "Jarvis"),
+];
+
+/// A list chosen from in place of the conversation, and where in it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Picking {
+    Look(usize),
+    Voice(usize),
+}
 
 pub struct Kwami {
     brain: Rc<kwami::Kwami>,
+    /// Its face as the kwami library draws it, while it can; else its own blob.
+    face: Option<Face>,
+    /// Why there's no face, once there isn't.
+    faceless: Option<String>,
+    settings: Settings,
+    picking: Option<Picking>,
     blob: Blob,
     pictures: Pictures,
     input: LineInput,
@@ -55,8 +82,16 @@ impl Kwami {
                 brain
             }
         };
+        let face = Face::start(&shared.tx);
+        let faceless = face
+            .is_none()
+            .then(|| "This terminal shows no pictures.".to_owned());
         Kwami {
             brain,
+            face,
+            faceless,
+            settings: face::settings(),
+            picking: None,
             blob: Blob::default(),
             pictures: Pictures::default(),
             input: LineInput::default(),
@@ -178,6 +213,171 @@ fn welcome(asks: &[String], width: usize) -> Vec<Line<'static>> {
     lines
 }
 
+/// The looks to choose from, kind after kind: each one's kind, name and colours.
+fn choices(looks: &face::Looks) -> Vec<(String, String, Vec<String>)> {
+    (looks.iter())
+        .flat_map(|(kind, all)| {
+            (all.iter()).map(move |(name, colors)| (kind.clone(), name.clone(), colors.clone()))
+        })
+        .collect()
+}
+
+/// `cotton-candy` as `Cotton candy`.
+fn label(name: &str) -> String {
+    let words = name.replace('-', " ");
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+fn hex(color: &str) -> Color {
+    let n = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0x80_80_80);
+    Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
+impl Kwami {
+    fn looks(&self) -> Vec<(String, String, Vec<String>)> {
+        self.face
+            .as_ref()
+            .map(|face| choices(&face.looks()))
+            .unwrap_or_default()
+    }
+
+    /// The look shown: the one picked, or the one under the cursor while choosing.
+    fn look(&self) -> (String, String) {
+        if let Some(Picking::Look(at)) = self.picking
+            && let Some((kind, name, _)) = self.looks().into_iter().nth(at)
+        {
+            return (kind, name);
+        }
+        (self.settings.kind.clone(), self.settings.name.clone())
+    }
+
+    fn voice(&self) -> &str {
+        self.settings.voice.as_deref().unwrap_or(VOICE)
+    }
+
+    /// The list being chosen from, its chosen row kept in sight of `room` rows.
+    fn list(&self, picking: Picking, width: usize, room: usize) -> Vec<Line<'static>> {
+        let accent = theme::accent();
+        let row = |chosen: bool, on: bool, mut spans: Vec<Span<'static>>| {
+            let mark = if chosen { "› " } else { "  " };
+            spans.insert(0, Span::styled(mark, Style::new().fg(accent)));
+            if on {
+                spans.push(Span::styled("  ✓", Style::new().fg(RISE)));
+            }
+            let style = match chosen {
+                true => Style::new().add_modifier(Modifier::BOLD),
+                false => Style::new(),
+            };
+            Line::from(spans).style(style)
+        };
+        let (mut lines, mut at) = (Vec::new(), 0);
+        match picking {
+            Picking::Look(chosen) => {
+                let looks = self.looks();
+                if looks.is_empty() {
+                    let why = match &self.faceless {
+                        Some(why) => format!(
+                            "Kwami's looks are the kwami library's, which Chrome draws on the \
+                             GPU. {why} Kwami draws its own blob instead."
+                        ),
+                        None => "Kwami's looks come once its face has started…".into(),
+                    };
+                    return wrap(&why, width).into_iter().map(Line::raw).collect();
+                }
+                let mut kind = "";
+                for (n, (look_kind, name, colors)) in looks.iter().enumerate() {
+                    if look_kind != kind {
+                        kind = look_kind;
+                        let title = KINDS.iter().find(|(k, _)| *k == kind).map_or(kind, |k| k.1);
+                        if !lines.is_empty() {
+                            lines.push(Line::default());
+                        }
+                        lines.push(Line::styled(title.to_owned(), Style::new().fg(PINK).bold()));
+                    }
+                    if n == chosen {
+                        at = lines.len();
+                    }
+                    let mut spans: Vec<Span> = (colors.iter())
+                        .map(|color| Span::styled("●", Style::new().fg(hex(color))))
+                        .collect();
+                    spans.push(Span::raw(format!(" {}", label(name))));
+                    let on = (look_kind, name) == (&self.settings.kind, &self.settings.name);
+                    lines.push(row(n == chosen, on, spans));
+                }
+            }
+            Picking::Voice(chosen) => {
+                lines.push(Line::styled("Voices", Style::new().fg(PINK).bold()));
+                for (n, (name, id, sounds)) in VOICES.iter().enumerate() {
+                    if n == chosen {
+                        at = lines.len();
+                    }
+                    let spans = vec![
+                        Span::raw(format!("{name:<9}")),
+                        Span::styled((*sounds).to_owned(), Style::new().fg(MUTED)),
+                    ];
+                    lines.push(row(n == chosen, *id == self.voice(), spans));
+                }
+            }
+        }
+        let from = (at + 1)
+            .saturating_sub(room / 2)
+            .min(lines.len().saturating_sub(room));
+        lines.into_iter().skip(from).take(room).collect()
+    }
+
+    /// Keys while choosing: moving, keeping what's chosen, or going back.
+    fn pick_key(&mut self, picking: Picking, key: KeyEvent) -> Cmd {
+        let (at, len) = match picking {
+            Picking::Look(at) => (at, self.looks().len()),
+            Picking::Voice(at) => (at, VOICES.len()),
+        };
+        let last = len.saturating_sub(1);
+        let to = match key.code {
+            KeyCode::Up => at.saturating_sub(1),
+            KeyCode::Down => (at + 1).min(last),
+            KeyCode::PageUp => at.saturating_sub(10),
+            KeyCode::PageDown => (at + 10).min(last),
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            KeyCode::Esc => {
+                self.picking = None;
+                return Cmd::None;
+            }
+            KeyCode::Enter if len > 0 => {
+                self.picking = None;
+                let said = match picking {
+                    Picking::Look(at) => {
+                        let Some((kind, name, _)) = self.looks().into_iter().nth(at) else {
+                            return Cmd::None;
+                        };
+                        let said = format!("Kwami looks like {} now.", label(&name));
+                        (self.settings.kind, self.settings.name) = (kind, name);
+                        said
+                    }
+                    Picking::Voice(at) => {
+                        let (name, id, _) = VOICES[at];
+                        self.settings.voice = Some(id.to_owned());
+                        format!("Kwami speaks as {name} now.")
+                    }
+                };
+                return match face::keep(&self.settings) {
+                    Ok(()) => Cmd::Say(said),
+                    Err(why) => Cmd::Say(format!("Couldn't keep that: {why}")),
+                };
+            }
+            _ => return Cmd::None,
+        };
+        self.picking = Some(match picking {
+            Picking::Look(_) => Picking::Look(to),
+            Picking::Voice(_) => Picking::Voice(to),
+        });
+        Cmd::None
+    }
+}
+
 /// The middle of `area` that's as many pixels wide as tall.
 fn square(area: Rect) -> Rect {
     let (cell_width, cell_height) = media::cell_size();
@@ -198,7 +398,7 @@ impl View for Kwami {
     }
 
     fn hints(&self, _: &Shared) -> Option<&'static str> {
-        Some("↵ send · Esc stops · Ctrl+N new conversation · PgUp/PgDn scroll")
+        Some("↵ send · Esc stops · Ctrl+N new conversation · F2 look · F3 voice · PgUp/PgDn scroll")
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, _: &mut Shared) {
@@ -239,10 +439,24 @@ impl View for Kwami {
         } else {
             15.0
         };
-        let state = (0, format!("{}", (seconds * every).floor()));
-        self.pictures.picture(frame, blob, state, |width, height| {
-            Some(self.blob.frame(seconds, mood, level, (width, height)))
-        });
+        if let Some(why) = self.face.as_ref().and_then(Face::failed) {
+            self.face = None;
+            self.faceless = Some(why);
+        }
+        let look = self.look();
+        let drawn = match &mut self.face {
+            Some(face) => {
+                face.draw(frame, blob, (&look.0, &look.1), mood, level);
+                face.ready()
+            }
+            None => false,
+        };
+        if !drawn {
+            let state = (0, format!("{}", (seconds * every).floor()));
+            self.pictures.picture(frame, blob, state, |width, height| {
+                Some(self.blob.frame(seconds, mood, level, (width, height)))
+            });
+        }
         let (doing, color) = match mood {
             _ if talk.listening => ("Listening · Alt+K stops", RISE),
             Mood::Speaking => ("Speaking · Alt+K cuts in", PINK),
@@ -287,9 +501,10 @@ impl View for Kwami {
         }
         let width = usize::from(log.width.max(1));
         let room = usize::from(log.height);
-        let shown = match said.is_empty() {
+        let shown = match (self.picking, said.is_empty()) {
+            (Some(picking), _) => self.list(picking, width, room),
             // Before anything's said, what to ask, in the middle.
-            true => {
+            (None, true) => {
                 let lines = welcome(&self.asks, width);
                 let above = room.saturating_sub(lines.len()) / 2;
                 let mut shown = vec![Line::default(); above];
@@ -297,7 +512,7 @@ impl View for Kwami {
                 shown
             }
             // The newest just over where it's written.
-            false => {
+            (None, false) => {
                 let mut lines = lines(&said, width);
                 if waiting {
                     lines.push(Line::styled("  …", Style::new().fg(MUTED)));
@@ -324,17 +539,36 @@ impl View for Kwami {
             frame.render_widget(Span::raw(self.input.text().to_owned()), text);
         }
         if self.input.text().is_empty() {
-            let hint = Span::styled(
-                "Write to Kwami, or press Alt+K to talk",
-                Style::new().fg(MUTED),
-            );
+            let hint = match self.picking {
+                Some(Picking::Look(_)) => "↑↓ try a look · ↵ keep it · Esc back",
+                Some(Picking::Voice(_)) => "↑↓ choose a voice · ↵ keep it · Esc back",
+                None => "Write to Kwami, or press Alt+K to talk",
+            };
+            let hint = Span::styled(hint, Style::new().fg(MUTED));
             frame.render_widget(hint, text);
         }
     }
 
     fn on_key(&mut self, key: KeyEvent, _: &mut Shared) -> Cmd {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(picking) = self.picking
+            && !matches!(key.code, KeyCode::F(2) | KeyCode::F(3))
+        {
+            return self.pick_key(picking, key);
+        }
         match key.code {
+            KeyCode::F(2) => {
+                let at = (self.looks().iter()).position(|(kind, name, _)| {
+                    (kind, name) == (&self.settings.kind, &self.settings.name)
+                });
+                self.picking = Some(Picking::Look(at.unwrap_or(0)));
+                return Cmd::None;
+            }
+            KeyCode::F(3) => {
+                let at = VOICES.iter().position(|(_, id, _)| *id == self.voice());
+                self.picking = Some(Picking::Voice(at.unwrap_or(0)));
+                return Cmd::None;
+            }
             KeyCode::Enter => {
                 let text = std::mem::take(&mut self.input);
                 self.brain.say(text.text(), false);

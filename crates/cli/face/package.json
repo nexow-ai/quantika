@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "description": "Kwami's face: the kwami library and LexDictum's looks, bundled into ../src/face.js, which quantika-cli embeds",
+  "scripts": {
+    "build": "esbuild face.js --bundle --format=iife --minify --legal-comments=eof --outfile=../src/face.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "kwami": "2.4.0",
+    "three": "0.187.0"
+  }
+}
