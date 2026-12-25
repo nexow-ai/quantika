@@ -279,8 +279,8 @@ impl Camera {
                 let at = Map::ALL.iter().position(|map| *map == self.map);
                 self.map = Map::ALL[at.map_or(0, |at| (at + 1) % Map::ALL.len())];
             }
-            KeyCode::Char(']') => self.select(globe, 1),
-            KeyCode::Char('[') => self.select(globe, -1),
+            KeyCode::Char(']') => self.step(globe, 1, globe.features.len()),
+            KeyCode::Char('[') => self.step(globe, -1, globe.features.len()),
             KeyCode::Char('0') => {
                 self.stop();
                 (self.view, self.selected) = (globe.view.unwrap_or_default(), None);
@@ -345,8 +345,9 @@ impl Camera {
         self.view.zoom = Some((self.zoom() + by).clamp(self.fit - 1.0, MOST_ZOOM));
     }
 
-    fn select(&mut self, globe: &Globe, by: isize) {
-        let count = globe.features.len() as isize;
+    /// Goes `by` features from the one selected, among the first `among` of `globe`'s.
+    pub fn step(&mut self, globe: &Globe, by: isize, among: usize) {
+        let count = among.min(globe.features.len()) as isize;
         if count == 0 {
             return;
         }
@@ -355,9 +356,14 @@ impl Camera {
             None if by > 0 => 0,
             None => count - 1,
         } as usize;
-        self.selected = Some(next);
+        self.select(globe, next);
+    }
+
+    /// Selects `globe`'s feature `at` and turns to it.
+    pub fn select(&mut self, globe: &Globe, at: usize) {
+        self.selected = Some(at);
         self.stop();
-        if let Some((lat, lon)) = globe.features[next].middle() {
+        if let Some((lat, lon)) = globe.features.get(at).and_then(Feature::middle) {
             (self.view.lat, self.view.lon) = (lat, lon);
         }
     }
