@@ -4,6 +4,23 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.40.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.39.0...v0.40.0-dev.1) (2026-12-25)
+
+### Features
+
+* **cli:** a GLOBE pane with live layers ([debd511](https://github.com/nexow-ai/quantika/commit/debd5110d2c7d907704b1af77080864f61a0869a))
+* **kwami:** draw the kwami library's own blob ([449bc2d](https://github.com/nexow-ai/quantika/commit/449bc2dd4c1e1431da30791afde4cc31da8be583))
+* **kwami:** the blob beside or over a glass chat card ([0b4b32e](https://github.com/nexow-ai/quantika/commit/0b4b32e2af6b85b31cfea2468c61b2827596cdaf))
+
+### Code Refactoring
+
+* **cli:** a globe's camera selects a feature by its place ([a23bc3c](https://github.com/nexow-ai/quantika/commit/a23bc3c5269f7d3b23db862c9130ecbdbc5860bb))
+* **data:** geo::market gives a country's stock market or currency ([ed87e1d](https://github.com/nexow-ai/quantika/commit/ed87e1d7f081b92935feb50cf7f347b9e5c6ea3d))
+
+### Documentation
+
+* the Globe pane in the README and the app's docs ([1378339](https://github.com/nexow-ai/quantika/commit/13783398ad661b0470cd2dc4a01a6a352de19873))
+
 ## [0.39.0](https://github.com/nexow-ai/quantika/compare/v0.38.0...v0.39.0) (2026-12-25)
 
 ### Features
