@@ -164,16 +164,20 @@ pub const DESKS: [Desk; 11] = [
     }),
     ("World", || {
         across(
-            0.55,
+            0.6,
             down(
-                0.6,
-                tool("indices", &[]),
+                0.65,
+                pane("globe", json!({})),
                 pane("news", json!({"topic": "world"})),
             ),
             down(
-                0.5,
-                pane("economy", json!({})),
-                pane("calendar", json!({"region": "all", "impact": "medium"})),
+                0.35,
+                tool("indices", &[]),
+                down(
+                    0.5,
+                    pane("economy", json!({})),
+                    pane("calendar", json!({"region": "all", "impact": "medium"})),
+                ),
             ),
         )
     }),

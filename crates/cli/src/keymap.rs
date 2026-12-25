@@ -176,6 +176,7 @@ const ECONOMY: Place = Kind("economy");
 const CALENDAR: Place = Kind("calendar");
 const NEWS: Place = Kind("news");
 const SIGNALS: Place = Kind("signals");
+const GLOBE: Place = Kind("globe");
 const REPLAY: Place = Kind("replay");
 const ALERTS: Place = Kind("alerts");
 const WIDGET: Place = Kind("widget");
@@ -252,6 +253,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the economies: every country's figures and curves", "economy"),
     open("Open this week's economic calendar", "calendar"),
     open("Open the news", "news"),
+    open("Open the globe: wars, disasters, straits and markets", "globe"),
     open("Open the signals: crosses, breakouts, spikes", "signals"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open the price alerts", "alerts"),
@@ -402,6 +404,12 @@ pub const COMMANDS: &[Command] = &[
     keys("Signals: chart the market selected", "Enter", SIGNALS, &[(Enter, NONE)]),
     keys("Signals: the next kind or the previous", "] [", SIGNALS, &[(Char(']'), NONE)]),
     keys("Signals: get the bars again", "r", SIGNALS, &[(Char('r'), NONE)]),
+    keys("Globe: chart the first market the event touches", "Enter", GLOBE, &[(Enter, NONE)]),
+    keys("Globe: the next event or the previous", "] [", GLOBE, &[(Char(']'), NONE)]),
+    keys("Globe: the news of where the event is", "n", GLOBE, &[(Char('n'), NONE)]),
+    keys("Globe: the event's source, in a browser pane", "o", GLOBE, &[(Char('o'), NONE)]),
+    keys("Globe: one layer of events, the next, or all", "l", GLOBE, &[(Char('l'), NONE)]),
+    keys("Globe: turn it, zoom, tilt, or the next map", "← → + t m", GLOBE, &[(Left, NONE)]),
     keys("Replay: play, or pause", "Space", REPLAY, &[(Char(' '), NONE)]),
     keys("Replay: on a bar (PgDn 20, End to the last)", "→", REPLAY, &[(Right, NONE)]),
     keys("Replay: back a bar (PgUp 20, Home to the first)", "←", REPLAY, &[(Left, NONE)]),
