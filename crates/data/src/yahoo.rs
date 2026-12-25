@@ -761,13 +761,19 @@ pub struct Snapshot {
     pub exchange: String,
 }
 
+/// What's asked of each symbol: Yahoo sends twice as much unasked.
+const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMarketTime,\
+    exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
+    regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,marketCap,fiftyTwoWeekLow,\
+    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName";
+
 /// What Yahoo has now of each of `symbols` it knows, in their order.
 pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
     let mut all = Vec::with_capacity(symbols.len());
-    for chunk in symbols.chunks(50) {
+    for chunk in symbols.chunks(500) {
         let escaped: Vec<String> = chunk.iter().map(|symbol| escape(symbol)).collect();
         let url = format!(
-            "https://query1.finance.yahoo.com/v7/finance/quote?symbols={}",
+            "https://query1.finance.yahoo.com/v7/finance/quote?symbols={}&fields={FIELDS}",
             escaped.join(",")
         );
         let found = parse_quote(&crumbed(&url)?, now());
