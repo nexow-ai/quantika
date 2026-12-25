@@ -4,12 +4,14 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use quantika_core::time::{DAY, SECOND, now};
 use quantika_core::{Event, InstrumentId, Interval, Price, Quote, Side, Trade, Ts};
 use quantika_data::binance::{self, Market};
+use quantika_data::book::{Book, Recent};
 use quantika_data::{alpaca, binance_options, deribit, dex, hyperliquid, ibkr, oanda, yahoo};
 use serde_json::{Value, json};
 
@@ -20,7 +22,8 @@ pub const USAGE: &str = "tape SYMBOL [--json]
          binance-usdm:BTCUSDT, hyperliquid:BTC, or alpaca:SPY with its keys. oanda:EUR_USD has
          quotes only. Whether each was a buy or a sell is the venue's word, but for Alpaca's,
          which are guessed from the quotes. --json prints quotes too, ten times a second at
-         most.";
+         most, and for Binance and Hyperliquid the order book's 100 best levels a side as it
+         changes, after a first line of the recent bars, with how much was bought, and trades.";
 
 /// How long trades gather before they're printed, each time on a tenth of a second of the clock,
 /// for the app to draw what several tapes say at once.
@@ -29,6 +32,8 @@ const EVERY: Duration = Duration::from_millis(100);
 const QUIET: Duration = Duration::from_secs(1);
 /// The most trades of one batch printed as JSON, the newest. All are counted.
 const MOST: usize = 200;
+/// The most levels of each side of the book printed as JSON, the best.
+const LEVELS: usize = 100;
 
 /// Tells buys from sells where the venue doesn't, by the last quote and trade.
 #[derive(Default)]
@@ -72,6 +77,8 @@ struct Batch {
     /// How much was bought and sold.
     bought: f64,
     sold: f64,
+    /// The book, if it changed.
+    book: Option<Book>,
 }
 
 impl Batch {
@@ -108,6 +115,9 @@ impl Batch {
                 "ask": quote.ask.to_string(),
                 "ask_qty": quote.ask_qty.to_string(),
             });
+        }
+        if let Some(book) = &self.book {
+            line["book"] = book.json(LEVELS);
         }
         if self.count > 0 {
             let trades = (self.trades.iter()).map(|(trade, side)| {
@@ -165,8 +175,13 @@ pub fn check(symbol: &str) -> Result<(), String> {
     }
 }
 
-/// Starts `symbol`'s feed into `events`. What it returns keeps OANDA's running.
-fn start(symbol: &str, events: Sender<Event>) -> Result<Option<oanda::Feed>, String> {
+/// Starts `symbol`'s feed into `events`, and its book's into `books`, if given, where its venue
+/// sends one. What it returns keeps OANDA's running.
+fn start(
+    symbol: &str,
+    events: Sender<Event>,
+    books: Option<Sender<Book>>,
+) -> Result<Option<oanda::Feed>, String> {
     check(symbol)?;
     let (venue, name) = split_symbol(symbol)?;
     let symbols = vec![(name.to_owned(), InstrumentId(0))];
@@ -174,15 +189,21 @@ fn start(symbol: &str, events: Sender<Event>) -> Result<Option<oanda::Feed>, Str
     let (next, interval) = (vec![now()], Interval::D1);
     match Market::from_venue(venue) {
         Some(market) => {
-            // Its stream says nothing about a symbol there isn't.
-            binance::instrument(market, name)?;
+            // Its stream says nothing about a symbol there isn't, but there's no book of one.
+            let first = binance::snapshot(market, name)?;
             binance::feed(market, false, symbols, next, interval, events, None);
+            if let Some(books) = books {
+                binance::book(market, name, Some(first), books);
+            }
         }
         None if venue == hyperliquid::VENUE => {
             hyperliquid::asset(&hyperliquid::meta_of(false, name)?, name).ok_or_else(|| {
                 format!("hyperliquid has no {name}: its names look like BTC, or xyz:TSLA")
             })?;
             hyperliquid::feed(false, symbols, next, interval, events, None);
+            if let Some(books) = books {
+                hyperliquid::book(name, books);
+            }
         }
         None if venue == alpaca::VENUE => {
             let keys = alpaca::Keys::from_env()?;
@@ -196,6 +217,23 @@ fn start(symbol: &str, events: Sender<Event>) -> Result<Option<oanda::Feed>, Str
         }
     }
     Ok(None)
+}
+
+/// `symbol`'s recent bars and trades, fetched on a thread of their own, where its venue has them.
+fn recent(symbol: &str) -> Option<Receiver<Result<Recent, String>>> {
+    let (venue, name) = split_symbol(symbol).ok()?;
+    let (venue, name) = (venue.to_owned(), name.to_owned());
+    let market = Market::from_venue(&venue);
+    (market.is_some() || venue == hyperliquid::VENUE).then_some(())?;
+    let (send, came) = mpsc::channel();
+    thread::spawn(move || {
+        let recent = match market {
+            Some(market) => binance::recent(market, &name),
+            None => hyperliquid::recent(&name),
+        };
+        drop(send.send(recent));
+    });
+    Some(came)
 }
 
 /// How long after `now` the next batch is due.
@@ -212,7 +250,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err(format!("usage: quantika-cli {USAGE}"));
     };
     let (events, received) = mpsc::channel();
-    let _feed = start(symbol, events)?;
+    let (books, booked) = mpsc::channel();
+    let _feed = start(symbol, events, as_json.then_some(books))?;
+    let mut recent = as_json.then(|| recent(symbol)).flatten();
     let mut out = io::stdout().lock();
     let (mut sides, mut printed) = (Sides::default(), Instant::now());
     loop {
@@ -225,12 +265,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 Err(RecvTimeoutError::Disconnected) => return Err("the feed ended".into()),
             }
         }
-        let quiet = batch.count == 0 && batch.quote.is_none();
-        if quiet && printed.elapsed() < QUIET {
+        batch.book = booked.try_iter().last();
+        let mut said = String::new();
+        if let Some(came) = recent.as_ref().and_then(|came| came.try_recv().ok()) {
+            let history = came.map_or_else(|err| json!({"error": err}), |recent| recent.json());
+            said = format!("{}\n", json!({"history": history}));
+            recent = None;
+        }
+        let quiet = batch.count == 0 && batch.quote.is_none() && batch.book.is_none();
+        if quiet && said.is_empty() && printed.elapsed() < QUIET {
             continue;
         }
         printed = Instant::now();
-        let said = match as_json {
+        said += &match as_json {
             true => format!("{}\n", batch.json()),
             false => batch.text(),
         };
@@ -342,6 +389,20 @@ mod tests {
         );
         assert!(line.to_string().len() < 20_000, "a line stays short");
         assert_eq!(Batch::default().json(), json!({}), "quiet");
+        // A book of a thousand levels a side shows its best hundred.
+        let levels: Vec<_> = (1..=1000)
+            .map(|k| (Price::from_f64(k as f64), Qty::from_f64(1.0)))
+            .collect();
+        let (bids, asks) = levels.split_at(500);
+        batch.book = Some(Book::of(0, bids, asks));
+        let line = batch.json();
+        assert_eq!(line["book"]["bids"].as_array().unwrap().len(), LEVELS);
+        assert_eq!(line["book"]["bids"][0][0], "500");
+        assert_eq!(line["book"]["asks"][0][0], "501");
+        assert!(
+            line.to_string().len() < 30_000,
+            "a line with its book stays short"
+        );
         assert_eq!(batch.text().lines().count(), MOST);
     }
 
