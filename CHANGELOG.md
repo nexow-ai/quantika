@@ -4,6 +4,36 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.42.0](https://github.com/nexow-ai/quantika/compare/v0.41.0...v0.42.0) (2026-12-25)
+
+### Features
+
+* **data:** raw history with its dividends and splits ([3fac320](https://github.com/nexow-ai/quantika/commit/3fac320792367702ec5257a7f8ec2f1bdedd99ce))
+* **kwami:** draw Kwami with the kwami library, in looks and voices to pick ([06dca22](https://github.com/nexow-ai/quantika/commit/06dca22f166306b29ef963755e7025514f2a5418))
+* **quote:** name the contract behind a future and when it expires ([0697cd4](https://github.com/nexow-ai/quantika/commit/0697cd4ebfbad195caf8728884e15f4cae13b1be))
+* **quote:** say when a price was and whether its market trades ([f82b44a](https://github.com/nexow-ai/quantika/commit/f82b44a9e837a05b996f84359fb815b078181f35))
+
+### Bug Fixes
+
+* **data:** backtest grains in dollars and Kuwait's shares in dinars ([cac507c](https://github.com/nexow-ai/quantika/commit/cac507c51498da82ff33039577bea8b0d879c684))
+* **data:** chart the indices Yahoo names no currency for ([c11dbed](https://github.com/nexow-ai/quantika/commit/c11dbedf8262df8bda8dfc94ea3333c64119ddae))
+
+### Performance Improvements
+
+* **data:** ask Yahoo for quotes 500 at a time, and compressed ([5f995c1](https://github.com/nexow-ai/quantika/commit/5f995c18956cc97ddbb3878087b3d89040b92398))
+
+### Documentation
+
+* the roadmap to a worldwide trading platform ([fe80285](https://github.com/nexow-ai/quantika/commit/fe80285e8fd822d0001e2ee2c01880c11bd2600d))
+
+### Build System
+
+* **kwami:** bundle the kwami library with LexDictum's looks ([55d076c](https://github.com/nexow-ai/quantika/commit/55d076c5c18edb0327fc941ccb6827f840c6c6e6))
+
+### Chores
+
+* merge main into dev ([a1d6270](https://github.com/nexow-ai/quantika/commit/a1d627044ff7fe31622aa3e38bd779482d6f704f))
+
 ## [0.42.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.42.0-dev.2...v0.42.0-dev.3) (2026-12-25)
 
 ### Features
