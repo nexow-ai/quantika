@@ -297,6 +297,18 @@ struct Inner {
     downloads: Mutex<HashMap<String, String>>,
 }
 
+/// What a Chrome is for.
+enum How {
+    /// A project's pages: headless for its panes, or with this URL in a window of its own.
+    Pages {
+        root: PathBuf,
+        window: Option<String>,
+        zoom: f64,
+    },
+    /// Kwami's face, headless on the GPU, with a profile in this folder that's only its own.
+    Face(PathBuf),
+}
+
 /// A Chrome that runs, headless for the panes, or in a window of its own.
 pub struct Chrome {
     /// Which this is: a pane whose pages were in another opens them again.
@@ -309,6 +321,16 @@ impl Chrome {
     /// Starts one on `root`'s profile, headless, or with `window`'s URL in a window of its own.
     /// It starts on a thread of its own: [`Chrome::ended`] says when it couldn't.
     fn start(root: &Path, window: Option<&str>, tx: &SyncSender<Event>) -> Chrome {
+        let (root, window, zoom) = (root.to_owned(), window.map(str::to_owned), zoom(root));
+        Chrome::begin(How::Pages { root, window, zoom }, zoom, tx)
+    }
+
+    /// Starts one for Kwami's face, its profile in `dir`.
+    pub fn face(dir: &Path, tx: &SyncSender<Event>) -> Chrome {
+        Chrome::begin(How::Face(dir.to_owned()), 1.0, tx)
+    }
+
+    fn begin(how: How, zoom: f64, tx: &SyncSender<Event>) -> Chrome {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let inner = Arc::new(Inner {
             tx: tx.clone(),
@@ -325,12 +347,11 @@ impl Chrome {
         });
         let chrome = Chrome {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            zoom: zoom(root),
+            zoom,
             inner: Arc::clone(&inner),
         };
-        let (root, window, zoom) = (root.to_owned(), window.map(str::to_owned), chrome.zoom);
         thread::spawn(move || {
-            let started = launch(&inner, &root, window.as_deref(), zoom);
+            let started = launch(&inner, &how);
             if started.is_err() {
                 inner.ended.store(true, Ordering::Release);
             }
@@ -348,7 +369,7 @@ impl Chrome {
     /// Why it ended.
     /// Asked once it has, so Chrome's last words have been read. They're why only when it
     /// ended as it started; later, they're mostly its log's noise.
-    fn why(&self) -> String {
+    pub fn why(&self) -> String {
         let Some(Err(why)) = self.inner.ready.get() else {
             return ENDED.to_owned();
         };
@@ -462,14 +483,17 @@ impl Drop for Chrome {
 }
 
 /// Runs Chrome and sets it up.
-fn launch(inner: &Arc<Inner>, root: &Path, window: Option<&str>, zoom: f64) -> Result<(), String> {
+fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
     if cfg!(test) {
         return Err("No Chrome in the tests.".into());
     }
     let program = program().ok_or(NO_CHROME)?;
-    let dir = profile(root);
+    let (dir, window) = match how {
+        How::Pages { root, window, .. } => (profile(root), window.as_deref()),
+        How::Face(dir) => (dir.clone(), None),
+    };
     made(&dir)?;
-    if locked(&dir) {
+    if matches!(how, How::Pages { .. }) && locked(&dir) {
         return Err(
             "This project's browser is open elsewhere: in another Quantika tab on the \
                     project, or in its Chrome window. Close that first."
@@ -482,9 +506,17 @@ fn launch(inner: &Arc<Inner>, root: &Path, window: Option<&str>, zoom: f64) -> R
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
     ];
-    match window {
-        Some(url) => args.push(url.to_owned()),
-        None => {
+    match (how, window) {
+        (_, Some(url)) => args.push(url.to_owned()),
+        // Drawn on the GPU, which headless Chrome leaves alone unless asked: in software, the
+        // face takes several cores. Through EGL, with no display server: any, as Xvfb, can
+        // leave it without WebGL.
+        (How::Face(_), None) => {
+            let flags = ["--headless=new", "--enable-gpu", "--use-angle=gles-egl"];
+            args.extend(flags.map(str::to_owned));
+            args.extend(["--force-device-scale-factor=1", "--mute-audio"].map(str::to_owned));
+        }
+        (How::Pages { zoom, .. }, None) => {
             args.push("--headless=new".into());
             // The only scale its frames are drawn at: emulating one only scales them down.
             args.push(format!("--force-device-scale-factor={zoom}"));
@@ -505,6 +537,9 @@ fn launch(inner: &Arc<Inner>, root: &Path, window: Option<&str>, zoom: f64) -> R
         command.env_remove(var);
     }
     command.env_remove(crate::control::VAR);
+    if let How::Face(_) = how {
+        command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    }
     let mut child = (command.stdin(Stdio::piped()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -543,11 +578,13 @@ fn launch(inner: &Arc<Inner>, root: &Path, window: Option<&str>, zoom: f64) -> R
     if window.is_some() {
         return Ok(());
     }
-    let downloads = root.join("downloads");
-    let params = json!({
-        "behavior": "allow", "downloadPath": downloads, "eventsEnabled": true,
-    });
-    inner.call(None, "Browser.setDownloadBehavior", params)?;
+    if let How::Pages { root, .. } = how {
+        let downloads = root.join("downloads");
+        let params = json!({
+            "behavior": "allow", "downloadPath": downloads, "eventsEnabled": true,
+        });
+        inner.call(None, "Browser.setDownloadBehavior", params)?;
+    }
     // The page it opens with: the panes open their own.
     let targets = inner.call(None, "Target.getTargets", json!({}))?;
     for target in targets["targetInfos"].as_array().into_iter().flatten() {
