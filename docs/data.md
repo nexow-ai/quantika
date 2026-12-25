@@ -171,6 +171,9 @@ not the time they came. They're in what each market quotes: `GBp` is pence, `ZAc
 With `--json`, a future's quote names the contract it stands for now, `GCG27.CMX` for `GC=F`, and
 the day it expires.
 
+`quantika-cli bars SYMBOL --raw` prints a market's bars at the prices they traded at, in what it
+quotes, and with `--json` the dividends and splits since `--from`, which other bars are adjusted for.
+
 ## Options, figures, curves, the calendar and news
 
 None of these needs a key.

@@ -10,6 +10,7 @@ use quantika_core::{AssetClass, Bar, Event, Instrument, InstrumentId, Interval, 
 use quantika_data::binance::{self, Market};
 use quantika_data::oanda::{self, Env};
 use quantika_data::ticks::{self, Ticks};
+use quantika_data::yahoo::Action;
 use quantika_data::{Catalog, History, NewRun, Series, store, yahoo};
 use quantika_data::{
     alpaca, binance_options, curves, deribit, dex, economy, hyperliquid, ibkr, odds,
@@ -88,6 +89,20 @@ pub fn history(given: &str, interval: Interval, from: Ts, to: Ts) -> Result<Hist
         None if venue == economy::VENUE => economy::history(symbol, interval, from, to),
         None if venue == odds::VENUE => odds::history(symbol, interval, from, to),
         None => yahoo::history(symbol, interval, from, to),
+    }
+}
+
+/// The same at the prices they traded at then, with the dividends and splits since: Yahoo's
+/// [`history`] is adjusted for them, the venues' has none.
+pub fn traded(
+    given: &str,
+    interval: Interval,
+    from: Ts,
+    to: Ts,
+) -> Result<(History, Vec<(Ts, Action)>), String> {
+    match split_symbol(given)? {
+        (yahoo::VENUE, symbol) => yahoo::traded(symbol, interval, from, to),
+        _ => Ok((history(given, interval, from, to)?, Vec::new())),
     }
 }
 

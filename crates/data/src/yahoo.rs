@@ -279,6 +279,22 @@ fn limits(interval: Interval) -> (Option<Ts>, Ts) {
     }
 }
 
+/// `symbol`'s bars of `interval` that opened in `from..to` and have closed by now, split- and
+/// dividend-adjusted. `from` is moved up to as far back as Yahoo keeps that interval.
+pub fn history(symbol: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
+    chart(symbol, interval, from, to, true)
+}
+
+/// What a company or a fund did for those who held it when its market opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    /// Paid on each share, in what its prices are in.
+    Dividend(f64),
+    /// So many shares in place of so many: `(10, 1)`, or `(1, 8)` for one of eight. A part of it
+    /// given away as another company is one too, by what its price fell: `(1281, 1000)`.
+    Split(i64, i64),
+}
+
 /// The currency that what a market quotes is part of, and how many make one of it: London quotes
 /// in pence, Johannesburg in cents, Tel Aviv in agorot, Kuwait in fils and Chicago's grains in US
 /// cents. Any other currency is itself.
@@ -293,9 +309,108 @@ pub fn unit(quoted: &str) -> (&str, i64) {
     }
 }
 
-/// `symbol`'s bars of `interval` that opened in `from..to` and have closed by now, split- and
-/// dividend-adjusted. `from` is moved up to as far back as Yahoo keeps that interval.
-pub fn history(symbol: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
+/// `symbol`'s bars as [`history`]'s, but at the prices they traded at then, in what its market
+/// quotes, pence or cents: with the dividends and splits since `from`, which they aren't
+/// adjusted for.
+pub fn traded(
+    symbol: &str,
+    interval: Interval,
+    from: Ts,
+    to: Ts,
+) -> Result<(History, Vec<(Ts, Action)>), String> {
+    let actions = actions(symbol, from)?;
+    let mut history = chart(symbol, interval, from, to, false)?;
+    unsplit(&mut history.bars, &actions);
+    Ok((history, actions))
+}
+
+/// `symbol`'s dividends, as they were paid, and splits, from `from` to now, in time order.
+pub fn actions(symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
+    // They all come with bars of any length, so the longest: there are few.
+    let url = format!(
+        "https://query1.finance.yahoo.com/v8/finance/chart/{}?period1={}&period2={}&interval=3mo&events=div%2Csplit",
+        escape(symbol),
+        from.max(0) / SECOND,
+        now() / SECOND
+    );
+    parse_actions(&get(&url)?, symbol, from)
+}
+
+fn parse_actions(json: &Value, symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
+    let events = &charted(json, symbol)?["events"];
+    let of = |kind: &str| {
+        events[kind]
+            .as_object()
+            .into_iter()
+            .flat_map(|all| all.values())
+    };
+    let at = |event: &Value| Some(event["date"].as_i64()? * SECOND);
+    let splits = of("splits").filter_map(|event| {
+        // Whole numbers nearly always: the few that aren't, `1.05:1`, are kept to a millionth.
+        let (new, old) = (event["numerator"].as_f64()?, event["denominator"].as_f64()?);
+        let whole = new.fract() == 0.0 && old.fract() == 0.0;
+        let [new, old] = [new, old].map(|n| if whole { n } else { n * 1e6 }.round() as i64);
+        (new > 0 && old > 0).then_some((at(event)?, Action::Split(new, old)))
+    });
+    let dividends = (of("dividends")).filter_map(|event| {
+        Some((
+            at(event)?,
+            Action::Dividend(given(event["amount"].as_f64()?)),
+        ))
+    });
+    // Of the same day, the split first: a dividend is of the shares there are after it.
+    let mut all: Vec<(Ts, Action)> = splits.chain(dividends).collect();
+    all.retain(|(ts, _)| *ts >= from);
+    all.sort_by_key(|(ts, _)| *ts);
+    // Yahoo divides a dividend by the splits after it, as it does prices.
+    let mut ratio = 1.0;
+    for (_, action) in all.iter_mut().rev() {
+        match action {
+            Action::Split(new, old) => ratio *= *new as f64 / *old as f64,
+            Action::Dividend(paid) => *paid *= ratio,
+        }
+    }
+    Ok(all)
+}
+
+/// Puts `bars` back to what they were before the splits among `actions`.
+fn unsplit(bars: &mut [Bar], actions: &[(Ts, Action)]) {
+    for (ts, action) in actions {
+        let Action::Split(new, old) = action else {
+            continue;
+        };
+        let ratio = *new as f64 / *old as f64;
+        let before = bars.partition_point(|bar| bar.ts < *ts);
+        for bar in &mut bars[..before] {
+            for price in [&mut bar.open, &mut bar.high, &mut bar.low, &mut bar.close] {
+                *price = Price::from_f64(shortest((price.to_f64() * ratio) as f32));
+            }
+            bar.volume = Qty::from_f64((bar.volume.to_f64() / ratio).round());
+        }
+    }
+}
+
+/// `x` as its market gave it: Yahoo's charts hold 32-bit numbers, which make 345.67 345.6700134.
+fn given(x: f64) -> f64 {
+    match f64::from(x as f32) == x {
+        true => shortest(x as f32),
+        false => x,
+    }
+}
+
+/// The number of fewest digits that `x` stands for.
+fn shortest(x: f32) -> f64 {
+    x.to_string().parse().unwrap_or(x.into())
+}
+
+/// [`history`], or with no `adjusted`, bars as they were quoted but for the splits since.
+fn chart(
+    symbol: &str,
+    interval: Interval,
+    from: Ts,
+    to: Ts,
+    adjusted: bool,
+) -> Result<History, String> {
     let now = quantika_core::time::now();
     let (back, chunk) = limits(interval);
     let from = match back {
@@ -314,7 +429,7 @@ pub fn history(symbol: &str, interval: Interval, from: Ts, to: Ts) -> Result<His
             end.max(0) / SECOND,
             interval.name()
         );
-        let part = parse_chart(&get(&url)?, symbol, interval, now)?;
+        let part = parse_chart(&get(&url)?, symbol, interval, now, adjusted)?;
         match &mut all {
             None => all = Some(part),
             Some(all) => all.bars.extend(part.bars),
@@ -355,8 +470,8 @@ fn asset_class(kind: &str) -> AssetClass {
     }
 }
 
-/// The instrument and finished bars in Yahoo's chart answer, at unix time `now` in nanoseconds.
-fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Result<History, String> {
+/// What Yahoo's chart answer has of `symbol`, or why it has nothing.
+fn charted<'a>(json: &'a Value, symbol: &str) -> Result<&'a Value, String> {
     let result = &json["chart"]["result"][0];
     if !result.is_object() {
         let why = json["chart"]["error"]["description"].as_str();
@@ -365,10 +480,26 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
             why.unwrap_or("Yahoo has no data for it")
         ));
     }
+    Ok(result)
+}
+
+/// The instrument and finished bars in Yahoo's chart answer, at unix time `now` in nanoseconds:
+/// `adjusted` for dividends and in pounds rather than pence, or as they are.
+fn parse_chart(
+    json: &Value,
+    symbol: &str,
+    interval: Interval,
+    now: Ts,
+    adjusted: bool,
+) -> Result<History, String> {
+    let result = charted(json, symbol)?;
     let meta = &result["meta"];
     let currency = currency(symbol, &meta["currency"])
         .ok_or_else(|| format!("{symbol}: Yahoo gives no currency for it"))?;
-    let (currency, per) = unit(currency);
+    let (currency, per) = match adjusted {
+        true => unit(currency),
+        false => (currency, 1),
+    };
     let scale = 1.0 / per as f64;
     let hint = meta["priceHint"].as_u64().unwrap_or(2).min(9) as i32;
     let class = asset_class(meta["instrumentType"].as_str().unwrap_or(""));
@@ -403,7 +534,10 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
         column(&quote["close"]),
         column(&quote["volume"]),
     );
-    let adjusted = column(&result["indicators"]["adjclose"][0]["adjclose"]);
+    let adjusted = match adjusted {
+        true => column(&result["indicators"]["adjclose"][0]["adjclose"]),
+        false => &[],
+    };
     let length = interval.nanos();
     let mut bars = Vec::with_capacity(times.len());
     for (i, time) in times.iter().enumerate() {
@@ -446,7 +580,7 @@ fn parse_chart(json: &Value, symbol: &str, interval: Interval, now: Ts) -> Resul
                 }
             }
         };
-        let price = |x: f64| Price::from_f64(x * factor);
+        let price = |x: f64| Price::from_f64(given(x) * factor);
         let (open, high, low, close) = (price(open), price(high), price(low), price(close));
         bars.push(Bar {
             ts,
@@ -1018,6 +1152,15 @@ mod tests {
 
     use super::*;
 
+    fn parse_chart(
+        json: &Value,
+        symbol: &str,
+        every: Interval,
+        now: Ts,
+    ) -> Result<History, String> {
+        super::parse_chart(json, symbol, every, now, true)
+    }
+
     fn defaults() -> Vec<Watch> {
         (super::defaults())
             .map(|&(label, symbol, name)| Watch {
@@ -1333,6 +1476,77 @@ mod tests {
             .unwrap()
             .bars[3];
         assert_eq!([last.open, last.high, last.low], [last.close; 3]);
+    }
+
+    #[test]
+    fn bars_as_they_traded_have_no_dividends_nor_splits_in_them() {
+        let mut json = chart(json!({ "adjclose": [5.0, 6.0, 5.5, 6.0, 6.5] }));
+        let result = &mut json["chart"]["result"][0];
+        result["meta"]["currency"] = json!("GBp");
+        // Shares were split 4 for 1 on day 2, and again 3 for 2 on day 3, when a dividend was
+        // due too.
+        let (two, three) = (2 * 86400, 3 * 86400);
+        result["events"] = json!({
+            "dividends": {
+                "86400": {"amount": 0.5, "date": 86400},
+                "259200": {"amount": 0.25, "date": three}},
+            "splits": {
+                "259200": {"date": three, "numerator": 1.5, "denominator": 1.0},
+                "172800": {"date": two, "numerator": 4.0, "denominator": 1.0}}});
+        let actions = parse_actions(&json, "VOD.L", 0).unwrap();
+        assert_eq!(
+            actions,
+            [
+                (DAY, Action::Dividend(3.0)), // On shares each worth six of now's.
+                (2 * DAY, Action::Split(4, 1)),
+                (3 * DAY, Action::Split(1_500_000, 1_000_000)),
+                (3 * DAY, Action::Dividend(0.25)),
+            ]
+        );
+        assert_eq!(
+            parse_actions(&json, "VOD.L", 3 * DAY).unwrap(),
+            actions[2..]
+        );
+        let mut raw = super::parse_chart(&json, "VOD.L", Interval::D1, 9 * DAY, false).unwrap();
+        assert_eq!(raw.instrument.currency, "GBp");
+        assert_eq!(raw.instrument.tick, Price::from_f64(0.01));
+        unsplit(&mut raw.bars, &actions);
+        let got: Vec<_> = (raw.bars.iter())
+            .map(|bar| (bar.ts / DAY, bar.open.to_f64(), bar.volume.to_f64()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (1, 60.0, 17.0),
+                (2, 16.5, 0.0),
+                (3, 12.0, 300.0),
+                (4, 13.0, 400.0)
+            ]
+        );
+        let none = json!({"chart": {"result": null, "error": {"description": "No data found"}}});
+        assert_eq!(
+            parse_actions(&none, "NOPE", 0).unwrap_err(),
+            "NOPE: No data found"
+        );
+        assert_eq!(parse_actions(&chart(json!({})), "SPY", 0).unwrap(), []);
+    }
+
+    #[test]
+    fn a_32_bit_number_is_the_price_it_was() {
+        assert_eq!(given(345.670_013_427_734_4), 345.67);
+        assert_eq!(given(1.070_434_570_312_5), 1.0704346);
+        assert_eq!(given(882_000.0), 882_000.0);
+        assert_eq!(given(0.1), 0.1, "it was no 32-bit one");
+        let split = json!({"chart": {"result": [{"events": {"splits": {"1": {
+            "date": 86400, "numerator": 10.0, "denominator": 1.0}}}}]}});
+        let mut before = [Bar {
+            close: Price::from_f64(115.716_003_418),
+            volume: Qty::from_f64(1003.0),
+            ..Bar::default()
+        }];
+        unsplit(&mut before, &parse_actions(&split, "NVDA", 0).unwrap());
+        let [Bar { close, volume, .. }] = before;
+        assert_eq!((close.to_f64(), volume.to_f64()), (1157.16, 100.0));
     }
 
     #[test]
