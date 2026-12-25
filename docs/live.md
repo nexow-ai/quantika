@@ -68,7 +68,8 @@ one for its live ones, and IBKR's Gateway:
 Every `quantika-cli` run in the project puts them in the variables above: the live keys only for
 `live --mainnet`, and for `portfolio --live`, which reads what the live accounts hold. A variable
 you set yourself wins. The app's terminal panes and widgets never get the keys, so an agent's
-shell never sees a secret; a `quantika-cli` the agent runs reads them from the project.
+shell never sees a secret; a `quantika-cli` the agent runs reads them from the project, except in
+a Claude Code pane, whose commands' [sandbox](./app.md#terminals-and-coding-agents) hides them.
 
 ## OANDA
 

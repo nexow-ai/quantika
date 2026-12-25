@@ -340,6 +340,14 @@ credentials. Its title shows what it's doing: ● working, ? waiting on you, ✓
 and a click on a URL opens it. Its shell gets `QUANTIKA_SOCKET`, for
 [`quantika-cli app`](#agents-drive-it), and none of the keys the project's connections name.
 
+**Claude Code's commands run in a sandbox**, bubblewrap's on Linux, and Claude Code doesn't start
+without it: install `bubblewrap` and `socat`. There the keys' folder is empty to every program,
+nothing but the project, Quantika's data and cargo's crates can be written, and the sockets that
+would run a command outside it, Docker's and systemd's, aren't there; its own file tools are
+refused the keys too. Fetching, backtests, its own strategies, live feeds and paper runs work in
+it; a run that needs a key, such as `live --testnet`, doesn't, so you start that one. It isn't a
+wall against what the app runs: a project's strategies and widgets' programs run outside it.
+
 **Widget** shows one of the project's [widgets](./widgets.md), and **System** what the machine and
 Quantika use: CPU, memory, GPU, disk and network, then Quantika's own share, its project tabs and
 its programs by memory.
@@ -500,7 +508,8 @@ or else in the last used of its kind, or else in a new one; `--new` always opens
 `surface '{"symbol":"SPY"}'`, `news '{"topic":"crypto"}'`,
 `signals '{"category":"memes","region":"binance"}'` or `widget '{"widget":"NAME"}'`. Panes opened
 this way leave the focus where it was, with you. `app open browser '{"url":"http://localhost:3000"}'`
-shows a page, but `app keys` doesn't type in a browser pane: only you do.
+shows a page, but `app keys` doesn't type in a browser pane, nor in a shell, a terminal pane's or
+the Project popover's, which runs any line outside the sandbox: only you do.
 
 The socket is in `$XDG_RUNTIME_DIR/quantika`, or else `~/.config/quantika/sockets`, a folder only
 you can open. It speaks JSON lines: `{"verb": "state"}` gets `{"ok": true, "text": "…"}`, or
