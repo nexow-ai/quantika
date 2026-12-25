@@ -344,9 +344,10 @@ fn every_action_a_pane_names_does_something() {
             let told = !matches!(cmd, Cmd::None);
             // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do. A replay
             // opened with nothing named starts at the newest run's first bar, before which
-            // there's none to go back to.
+            // there's none to go back to. Kwami, asked nothing, has nothing to send or stop.
             let quiet = (state["venues"] == true && code == KeyCode::Enter)
-                || (state == json!({"pane": "replay"}) && code == KeyCode::Left);
+                || (state == json!({"pane": "replay"}) && code == KeyCode::Left)
+                || state == json!({"pane": "kwami"});
             let after = rig.draw(&mut pane, 160, 40);
             if !(told || before != after || quiet) {
                 until(&format!("{name:?} in {state} does anything"), || {
