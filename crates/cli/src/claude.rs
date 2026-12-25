@@ -29,8 +29,10 @@ const RULES: &str = "You are in Quantika's terminal app, in the user's project f
     strategies to Quantika's own source (crates/strategies), and never commit, push or open a \
     pull request with them to the Quantika repository. `quantika-cli app --help` tells how to see \
     and drive the Quantika app you run in: its panes, its commands and its keys. Asked for a chart, \
-    a widget or a dashboard, write a widget, which `quantika-cli widget --help` explains. Anything that \
-    trades real money waits for the user to type yes in the app: never try to get around that.";
+    a widget or a dashboard, write a widget, which `quantika-cli widget --help` explains. Your shell \
+    commands run in a sandbox that hides Quantika's keys: one that needs a key, such as `live \
+    --testnet`, fails there, so ask the user to start it. Anything that trades real money waits for \
+    the user to type yes in the app: never try to get around that.";
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// A coding agent's CLI other than Claude Code, which runs as it is, offered for install first if
@@ -182,7 +184,7 @@ pub fn launch(
     let mut command = command("claude", "Claude Code", INSTALL, root, env);
     command.args(["--model", model, "--effort", effort]);
     command.args(["--append-system-prompt", RULES]);
-    command.args(["--settings", &hidden(&crate::keys::folder())]);
+    command.args(["--settings", &hidden(&crate::keys::folder(), &writes())]);
     command.args([if resume { "--resume" } else { "--session-id" }, id]);
     if let Some(prompt) = prompt {
         command.arg(prompt);
@@ -190,17 +192,69 @@ pub fn launch(
     command
 }
 
-/// Claude Code's settings that keep it from the keys in `keys`, on top of the user's own: its
-/// file tools, and the shell's commands that read files, are refused there. Not a wall: a
-/// command Claude Code doesn't know as one that reads isn't stopped by it.
-pub fn hidden(keys: &Path) -> String {
+/// Claude Code's settings that keep it from the keys in `keys`, on top of the user's own. Its
+/// file tools are refused there, and its shell's commands run in the system's sandbox
+/// (bubblewrap on Linux): there the keys' folder is empty, nothing but the project and `writes`
+/// can be written, and the sockets that would run a command outside it, Docker's and systemd's,
+/// aren't there. Claude Code doesn't start without that sandbox, nor runs a command outside it.
+pub fn hidden(keys: &Path, writes: &[PathBuf]) -> String {
     // `//` starts an absolute path in a rule.
-    let under = format!(
-        "//{}/**",
-        keys.display().to_string().trim_start_matches('/')
-    );
+    let absolute = |path: &Path| {
+        let path = path.display().to_string();
+        format!("//{}", path.trim_start_matches('/'))
+    };
+    let under = format!("{}/**", absolute(keys));
     let deny = [format!("Read({under})"), format!("Edit({under})")];
-    serde_json::json!({"permissions": {"deny": deny}}).to_string()
+    let mut unseen = vec![absolute(keys)];
+    unseen.extend(
+        [
+            "/run/docker.sock",
+            "/var/run/docker.sock",
+            "/run/dbus/system_bus_socket",
+        ]
+        .map(|path| absolute(Path::new(path))),
+    );
+    if let Some(run) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        // The user's bus and systemd start programs, and so do rootless Docker and Podman.
+        let run = PathBuf::from(run);
+        unseen.extend(
+            ["bus", "systemd", "docker.sock", "podman"].map(|name| absolute(&run.join(name))),
+        );
+    }
+    let writes: Vec<String> = writes.iter().map(|dir| absolute(dir)).collect();
+    serde_json::json!({
+        "permissions": {"deny": deny},
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            // What the user is asked stays as it was: the sandbox only takes away.
+            "autoAllowBashIfSandboxed": false,
+            "filesystem": {"denyRead": unseen, "allowWrite": writes},
+            // Every site, as quantika-cli's data comes from many, and every Unix socket, as the
+            // app's own, for `quantika-cli app`, can't be let through alone on Linux.
+            "network": {"allowedDomains": ["*"], "allowAllUnixSockets": true},
+        },
+    })
+    .to_string()
+}
+
+/// What a Claude's commands may write outside its project: Quantika's data, where strategies are
+/// built too, and cargo's downloaded crates. Made first: the sandbox skips one that's missing.
+fn writes() -> Vec<PathBuf> {
+    let cargo = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    let cargo = cargo.or_else(|| std::env::home_dir().map(|home| home.join(".cargo")));
+    let mut writes = vec![quantika_data::shared_home()];
+    writes.extend(
+        cargo
+            .into_iter()
+            .flat_map(|cargo| [cargo.join("registry"), cargo.join("git")]),
+    );
+    writes.extend(std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from));
+    for dir in &writes {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    writes
 }
 
 /// The command for `agent` in `root`, with `env` added to what it inherits. With `resume`,

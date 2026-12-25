@@ -23,6 +23,8 @@ for tool in git make curl; do
   has "$tool" || die "$tool is missing: install it with your package manager, then run this again."
 done
 has cc || has gcc || has clang || die "A C compiler is missing (SQLite is built from source): install gcc or clang, for example with: sudo apt install build-essential"
+# Claude Code panes run their commands in a sandbox, and don't start without one.
+has bwrap && has socat || printf '\033[33m!\033[0m %s\n' "Claude Code panes need bubblewrap and socat, the sandbox that keeps your keys from their commands: sudo apt install bubblewrap socat" >&2
 
 # Rust: the one on PATH or rustup's, else rustup, if you say so.
 if ! has cargo && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi

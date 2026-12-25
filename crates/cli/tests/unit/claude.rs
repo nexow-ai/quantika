@@ -225,14 +225,41 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
     let new = words(launch(root, &[], DEFAULT, ("9a2b", false), None));
     assert!(new.ends_with("--session-id 9a2b"), "{new}");
     // The keys are kept from it, in whatever folder they are: a test's is new each time.
-    let keys = r#"--settings {"permissions":{"deny":["Read(//"#;
-    assert!(
-        new.contains(keys) && new.contains(r#"/keys/**)"]}}"#),
-        "{new}"
-    );
+    let settings = launch(root, &[], DEFAULT, ("9a2b", false), None)
+        .get_argv()
+        .clone();
+    let at = settings.iter().position(|arg| arg == "--settings").unwrap();
+    let settings: serde_json::Value =
+        serde_json::from_str(settings[at + 1].to_str().unwrap()).unwrap();
+    let keys = settings["sandbox"]["filesystem"]["denyRead"][0]
+        .as_str()
+        .unwrap();
+    assert!(keys.starts_with("//") && keys.ends_with("/keys"), "{keys}");
+    let hidden: serde_json::Value = serde_json::from_str(&hidden(
+        Path::new("/home/me/.config/quantika/keys"),
+        &[PathBuf::from("/home/me/.local/share/quantika")],
+    ))
+    .unwrap();
     assert_eq!(
-        hidden(Path::new("/home/me/.config/quantika/keys")),
-        r#"{"permissions":{"deny":["Read(//home/me/.config/quantika/keys/**)","Edit(//home/me/.config/quantika/keys/**)"]}}"#
+        hidden["permissions"]["deny"],
+        serde_json::json!([
+            "Read(//home/me/.config/quantika/keys/**)",
+            "Edit(//home/me/.config/quantika/keys/**)"
+        ])
+    );
+    // Its commands are sandboxed, can't leave the sandbox, and nothing runs where there's none.
+    let sandbox = &hidden["sandbox"];
+    for on in ["enabled", "failIfUnavailable"] {
+        assert_eq!(sandbox[on], true, "{on}");
+    }
+    assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+    let unseen = sandbox["filesystem"]["denyRead"].as_array().unwrap();
+    for path in ["//home/me/.config/quantika/keys", "//run/docker.sock"] {
+        assert!(unseen.iter().any(|seen| seen == path), "{path}: {unseen:?}");
+    }
+    assert_eq!(
+        sandbox["filesystem"]["allowWrite"],
+        serde_json::json!(["//home/me/.local/share/quantika"])
     );
     assert!(new.contains("--model claude-opus-5-5 --effort xhigh"));
     let picked = launch(
