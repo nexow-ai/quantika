@@ -4,6 +4,7 @@ mod alerts;
 mod app;
 mod blob;
 mod bots;
+mod brief;
 mod browser;
 mod chart;
 mod claude;

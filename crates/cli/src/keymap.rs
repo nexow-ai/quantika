@@ -411,6 +411,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Globe: the news of where the event is", "n", GLOBE, &[(Char('n'), NONE)]),
     keys("Globe: the event's source, in a browser pane", "o", GLOBE, &[(Char('o'), NONE)]),
     keys("Globe: the page of the event's country", "c", GLOBE, &[(Char('c'), NONE)]),
+    keys("Globe: Claude Code's brief of the world, sourced", "b", GLOBE, &[(Char('b'), NONE)]),
     keys("Globe: one layer of events, the next, or all", "l", GLOBE, &[(Char('l'), NONE)]),
     keys("Globe: turn it, zoom, tilt, or the next map", "← → + t m", GLOBE, &[(Left, NONE)]),
     keys("Country: chart the line's market, or open its story", "Enter", COUNTRY, &[(Enter, NONE)]),

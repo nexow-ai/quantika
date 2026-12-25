@@ -146,7 +146,7 @@ A pane shows one of these:
 | Economy | Every country's rate, inflation, unemployment, 10-year yield, house prices and growth, colored by column, and yield curves now, a month and a year ago |
 | Calendar | This week's economic releases by day, with their impact, forecast and the time to the next |
 | News | The headlines of the world, a country or crypto |
-| Globe | The Earth, each country the color of its stock market's move today, with wars, reports read from the news, disasters, straits, travel warnings and the odds of what's asked of a country standing on it as columns: Enter charts a market one touches, or the odds, `n` shows its news, `o` its source and `c` its country's page |
+| Globe | The Earth, each country the color of its stock market's move today, with wars, reports read from the news, disasters, straits, travel warnings and the odds of what's asked of a country standing on it as columns: Enter charts a market one touches, or the odds, `n` shows its news, `o` its source, `c` its country's page and `b` asks Claude Code for today's brief in `briefs/DATE.md`, every line sourced and dated |
 | Country | A country on one page: its travel warning, deaths, stock market and currency today, figures, yields, this week's releases, odds, headlines and what it trades. Enter charts a line's market or opens its story, `]` and `[` go to the next country |
 | Signals | What a group's markets did lately, from their daily bars: moving-average crosses, RSI extremes, 52-week highs and lows, stretches, volume spikes and turns |
 | Tape | A symbol's live quotes and trades |
