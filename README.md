@@ -334,6 +334,7 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 | [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, the symbols, the library of markets, options, figures, curves, the calendar and news, what `fetch` does per source |
 | [Strategies](./docs/strategies.md) | Writing one, registering it, its indicators, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
 | [Live trading](./docs/live.md) | Testnet, paper and mainnet; keys and a project's connections; bots; OANDA practice and live accounts and the `oanda` command; replaying a run's ticks; the live daemon and its socket |
+| [Roadmap](./docs/roadmap.md) | From virtual accounts that trade every market to one margin account over real ones: the stages, the licences, best execution, agents' limits |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Branches, Conventional Commits, the test lanes, CI, releases |
 | [SECURITY.md](./SECURITY.md) | Reporting a vulnerability, and handling exchange keys |
 | [CHANGELOG.md](./CHANGELOG.md) | Every version, generated from the commit history |
