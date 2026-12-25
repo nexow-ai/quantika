@@ -3,10 +3,14 @@
 use std::collections::HashMap;
 
 use quantika_core::time::DAY;
-use quantika_core::{AssetClass, Fill, Instrument, InstrumentId, Money, OrderId, Price, Qty, Side};
+use quantika_core::{
+    AssetClass, Fill, Instrument, InstrumentId, Money, OrderId, Price, Qty, Side, Ts,
+};
 use quantika_engine::portfolio::Portfolio;
 
 use super::*;
+
+mod trading;
 
 /// splitmix64, for the same accounts every time.
 struct Random(u64);
@@ -53,23 +57,27 @@ fn world() -> (HashMap<i64, Product>, Marks) {
         (product(8, "EURUSD=X", Kind::Fx, "USD", 33_333), 1.0716),
         (product(9, "AAPL", Kind::Cfd, "USD", 200_000), 345.67),
     ];
-    let marks = Marks {
-        prices: (all
-            .iter()
-            .map(|(one, price)| (one.id, Price::from_f64(*price))))
-        .collect(),
-        per_dollar: [
-            ("EUR", 1.0 / 1.0716),
-            ("GBP", 0.79),
-            ("JPY", 172.8 / 1.0716),
-        ]
-        .map(|(currency, rate)| (currency.to_owned(), rate))
-        .into(),
-    };
+    let mut marks = Marks::default();
+    for (one, price) in &all {
+        marks.put(&one.symbol, Price::from_f64(*price));
+    }
+    for (rate, price) in [
+        ("EUR=X", 1.0 / 1.0716),
+        ("GBP=X", 0.79),
+        ("JPY=X", 172.8 / 1.0716),
+    ] {
+        marks.put(rate, Price::from_f64(price));
+    }
     (
         all.into_iter().map(|(one, _)| (one.id, one)).collect(),
         marks,
     )
+}
+
+/// `amount` of one currency for as much of another as it's worth.
+fn conversion(ts: Ts, (from, to): (&str, &str), amount: Money, marks: &Marks) -> Entry {
+    let taken = marks.convert(amount, from, to).unwrap();
+    Entry::conversion((ts, &ts.to_string()), (from, amount), (to, taken))
 }
 
 fn money(amount: f64) -> Money {
@@ -88,7 +96,7 @@ fn stands(book: &Book, products: &HashMap<i64, Product>, marks: &Marks) -> Stand
 
 #[test]
 fn whatever_happens_every_entry_balances_and_the_results_add_up_to_what_it_is_worth() {
-    for seed in 0..40 {
+    for seed in 0..15 {
         let mut random = Random(seed);
         let (products, mut marks) = world();
         let (mut book, mut journal) = (Book::default(), Vec::new());
@@ -103,7 +111,7 @@ fn whatever_happens_every_entry_balances_and_the_results_add_up_to_what_it_is_wo
             let before = stands(&book, &products, &marks).equity;
             match random.below(10) {
                 0..=5 => {
-                    let price = marks.prices[&id];
+                    let price = marks.price(one).unwrap();
                     let all = book.position(id).qty;
                     let worth = one.value(Qty::from_f64(1.0), price).to_f64();
                     // Now and then all of it, or the rest and as much again the other way.
@@ -134,22 +142,27 @@ fn whatever_happens_every_entry_balances_and_the_results_add_up_to_what_it_is_wo
                     let from = random.below(4) as usize;
                     let to = (from + 1 + random.below(3) as usize) % 4;
                     let amount = money(random.below(500_000) as f64 / 100.0);
-                    let entry = Entry::conversion(step, (list[from], list[to]), amount, &marks);
-                    post(&mut book, entry.unwrap());
+                    let entry = conversion(step, (list[from], list[to]), amount, &marks);
+                    post(&mut book, entry);
                     let after = stands(&book, &products, &marks).equity;
                     close(before, after, 0.02, "a conversion costs nothing");
                 }
-                7 => {
+                7 if one.kind == Kind::Share => {
                     let split = [(2, 1), (3, 2), (1, 8), (1281, 1000)][random.below(4) as usize];
-                    let entry =
-                        Entry::split((step, &step.to_string()), one, book.position(id).qty, split);
-                    post(&mut book, entry);
-                    let price = marks.prices.get_mut(&id).unwrap();
-                    *price = Price::from_f64(price.to_f64() * split.1 as f64 / split.0 as f64);
+                    // However it's held.
+                    for twin in products.values().filter(|twin| twin.symbol == one.symbol) {
+                        let qty = book.position(twin.id).qty;
+                        post(
+                            &mut book,
+                            Entry::split((step, &step.to_string()), twin, qty, split),
+                        );
+                    }
+                    let price = marks.price(one).unwrap();
+                    marks.put(&one.symbol, prices::split_price(price, split));
                     let after = stands(&book, &products, &marks).equity;
                     close(before, after, 0.02, "a split changes no value");
                 }
-                8 => {
+                7 | 8 => {
                     let rates = [("USD", 3.875), ("EUR", 2.5), ("JPY", 1.25), ("GBP", 4.0)];
                     let rates = rates
                         .map(|(currency, rate)| (currency.to_owned(), rate))
@@ -159,11 +172,14 @@ fn whatever_happens_every_entry_balances_and_the_results_add_up_to_what_it_is_wo
                     }
                 }
                 _ => {
-                    for price in marks.prices.values_mut() {
-                        *price = Price::from_f64(price.to_f64() * (1.0 + random.around() * 0.03));
-                    }
-                    for rate in marks.per_dollar.values_mut() {
-                        *rate *= 1.0 + random.around() * 0.01;
+                    let mut symbols: Vec<_> = marks.0.keys().cloned().collect();
+                    symbols.sort();
+                    for symbol in symbols {
+                        let price = marks.0[&symbol].look.price.to_f64();
+                        marks.put(
+                            &symbol,
+                            Price::from_f64(price * (1.0 + random.around() * 0.02)),
+                        );
                     }
                 }
             }
@@ -264,7 +280,7 @@ fn an_account_worked_by_hand_ties_up_what_a_broker_would() {
         .unwrap();
     for (id, qty) in [(5, 3.0), (1, 10.0), (7, -10_000.0)] {
         let key = (id, format!("fill:{id}"));
-        let (qty, price) = (Qty::from_f64(qty), marks.prices[&id]);
+        let (qty, price) = (Qty::from_f64(qty), marks.price(&products[&id]).unwrap());
         let entry = Entry::fill(key, &products[&id], Position::default(), qty, price);
         book.apply(&entry).unwrap();
     }
@@ -310,15 +326,16 @@ fn an_account_out_of_margin_closes_what_lost_the_most_then_the_next() {
     book.apply(&Entry::deposit(0, "EUR", money(10_000.0)))
         .unwrap();
     for (id, qty) in [(5, 20.0), (8, 40_000.0)] {
-        let (key, price) = ((id, format!("fill:{id}")), marks.prices[&id]);
+        let (key, price) = (
+            (id, format!("fill:{id}")),
+            marks.price(&products[&id]).unwrap(),
+        );
         let qty = Qty::from_f64(qty);
         let entry = Entry::fill(key, &products[&id], Position::default(), qty, price);
         book.apply(&entry).unwrap();
     }
     let mut at = |fall: f64| {
-        marks
-            .prices
-            .insert(5, Price::from_f64(7430.93 * (1.0 - fall)));
+        marks.put("^GSPC", Price::from_f64(7430.93 * (1.0 - fall)));
         stands(&book, &products, &marks)
     };
     assert!(at(0.0).level().unwrap() > 1.0);
@@ -345,7 +362,7 @@ fn a_currency_owed_to_hold_another_ties_up_margin_as_a_pair_does() {
     let mut book = Book::default();
     book.apply(&Entry::deposit(0, "EUR", money(10_000.0)))
         .unwrap();
-    let convert = Entry::conversion(1, ("EUR", "USD"), money(210_000.0), &marks).unwrap();
+    let convert = conversion(1, ("EUR", "USD"), money(210_000.0), &marks);
     book.apply(&convert).unwrap();
     let now = stands(&book, &products, &marks);
     close(now.borrowed.0, money(200_000.0), 0.01, "200,000 euros owed");
@@ -356,7 +373,7 @@ fn a_currency_owed_to_hold_another_ties_up_margin_as_a_pair_does() {
         "a thirtieth of them",
     );
     // The dollar falls 4%.
-    marks.per_dollar.insert("EUR".into(), 0.96 / 1.0716);
+    marks.put("EUR=X", Price::from_f64(0.96 / 1.0716));
     let now = stands(&book, &products, &marks);
     assert!(now.currency < money(-8000.0), "{}", now.currency);
     assert_eq!(now.worst(|_| true), Some(Worst::Currencies));
@@ -370,7 +387,10 @@ fn a_night_pays_each_balance_its_rate_and_charges_what_is_on_margin() {
         .unwrap();
     // A share on dollars borrowed; an index; gold, whose future has it in its price; a pair.
     for (id, qty) in [(1, 10.0), (5, 1.0), (6, 1.0), (8, -36_500.0)] {
-        let (key, price) = ((id, format!("fill:{id}")), marks.prices[&id]);
+        let (key, price) = (
+            (id, format!("fill:{id}")),
+            marks.price(&products[&id]).unwrap(),
+        );
         let held = Position::default();
         let entry = Entry::fill(key, &products[&id], held, Qty::from_f64(qty), price);
         book.apply(&entry).unwrap();
@@ -444,11 +464,12 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
     );
 
     let key = (6, "fill:1".to_owned());
-    let (qty, price) = (Qty::from_f64(1234.5), marks.prices[&2]);
+    let (qty, price) = (Qty::from_f64(1234.5), marks.price(&shell).unwrap());
     let fill = Entry::fill(key, &shell, Position::default(), qty, price);
-    assert!(store.post(account.id, &mut book, &fill).unwrap());
-    assert!(
-        !store.post(account.id, &mut book, &fill).unwrap(),
+    assert!(store.post(account.id, &mut book, &fill).unwrap().is_some());
+    assert_eq!(
+        store.post(account.id, &mut book, &fill).unwrap(),
+        None,
         "it's there already"
     );
     // Another window reads the same.

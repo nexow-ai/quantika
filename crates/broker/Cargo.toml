@@ -9,7 +9,5 @@ license.workspace = true
 [dependencies]
 quantika-core.workspace = true
 quantika-data.workspace = true
-rusqlite.workspace = true
-
-[dev-dependencies]
 quantika-engine.workspace = true
+rusqlite.workspace = true
