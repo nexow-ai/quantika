@@ -171,11 +171,11 @@ pub const DESKS: [Desk; 11] = [
                 pane("news", json!({"topic": "world"})),
             ),
             down(
-                0.35,
+                0.3,
                 tool("indices", &[]),
                 down(
-                    0.5,
-                    pane("economy", json!({})),
+                    0.65,
+                    pane("country", json!({"code": "US"})),
                     pane("calendar", json!({"region": "all", "impact": "medium"})),
                 ),
             ),

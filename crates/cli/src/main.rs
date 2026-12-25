@@ -4,6 +4,7 @@ mod alerts;
 mod app;
 mod blob;
 mod bots;
+mod brief;
 mod browser;
 mod chart;
 mod claude;
@@ -51,7 +52,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::style::Print;
-use crossterm::terminal::SetTitle;
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle};
 use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
 use quantika_data::library::{self, Category};
@@ -102,7 +103,7 @@ const CHANNEL_SIZE: usize = 32;
 /// quantika-cli's help: every command and how to use it.
 fn help() -> String {
     format!(
-        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
         commands::BACKTEST_USAGE,
         commands::SWEEP_USAGE,
         commands::WALK_USAGE,
@@ -118,6 +119,7 @@ fn help() -> String {
         quantika_run::world::NEWS_USAGE,
         quantika_run::world::CALENDAR_USAGE,
         quantika_run::world::WORLD_USAGE,
+        quantika_run::country::USAGE,
         quantika_run::tape::USAGE,
         oanda::USAGE,
         control::USAGE,
@@ -129,7 +131,7 @@ fn help() -> String {
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 27] = [
+const COMMANDS: [&str; 28] = [
     "app",
     "bars",
     "fetch",
@@ -154,6 +156,7 @@ const COMMANDS: [&str; 27] = [
     "news",
     "calendar",
     "world",
+    "country",
     "portfolio",
     "widget",
     "tool",
@@ -316,6 +319,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "news" => quantika_run::world::run_news(args),
         "calendar" => quantika_run::world::run_calendar(args),
         "world" => quantika_run::world::run_world(args),
+        "country" => quantika_run::country::run(args),
         "tape" => quantika_run::tape::run(args),
         "oanda" => oanda::command(args),
         "bench" => {
@@ -609,6 +613,9 @@ fn event_loop(
             theme::THEMED.store(app.themed, Ordering::Relaxed);
         }
         if app.needs_draw && Instant::now() >= next_frame {
+            // A frame shows whole, never half drawn: its pictures are hundreds of kilobytes, which
+            // a terminal may show the cells under them emptied before.
+            execute!(stdout(), BeginSynchronizedUpdate)?;
             if std::mem::take(&mut app.needs_clear) {
                 forget(terminal)?;
             }
@@ -620,6 +627,7 @@ fn event_loop(
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;
             }
+            execute!(stdout(), EndSynchronizedUpdate)?;
             // Again, all of it, when the draw asked.
             app.needs_draw = app.needs_clear;
             next_frame = Instant::now() + FRAME;

@@ -147,6 +147,7 @@ Markets close hours apart, so Tokyo's stocks seem to follow New York's less than
 | `dex:CHAIN:POOL` | A decentralized exchange's pool, by GeckoTerminal | `dex:solana:…` |
 | `econ:COUNTRY.FIGURE` | A country's figure, a value a bar | `econ:US.CPI`, `econ:JP.JOBLESS` |
 | `curve:COUNTRYMATURITY` | A government bond's yield, a value a bar | `curve:US10Y`, `curve:DE2Y` |
+| `odds:TICKER`, `odds:SLUG` | A prediction market's chance of Yes, in percent: Kalshi's by its ticker, Polymarket's by its slug | `odds:KXGREENLAND-29` |
 
 ## The library
 
@@ -182,6 +183,13 @@ None of these needs a key.
   the ECB, the Bank of England, the Bundesbank, Japan's Ministry of Finance, China's interbank
   market, the Bank of Canada, the Reserve Bank of Australia and Norges Bank. `curve:US10Y` is one
   yield's history, and the Surface pane draws a curve's history in 3D.
+- **Odds**: a prediction market's chance of its first answer, Yes for most, from 0 to 100, is a
+  price: `odds:KXGREENLAND-29` is Kalshi's, by its ticker, as `quantika-cli world odds` lists
+  some, and `odds:will-x-happen` Polymarket's, by the slug in its address. Kalshi's tickers are capitals,
+  Polymarket's slugs aren't. Bars come by the minute, hour and day, and the others are made of
+  those, so `fetch`, `bars`, charts, signals and backtests take them like any symbol. Where
+  Polymarket is blocked, as from some countries and networks, only its list of markets answers:
+  its slugs don't chart there, and Kalshi's tickers still do.
 - **The calendar**: `quantika-cli calendar` is this week's releases, ForexFactory's, times in UTC,
   kept on disk for an hour, as it turns away those who ask more often.
 - **News**: `quantika-cli news` gives headlines from Google News, the world's business, a
@@ -197,12 +205,23 @@ None of these needs a key.
   - **disasters** going on, GDACS's, every 10 minutes;
   - **ships a day through 28 straits**, IMF PortWatch's, against the same week a year ago and
     the 2019-24 average, a few days behind;
-  - **travel warnings**, the US State Department's, levels 1 to 4.
+  - **travel warnings**, the US State Department's, levels 1 to 4;
+  - **odds** of Kalshi's open questions that name a country, but for games and shows: the two of
+    each country changed last that are traded, each with its most traded answer and as high as
+    it's traded, asked again every six hours, which takes a minute or two as all Kalshi's
+    questions are gone through. Each charts as its `odds:` symbol. A question is put on the
+    country it names first: Georgia and New Mexico are taken for the US states.
 
   The country is found from where it happened, in Natural Earth's 1:110m borders, which draw
   who controls a place. What a place touches, a strait's or a country's markets and its own
   index and currency, is an exposure, never a forecast. The IMF asks to be asked before its
   counts are used commercially.
+- **A country**: `quantika-cli country CODE` puts all of the above that's of one country on a
+  page: its travel warning and deaths, its stock market and currency now, its figures, its
+  curve where it has one, this week's releases of its currency or the euro, the odds of what's
+  asked of it, its headlines and what it ships, grows or digs. CODE is ISO's two letters, or EU
+  for the euro area. Each part is asked for on its own, so one that fails says why and the rest
+  still come; `--json` gives each line's symbol and link.
 
 ## What `fetch` does
 

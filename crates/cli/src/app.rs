@@ -2344,8 +2344,13 @@ impl App {
     }
 
     /// Shows `saved`, a pane as a session saves it, in the pane that shows it already, or else
-    /// the last used of its kind, or else a new one; and goes there, if `go`.
+    /// the last used of its kind, or else a new one; and goes there, if `go`. A program asked
+    /// something first is always a new one.
     fn show(&mut self, saved: Value, go: bool) -> Option<PaneId> {
+        // A first prompt starts a program of its own, never one already talking with the user.
+        if !saved["prompt"].is_null() {
+            return self.open_new(&saved, go);
+        }
         let kind = saved["pane"].as_str().unwrap_or_default().to_owned();
         let showing = (self.recent.iter().rev().copied()).find(|id| {
             let view = &self.panes[id].view;
@@ -3113,12 +3118,7 @@ impl App {
                         let pane = Pane::open(&mut self.shared, &saved)?;
                         self.split_off(at, side, pane, false)
                     }
-                    // A first prompt starts a program of its own.
-                    None if request["new"].as_bool() == Some(true)
-                        || !saved["prompt"].is_null() =>
-                    {
-                        self.open_new(&saved, false)
-                    }
+                    None if request["new"].as_bool() == Some(true) => self.open_new(&saved, false),
                     None => self.show(saved, false),
                 };
                 if opened.is_none() {
@@ -5478,6 +5478,17 @@ mod tests {
         rig.show(json!({"pane": "watchlist"}));
         rig.app.save_session();
         assert_eq!(fs::read(session::file(&config, &root)).unwrap(), before);
+    }
+
+    #[test]
+    fn a_program_asked_something_is_a_new_one_never_one_already_going() {
+        let mut rig = Rig::new("asked");
+        rig.show(json!({"pane": "terminal"}));
+        rig.show(json!({"pane": "terminal"}));
+        assert_eq!(rig.kinds(), ["terminal"], "shown again");
+        // As the globe's brief opens Claude Code: not in the user's own conversation.
+        rig.show(json!({"pane": "terminal", "prompt": "the brief"}));
+        assert_eq!(rig.kinds(), ["terminal", "terminal"]);
     }
 
     #[test]

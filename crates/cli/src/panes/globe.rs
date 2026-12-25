@@ -1,7 +1,8 @@
 //! The world on a globe: each country the color of its stock market's move today, and over it
 //! wars, reports read from the news, disasters, straits and travel warnings as columns as tall as
 //! each is serious, with a list of them beside. Enter charts the first market one touches, `n`
-//! shows its news and `o` its source. It turns only when asked.
+//! shows its news, `o` its source and `c` its country's page; `b` asks Claude Code for a brief
+//! of it all. It turns only when asked.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -50,6 +51,8 @@ const KEYS: &[Action] = &[
     ("↵ Chart", KeyCode::Enter),
     ("n News", KeyCode::Char('n')),
     ("o Source", KeyCode::Char('o')),
+    ("c Country", KeyCode::Char('c')),
+    ("b Brief", KeyCode::Char('b')),
     ("] Next", KeyCode::Char(']')),
     ("l Layer", KeyCode::Char('l')),
     ("m Map", KeyCode::Char('m')),
@@ -222,11 +225,15 @@ impl World {
         self.shown.get(self.camera.selected.unwrap_or(0))
     }
 
-    /// Charts the first market the event selected touches.
+    /// Charts the event selected, where it's a price of its own, as odds are: else the first
+    /// market it touches.
     fn chart(&self) -> Cmd {
         let Some(event) = self.selected() else {
             return none_yet();
         };
+        if !event.symbol.is_empty() {
+            return Cmd::Chart(event.symbol.clone(), None, true);
+        }
         let mut touched = geo::touches(event)
             .into_iter()
             .flat_map(|(_, symbols)| symbols);
@@ -253,6 +260,27 @@ impl World {
             Some(_) if offline => Cmd::Say("Offline: its source can't be opened.".into()),
             Some(event) => Cmd::Show(json!({"pane": "browser", "url": event.link})),
         }
+    }
+
+    /// The page of the country the event selected is in.
+    fn country(&self) -> Cmd {
+        match self.selected() {
+            None => none_yet(),
+            Some(event) if event.country.is_empty() => Cmd::Say(format!(
+                "{} is in no country: at sea, or off any border",
+                place(event)
+            )),
+            Some(event) => Cmd::Show(json!({"pane": "country", "code": event.country})),
+        }
+    }
+
+    /// Claude Code asked for today's brief, starting from the country of the event selected.
+    fn brief(&self, offline: bool) -> Cmd {
+        if offline {
+            return Cmd::Say("Offline: the brief's sources can't be read.".into());
+        }
+        let at = self.selected().map(|event| event.country);
+        crate::brief::open(at.filter(|code| !code.is_empty()))
     }
 
     /// Shows the next layer alone, or after the last, all.
@@ -285,9 +313,9 @@ impl View for World {
         KEYS
     }
 
-    /// `]` and `[` or `j` and `k` go from event to event, `l` shows one layer or all, Enter, `n`
-    /// and `o` chart what the one selected touches, show its news and its source. The rest
-    /// moves the globe.
+    /// `]` and `[` or `j` and `k` go from event to event, `l` shows one layer or all, Enter, `n`,
+    /// `o` and `c` chart what the one selected touches, show its news, its source and its
+    /// country, and `b` asks for a brief that starts from it. The rest moves the globe.
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
         let count = self.shown.len();
         match key.code {
@@ -302,6 +330,8 @@ impl View for World {
             KeyCode::Enter => return self.chart(),
             KeyCode::Char('n') => return self.news(),
             KeyCode::Char('o') => return self.source(shared.offline),
+            KeyCode::Char('c') => return self.country(),
+            KeyCode::Char('b') => return self.brief(shared.offline),
             code => {
                 self.camera.on_key(code, &self.globe, &shared.tx);
             }
@@ -489,6 +519,7 @@ fn color(layer: Layer) -> [u8; 3] {
         Layer::Disasters => [0xFF, 0xE8, 0x6E],
         Layer::Straits => [0x5E, 0xD6, 0xF0],
         Layer::Warnings => [0xC3, 0x8E, 0xFF],
+        Layer::Odds => [0x7C, 0xF2, 0xA6],
     }
 }
 
@@ -500,6 +531,7 @@ fn short(layer: Layer) -> &'static str {
         Layer::Disasters => "disasters",
         Layer::Straits => "straits",
         Layer::Warnings => "warnings",
+        Layer::Odds => "odds",
     }
 }
 
@@ -587,6 +619,7 @@ mod tests {
             title: title.into(),
             level,
             link: "https://example.com/hormuz".into(),
+            symbol: String::new(),
         }
     }
 
@@ -650,12 +683,37 @@ mod tests {
             json!({"pane": "browser", "url": "https://example.com/hormuz"})
         );
         assert!(matches!(world.source(true), Cmd::Say(_)), "not offline");
+        assert!(matches!(world.country(), Cmd::Say(_)), "Hormuz is at sea");
         world.next_layer();
         assert_eq!(world.layer, Some(Layer::Warnings));
         assert!(world.shown.is_empty(), "no warnings came");
         world.next_layer();
+        assert_eq!(world.layer, Some(Layer::Odds));
+        let odds = geo::Event {
+            symbol: "odds:KXCANAL-29".into(),
+            country: "PA",
+            ..event(Layer::Odds, "Canal", 0.5)
+        };
+        came(&mut world, Layer::Odds, vec![odds]);
+        let charted =
+            |cmd: Cmd| matches!(cmd, Cmd::Chart(symbol, None, true) if symbol == "odds:KXCANAL-29");
+        assert!(charted(world.chart()), "odds chart themselves");
+        let page = json!({"pane": "country", "code": "PA"});
+        assert!(matches!(world.country(), Cmd::Show(shown) if shown == page));
+        let Cmd::Show(brief) = world.brief(false) else {
+            panic!("no brief")
+        };
+        assert_eq!(brief["pane"], "claude");
+        assert!(
+            brief["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("Start from 🇵🇦 Panama (PA)")
+        );
+        assert!(matches!(world.brief(true), Cmd::Say(_)), "not offline");
+        world.next_layer();
         assert_eq!(world.layer, None, "after the last, all");
-        assert_eq!(world.shown.len(), 1);
+        assert_eq!(world.shown.len(), 2);
     }
 
     #[test]

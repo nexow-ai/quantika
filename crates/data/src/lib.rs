@@ -15,6 +15,7 @@ pub mod ibkr;
 pub mod library;
 pub mod news;
 pub mod oanda;
+pub mod odds;
 pub mod options;
 pub mod store;
 pub mod ticks;

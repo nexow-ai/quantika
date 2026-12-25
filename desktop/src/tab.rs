@@ -226,6 +226,36 @@ impl Said {
     }
 }
 
+/// quantika-cli brackets each frame in synchronized output, from `BEGIN` to `END`. A frame is read
+/// whole, so the window never shows half of one: a picture's cells emptied, and the picture,
+/// hundreds of kilobytes on, not come yet, which blinks.
+const BEGIN: &[u8] = b"\x1b[?2026h";
+const END: &[u8] = b"\x1b[?2026l";
+/// A frame longer than this is shown as it is: it isn't ending.
+const LONGEST: usize = 64 << 20;
+
+/// How much of `bytes` to show now, `bytes` being what was held back and then what came, from
+/// `new` on: all of it but a frame not ended yet, or what may be the start of one.
+fn whole(bytes: &[u8], new: usize) -> usize {
+    let from = new.saturating_sub(BEGIN.len() - 1);
+    let last = |what: &[u8]| {
+        let at = bytes[from..]
+            .windows(what.len())
+            .rposition(|part| part == what);
+        at.map(|at| from + at)
+    };
+    match (last(BEGIN), last(END)) {
+        (Some(begun), ended) if ended.is_none_or(|ended| ended < begun) => begun,
+        (None, None) if bytes.starts_with(BEGIN) => 0,
+        _ => {
+            let begins = (1..BEGIN.len())
+                .rev()
+                .find(|&n| bytes.ends_with(&BEGIN[..n]));
+            bytes.len() - begins.unwrap_or(0)
+        }
+    }
+}
+
 /// Has `parser` read `bytes`, marking each picture's cells before what's after it, which may cover
 /// some. A picture ends in a bell.
 fn feed(parser: &mut vt100::Parser<Said>, bytes: &[u8]) {
@@ -351,6 +381,8 @@ pub struct Tab {
     input: Sender<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
     size: Size,
+    /// What came of a frame not ended yet.
+    held: Vec<u8>,
 }
 
 /// The quantika-cli built beside this program, else the one on PATH.
@@ -454,6 +486,7 @@ impl Tab {
             input,
             master: pair.master,
             size,
+            held: Vec::new(),
         })
     }
 
@@ -471,7 +504,14 @@ impl Tab {
 
     /// Takes what quantika-cli wrote. Returns what it asks for and what it copied.
     pub fn output(&mut self, bytes: &[u8]) -> (Vec<String>, Option<String>) {
-        feed(&mut self.parser, bytes);
+        let new = self.held.len();
+        self.held.extend_from_slice(bytes);
+        let shown = match self.held.len() > LONGEST {
+            true => self.held.len(),
+            false => whole(&self.held, new),
+        };
+        let held = self.held.split_off(shown);
+        feed(&mut self.parser, &std::mem::replace(&mut self.held, held));
         let said = self.parser.callbacks_mut();
         let reply = std::mem::take(&mut said.reply);
         let heard = (std::mem::take(&mut said.asks), said.copied.take());
@@ -576,6 +616,35 @@ mod tests {
         let said = parser.callbacks();
         assert_eq!((said.root.as_deref(), said.welcome), (None, true));
         assert_eq!((said.agents.as_str(), said.look.gradient), ("", None));
+    }
+
+    #[test]
+    fn a_frame_shows_once_it_ends_however_it_comes() {
+        let frame = format!("a{}bc{}d", str(BEGIN), str(END));
+        // Cut anywhere, even inside its marks, nothing of it shows before its end.
+        for cut in 0..=frame.len() {
+            let (first, second) = frame.as_bytes().split_at(cut);
+            let mut held = first.to_vec();
+            let shown = whole(&held, 0);
+            let rest = held.split_off(shown);
+            let ended = cut >= frame.len() - 1;
+            assert_eq!(String::from_utf8_lossy(&held).contains('b'), ended, "{cut}");
+            let new = rest.len();
+            let mut all = [rest, second.to_vec()].concat();
+            let shown = whole(&all, new);
+            all.truncate(shown);
+            let all = [held, all].concat();
+            assert_eq!(all, frame.as_bytes(), "{cut}");
+        }
+        // One begun after another ends waits, and so does nothing come in the middle of one.
+        let two = format!("a{}b{}c{}d", str(BEGIN), str(END), str(BEGIN));
+        assert_eq!(whole(two.as_bytes(), 0), two.len() - 1 - BEGIN.len());
+        let held = format!("{}b", str(BEGIN));
+        assert_eq!(whole(format!("{held}cd").as_bytes(), held.len()), 0);
+    }
+
+    fn str(bytes: &[u8]) -> &str {
+        std::str::from_utf8(bytes).unwrap()
     }
 
     #[test]
