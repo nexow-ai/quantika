@@ -53,9 +53,10 @@ use crossterm::event::{
 use crossterm::execute;
 use crossterm::style::Print;
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle};
-use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
+use quantika_core::time::{SECOND, fmt_rfc3339, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
 use quantika_data::library::{self, Category};
+use quantika_data::yahoo::Action;
 use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
 use quantika_run::{catalog, commands, live, say};
 use serde_json::json;
@@ -74,10 +75,12 @@ const USAGE: &str = "usage:
   quantika-cli fetch SYMBOL… --ticks --from YYYY-MM-DD [--to YYYY-MM-DD]
                                 Binance's trades of each day, to replay
   quantika-cli ls [--json]       the series stored
-  quantika-cli bars SYMBOL [--interval 1d] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
+  quantika-cli bars SYMBOL [--interval 1d] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--raw] [--json]
                                 a symbol's bars from where fetch gets them, printed, not stored:
                                 time,open,high,low,close,volume a line, or with --json
-                                {\"symbol\", \"interval\", \"bars\": [[unix seconds, o, h, l, c, v]…]}
+                                {\"symbol\", \"interval\", \"bars\": [[unix seconds, o, h, l, c, v]…]}.
+                                --raw has them at the prices they traded at, and --json then
+                                lists the dividends and splits they aren't adjusted for
   quantika-cli strategies
   quantika-cli bench [--instruments 100] [--bars 100000]
   quantika-cli --version
@@ -365,7 +368,7 @@ fn bars(args: &[String]) -> Result<(), String> {
     while let Some(word) = words.next() {
         match word.as_str() {
             "--interval" | "--from" | "--to" => drop(words.next()),
-            "--json" => {}
+            "--json" | "--raw" => {}
             flag if flag.starts_with("--") => return Err(format!("bars has no option {flag}")),
             symbol => symbols.push(symbol),
         }
@@ -373,7 +376,12 @@ fn bars(args: &[String]) -> Result<(), String> {
     let [symbol] = symbols[..] else {
         return Err("bars of one symbol: quantika-cli bars SPY".into());
     };
-    let bars = commands::history(symbol, interval, from, to)?.bars;
+    let raw = args.iter().any(|arg| arg == "--raw");
+    let (history, actions) = match raw {
+        true => commands::traded(symbol, interval, from, to)?,
+        false => (commands::history(symbol, interval, from, to)?, Vec::new()),
+    };
+    let bars = history.bars;
     let row = |bar: &Bar| {
         let price = |price: Price| price.to_f64();
         (
@@ -390,8 +398,16 @@ fn bars(args: &[String]) -> Result<(), String> {
                 json!([bar.ts / SECOND, open, high, low, close, bar.volume.to_f64()])
             })
             .collect();
-        let interval = interval.name();
-        return say(json!({"symbol": symbol, "interval": interval, "bars": bars}));
+        let mut said = json!({"symbol": symbol, "interval": interval.name(), "bars": bars});
+        if raw {
+            said["currency"] = json!(history.instrument.currency);
+            let actions = actions.iter().map(|(ts, action)| match action {
+                Action::Dividend(paid) => json!({"time": fmt_rfc3339(*ts), "dividend": paid}),
+                Action::Split(new, old) => json!({"time": fmt_rfc3339(*ts), "split": [new, old]}),
+            });
+            said["actions"] = actions.collect();
+        }
+        return say(said);
     }
     let mut text = "time,open,high,low,close,volume".to_owned();
     for bar in &bars {

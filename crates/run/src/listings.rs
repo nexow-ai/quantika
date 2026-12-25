@@ -288,7 +288,8 @@ fn quotes_json(found: &[Snapshot]) -> Value {
                 "change": q.change, "day_open": q.day_open, "day_high": q.day_high,
                 "day_low": q.day_low, "volume": q.volume, "market_cap": q.market_cap,
                 "year_low": q.year_low, "year_high": q.year_high, "pe": q.pe, "kind": q.kind,
-                "exchange": q.exchange})
+                "exchange": q.exchange, "underlying": q.underlying,
+                "expires": q.expires.map(fmt_date)})
         })
         .collect()
 }
