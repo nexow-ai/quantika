@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.39.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.38.0...v0.39.0-dev.1) (2026-12-25)
+
+### Features
+
+* **claude:** Claude Code panes run their commands in the system's sandbox ([1c885de](https://github.com/nexow-ai/quantika/commit/1c885de76e52ee3018987a6755ee0b9e8e27867b))
+* **data:** live feeds reach the network through an HTTPS proxy ([4d0ad94](https://github.com/nexow-ai/quantika/commit/4d0ad94614ebdd262478d27f7d0317f777260b28))
+
+### Bug Fixes
+
+* **control:** keys sent through the app's socket never reach a shell ([32a5bb6](https://github.com/nexow-ai/quantika/commit/32a5bb6cf1c6eb2acd37525ae556dd02d1d9ad41))
+
 ## [0.38.0](https://github.com/nexow-ai/quantika/compare/v0.37.0...v0.38.0) (2026-12-24)
 
 ### Features

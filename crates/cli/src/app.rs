@@ -3246,6 +3246,19 @@ impl App {
                     .into(),
             );
         }
+        // A shell runs any line, outside the sandbox a Claude pane's commands run in: a terminal
+        // pane's, or the one that pops up.
+        let shell = match &self.modal {
+            Some(modal) => matches!(modal, Modal::Shell { .. }),
+            None => self.pane().view.key() == "terminal",
+        };
+        if shell {
+            return Err(
+                "keys don't go to a shell: it runs any line, so only the user types there. \
+                        Run the command yourself, or tell the user what to type"
+                    .into(),
+            );
+        }
         self.press(key);
         match self.kwami_asks {
             Some(true) => Err(NO_TYPING.into()),
@@ -6071,21 +6084,34 @@ mod tests {
     }
 
     #[test]
-    fn kwami_never_types_in_a_terminal_though_other_agents_may() {
+    fn nothing_types_in_a_terminal_through_the_socket() {
         let mut rig = Rig::new("shell");
         rig.show(json!({"pane": "terminal"}));
-        let keys = json!({"verb": "keys", "text": "ls", "by": "kwami"});
-        let refused = ask(&mut rig, keys);
-        assert!(
-            refused["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("never types"),
-            "{refused}"
+        // Neither Kwami nor any other agent: a sandboxed one's line would run outside its sandbox.
+        for by in ["kwami", "claude"] {
+            let keys = json!({"verb": "keys", "text": "ls", "by": by});
+            let refused = ask(&mut rig, keys);
+            let error = refused["error"].as_str().unwrap_or_default();
+            assert!(error.contains("only the user types there"), "{refused}");
+            assert_eq!(rig.app.kwami_asks, None);
+        }
+        // Nor in the Project popover's.
+        rig.show(json!({"pane": "watchlist"}));
+        rig.app.open_shell();
+        let refused = ask(&mut rig, json!({"verb": "keys", "text": "ls"}));
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("only the user types there"), "{refused}");
+        rig.app.modal = None;
+        // Keys that open a shell go, until one would be typed in it.
+        ask(
+            &mut rig,
+            json!({"verb": "open", "kind": "terminal", "new": true}),
         );
-        assert_eq!(rig.app.kwami_asks, None);
-        let keys = json!({"verb": "keys", "text": "ls"});
-        assert_eq!(ask(&mut rig, keys)["ok"], true);
+        let refused = ask(
+            &mut rig,
+            json!({"verb": "keys", "keys": ["alt+right", "x"]}),
+        );
+        assert!(refused["error"].as_str().is_some(), "{refused}");
     }
 
     #[test]
