@@ -199,10 +199,11 @@ pub fn country(code: &str) -> Option<&'static Country> {
     (!code.is_empty()).then(|| countries().iter().find(|country| country.code == code))?
 }
 
-/// Names a question may give a country beside its own, and those of US states a country shares,
+/// Names a question or a source may give a country beside its own, and those of US states a country shares,
 /// which are no country's.
-const CALLED: [(&str, &str); 22] = [
+const CALLED: [(&str, &str); 24] = [
     ("Russia", "RU"),
+    ("DR Congo", "CD"),
     ("South Korea", "KR"),
     ("North Korea", "KP"),
     ("Laos", "LA"),
@@ -210,6 +211,7 @@ const CALLED: [(&str, &str); 22] = [
     ("Ivory Coast", "CI"),
     ("Türkiye", "TR"),
     ("Gaza", "PS"),
+    ("West Bank", "PS"),
     ("UK", "GB"),
     ("U.K.", "GB"),
     ("Britain", "GB"),
@@ -602,12 +604,20 @@ fn war_events(text: &str) -> Vec<Event> {
             adm_1 => format!("{adm_1}, {country}"),
         };
         let (first, last) = (day_month(place.first), day_month(place.last));
+        // The one UCDP says, as borders this coarse put a town near one on its other side; but
+        // it counts Gaza and the West Bank as Israel's.
+        let of = match adm_1 {
+            "Gaza Strip" | "West Bank" => adm_1,
+            _ => country,
+        };
         Event {
             layer: Layer::War,
             at: place.last,
             lat,
             lon,
-            country: country_at(lat, lon).map_or("", |country| country.code),
+            country: country_named(of)
+                .or_else(|| country_at(lat, lon))
+                .map_or("", |country| country.code),
             place: "",
             title: format!(
                 "{name}: {} killed, {first} to {last}",
@@ -1218,6 +1228,18 @@ mod tests {
             "May's is too old"
         );
         assert_eq!(events[1].link, "https://ucdp.uu.se/country/678");
+        // Near a border or off a coast, where the coordinates alone say another country or none.
+        let of = |place: &str| {
+            let row = format!("1,2026-11-30 00:00:00.000,9,{place},1\n");
+            let head = "id,date_start,best,latitude,longitude,country,adm_1,country_id\n";
+            war_events(&(head.to_owned() + &row))[0].country
+        };
+        assert_eq!(of("31.7,-106.4,Mexico,Chihuahua state"), "MX");
+        assert_eq!(of("31.3,34.2,Israel,Gaza Strip"), "PS");
+        assert_eq!(of("31.9,35.2,Israel,West Bank"), "PS");
+        assert_eq!(of("-4.3,15.3,DR Congo (Zaire),Kinshasa"), "CD");
+        assert_eq!(of("9.0,8.0,Nigeria,Niger state"), "NG", "not Niger");
+        assert_eq!(of("41.7,44.8,Georgia,"), "GE", "by its coordinates");
 
         let line =
             |code, place, link, added| format!("{code}\t30.04\t31.24\t{place}\t{link}\t{added}\n");
