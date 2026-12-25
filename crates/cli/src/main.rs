@@ -51,7 +51,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::style::Print;
-use crossterm::terminal::SetTitle;
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle};
 use quantika_core::time::{SECOND, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
 use quantika_data::library::{self, Category};
@@ -612,6 +612,9 @@ fn event_loop(
             theme::THEMED.store(app.themed, Ordering::Relaxed);
         }
         if app.needs_draw && Instant::now() >= next_frame {
+            // A frame shows whole, never half drawn: its pictures are hundreds of kilobytes, which
+            // a terminal may show the cells under them emptied before.
+            execute!(stdout(), BeginSynchronizedUpdate)?;
             if std::mem::take(&mut app.needs_clear) {
                 forget(terminal)?;
             }
@@ -623,6 +626,7 @@ fn event_loop(
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;
             }
+            execute!(stdout(), EndSynchronizedUpdate)?;
             // Again, all of it, when the draw asked.
             app.needs_draw = app.needs_clear;
             next_frame = Instant::now() + FRAME;
