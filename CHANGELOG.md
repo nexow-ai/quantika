@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.41.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.41.0-dev.1...v0.41.0-dev.2) (2026-12-25)
+
+### Features
+
+* **cli:** a Country pane, opened from the globe with c ([14c5201](https://github.com/nexow-ai/quantika/commit/14c52019ea6aaa52fe30732d5bbcc8501b7789ee))
+* **run:** quantika-cli country, all that's known of a country on one page ([1c6efef](https://github.com/nexow-ai/quantika/commit/1c6efefc6598b79c1af72dd31c62412a88de016b))
+
+### Code Refactoring
+
+* **data:** a country's trade and currency, and which economy sources failed ([307a378](https://github.com/nexow-ai/quantika/commit/307a378022c4d61d88cdf8a497e0c2cfb8e051eb))
+
+### Documentation
+
+* the Country pane and quantika-cli country ([4e14bad](https://github.com/nexow-ai/quantika/commit/4e14bade69d96e84a209edd85d18b81ce7d26abc))
+
 ## [0.41.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.40.0...v0.41.0-dev.1) (2026-12-25)
 
 ### Features
