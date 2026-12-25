@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.42.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.42.0-dev.3...v0.42.0-dev.4) (2026-12-25)
+
+### Features
+
+* **broker:** accounts with a journal, margin and interest ([c8e894c](https://github.com/nexow-ai/quantika/commit/c8e894c8529c9965116e2eeff509094d51d5992b))
+
+### Chores
+
+* merge dev into feat/broker ([88432d5](https://github.com/nexow-ai/quantika/commit/88432d5dcd33550d492cc661192d7b234b62f944))
+* merge dev into feat/broker ([071872f](https://github.com/nexow-ai/quantika/commit/071872f3e3c2413152148c8e1b02f7a44b0649b9))
+
 ## [0.42.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.42.0-dev.2...v0.42.0-dev.3) (2026-12-25)
 
 ### Features
