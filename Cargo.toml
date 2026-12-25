@@ -42,7 +42,8 @@ qrcode = { version = "0.15", default-features = false, features = ["std"] }
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 # SVG and 2D drawing (its tiny-skia). Without text: the logo has none, and labels are cells.
 resvg = { version = "0.51", default-features = false }
-rusqlite = { version = "0.44", features = ["bundled"] }
+# i128_blob: accounts keep money whole, past what 64 bits hold.
+rusqlite = { version = "0.44", features = ["bundled", "i128_blob"] }
 # ring, not aws-lc-rs, which needs cmake to build.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

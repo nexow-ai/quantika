@@ -736,7 +736,7 @@ fn parse_metrics(json: &str) -> Vec<(String, f64)> {
 /// Switches `conn`'s database to WAL, which it then stays in. Two Quantikas opening a new catalog
 /// at once both switch it, and SQLite tells one it's locked without waiting, so that one tries
 /// again, for as long as the busy timeout.
-fn wal(conn: &Connection) -> rusqlite::Result<()> {
+pub fn wal(conn: &Connection) -> rusqlite::Result<()> {
     let mut tries = 0;
     loop {
         match conn.pragma_update(None, "journal_mode", "WAL") {

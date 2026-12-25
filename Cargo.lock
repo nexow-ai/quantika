@@ -2568,6 +2568,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantika-broker"
+version = "0.42.0-dev.1"
+dependencies = [
+ "quantika-core",
+ "quantika-data",
+ "quantika-engine",
+ "rusqlite",
+]
+
+[[package]]
 name = "quantika-cli"
 version = "0.42.0-dev.1"
 dependencies = [
