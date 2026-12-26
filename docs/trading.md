@@ -176,7 +176,10 @@ wait to open something reserve theirs.
 
 - At **100%** of the account's value in margin, only orders that close pass.
 - At **200%**, the position that has lost the most is closed, then the next, until it's under that.
-  One whose market is shut is closed as it opens.
+  One whose market is shut is closed as it opens. Options you sold close together with all you
+  have on the same thing, so none is left without what covers it.
+- **Close-out,** next to each position and on the ticket, is the price at which that happens if
+  nothing else moves. An option's is a price of what it's on.
 - An account never owes anyone. If a gap takes it under zero, the broker bears the rest and the
   account is over.
 
