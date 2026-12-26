@@ -555,7 +555,8 @@ impl<'a, S: Strategy> Engine<'a, S> {
                     .map(|&id| ctx.portfolio.exposure(id, ctx.position(id)))
                     .sum();
                 let allowed = ctx.config.limits.max_leverage * ctx.trading_equity();
-                if gross > allowed * (1.0 + 1e-9) {
+                // What a run before bought up to the limit drifts past it with prices and rates.
+                if gross > allowed * 1.05 {
                     self.ctx.halted = Some(Halt::Holdings { gross, allowed });
                     return;
                 }
