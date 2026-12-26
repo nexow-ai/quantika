@@ -101,6 +101,9 @@ pub struct Market {
     pub name: &'static str,
     /// A stock's sector: `tech`. Empty for most others.
     pub sector: &'static str,
+    /// Its place among its region's markets of its kind, 0 the most important, as the table
+    /// lists them.
+    pub place: usize,
 }
 
 impl Market {
@@ -114,7 +117,40 @@ impl Market {
             label: next()?,
             name: next()?,
             sector: next().unwrap_or(""),
+            place: 0,
         })
+    }
+
+    /// How well it fits `text`, in lower case, whose words are `words`, or `None` if a word isn't
+    /// in it: 0 when `text` is its symbol, with or without its venue, its label or its name; 1 when
+    /// one of those starts with it; 2 when each word starts a word of its; 3 for the words
+    /// anywhere.
+    fn fit(&self, text: &str, words: &[String]) -> Option<u8> {
+        let symbol = self.symbol.to_lowercase();
+        let ticker = symbol.rsplit(':').next().unwrap_or_default().to_owned();
+        let fields = [
+            symbol,
+            ticker,
+            self.label.to_lowercase(),
+            self.name.to_lowercase(),
+        ];
+        let all = format!(
+            "{} {}",
+            fields.join(" "),
+            region(self.region).1.to_lowercase()
+        );
+        if !words.iter().all(|word| all.contains(word.as_str())) {
+            return None;
+        }
+        if fields.iter().any(|field| field == text) {
+            return Some(0);
+        }
+        if fields.iter().any(|field| field.starts_with(text)) {
+            return Some(1);
+        }
+        let parts: Vec<&str> = all.split(|c: char| !c.is_alphanumeric()).collect();
+        let starts = |word: &String| parts.iter().any(|part| part.starts_with(word.as_str()));
+        Some(if words.iter().all(starts) { 2 } else { 3 })
     }
 
     /// Whether `words`, in lower case, are all in its label, symbol, name or region.
@@ -255,10 +291,17 @@ pub fn flag(code: &str) -> String {
 }
 
 static LIBRARY: LazyLock<Vec<Market>> = LazyLock::new(|| {
-    (include_str!("library.tsv").lines())
+    let mut markets: Vec<Market> = (include_str!("library.tsv").lines())
         .filter(|line| !line.starts_with('#'))
         .filter_map(Market::parse)
-        .collect()
+        .collect();
+    let mut counted: HashMap<(Category, &str), usize> = HashMap::new();
+    for market in &mut markets {
+        let count = counted.entry((market.category, market.region)).or_default();
+        market.place = *count;
+        *count += 1;
+    }
+    markets
 });
 
 /// The first with each symbol: what has options is a market of its own before that.
@@ -300,6 +343,21 @@ pub fn search(
             && region.is_none_or(|region| market.region == region)
             && (words.is_empty() || market.has(&words))
     })
+}
+
+/// The markets that have every word of `text`, best first: by how well they fit it, see
+/// [`Market::fit`], then by their place in their region, then by the order regions and categories
+/// are shown in. A symbol comes once, as the market [`find`] gives: a stock, not its options.
+pub fn best(text: &str) -> Vec<&'static Market> {
+    let text = text.trim().to_lowercase();
+    let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    let shown = |code: &str| REGIONS.iter().position(|region| region.0 == code);
+    let mut found: Vec<(u8, &Market)> = (LIBRARY.iter())
+        .filter(|market| find(market.symbol).is_some_and(|first| std::ptr::eq(first, *market)))
+        .filter_map(|market| Some((market.fit(&text, &words)?, market)))
+        .collect();
+    found.sort_by_key(|(fit, market)| (*fit, market.place, shown(market.region), market.category));
+    found.into_iter().map(|(_, market)| market).collect()
 }
 
 #[cfg(test)]
@@ -366,6 +424,39 @@ mod tests {
         let bitcoin = "deribit:BTC-PERPETUAL";
         assert_eq!(find(bitcoin).unwrap().category, Category::CryptoFutures);
         assert!(found(Some(Category::CryptoOptions), None, "bitcoin").contains(&bitcoin));
+    }
+
+    #[test]
+    fn the_best_market_for_a_name_or_symbol_comes_first_and_each_symbol_once() {
+        let first = |text| best(text).first().map(|market| market.symbol);
+        assert_eq!(first("toyota"), Some("7203.T"));
+        assert_eq!(
+            first("Apple"),
+            Some("AAPL"),
+            "the stock before its perpetuals"
+        );
+        assert_eq!(
+            first("gold"),
+            Some("GC=F"),
+            "the most important of its fit first"
+        );
+        assert_eq!(first("spy"), Some("SPY"));
+        assert_eq!(first("nikkei 225"), Some("^N225"));
+        assert_eq!(
+            first("kpepe"),
+            Some("hyperliquid:kPEPE"),
+            "a symbol without its venue"
+        );
+        assert_eq!(first("eur usd"), Some("EURUSD=X"));
+        assert_eq!(first("nothing like it"), None);
+        let apples = best("apple")
+            .iter()
+            .filter(|market| market.symbol == "AAPL")
+            .count();
+        assert_eq!(apples, 1, "the stock, not its options too");
+        let everything = best("");
+        assert!(everything.len() > 1000);
+        assert!(everything[..20].iter().all(|market| market.place == 0));
     }
 
     #[test]

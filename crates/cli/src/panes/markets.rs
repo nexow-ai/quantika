@@ -268,6 +268,7 @@ impl Markets {
                         symbol: leak(found.symbol),
                         name: leak(format!("{}, {}", found.name, found.exchange)),
                         sector: "",
+                        place: 0,
                     }))
                 })
                 .collect();
