@@ -4,7 +4,9 @@
 use std::f64::consts::{PI, SQRT_2};
 
 use quantika_core::Ts;
-use quantika_core::time::{DAY, HOUR, YEAR, days_from_civil};
+use quantika_core::time::{DAY, HOUR, YEAR, days_from_civil, fmt_date, parse_date};
+
+use crate::{binance_options, deribit};
 
 /// How an option's value moves, per unit of the underlying.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,6 +93,102 @@ pub fn implied(
         }
     }
     Some((low + high) / 2.0)
+}
+
+/// An option on a coin as its venue lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    /// The perpetual that moves as it does, by its symbol: `deribit:BTC-PERPETUAL`.
+    pub underlying: String,
+    pub currency: String,
+    /// How many of the coin one is on.
+    pub size: f64,
+    /// What it's marked at, for one coin.
+    pub price: f64,
+}
+
+/// What the symbol of an option at a US exchange says, as `AAPL270219C00345000` does, or of one on
+/// a coin: `deribit:BTC-26MAR27-50000-C`, `binance-options:BTC-270326-50000-C`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Terms<'a> {
+    /// What it's on, but for indices, which can have several: `SPXW`'s are on ^SPX.
+    pub root: &'a str,
+    /// The day it expires, UTC's midnight.
+    pub day: Ts,
+    pub call: bool,
+    pub strike: f64,
+}
+
+impl Terms<'_> {
+    pub fn of(symbol: &str) -> Option<Terms<'_>> {
+        if let Some((venue, name)) = symbol.split_once(':') {
+            let [root, date, strike, kind] = name.split('-').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let ends = match venue {
+                deribit::VENUE => deribit::parse_date(date)?,
+                binance_options::VENUE => binance_options::parse_date(date)?,
+                _ => return None,
+            };
+            return Some(Terms {
+                root,
+                day: ends - ends.rem_euclid(DAY),
+                call: kind == "C",
+                // A point in one of Deribit's is a d: 2d5.
+                strike: strike.replace('d', ".").parse().ok()?,
+            });
+        }
+        let (root, rest) = symbol.split_at_checked(symbol.len().checked_sub(15)?)?;
+        let number = |from: usize, to: usize| {
+            let digits = rest.get(from..to)?;
+            let all = digits.bytes().all(|digit| digit.is_ascii_digit());
+            all.then(|| digits.parse::<u32>().ok())?
+        };
+        let day = format!(
+            "20{:02}-{:02}-{:02}",
+            number(0, 2)?,
+            number(2, 4)?,
+            number(4, 6)?
+        );
+        Some(Terms {
+            root: Some(root).filter(|root| !root.is_empty())?,
+            day: parse_date(&day)?,
+            call: match rest.get(6..7)? {
+                "C" => true,
+                "P" => false,
+                _ => return None,
+            },
+            strike: f64::from(number(7, 15)?) / 1000.0,
+        })
+    }
+
+    /// The symbol of the option that [`Terms::title`] names.
+    pub fn named(title: &str) -> Option<String> {
+        let mut words = title.split_whitespace();
+        let (root, what, day) = (words.next()?, words.next()?, words.next()?);
+        let (strike, side) = what.split_at_checked(what.len().checked_sub(1)?)?;
+        let (strike, day) = (strike.parse::<f64>().ok()?, fmt_date(parse_date(day)?));
+        let side = side.to_uppercase();
+        let symbol = format!(
+            "{}{}{side}{:08.0}",
+            root.to_uppercase(),
+            day[2..].replace('-', ""),
+            strike * 1000.0
+        );
+        (words.next().is_none() && Terms::of(&symbol).is_some()).then_some(symbol)
+    }
+
+    /// `AAPL 345C 2027-02-19`.
+    pub fn title(&self) -> String {
+        let side = if self.call { "C" } else { "P" };
+        format!("{} {}{side} {}", self.root, self.strike, fmt_date(self.day))
+    }
+
+    /// What it's worth to exercise it with what it's on at `price`.
+    pub fn intrinsic(&self, price: f64) -> f64 {
+        let over = price - self.strike;
+        if self.call { over } else { -over }.max(0.0)
+    }
 }
 
 /// The chance a standard normal is under `x`.
@@ -242,6 +340,65 @@ pub(crate) fn eight_utc(year: i64, month: u32, day: u32) -> Ts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_us_option_s_symbol_says_what_it_is() {
+        for (symbol, title) in [
+            ("AAPL270219C00345000", "AAPL 345C 2027-02-19"),
+            ("SPXW270205P07430000", "SPXW 7430P 2027-02-05"),
+            ("F270115C00012500", "F 12.5C 2027-01-15"),
+        ] {
+            let terms = Terms::of(symbol).unwrap();
+            assert_eq!(terms.title(), title);
+            assert_eq!(Terms::named(title).as_deref(), Some(symbol));
+        }
+        assert_eq!(
+            Terms::named("aapl 345c 2027-02-19").as_deref(),
+            Some("AAPL270219C00345000")
+        );
+        for (symbol, root, strike) in [
+            ("deribit:BTC-26MAR27-50000-C", "BTC", 50_000.0),
+            ("deribit:XRP_USDC-26MAR27-2d5-C", "XRP_USDC", 2.5),
+            ("binance-options:ETH-270326-5500-C", "ETH", 5_500.0),
+        ] {
+            let day = parse_date("2027-03-26").unwrap();
+            let call = true;
+            let terms = Terms {
+                root,
+                day,
+                call,
+                strike,
+            };
+            assert_eq!(Terms::of(symbol), Some(terms));
+        }
+        for not in [
+            "AAPL",
+            "deribit:BTC-PERPETUAL",
+            "deribit:BTC-26MAR27",
+            "binance-usdm:BTCUSDT_270326",
+            "ESH27.CME",
+            "270219C00345000",
+            "AAPL271319C00345000",
+            "AAPL270219X00345000",
+            "AAPL270219C0034500x",
+            "dex:solana:HeLp6NuQkmYB4pYWo2zYs22mESHXPQYzXbB8n4V98jwC",
+            "ééééééééé",
+        ] {
+            assert_eq!(Terms::of(not), None, "{not}");
+        }
+        for not in [
+            "AAPL 345C",
+            "AAPL 345 2027-02-19",
+            "AAPL C 2027-02-19",
+            "buy 345C 2027-13-01",
+        ] {
+            assert_eq!(Terms::named(not), None, "{not}");
+        }
+        let (call, put) = ("AAPL270219C00345000", "AAPL270219P00345000");
+        let worth = |symbol: &str, price| Terms::of(symbol).unwrap().intrinsic(price);
+        assert_eq!([worth(call, 350.0), worth(put, 350.0)], [5.0, 0.0]);
+        assert_eq!([worth(call, 340.0), worth(put, 340.0)], [0.0, 5.0]);
+    }
 
     fn contract(expiry: Ts, strike: f64, call: bool) -> Contract {
         Contract {

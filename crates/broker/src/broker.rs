@@ -9,8 +9,10 @@ use quantika_core::time::DAY;
 use quantika_core::{Money, Ts};
 use quantika_data::yahoo::Action;
 
+use crate::margin::followed;
 use crate::{
-    Account, AccountKind, Dealer, Event, Look, Order, Product, Result, Store, World, rate_symbol,
+    Account, AccountKind, Dealer, Event, Kind, Look, Mark, Order, Product, Result, Store, World,
+    rate_symbol,
 };
 
 pub struct Broker {
@@ -40,6 +42,16 @@ fn refresh(store: &Store, dealers: &mut Dealers, world: &mut World) -> Result<()
     Ok(())
 }
 
+/// What's held or has orders that wait.
+fn in_use<'a>(dealers: &Dealers, world: &'a World) -> impl Iterator<Item = &'a Product> {
+    let mut ids = BTreeSet::new();
+    for dealer in dealers.values() {
+        ids.extend(dealer.book.positions().map(|(product, _)| product));
+        ids.extend(dealer.orders.iter().map(|order| order.product));
+    }
+    ids.into_iter().filter_map(|id| world.products.get(&id))
+}
+
 /// The markets that move the accounts: first those that say what their currencies are worth, as
 /// the others are worth what they say, then those held or with orders that wait.
 fn watched(dealers: &Dealers, world: &World) -> Vec<String> {
@@ -47,12 +59,11 @@ fn watched(dealers: &Dealers, world: &World) -> Vec<String> {
     for dealer in dealers.values() {
         currencies.insert(dealer.account.currency.as_str());
         currencies.extend(dealer.book.currencies());
-        let held = dealer.book.positions().map(|(product, _)| product);
-        let ordered = dealer.orders.iter().map(|order| order.product);
-        for product in held.chain(ordered).filter_map(|id| world.products.get(&id)) {
-            currencies.insert(product.pays_in());
-            markets.insert(product.symbol.clone());
-        }
+    }
+    for product in in_use(dealers, world) {
+        currencies.insert(product.pays_in());
+        markets.insert(product.symbol.clone());
+        markets.extend(product.underlying.clone());
     }
     currencies.remove("USD");
     let mut all: Vec<String> = (currencies.into_iter())
@@ -61,6 +72,42 @@ fn watched(dealers: &Dealers, world: &World) -> Vec<String> {
     markets.retain(|symbol| !all.contains(symbol));
     all.extend(markets);
     all
+}
+
+/// Moves the options on `symbol` by what that did since it `was`, if they aren't trading, or it's
+/// the past, which nobody knows of them: what they protect moved, and they'd look worthless or
+/// ruinous next to it. No order fills at that price: they go on from the next they're seen at.
+fn follow(
+    store: &Store,
+    world: &mut World,
+    symbol: &str,
+    was: Option<Look>,
+    past: bool,
+) -> Result<()> {
+    let World {
+        products, marks, ..
+    } = world;
+    let (Some(was), Some(now)) = (was, marks.0.get(symbol).map(|mark| mark.look)) else {
+        return Ok(());
+    };
+    if now.at <= was.at {
+        return Ok(());
+    }
+    let on_it = |one: &&Product| one.underlying.as_deref() == Some(symbol);
+    for option in products.values().filter(on_it) {
+        let Some(mark) = marks.0.get_mut(&option.symbol) else {
+            continue;
+        };
+        let stale = past || !mark.look.open;
+        let Some(price) =
+            followed(option, mark.look.price, was, now).filter(|_| stale && mark.look.at < now.at)
+        else {
+            continue;
+        };
+        (mark.look.price, mark.look.open) = (price, false);
+        store.save_mark(&option.symbol, mark)?;
+    }
+    Ok(())
 }
 
 impl Broker {
@@ -106,6 +153,46 @@ impl Broker {
     /// The markets whose prices move the accounts, in the order they're to be looked at.
     pub fn watched(&self) -> Vec<String> {
         watched(&self.dealers, &self.world)
+    }
+
+    /// What the accounts have, or have ordered.
+    pub fn in_use(&self) -> impl Iterator<Item = &Product> {
+        in_use(&self.dealers, &self.world)
+    }
+
+    /// The CFDs in the accounts whose contract expires before `by`, or isn't known: they move to
+    /// the next one.
+    pub fn expiring(&self, by: Ts) -> Vec<Product> {
+        let on = |one: &&Product| one.kind == Kind::Cfd && one.on_future();
+        (in_use(&self.dealers, &self.world).filter(on))
+            .filter(|one| one.expires.is_none_or(|day| day < by))
+            .cloned()
+            .collect()
+    }
+
+    /// Moves what every account has of `from` to the contract `to`, as `look` has it at the last
+    /// time that `from` was looked at.
+    pub fn roll(&mut self, from: i64, to: &Product, look: Look) -> Result<()> {
+        self.act(|store, dealers, world| {
+            let from = world.product(from)?.clone();
+            let was = world.marks.price(&from)?;
+            let mut to = to.clone();
+            to.id = store.put_product(&to)?;
+            world.products.insert(to.id, to.clone());
+            if !watched(dealers, world).contains(&to.symbol) {
+                let mark = Mark {
+                    look,
+                    looked: look.at,
+                    doubt: None,
+                };
+                store.save_mark(&to.symbol, &mark)?;
+                world.marks.0.insert(to.symbol.clone(), mark);
+            }
+            for dealer in dealers.values_mut() {
+                dealer.roll(store, (&from, was), (&to, look.price), look.at)?;
+            }
+            Ok(())
+        })
     }
 
     /// The midnights by `now` that some account hasn't had the interest of.
@@ -232,7 +319,9 @@ impl Broker {
                 if !watched.contains(symbol) {
                     world.marks.0.remove(symbol);
                 }
+                let was = world.marks.0.get(symbol).map(|mark| mark.look);
                 let news = world.marks.see(symbol, *look, now);
+                follow(store, world, symbol, was, false)?;
                 if let Some(mark) = world.marks.0.get(symbol) {
                     store.save_mark(symbol, mark)?;
                 }
@@ -258,15 +347,12 @@ impl Broker {
             for (ts, event) in events {
                 match event {
                     Event::Bar(symbol, bar) => {
-                        let known = world
-                            .marks
-                            .0
-                            .get(symbol)
-                            .map_or(Ts::MIN, |mark| mark.look.at);
-                        if *ts <= known {
+                        let was = world.marks.0.get(symbol).map(|mark| mark.look);
+                        if was.is_some_and(|was| *ts <= was.at) {
                             continue;
                         }
                         world.marks.pass(symbol, *ts, bar);
+                        follow(store, world, symbol, was, true)?;
                         for dealer in dealers.values_mut() {
                             dealer.bar(store, world, symbol, (bar.ts, *ts), bar)?;
                         }
@@ -277,6 +363,16 @@ impl Broker {
                         }
                         if let Action::Split(new, old) = *action {
                             world.marks.split(symbol, *ts, (new, old));
+                        }
+                    }
+                    Event::Funding(symbol, rate) => {
+                        for dealer in dealers.values_mut() {
+                            dealer.fund(store, world, symbol, *ts, *rate)?;
+                        }
+                    }
+                    Event::End(symbol, price) => {
+                        for dealer in dealers.values_mut() {
+                            dealer.pay_off(store, world, symbol, *price, *ts)?;
                         }
                     }
                     Event::Night => {

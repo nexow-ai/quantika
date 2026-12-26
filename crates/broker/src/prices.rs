@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use quantika_core::time::{MINUTE, SECOND};
 use quantika_core::{Bar, Money, Price, Qty, Ts};
+use quantika_data::yahoo;
 
 use crate::{Product, Result};
 
@@ -163,7 +164,7 @@ impl Marks {
             ..look
         };
         // Only a future's was ever less than nothing.
-        if look.price <= Price::ZERO && !symbol.ends_with("=F") {
+        if look.price <= Price::ZERO && yahoo::front(symbol).is_none() {
             return None;
         }
         let first = Mark {

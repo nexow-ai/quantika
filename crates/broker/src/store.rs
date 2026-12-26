@@ -73,6 +73,9 @@ CREATE TABLE products (
     margin INTEGER NOT NULL,
     decimals INTEGER NOT NULL,
     name TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 1000000,
+    expires INTEGER,
+    underlying TEXT,
     UNIQUE (symbol, kind)
 );
 CREATE TABLE entries (
@@ -162,9 +165,19 @@ impl Store {
             match made {
                 0 => {
                     conn.execute_batch(SCHEMA)?;
-                    Ok(conn.pragma_update(None, "user_version", 1)?)
+                    Ok(conn.pragma_update(None, "user_version", 3)?)
                 }
-                1 => Ok(()),
+                1 | 2 => {
+                    if made == 1 {
+                        conn.execute_batch(
+                            "ALTER TABLE products ADD COLUMN size INTEGER NOT NULL DEFAULT 1000000;
+                             ALTER TABLE products ADD COLUMN expires INTEGER;",
+                        )?;
+                    }
+                    conn.execute_batch("ALTER TABLE products ADD COLUMN underlying TEXT;")?;
+                    Ok(conn.pragma_update(None, "user_version", 3)?)
+                }
+                3 => Ok(()),
                 _ => Err("A newer Quantika keeps these accounts: update this one".into()),
             }
         })?;
@@ -286,12 +299,15 @@ impl Store {
         Ok(())
     }
 
-    /// Notes `product`, or what's new of the one with its symbol and kind. Returns its id.
+    /// Notes `product`, or what's new of the one with its symbol and kind: not its size, which
+    /// what's held of it was bought by. Returns its id.
     pub fn put_product(&self, product: &Product) -> Result<i64> {
         Ok(self.conn.query_row(
-            "INSERT INTO products (symbol, kind, currency, margin, decimals, name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (symbol, kind) DO UPDATE SET margin = ?4, decimals = ?5, name = ?6
+            "INSERT INTO products (symbol, kind, currency, margin, decimals, name, size, expires,
+                                   underlying)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT (symbol, kind) DO UPDATE
+             SET margin = ?4, decimals = ?5, name = ?6, expires = ?8
              RETURNING id",
             params![
                 product.symbol,
@@ -299,7 +315,10 @@ impl Store {
                 product.currency,
                 product.margin,
                 product.decimals as i64,
-                product.name
+                product.name,
+                product.size,
+                product.expires,
+                product.underlying
             ],
             |row| row.get(0),
         )?)
@@ -308,7 +327,8 @@ impl Store {
     /// Every product an account ever held or ordered, by its id.
     pub fn products(&self) -> Result<HashMap<i64, Product>> {
         let mut statement = (self.conn).prepare_cached(
-            "SELECT id, symbol, kind, currency, margin, decimals, name FROM products",
+            "SELECT id, symbol, kind, currency, margin, decimals, name, size, expires, underlying
+             FROM products",
         )?;
         let rows = statement.query_map([], |row| {
             Ok(Product {
@@ -319,6 +339,9 @@ impl Store {
                 margin: row.get(4)?,
                 decimals: row.get::<_, i64>(5)? as usize,
                 name: row.get(6)?,
+                size: row.get(7)?,
+                expires: row.get(8)?,
+                underlying: row.get(9)?,
             })
         })?;
         (rows.map(|product| product.map(|product| (product.id, product))))

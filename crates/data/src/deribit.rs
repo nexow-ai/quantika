@@ -5,7 +5,7 @@ use quantika_core::time::{DAY, now};
 use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use serde_json::Value;
 
-use crate::options::{Chain, Contract, eight_utc};
+use crate::options::{Chain, Contract, Listed, eight_utc};
 use crate::{History, Ticker, made_of, rows, yearly};
 
 pub const VENUE: &str = "deribit";
@@ -15,7 +15,7 @@ const DVOL: &str = "-DVOL";
 /// The most bars an answer brings.
 const PAGE: usize = 5000;
 
-fn get(path: &str) -> Result<Value, String> {
+pub(crate) fn get(path: &str) -> Result<Value, String> {
     let url = format!("https://www.deribit.com/api/v2/public/{path}");
     let json = crate::get(&url, "Deribit")?;
     match json["error"]["message"].as_str() {
@@ -275,6 +275,66 @@ fn parse_tickers(json: &Value) -> Vec<Ticker> {
 
 // --- Options ---
 
+/// The last 24 hours of the contract `symbol`, with what it's marked at. Its `ticker` says that too,
+/// but only to a few a second.
+pub(crate) fn now_of(symbol: &str) -> Result<Value, String> {
+    let json = get(&format!(
+        "get_book_summary_by_instrument?instrument_name={symbol}"
+    ))?;
+    Ok(json[0].clone())
+}
+
+/// What each of `symbols`, perpetuals or options, is marked at now, of those that trade.
+///
+/// ponytail: one request each. Its other summaries have all of a currency's, a thousand rows.
+pub fn marks(symbols: &[&str]) -> Result<Vec<(String, f64)>, String> {
+    let (mut found, mut error) = (Vec::new(), None);
+    for symbol in symbols {
+        match now_of(symbol) {
+            Ok(now) => found.extend(mark(&now).map(|price| ((*symbol).to_owned(), price))),
+            Err(why) => error = Some(why),
+        }
+    }
+    match error {
+        // One that's over is an error, and no reason to say nothing of the others.
+        Some(why) if found.is_empty() => Err(why),
+        _ => Ok(found),
+    }
+}
+
+/// What a contract is marked at, by [`now_of`] it: bitcoin's and ether's options in dollars,
+/// though they're paid for in the coin.
+fn mark(now: &Value) -> Option<f64> {
+    let price = now["mark_price"].as_f64()?;
+    let price = match now["quote_currency"] == now["base_currency"] {
+        true => price * now["underlying_price"].as_f64()?,
+        false => price,
+    };
+    (price > 0.0).then_some(price)
+}
+
+/// The option `symbol`, if it trades.
+pub fn option(symbol: &str) -> Result<Option<Listed>, String> {
+    let terms = get(&format!("get_instrument?instrument_name={symbol}"))?;
+    let price = marks(&[symbol])?.pop();
+    let coin = symbol.split('-').next().unwrap_or(symbol);
+    let listed = |(_, price)| {
+        Some(Listed {
+            underlying: format!("{VENUE}:{coin}-PERPETUAL"),
+            currency: terms["counter_currency"].as_str()?.to_owned(),
+            size: terms["contract_size"].as_f64()?,
+            price,
+        })
+    };
+    Ok(price.and_then(listed))
+}
+
+/// What the coin of the option `symbol` was at as it expired, once Deribit says so.
+pub fn delivered(symbol: &str) -> Result<Option<f64>, String> {
+    let now = get(&format!("ticker?instrument_name={symbol}"))?;
+    Ok(now["delivery_price"].as_f64())
+}
+
 /// The options on `base`, `BTC`, `ETH`, or one settled in USDC, like `SOL_USDC`: of `expiry`, or of
 /// all.
 pub fn chain(base: &str, expiry: Option<Ts>) -> Result<Chain, String> {
@@ -334,7 +394,7 @@ fn parse_contract(row: &Value) -> Option<Contract> {
 }
 
 /// An expiry as contracts are named after it: `26MAR27`, or `1JAN27`.
-fn parse_date(text: &str) -> Option<Ts> {
+pub(crate) fn parse_date(text: &str) -> Option<Ts> {
     const MONTHS: [&str; 12] = [
         "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
     ];
@@ -367,6 +427,18 @@ mod tests {
         assert_eq!(bars[1].high, Price::from_f64(48_000.0));
         assert_eq!(bars[0].volume, Qty::from_f64(43_516.76641147));
         assert!(parse_chart(&json!({"status": "no_data", "ticks": []})).is_empty());
+    }
+
+    #[test]
+    fn a_mark_is_in_dollars() {
+        let row = |quoted: &str, price: f64| {
+            json!({"base_currency": "BTC", "quote_currency": quoted, "mark_price": price,
+                "underlying_price": 50_000.0})
+        };
+        assert_eq!(mark(&row("BTC", 0.02)), Some(1_000.0));
+        assert_eq!(mark(&row("USDC", 1_001.5)), Some(1_001.5));
+        assert_eq!(mark(&row("USD", 49_404.18)), Some(49_404.18), "a perpetual");
+        assert_eq!(mark(&json!({})), None);
     }
 
     #[test]

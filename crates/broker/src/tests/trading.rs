@@ -38,6 +38,60 @@ fn sell_all() -> Order {
     Order::new(Side::Sell, None, "you")
 }
 
+/// The way `symbol` is held here: the usual one, but gold as a CFD.
+fn way(symbol: &str) -> Product {
+    if symbol.starts_with("binance-usdm:") {
+        let found = quantika_data::perps::Perpetual {
+            name: "BTC perpetual".into(),
+            currency: "USDT".into(),
+            leverage: 20.0,
+            price: 50_000.0,
+            funding: 0.0001,
+            every: 8.0,
+        };
+        return perpetual(symbol, &found).unwrap();
+    }
+    if symbol.starts_with("odds:") {
+        let found = quantika_data::odds::Question {
+            symbol: symbol.into(),
+            title: "Rejoin?".into(),
+            price: 40.0,
+            open: true,
+            pays: None,
+        };
+        return outcome(symbol, &found);
+    }
+    if symbol.starts_with("deribit:") {
+        let found = quantika_data::options::Listed {
+            underlying: "deribit:BTC-PERPETUAL".into(),
+            currency: "USD".into(),
+            size: 1.0,
+            price: 1_000.0,
+        };
+        return coin_option(symbol, &found).unwrap();
+    }
+    if let Some(terms) = quantika_data::options::Terms::of(symbol) {
+        let on = if terms.root == "AAPL" { "AAPL" } else { "^SPX" };
+        return option(symbol, on, "USD").unwrap();
+    }
+    let (class, expires) = match symbol {
+        "BTC-USD" => (AssetClass::Crypto, None),
+        "^GSPC" => (AssetClass::Index, None),
+        "GC=F" => (AssetClass::Future, None),
+        "ESZ26.CME" => (AssetClass::Future, Some(at("18T00:00"))),
+        "GCZ26.CMX" => (AssetClass::Future, Some(at("29T00:00"))),
+        "GCG27.CMX" => (AssetClass::Future, Some(at("29T00:00") + 57 * DAY)),
+        _ if symbol.ends_with("=X") => (AssetClass::Fx, None),
+        _ => (AssetClass::Equity, None),
+    };
+    let mut ways = offered(symbol, class, ("USD", 2), symbol).unwrap();
+    let gold = usize::from(symbol.starts_with("GC"));
+    Product {
+        expires,
+        ..ways.remove(gold)
+    }
+}
+
 impl Desk {
     /// An account in euros, at 1.0716 dollars each, on a Wednesday at 15:00.
     fn open(kind: AccountKind, cash: f64) -> Desk {
@@ -78,16 +132,7 @@ impl Desk {
     }
 
     fn send(&mut self, symbol: &str, order: Order) -> Result<Order> {
-        let class = match symbol {
-            "BTC-USD" => AssetClass::Crypto,
-            "GC=F" => AssetClass::Future,
-            "^GSPC" => AssetClass::Index,
-            _ if symbol.ends_with("=X") => AssetClass::Fx,
-            _ => AssetClass::Equity,
-        };
-        let product = offered(symbol, class, ("USD", 2), symbol)
-            .unwrap()
-            .remove(0);
+        let product = way(symbol);
         // Whatever is sent does what trying it first said.
         let known = self.broker.world().products.values();
         let known = known.filter(|one| one.symbol == symbol).map(|one| one.id);
@@ -826,6 +871,559 @@ fn a_dividend_a_split_and_a_night_come_once_and_as_they_were_held() {
 }
 
 #[test]
+fn a_future_pays_what_it_made_every_night_until_it_expires() {
+    let es = "ESZ26.CME";
+    let mut desk = Desk::margin(100_000.0);
+    desk.see(es, 7_000.0);
+    assert!(desk.refused(es, buy(0.5)).contains("whole contracts"));
+    assert!(desk.refused(es, buy(5.0)).ends_with("you can buy 4"));
+    desk.sent(
+        es,
+        Order {
+            stop_loss: Some(p(6_900.0)),
+            ..buy(2.0)
+        },
+    );
+    // 50 dollars a point: 7.6% of 700,000, and nothing's paid.
+    close(desk.stands().used, money(53_200.0 / 1.0716), 0.01, "margin");
+    assert_eq!(desk.cash("USD"), 0.0);
+    let night = |desk: &mut Desk, time: &str| {
+        desk.now = at(time);
+        desk.broker.advance(&[(desk.now, Event::Night)]).unwrap();
+    };
+    let result = |desk: &Desk| desk.stands().lines[0].result;
+
+    desk.see(es, 7_010.0);
+    let (worth, made) = (desk.stands().equity, result(&desk));
+    night(&mut desk, "17T00:00");
+    assert_eq!(desk.cash("USD"), 1_000.0);
+    // What it made since it was bought still shows, and it's worth the same but for the interest.
+    assert_eq!(result(&desk), made);
+    close(desk.stands().equity, worth + money(5.48), 0.01, "worth");
+    night(&mut desk, "17T00:00");
+    assert_eq!(desk.cash("USD"), 1_000.0, "once");
+
+    // A contract is sold at a loss of 500, and the 500 it was paid go back too.
+    desk.see(es, 6_990.0);
+    desk.sent(es, sell(1.0));
+    assert_eq!(desk.cash("USD"), 0.0);
+    close(result(&desk), money(-500.0 / 1.0716), 0.01, "the other's");
+    let (closed, product) = (desk.stands().closed, desk.stands().lines[0].product);
+    close(closed, money(-500.0 / 1.0716), 0.01, "what's closed");
+
+    // It trades through its last day, and is over with it.
+    night(&mut desk, "18T00:00");
+    desk.see(es, 7_020.0);
+    let waits = desk.sent(
+        es,
+        Order {
+            limit: Some(p(6_000.0)),
+            ..buy(1.0)
+        },
+    );
+    night(&mut desk, "19T00:00");
+    assert_eq!((desk.held(es), desk.stands().used), (0.0, Money::ZERO));
+    assert_eq!(desk.waiting(), []);
+    let waits = desk.order(&waits);
+    let over = (Status::Cancelled, "It expired".to_owned());
+    assert_eq!((waits.status, waits.reason), over);
+    let orders = desk.broker.store().orders(desk.account, true).unwrap();
+    let closing = orders.iter().rev().find(|one| one.who == "broker");
+    assert_eq!(closing.unwrap().reason, "It expired");
+    // 1,000 on the one that was left, and 500 lost on the other.
+    let gained: Money =
+        (desk.dealer().book.of(Ledger::Gain)).fold(Money::ZERO, |sum, (.., amount)| sum - amount);
+    assert_eq!(gained, money(500.0));
+    let owed = desk.dealer().book.of(Ledger::Owed).count();
+    assert_eq!(
+        (owed, desk.dealer().book.position(product).qty),
+        (0, Qty::ZERO)
+    );
+    assert!(desk.refused(es, buy(1.0)).contains("expired on 2026-12-18"));
+}
+
+#[test]
+fn a_perpetual_s_longs_pay_its_shorts_what_they_had_then() {
+    let coin = "binance-usdm:BTCUSDT";
+    let funded = |time: &str, rate| (at(time), Event::Funding(coin.to_owned(), rate));
+    for (order, sign) in [(buy(0.5), 1.0), (sell(0.5), -1.0)] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see("USDT-USD", 1.0);
+        desk.see(coin, 50_000.0);
+        desk.sent(coin, order);
+        let now = desk.stands();
+        close(now.used, money(25_000.0 / 20.0 / 1.0716), 0.01, "20 times");
+        assert_eq!(desk.cash("USDT"), 0.0, "it costs nothing");
+        // It's not for who bought it afterwards, and each time is paid once.
+        let events = [
+            funded("16T08:00", 0.01),
+            funded("16T16:00", 0.0001),
+            funded("17T00:00", -0.0002),
+        ];
+        for _ in 0..2 {
+            desk.now = at("17T00:00");
+            desk.broker.advance(&events).unwrap();
+            assert_eq!(desk.cash("USDT"), sign * (-2.5 + 5.0));
+        }
+        desk.broker
+            .advance(&[(at("17T00:00"), Event::Night)])
+            .unwrap();
+        // Its night's interest is in its funding, but for what that paid.
+        assert_eq!(desk.cash("USDT"), sign * 2.5);
+        // Too much of it isn't lent for.
+        assert!(desk.refused(coin, buy(5.0)).contains("you can buy"));
+    }
+}
+
+#[test]
+fn an_answer_pays_a_dollar_or_nothing_and_no_more_is_risked() {
+    let question = "odds:KXEUUK-25-34";
+    let decided = |pays| {
+        let event = Event::End(question.to_owned(), p(pays));
+        (at("17T12:00"), event)
+    };
+    // A thousand at 40 cents: 400 dollars for, or 600 against, and what each ends with.
+    for (order, ties, pays, made) in [
+        (buy(1_000.0), 400.0, 100.0, 600.0),
+        (buy(1_000.0), 400.0, 0.0, -400.0),
+        (sell(1_000.0), 600.0, 100.0, -600.0),
+        (sell(1_000.0), 600.0, 0.0, 400.0),
+    ] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see(question, 40.0);
+        desk.sent(question, order.clone());
+        close(desk.stands().used, money(ties / 1.0716), 0.02, "at risk");
+        let rest = desk.sent(
+            question,
+            Order {
+                limit: Some(p(30.0)),
+                ..buy(10.0)
+            },
+        );
+        let before = desk.cash("USD");
+        desk.now = at("17T12:00");
+        for _ in 0..2 {
+            desk.broker.advance(&[decided(pays)]).unwrap();
+        }
+        let paid = desk.cash("USD") - before;
+        assert_eq!(
+            (desk.held(question), paid),
+            (0.0, order.side.sign() as f64 * 10.0 * pays)
+        );
+        close(desk.stands().closed, money(made / 1.0716), 0.01, "made");
+        assert_eq!(desk.order(&rest).reason, "It was decided");
+    }
+    // Nobody bets more than they have, and a cash account only for an answer.
+    let mut desk = Desk::open(AccountKind::Cash, 1_000.0);
+    desk.see(question, 40.0);
+    assert!(
+        desk.refused(question, buy(5_000.0))
+            .contains("you can buy 2,67")
+    );
+    assert!(
+        desk.refused(question, sell(1.0))
+            .contains("only sells what it has")
+    );
+}
+
+#[test]
+fn an_option_on_a_coin_ends_at_eight_at_its_venue_s_price() {
+    let (call, coin) = ("deribit:BTC-17DEC26-50000-C", "deribit:BTC-PERPETUAL");
+    let mut desk = Desk::margin(100_000.0);
+    desk.see(coin, 50_000.0);
+    desk.see(call, 1_000.0);
+    desk.sent(call, sell(0.5));
+    let used = desk.stands().used.to_f64() * 1.0716;
+    assert!(
+        (4_000.0..5_100.0).contains(&used),
+        "10,000 a coin, less its price: {used}"
+    );
+    desk.now = at("17T07:59");
+    desk.see(call, 1_200.0);
+    // Its venue takes a while to say, and midnight doesn't end it.
+    desk.now = at("17T08:01");
+    assert!(desk.refused(call, buy(0.5)).contains("expired"));
+    let events = [
+        (at("17T00:00"), Event::Night),
+        (at("18T00:00"), Event::Night),
+    ];
+    desk.broker.advance(&events).unwrap();
+    assert_eq!(desk.held(call), -0.5);
+    let before = desk.cash("USD");
+    let end = Event::End(call.to_owned(), p(1_500.0));
+    desk.broker.advance(&[(at("17T08:00"), end)]).unwrap();
+    assert_eq!((desk.held(call), desk.cash("USD") - before), (0.0, -750.0));
+}
+
+#[test]
+fn an_option_that_ends_over_its_strike_delivers_the_shares() {
+    let (call, put) = ("AAPL261218C00100000", "AAPL261218P00100000");
+    let night = |desk: &mut Desk, time: &str| {
+        desk.now = at(time);
+        desk.broker.advance(&[(desk.now, Event::Night)]).unwrap();
+    };
+    // Each option, bought or sold, where Apple ends, and the shares and dollars that leaves.
+    for (symbol, qty, ends, shares, cash) in [
+        (call, 2.0, 107.0, 200.0, -1_000.0 - 20_000.0),
+        (call, 2.0, 99.0, 0.0, -1_000.0),
+        (call, -1.0, 107.0, -100.0, 500.0 + 10_000.0),
+        (put, 1.0, 91.0, -100.0, -500.0 + 10_000.0),
+        (put, -2.0, 91.0, 200.0, 1_000.0 - 20_000.0),
+        (put, -2.0, 100.0, 0.0, 1_000.0),
+    ] {
+        let mut desk = Desk::margin(100_000.0);
+        desk.see("AAPL", 100.0);
+        desk.see(symbol, 5.0);
+        assert!(
+            desk.refused(symbol, buy(0.5))
+                .starts_with("An option is traded in whole")
+        );
+        desk.sent(symbol, if qty > 0.0 { buy(qty) } else { sell(-qty) });
+        assert_eq!(desk.cash("USD"), -500.0 * qty, "100 of each");
+        let waits = desk.sent(
+            symbol,
+            Order {
+                limit: Some(p(50.0)),
+                ..sell(1.0)
+            },
+        );
+        night(&mut desk, "18T00:00");
+        assert_eq!(desk.held(symbol), qty, "it trades for all of its last day");
+        let before = desk.cash("USD");
+        desk.now = at("18T20:00");
+        desk.see("AAPL", ends);
+        let worth = if symbol == call {
+            ends - 100.0
+        } else {
+            100.0 - ends
+        };
+        desk.see(symbol, worth.max(0.01));
+        desk.see(symbol, worth.max(0.01));
+        let equity = desk.stands().equity;
+        night(&mut desk, "19T00:00");
+        let what = format!("{qty} {symbol} at {ends}");
+        assert_eq!(
+            (desk.held(symbol), desk.held("AAPL")),
+            (0.0, shares),
+            "{what}"
+        );
+        let moved = desk.cash("USD") - before;
+        assert!(
+            (moved - (cash + 500.0 * qty)).abs() < 5.0,
+            "{what}: {moved}, but for interest"
+        );
+        // Exercised it's worth what it was, but for the cent it's shown at when it's worth none.
+        close(desk.stands().equity, equity, 8.0, &what);
+        assert_eq!(desk.order(&waits).reason, "It expired");
+        assert!(
+            desk.refused(symbol, buy(1.0))
+                .contains("expired on 2026-12-18")
+        );
+    }
+
+    // An index's are paid, and those that settle in the morning are over the day before.
+    for (symbol, last, next) in [
+        ("SPXW261218C07000000", "18T00:00", "19T00:00"),
+        ("SPX261218C07000000", "17T00:00", "18T00:00"),
+    ] {
+        let mut desk = Desk::margin(100_000.0);
+        desk.see("^SPX", 7_000.0);
+        desk.see(symbol, 40.0);
+        desk.sent(symbol, buy(1.0));
+        desk.see("^SPX", 7_030.0);
+        night(&mut desk, last);
+        assert_eq!(desk.held(symbol), 1.0);
+        let before = desk.cash("USD");
+        night(&mut desk, next);
+        assert_eq!(desk.held(symbol), 0.0);
+        assert!((desk.cash("USD") - before - 3_000.0).abs() < 1.0);
+        close(
+            desk.stands().closed,
+            money(-1_000.0 / 1.0716),
+            0.01,
+            "less what it cost",
+        );
+    }
+
+    // A cash account's is paid too: it may not have what the shares cost.
+    let mut desk = Desk::open(AccountKind::Cash, 1_000.0);
+    desk.see("AAPL", 100.0);
+    desk.see(call, 5.0);
+    assert!(
+        desk.refused(call, sell(1.0))
+            .contains("only sells what it has")
+    );
+    desk.sent(call, buy(1.0));
+    desk.see("AAPL", 107.0);
+    night(&mut desk, "18T00:00");
+    night(&mut desk, "19T00:00");
+    assert_eq!(
+        (desk.held(call), desk.held("AAPL"), desk.cash("USD")),
+        (0.0, 0.0, 700.0)
+    );
+}
+
+#[test]
+fn what_covers_an_option_sold_isnt_sold_from_under_it() {
+    let (call, higher) = ("AAPL270115C00105000", "AAPL270115C00115000");
+    let open = |cash: f64| {
+        let mut desk = Desk::margin(cash);
+        for (symbol, price) in [("AAPL", 100.0), (call, 2.0), (higher, 0.5)] {
+            desk.see(symbol, price);
+        }
+        desk
+    };
+    let used = |desk: &Desk| (desk.stands().used.to_f64() * 1.0716).round();
+
+    // Shares cover calls: they need no more than the shares do.
+    let mut desk = open(20_000.0);
+    assert!(desk.refused(call, sell(20.0)).contains("you can sell"));
+    desk.sent("AAPL", buy(300.0));
+    assert_eq!(used(&desk), 15_000.0);
+    desk.sent(call, sell(3.0));
+    assert_eq!(used(&desk), 15_000.0);
+    desk.sent("AAPL", sell(300.0));
+    let bare = used(&desk);
+    assert!(
+        (3_900.0..4_200.0).contains(&bare),
+        "13 dollars each: {bare}"
+    );
+
+    // A spread needs what's between its strikes, and what was bought can't go first.
+    let mut desk = open(10_000.0);
+    desk.sent(higher, buy(10.0));
+    assert_eq!(used(&desk), 500.0, "bought, it's paid in full");
+    desk.sent(call, sell(10.0));
+    let spread = used(&desk);
+    assert!((7_500.0..=8_501.0).contains(&spread), "{spread}");
+    let why = desk.refused(higher, sell(10.0));
+    assert!(why.ends_with("it covers options that were sold"), "{why}");
+    let waits = desk.sent(
+        call,
+        Order {
+            limit: Some(p(1.0)),
+            ..buy(10.0)
+        },
+    );
+    assert!(waits.reduce);
+
+    // A split ends them, at their last price.
+    let ts = at("17T14:30");
+    desk.now = ts;
+    let split = Event::Action("AAPL".into(), Action::Split(4, 1));
+    let equity = desk.stands().equity;
+    desk.broker.advance(&[(ts, split)]).unwrap();
+    assert_eq!((desk.held(call), desk.held(higher)), (0.0, 0.0));
+    assert_eq!(desk.order(&waits).status, Status::Cancelled);
+    assert_eq!(desk.stands().equity, equity);
+}
+
+#[test]
+fn the_margin_runs_out_at_the_price_it_was_said_to() {
+    let closes = |desk: &Desk, symbol: &str| {
+        let dealer = desk.broker.dealers().next().unwrap();
+        let world = desk.broker.world();
+        let mut held = dealer.book.positions();
+        let of = |id| world.products[&id].symbol == symbol;
+        let id = held.find(|(id, _)| of(*id)).unwrap().0;
+        dealer.closes_at(world, id)
+    };
+    // Up for one sold, down for one bought, and never for shares paid in full.
+    for (order, over) in [(buy(20.0), false), (sell(20.0), true)] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see("^GSPC", 7_000.0);
+        desk.see("AAPL", 100.0);
+        desk.sent("AAPL", buy(10.0));
+        desk.sent("^GSPC", order);
+        assert_eq!(closes(&desk, "AAPL"), None);
+        let (market, price) = closes(&desk, "^GSPC").unwrap();
+        assert_eq!(market, "^GSPC");
+        let price = price.to_f64();
+        assert_eq!(price > 7_000.0, over, "{price}");
+        let short = if over { -0.5 } else { 0.5 };
+        desk.see("^GSPC", price + short);
+        assert_eq!(
+            desk.held("^GSPC").abs(),
+            20.0,
+            "at {price}, and nearly there"
+        );
+        desk.see("^GSPC", price - short);
+        assert_eq!(desk.held("^GSPC"), 0.0, "at {price}, and past it");
+        assert_eq!(desk.held("AAPL"), 10.0);
+    }
+
+    // A put spread ties up all it can lose, so its margin never runs out.
+    let (sold, bought) = ("AAPL270219P00095000", "AAPL270219P00085000");
+    let mut desk = Desk::margin(2_500.0);
+    for (symbol, price) in [("AAPL", 100.0), (sold, 3.0), (bought, 1.0)] {
+        desk.see(symbol, price);
+    }
+    desk.sent(bought, buy(2.0));
+    desk.sent(sold, sell(2.0));
+    assert_eq!(closes(&desk, sold), None);
+
+    // Calls sold on shares: what they're on says when, and none is left bare.
+    let call = "AAPL270219C00105000";
+    let mut desk = Desk::margin(20_000.0);
+    desk.see("AAPL", 100.0);
+    desk.see(call, 2.0);
+    desk.sent("AAPL", buy(400.0));
+    desk.sent(call, sell(4.0));
+    let (market, price) = closes(&desk, call).unwrap();
+    assert_eq!(closes(&desk, "AAPL"), Some((market.clone(), price)));
+    let price = price.to_f64();
+    assert!(market == "AAPL" && (55.0..62.0).contains(&price), "{price}");
+    for price in [80.0, 70.0, price + 0.1] {
+        desk.see(call, 0.01);
+        desk.see("AAPL", price);
+    }
+    assert_eq!((desk.held("AAPL"), desk.held(call)), (400.0, -4.0));
+    desk.see("AAPL", price - 0.1);
+    assert_eq!((desk.held("AAPL"), desk.held(call)), (0.0, 0.0));
+}
+
+#[test]
+fn a_put_protects_its_shares_while_nobody_sees_its_price() {
+    let put = "AAPL270219P00095000";
+    let start = || {
+        let mut desk = Desk::margin(20_000.0);
+        desk.see("AAPL", 100.0);
+        desk.see(put, 2.5);
+        desk.sent("AAPL", buy(400.0));
+        desk.sent(put, buy(4.0));
+        desk.sent(
+            put,
+            Order {
+                stop: Some(p(1.0)),
+                ..sell(4.0)
+            },
+        );
+        desk
+    };
+    // Apple loses 40% in two days while Quantika is closed: 16,000 dollars of the shares' 40,000.
+    let mut desk = start();
+    let fall = |day: i64, price: f64| {
+        let ts = desk.now + day * DAY;
+        let bar = Bar {
+            ts,
+            ..crate::prices::point(ts, p(price))
+        };
+        (ts + MINUTE, Event::Bar("AAPL".into(), bar))
+    };
+    let events = [fall(1, 80.0), fall(2, 60.0)];
+    desk.broker.advance(&events).unwrap();
+    desk.now += 2 * DAY + MINUTE;
+    assert_eq!(
+        (desk.held("AAPL"), desk.held(put)),
+        (400.0, 4.0),
+        "nothing's closed"
+    );
+    let world = desk.broker.world();
+    let mark = world.marks.0[put];
+    assert!((35.0..35.5).contains(&mark.look.price.to_f64()), "{mark:?}");
+    // They cost 102.50 with the put, which sells them at 95.
+    let made = desk.stands().open.to_f64() * 1.0716;
+    assert!((-3_000.0..-2_700.0).contains(&made), "{made}");
+    // Its next price is far from the last anybody saw, and that's what it goes on from.
+    desk.see(put, 35.4);
+    desk.see(put, 35.4);
+    assert_eq!(desk.held(put), 4.0, "nobody sold it at 1.00");
+    assert_eq!(desk.broker.world().marks.0[put].look.price, p(35.4));
+
+    // So it is as a session opens, before the first quote of its options.
+    let mut desk = start();
+    let shut = |price: f64, at: Ts| Look {
+        price: p(price),
+        at,
+        ..Look::default()
+    };
+    let last = desk.now;
+    desk.look(put, shut(2.5, last));
+    desk.now += 17 * HOUR;
+    let gap = [
+        (
+            "AAPL".to_owned(),
+            Look {
+                open: true,
+                ..shut(85.0, desk.now)
+            },
+        ),
+        (put.to_owned(), shut(2.5, last)),
+    ];
+    desk.broker.look(&gap, desk.now).unwrap();
+    let price = desk.broker.world().marks.0[put].look.price.to_f64();
+    assert!((10.0..12.0).contains(&price), "{price}");
+}
+
+#[test]
+fn a_cfd_moves_to_the_next_month_without_making_or_losing_anything() {
+    let mut desk = Desk::margin(100_000.0);
+    let (december, february) = ("GCZ26.CMX", "GCG27.CMX");
+    desk.see(december, 3_600.0);
+    desk.sent(
+        december,
+        Order {
+            stop_loss: Some(p(3_500.0)),
+            ..buy(5.0)
+        },
+    );
+    desk.sent(
+        december,
+        Order {
+            limit: Some(p(3_400.0)),
+            ..buy(1.0)
+        },
+    );
+    // A future of the same month stays what it is.
+    let future = Product {
+        id: 0,
+        kind: Kind::Future,
+        ..way(december)
+    };
+    let order = Order::new(Side::Buy, Some(q(1.0)), "you");
+    (desk.broker.place(desk.account, &future, order, desk.now)).unwrap();
+    desk.see(december, 3_650.0);
+
+    let expiring = |desk: &Desk, by: &str| {
+        let all = desk.broker.expiring(at(by));
+        all.iter().map(Product::title).collect::<Vec<_>>()
+    };
+    assert_eq!(expiring(&desk, "28T00:00"), [""; 0]);
+    assert_eq!(expiring(&desk, "30T00:00"), ["GCZ26 CFD"]);
+    let from = desk.broker.expiring(at("30T00:00")).remove(0).id;
+    let before = desk.stands();
+    let mark = desk.broker.world().marks.0[december];
+    let look = Look {
+        price: p(3_680.0),
+        ..mark.look
+    };
+    for _ in 0..2 {
+        desk.broker.roll(from, &way(february), look).unwrap();
+        let after = desk.stands();
+        close(after.equity, before.equity, 0.001, "worth the same");
+        close(after.closed, money(250.0 / 1.0716), 0.001, "made so far");
+        assert_eq!((desk.held(february), desk.held(december)), (5.0, 1.0));
+        let waiting = [
+            (None, Some(3_530.0), None),
+            (Some(1.0), None, Some(3_430.0)),
+        ];
+        assert_eq!(desk.waiting(), waiting, "30 higher, as its price is");
+    }
+    // From there on, it's the new month's price that moves it.
+    desk.see(february, 3_690.0);
+    close(
+        desk.stands().equity,
+        before.equity + money(50.0 / 1.0716),
+        0.001,
+        "10 more",
+    );
+    desk.see(february, 3_520.0);
+    assert_eq!(desk.held(february), 0.0);
+    let held = (desk.dealer().contract(desk.broker.world(), "GC=F")).unwrap();
+    assert_eq!(held.symbol, december, "the one it has something in");
+}
+
+#[test]
 fn an_order_can_be_changed_while_it_waits() {
     let mut desk = Desk::margin(1_000.0);
     desk.see("AAPL", 100.0);
@@ -872,12 +1470,14 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
             ("BTC-USD", 5_000.0),
             ("^GSPC", 7_000.0),
             ("GC=F", 3_600.0),
+            ("AAPL270115C00105000", 4.0),
+            ("AAPL270115P00090000", 1.5),
         ];
         for (symbol, price) in prices {
             desk.see(symbol, price);
         }
         for _ in 0..150 {
-            let (symbol, price) = &mut prices[random.below(4) as usize];
+            let (symbol, price) = &mut prices[random.below(6) as usize];
             let (symbol, last) = (*symbol, *price);
             let away = |random: &mut Random| Some(p(last * (1.0 + random.around() * 0.05)));
             let some = |random: &mut Random| match random.below(3) {
@@ -885,7 +1485,10 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
                 _ => None,
             };
             if random.below(3) == 0 {
-                let qty = q(random.below(30_000) as f64 / last);
+                let qty = match symbol.len() {
+                    ..10 => q(random.below(30_000) as f64 / last),
+                    _ => q(1.0 + random.below(9) as f64),
+                };
                 let side = if random.below(2) == 0 {
                     Side::Buy
                 } else {
@@ -907,7 +1510,7 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
                 }
             } else {
                 let jump = if random.below(20) == 0 { 0.3 } else { 0.02 };
-                *price = (last * (1.0 + random.around() * jump)).max(1.0);
+                *price = (last * (1.0 + random.around() * jump)).max(0.5);
                 let price = *price;
                 desk.see(symbol, price);
                 desk.see(symbol, price);

@@ -68,6 +68,9 @@ app. Never try to get around that.
 The user's accounts trade every market with virtual money, no commission, and a broker's
 accounting: `quantika-cli account` shows one, `account list` all, `buy SYMBOL HOW-MANY` and
 `sell` trade (`25`, `5000 EUR`, `10%`, `risk 1%`; `--limit P`, `--stop P`, `--sl 3%`, `--tp 2R`),
+futures (`ES=F`) and US options (`AAPL 345C 2027-02-19`) in whole contracts too, and
+perpetuals (`binance-usdm:BTCUSDT`, `hyperliquid:BTC`, `deribit:ETH-PERPETUAL`), options on
+coins (`deribit:BTC-26MAR27-50000-C`) and prediction markets (`odds:TICKER`),
 `orders` lists what waits, `close SYMBOL` closes. Each takes `--json` and `--account NAME`, and
 `quantika-cli buy --help` has the rest. `app open account` shows it, and `app open ticket
 '{"symbol":"AAPL","side":"buy","size":"risk 1%","sl":"3%","tp":"2R"}'` fills in an order for the

@@ -5,12 +5,14 @@ use std::collections::BTreeSet;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
-    AccountKind, Dealer, Ledger, Mark, Order, Product, Standing, World, amount_text, price_text,
-    qty_text,
+    AccountKind, Dealer, Kind, Ledger, Mark, Order, Product, Standing, World, amount_text,
+    price_text, qty_text,
 };
-use quantika_core::time::{HOUR, MINUTE, fmt_ts, now};
-use quantika_core::{Money, Price, Side, Ts};
-use quantika_run::account::{Level, Size, Wanted, exit, order_text, signed, waits_for};
+use quantika_core::time::{HOUR, MINUTE, fmt_date, fmt_ts, now};
+use quantika_core::{Money, Price, Qty, Side, Ts};
+use quantika_run::account::{
+    Level, Size, Wanted, at_expiry, close_out, exit, order_text, signed, waits_for,
+};
 use quantika_run::prices::Market;
 use quantika_run::world::weekday;
 use ratatui::Frame;
@@ -260,8 +262,10 @@ impl Ticket {
             return Cmd::OpenAccount;
         };
         match self.draft(held, world, shared) {
-            Ok(_) => {
-                let words = self.words(held.name());
+            Ok(draft) => {
+                let mut words = self.words(held.name());
+                // Of a future, the month that's shown.
+                words[1] = draft.product.symbol;
                 // Another needs its own quantity, so a second Enter doesn't send it twice.
                 self.fields[SIZE].set("");
                 self.focus = SIZE;
@@ -348,7 +352,14 @@ impl Ticket {
         let price = found.look.price;
         let mut spans = vec![
             Span::styled(product.title(), Style::new().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  {}  ", product.name), Style::new().fg(MUTED)),
+            // An option's says what it's on, and its price has no room after another name.
+            Span::styled(
+                match product.kind {
+                    Kind::Option => "  ".to_owned(),
+                    _ => format!("  {}  ", product.name),
+                },
+                Style::new().fg(MUTED),
+            ),
             Span::raw(format!(
                 "{} {}",
                 price_text(price, product.decimals),
@@ -434,7 +445,7 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
     let (was, is) = (before.position(id).qty, after.position(id).qty);
     let plus = if is > was { "+" } else { "" };
     let more = format!("{plus}{}", qty_signed(is - was));
-    let title = format!("{} held", draft.product.title());
+    let title = "Position".to_owned();
     rows.push([title, qty_signed(was), more, qty_signed(is)]);
 
     // Where three columns don't fit, what the order changes shows by what it was and what it is.
@@ -463,7 +474,7 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
 }
 
 /// What there is to know before it's sent, in words.
-fn says(draft: &Draft, held: &Held) -> Vec<String> {
+fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> {
     let Draft {
         product,
         order,
@@ -493,6 +504,50 @@ fn says(draft: &Draft, held: &Held) -> Vec<String> {
         lines.push(format!(
             "{} is borrowed, at its central bank's rate, till you convert some to {paid}.",
             amount_text(-has, paid)
+        ));
+    }
+    let one = product.value(Qty::from_f64(1.0), mark.look.price);
+    let one = format!("One is worth {}.", amount_text(one, paid));
+    match (product.kind, product.last_day().map(fmt_date)) {
+        (Kind::Outcome, _) => {
+            let (yes, no) = (mark.look.price.to_f64(), 100.0 - mark.look.price.to_f64());
+            lines.push(match order.side {
+                Side::Buy => {
+                    format!("Each costs {yes:.2} cents and pays 100 if that's how it ends.")
+                }
+                Side::Sell => format!(
+                    "Sold without having it, each ties up {no:.2} cents and makes {yes:.2} if that \
+                     isn't how it ends."
+                ),
+            });
+        }
+        (Kind::Option, Some(day)) => {
+            let qty = after.book.position(product.id).qty;
+            let ends = at_expiry(&held.dealer.account, product, qty);
+            lines.push(format!("{one} It ends on {day}: {ends}."));
+        }
+        (Kind::Future, Some(day)) => lines.push(format!(
+            "{one} What it makes is paid every night, till it expires on {day}."
+        )),
+        (_, Some(_)) => {
+            lines.push("It moves to the next month by itself, at both months' prices.".to_owned());
+        }
+        _ => {}
+    }
+    if let Some(price) = close_out(after, world, product) {
+        let market = product.underlying.as_ref().unwrap_or(&product.symbol);
+        lines.push(format!(
+            "If {market} gets to {price}, your margin runs out and it's closed."
+        ));
+    }
+    if let Some((rate, hours)) = funding {
+        let (pays, gets) = match rate < 0.0 {
+            true => ("shorts", "longs"),
+            false => ("longs", "shorts"),
+        };
+        lines.push(format!(
+            "Funding: {pays} last paid {gets} {:.4}% of it for {hours} h.",
+            rate.abs() * 100.0
         ));
     }
     let replaces = |stop: bool, new: Option<Price>| {
@@ -629,7 +684,8 @@ impl View for Ticket {
         let color = if side == Side::Buy { RISE } else { FALL };
         frame.render_widget(Line::styled(text, button_style().bg(color)), self.send);
         let rest = Rect { y: y + 3, ..area };
-        let text = Paragraph::new(says(draft, held).join("\n")).style(muted);
+        let funding = found.and_then(|found| found.funding);
+        let text = Paragraph::new(says(draft, held, funding).join("\n")).style(muted);
         frame.render_widget(text.wrap(Wrap { trim: true }), rest.intersection(area));
     }
 

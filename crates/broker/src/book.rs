@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use quantika_core::num::SCALE;
+use quantika_core::time::fmt_ts;
 use quantika_core::{Money, Price, Qty, Ts};
 use quantika_data::yahoo::format_price;
 
@@ -16,7 +17,8 @@ named! {
         Cash = "cash",
         /// Positions, at what they cost: below zero for one sold short.
         Held = "held",
-        /// The other side of what a contract cost, which nobody pays while it's open.
+        /// The other side of what a contract cost, which nobody pays while it's open, less what
+        /// was paid of its result since.
         Owed = "owed",
         /// What closing positions made.
         Gain = "gain",
@@ -38,6 +40,16 @@ named! {
         Fill = "fill",
         Dividend = "dividend",
         Split = "split",
+        /// What a future made or lost since the night before, which is paid every night.
+        Settlement = "settlement",
+        /// A position in one month's contract moved to another's, each at its own price.
+        Roll = "roll",
+        /// What those who hold a perpetual pay each other.
+        Funding = "funding",
+        /// An option that's over: paid what it's worth, or nothing.
+        Expiry = "expiry",
+        /// The shares that one over its strike bought or sold at that.
+        Exercise = "exercise",
         Interest = "interest",
         /// What an account was below zero once all it held was closed, which the broker bears.
         WriteOff = "write-off",
@@ -165,7 +177,14 @@ impl Entry {
         let held = value - closed - cost;
         let (cash, owed) = match product.kind.owned() {
             true => (-value, Money::ZERO),
-            false => (-gain, -held),
+            false => {
+                // Of what it made, some can have been paid already.
+                let paid = match closing {
+                    0 => Money::ZERO,
+                    _ => share(-(position.cost + position.owed), position.qty),
+                };
+                (-gain - paid, paid - held)
+            }
         };
         Entry::new(ts, What::Fill, key)
             .of(product, Some(price))
@@ -173,6 +192,21 @@ impl Entry {
             .post(Ledger::Held, currency, held, qty)
             .post(Ledger::Owed, currency, owed, Qty::ZERO)
             .post(Ledger::Gain, currency, gain, Qty::ZERO)
+    }
+
+    /// What the `position` in the future `product` made since it was last paid, at `price` in the
+    /// night of `day`.
+    pub fn settle((ts, day): (Ts, &str), product: &Product, held: Position, price: Price) -> Entry {
+        let currency = product.pays_in();
+        let made = rounded(product.value(held.qty, price), currency) + held.owed;
+        Entry::new(
+            ts,
+            What::Settlement,
+            format!("settlement:{}:{day}", product.id),
+        )
+        .of(product, Some(price))
+        .post(Ledger::Cash, currency, made, Qty::ZERO)
+        .post(Ledger::Owed, currency, -made, Qty::ZERO)
     }
 
     /// `paid` on each of the `qty` of `product` held as its market opened on `day`, in what it's
@@ -199,6 +233,12 @@ impl Entry {
     /// What holding `product` for the night of `day` earns, or costs with less than zero.
     pub fn carry((ts, day): (Ts, &str), product: &Product, amount: Money) -> Entry {
         Entry::income((ts, What::Interest, day), product, amount)
+    }
+
+    /// What holding `product` earns at `ts`, or costs with less than zero, for keeping its price
+    /// near its coin's.
+    pub fn funding(ts: Ts, product: &Product, amount: Money) -> Entry {
+        Entry::income((ts, What::Funding, &fmt_ts(ts)), product, amount)
     }
 
     fn income((ts, what, day): (Ts, What, &str), product: &Product, amount: Money) -> Entry {
@@ -282,6 +322,9 @@ pub struct Position {
     /// What that cost in all, below zero for what a short was sold for. Kept rather than an
     /// average, which rounds.
     pub cost: Money,
+    /// The other side of that for a contract, less what was paid of its result. Zero for what's
+    /// owned.
+    pub owed: Money,
 }
 
 /// What an account's entries add up to: each ledger's balance, by product where it's of one,
@@ -328,8 +371,10 @@ impl Book {
     pub fn positions(&self) -> impl Iterator<Item = (i64, Position)> {
         (self.0.range((Ledger::Held, None, String::new())..))
             .take_while(|((ledger, ..), _)| *ledger == Ledger::Held)
-            .filter_map(|((_, product, _), &(cost, qty))| {
-                Some(((*product)?, Position { qty, cost }))
+            .filter_map(|((_, product, currency), &(cost, qty))| {
+                let other = (Ledger::Owed, *product, currency.clone());
+                let owed = self.0.get(&other).map_or(Money::ZERO, |(owed, _)| *owed);
+                Some(((*product)?, Position { qty, cost, owed }))
             })
     }
 

@@ -42,10 +42,14 @@ fn product(id: i64, symbol: &str, kind: Kind, currency: &str, margin: i64) -> Pr
         margin,
         decimals: 2,
         name: symbol.into(),
+        size: 1_000_000,
+        expires: None,
+        underlying: None,
     }
 }
 
-/// Shares in dollars and pence, a coin, two CFDs and two pairs, with their prices.
+/// Shares in dollars and pence, a coin, two CFDs, two pairs, a future and an option, with their
+/// prices.
 fn world() -> (HashMap<i64, Product>, Marks) {
     let all = [
         (product(1, "AAPL", Kind::Share, "USD", 500_000), 345.67),
@@ -57,6 +61,20 @@ fn world() -> (HashMap<i64, Product>, Marks) {
         (product(7, "EURJPY=X", Kind::Fx, "JPY", 33_333), 172.8),
         (product(8, "EURUSD=X", Kind::Fx, "USD", 33_333), 1.0716),
         (product(9, "AAPL", Kind::Cfd, "USD", 200_000), 345.67),
+        (
+            Product {
+                size: 5_000_000,
+                ..product(10, "MESH27.CME", Kind::Future, "USD", 76_000)
+            },
+            7494.25,
+        ),
+        (
+            Product {
+                id: 11,
+                ..option("AAPL270219C00345000", "AAPL", "USD").unwrap()
+            },
+            15.22,
+        ),
     ];
     let mut marks = Marks::default();
     for (one, price) in &all {
@@ -107,7 +125,7 @@ fn whatever_happens_every_entry_balances_and_the_results_add_up_to_what_it_is_wo
         };
         post(&mut book, Entry::deposit(0, "EUR", money(100_000.0)));
         for step in 1..300_i64 {
-            let id = 1 + random.below(9) as i64;
+            let id = 1 + random.below(11) as i64;
             let one = &products[&id];
             let before = stands(&book, &products, &marks).equity;
             match random.below(10) {
@@ -320,6 +338,74 @@ fn an_account_worked_by_hand_ties_up_what_a_broker_would() {
     );
 }
 
+/// SPY's options on 24 December 2026, eight weeks before they expire, at the middle of Yahoo's
+/// bids and asks: next to each, what FINRA's rules ask, less the option's price, which equity
+/// here has off already.
+#[test]
+fn options_sold_tie_up_about_what_a_broker_asks() {
+    let day = quantika_core::time::parse_rfc3339("2026-12-24T18:14:00Z").unwrap();
+    let mut products = HashMap::from([(1, product(1, "SPY", Kind::Share, "USD", 500_000))]);
+    let mut marks = Marks::default();
+    let mut put = |symbol: &str, price: f64| {
+        marks.put(symbol, Price::from_f64(price));
+        marks.0.get_mut(symbol).unwrap().look.at = day;
+    };
+    put("SPY", 740.23);
+    let quotes = [
+        ("P00690000", 4.485),
+        ("P00700000", 5.50),
+        ("P00740000", 13.805),
+        ("C00775000", 3.17),
+        ("C00785000", 1.675),
+    ];
+    for (id, (end, price)) in (2..).zip(quotes) {
+        let symbol = format!("SPY270219{end}");
+        put(&symbol, price);
+        let option = option(&symbol, "SPY", "USD").unwrap();
+        products.insert(id, Product { id, ..option });
+    }
+    let used = |held: &[(i64, f64)]| {
+        let mut book = Book::default();
+        for (id, qty) in held {
+            let (one, qty) = (&products[id], Qty::from_f64(*qty));
+            let price = marks.price(one).unwrap();
+            let key = (0, id.to_string());
+            let entry = Entry::fill(key, one, Position::default(), qty, price);
+            book.apply(&entry).unwrap();
+        }
+        let now = standing("USD", false, &book, &products, &marks).unwrap();
+        let sum = now
+            .lines
+            .iter()
+            .map(|line| line.margin.to_f64())
+            .sum::<f64>();
+        assert!((sum - (now.used - now.borrowed.1).to_f64()).abs() < 0.01);
+        sum.round()
+    };
+    for (held, asks, rule) in [
+        (&[(3, -1.0)][..], 7_000.0, 7_080.0),
+        (&[(4, -1.0)], 9_698.0, 11_080.0),
+        (&[(5, -1.0)], 7_402.0, 7_626.0),
+        (&[(3, -1.0), (2, 1.0)], 898.0, 898.0),
+        (&[(2, 1.0), (3, -1.0), (5, -1.0), (6, 1.0)], 749.0, 749.0),
+        (&[(3, -1.0), (5, -1.0)], 7_402.0, 7_626.0),
+        // A hundred shares cover a call sold, and a put bought is paid for.
+        (&[(1, 100.0), (5, -1.0)], 37_012.0, 37_012.0),
+        (&[(1, 100.0), (3, 1.0)], 37_562.0, 37_562.0),
+        (&[(3, 2.0)], 1_100.0, 1_100.0),
+        // Twice as many need twice as much, but for the one that's covered.
+        (&[(5, -2.0)], 14_805.0, 15_252.0),
+        (&[(1, 100.0), (5, -2.0)], 44_414.0, 44_638.0),
+    ] {
+        let got = used(held);
+        assert!((got - asks).abs() <= 5.0, "{held:?}: {got}, not {asks}");
+        assert!(
+            (got - rule).abs() <= 0.13 * rule,
+            "{held:?}: {got}, by the rule {rule}"
+        );
+    }
+}
+
 #[test]
 fn an_account_out_of_margin_closes_what_lost_the_most_then_the_next() {
     let (products, mut marks) = world();
@@ -349,10 +435,10 @@ fn an_account_out_of_margin_closes_what_lost_the_most_then_the_next() {
     assert_eq!(call.worst(|_| true), None);
     let out = at(0.06);
     assert!(out.level().unwrap() < 0.5);
-    assert_eq!(out.worst(|_| true), Some(Worst::Position(5)));
+    assert_eq!(out.worst(|_| true), Some(Worst::Positions(vec![5])));
     assert_eq!(
         out.worst(|id| id != 5),
-        Some(Worst::Position(8)),
+        Some(Worst::Positions(vec![8])),
         "its market is shut"
     );
 }
@@ -473,8 +559,16 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
         None,
         "it's there already"
     );
+    // A file from before contracts had a size and a day to expire is brought up to date.
+    let old = rusqlite::Connection::open(dir.join("accounts.db")).unwrap();
+    old.execute_batch(
+        "ALTER TABLE products DROP COLUMN size; ALTER TABLE products DROP COLUMN expires;
+         ALTER TABLE products DROP COLUMN underlying; PRAGMA user_version = 1;",
+    )
+    .unwrap();
     // Another window reads the same.
     let other = Store::open(&dir).unwrap();
+    assert_eq!(other.products().unwrap()[&id], shell);
     assert_eq!(other.book(account.id).unwrap(), book);
     assert_eq!(other.account("MAIN").unwrap().as_ref(), Some(&account));
     assert_eq!(
