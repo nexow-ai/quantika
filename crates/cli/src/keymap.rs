@@ -288,6 +288,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a browser: any web page or app, signed in between runs", "browser"),
     open("New terminal", "terminal").keyed("Alt+T 1"),
     open("New agent: Claude Code, Codex and more", "agent").keyed("Alt+T 2"),
+    open("Open the VPNs: free and paid ones, on and off", "vpn").keyed("Alt+T 3"),
     open("Open all projects: copy, rename or archive one", "projects"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),

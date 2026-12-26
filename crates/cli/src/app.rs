@@ -3313,6 +3313,12 @@ impl App {
                     .into(),
             );
         }
+        // A VPN changes the address everything goes out from, a live run's orders among it.
+        if self.modal.is_none() && self.pane().view.key() == "vpn" {
+            return Err(
+                "keys don't go to the VPN pane: only the user turns a VPN on or off".into(),
+            );
+        }
         // A shell runs any line, outside the sandbox a Claude pane's commands run in: a terminal
         // pane's, or the one that pops up.
         let shell = match &self.modal {
@@ -6829,6 +6835,22 @@ mod tests {
             "{answer}"
         );
         assert_eq!(rig.app.pane().view.key(), "browser");
+    }
+
+    #[test]
+    fn an_agent_opens_the_vpn_pane_but_never_turns_one_on() {
+        let mut rig = Rig::new("vpn");
+        let open = json!({"verb": "open", "kind": "vpn"});
+        assert_eq!(ask(&mut rig, open)["ok"], true);
+        for keys in [
+            json!({"verb": "keys", "keys": ["enter"]}),
+            json!({"verb": "keys", "text": "1"}),
+        ] {
+            let answer = ask(&mut rig, keys);
+            let error = answer["error"].as_str().unwrap_or_default();
+            assert!(error.contains("only the user turns a VPN on"), "{answer}");
+        }
+        assert!(rig.app.shared.terms.is_empty(), "nothing ran");
     }
 
     #[test]

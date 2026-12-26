@@ -201,6 +201,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `browser` | Browser | Any web page or app, signed in between runs |
+| `vpn` | VPN | Free and paid VPNs, on and off |
 | `terminal` | Terminal | A shell in the project's folder |
 | `agent` | Agent | Claude Code, Codex and more coding agents: `claude` opens a Claude Code at once |
 | `widget` | Widget | Charts an agent makes for this project |
@@ -568,6 +569,29 @@ open elsewhere. Chrome gets none of the keys the project's connections name.
 
 `F9` opens the page in a Chrome window with the same sign-ins, for what can't be done unseen, such
 as a Google sign-in, a passkey or picking a file. Closing that window brings the pane back.
+
+## VPN
+
+The VPN pane turns VPNs on and off for the whole computer, each through its own official Linux
+program: free ones first, Proton VPN, Windscribe, AdGuard VPN, Cloudflare WARP and Tailscale (out
+through a machine of yours), then paid ones, Mullvad, IVPN, NordVPN, ExpressVPN and Private
+Internet Access, and last your own WireGuard and OpenVPN connections saved in NetworkManager. Its
+top line says where the internet sees this computer, from Cloudflare's public trace page, and
+which VPN is on. It's checked every 30 seconds while the pane shows, and after each command.
+
+`Enter`, or a row's number, `1` to `9` then `0`, does what comes next: shows a missing one's
+official installer and runs it once you say yes, or opens the page to download a paid one, or
+turns it on, or off. `l` lists its countries, asks for one and goes there, `s` signs in, `a` adds
+a WireGuard `.conf` or OpenVPN `.ovpn` file of yours to NetworkManager, off until you turn it on,
+and `r` checks again. Each command runs in a terminal in the pane, so what it asks, `sudo`'s
+password among it, goes straight to the VPN's own program; one that fails leaves its message
+until `Enter`. Nothing is kept: closing the pane, or the app, leaves each VPN as it is.
+
+With a live run trading, or another VPN on, `Enter` first says what would happen, and a second
+`Enter` or `y` does it: a new address can drop the run's connection, and a venue that only knows
+your usual one may refuse its orders. Only your own keys work here: an agent's or Kwami's are
+refused, and a widget's frame never opens the pane. A VPN changes where you appear to be, not what
+an exchange's terms allow you to do from where you are.
 
 ## The footer
 

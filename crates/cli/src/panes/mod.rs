@@ -38,6 +38,7 @@ mod sweep;
 mod system;
 mod tape;
 mod ticket;
+mod vpn;
 mod watchlist;
 mod whatsapp;
 mod widget;
@@ -341,6 +342,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><circle cx="6" cy="6.500" r="0.800" fill="currentColor"/><circle cx="8.700" cy="6.500" r="0.800" fill="currentColor"/>"#,
         glyph: "◰",
         open: |_, saved| Ok(Box::new(browser::Web::open(saved)?)),
+    },
+    Kind {
+        key: "vpn",
+        name: "VPN",
+        about: "Free and paid VPNs, on and off",
+        icon: r#"<path d="M12 3l7 3v5c0 4.500-3 8.500-7 10-4-1.500-7-5.500-7-10V6z"/><path d="M9 12l2 2 4-4"/>"#,
+        glyph: "◈",
+        open: |_, _| Ok(Box::<vpn::Vpns>::default()),
     },
     Kind {
         key: "terminal",
