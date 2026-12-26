@@ -4,6 +4,22 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.46.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.46.0-dev.2...v0.46.0-dev.3) (2026-12-26)
+
+### Features
+
+* **broker:** options on coins, and prediction markets' answers ([2e0f5cf](https://github.com/nexow-ai/quantika/commit/2e0f5cfabca0a3d67e427fe1d261486dec2ce9f9))
+* **broker:** perpetuals, with the funding their holders pay each other ([21f4bdb](https://github.com/nexow-ai/quantika/commit/21f4bdb7fd5c87ff0ab556b7752b824d85205799))
+* **cli:** an order on a perpetual shows its last funding ([4a2c35f](https://github.com/nexow-ai/quantika/commit/4a2c35f62e720649f30327f1bc535ade265bab0b))
+* **cli:** an order on a question says what it costs and pays ([108c41d](https://github.com/nexow-ai/quantika/commit/108c41d03a4ca7a3b151ab21dc993b16f92a6630))
+* **data:** options on coins and questions as they are now, and what they paid ([e52578f](https://github.com/nexow-ai/quantika/commit/e52578f856ed93fd157eefc86fca439b9c4c2d3e))
+* **data:** perpetuals at Binance, Hyperliquid and Deribit: marks, leverage and funding ([e8a0291](https://github.com/nexow-ai/quantika/commit/e8a029188856f012dba0c0c9932b93c6709327cd))
+
+### Documentation
+
+* trading options on coins and prediction markets ([6dab0bb](https://github.com/nexow-ai/quantika/commit/6dab0bbae62a48a16c975e423ad86ef0c827b312))
+* trading perpetuals and their funding ([94b8ed7](https://github.com/nexow-ai/quantika/commit/94b8ed7c149f1221ef73f7b74abd90ed5e8fa354))
+
 ## [0.46.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.46.0-dev.1...v0.46.0-dev.2) (2026-12-26)
 
 ### Features
