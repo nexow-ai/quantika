@@ -535,6 +535,8 @@ pub struct Shared {
     pub live: LiveRun,
     /// The OANDA accounts, practice's and live's.
     pub oanda: [oanda::View; 2],
+    /// Where the accounts of virtual money are kept: in a test, its own.
+    pub accounts: PathBuf,
     pub terms: Terminals,
     /// What the data home holds, and what the machine and Quantika use.
     pub stats: Vec<String>,
@@ -558,6 +560,10 @@ impl Shared {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> Shared {
         Shared {
             terms: Terminals::new(root.clone(), tx.clone()),
+            accounts: match cfg!(test) {
+                true => root.join("accounts"),
+                false => quantika_run::prices::folder(),
+            },
             root,
             config: crate::session::config_path(),
             quantika: match cfg!(test) {

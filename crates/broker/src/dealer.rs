@@ -5,13 +5,13 @@ use std::collections::HashMap;
 
 use quantika_core::time::{HOUR, MINUTE, fmt_date};
 use quantika_core::{Bar, Money, Price, Qty, Side, Ts};
-use quantika_data::yahoo::{Action, format_price};
+use quantika_data::yahoo::Action;
 
-use crate::book::{places, rounded};
+use crate::book::rounded;
 use crate::prices::point;
 use crate::{
-    Account, AccountKind, Book, Day, Entry, Kind, Ledger, Marks, Order, Product, Result, Standing,
-    Status, Store, Worst, margin,
+    Account, AccountKind, Book, CURRENCIES, Day, Entry, Kind, Ledger, Marks, Order, Product,
+    Result, Standing, Status, Store, Worst, amount_text, is_dollar_coin, margin, qty_text,
 };
 
 /// What's the same for every account.
@@ -45,7 +45,7 @@ pub enum Event {
 const LATE: Ts = 20 * MINUTE;
 
 /// More than every market is worth together: sums of more don't fit what they're worked out in.
-const MOST: f64 = 1e15;
+pub(crate) const MOST: f64 = 1e15;
 
 /// An account, with what its entries add up to.
 #[derive(Clone, Debug)]
@@ -58,21 +58,6 @@ pub struct Dealer {
     pub(crate) last: i64,
     /// The least it was worth since that was last noted.
     low: Option<Money>,
-}
-
-/// `amount` as a person reads it: `1,040.16 EUR`.
-fn said(amount: Money, currency: &str) -> String {
-    let amount = format_price(amount.to_f64(), places(currency));
-    format!("{amount} {currency}")
-}
-
-/// `qty` without its sign, as a person reads it: `10,000` or `0.25`.
-fn count(qty: Qty) -> String {
-    let text = qty.abs().to_string();
-    let decimals = text
-        .split_once('.')
-        .map_or(0, |(_, decimals)| decimals.len());
-    format_price(qty.abs().to_f64(), decimals)
 }
 
 impl Dealer {
@@ -150,23 +135,23 @@ impl Dealer {
         }
         let currency = &self.account.currency;
         let (needs, has) = match self.is_cash() {
-            true => (format!("Costs {}", said(extra, currency)), "there"),
-            false => (format!("Needs {} of margin", said(extra, currency)), "free"),
+            true => (format!("Costs {}", amount_text(extra, currency)), "there"),
+            false => (
+                format!("Needs {} of margin", amount_text(extra, currency)),
+                "free",
+            ),
         };
         let free = free.max(Money::ZERO);
-        let mut why = format!("{needs} and {} is {has}", said(free, currency));
+        let mut why = format!("{needs} and {} is {has}", amount_text(free, currency));
         // What `free` pays for, after closing what's held the other way.
         let held = self.book.position(product.id).qty;
         let more = (held + qty).abs() - held.abs();
         let turned = (qty.abs() - more).to_f64();
         let most = turned + more.to_f64() * (free.to_f64() / extra.to_f64());
-        let most = match most {
-            most if most >= 1.0 && product.kind != Kind::Coin => most.floor(),
-            most => (most * 1e4).floor() / 1e4,
-        };
-        if most > 0.0 {
+        let most = product.round(most);
+        if !most.is_zero() {
             let verb = if qty > Qty::ZERO { "buy" } else { "sell" };
-            why = format!("{why}: you can {verb} {}", count(Qty::from_f64(most)));
+            why = format!("{why}: you can {verb} {}", qty_text(most));
         }
         Ok(Some(why))
     }
@@ -198,7 +183,7 @@ impl Dealer {
                 .into());
             }
             if held + qty < Qty::ZERO {
-                let has = count(held);
+                let has = qty_text(held);
                 return Err(
                     format!("A cash account only sells what it has: {has} {symbol}").into(),
                 );
@@ -345,7 +330,7 @@ impl Dealer {
         if amount < Money::ZERO {
             let free = self.standing(world)?.free().min(self.book.cash(&currency));
             if -amount > free {
-                let most = said(free.max(Money::ZERO), &currency);
+                let most = amount_text(free.max(Money::ZERO), &currency);
                 return Err(format!("{most} can be taken out").into());
             }
         }
@@ -361,6 +346,12 @@ impl Dealer {
         amount: Money,
         now: Ts,
     ) -> Result<Money> {
+        for one in [from, to] {
+            let had = self.book.currencies().any(|had| had == one);
+            if !CURRENCIES.contains(&one) && !is_dollar_coin(one) && !had {
+                return Err(format!("An account can't hold {one}").into());
+            }
+        }
         let taken = rounded(world.marks.convert(amount, from, to)?, to);
         if from == to || amount <= Money::ZERO || taken.is_zero() {
             return Err("How much of what for what?".into());
@@ -369,7 +360,7 @@ impl Dealer {
         if self.is_cash() {
             let has = self.book.cash(from);
             if amount > has {
-                return Err(format!("There's {} to convert", said(has, from)).into());
+                return Err(format!("There's {} to convert", amount_text(has, from)).into());
             }
         } else {
             let mut after = self.clone();
@@ -377,7 +368,7 @@ impl Dealer {
             let (before, after) = (self.standing(world)?.free(), after.standing(world)?.free());
             if after < Money::ZERO && after < before {
                 let currency = &self.account.currency;
-                let short = said(-after, currency);
+                let short = amount_text(-after, currency);
                 return Err(format!("That takes {short} more of margin than is free").into());
             }
         }

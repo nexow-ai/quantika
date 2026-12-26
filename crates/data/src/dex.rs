@@ -78,6 +78,46 @@ fn parse_tickers(json: &Value, chain: &str) -> Vec<Ticker> {
         .collect()
 }
 
+/// A pool as it is now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pool {
+    /// As it was asked for.
+    pub address: String,
+    pub name: String,
+    /// Its first coin's, in dollars.
+    pub price: f64,
+    /// What it holds of both its coins, in dollars.
+    pub size: f64,
+}
+
+/// The pools at `addresses` on `chain`, as they were within the last minute.
+pub fn pools(chain: &str, addresses: &[&str]) -> Result<Vec<Pool>, String> {
+    let mut all = Vec::new();
+    // The most it answers at once.
+    for some in addresses.chunks(30) {
+        let json = get(&format!("{chain}/pools/multi/{}", some.join(",")))?;
+        all.extend(parse_pools(&json, some));
+    }
+    Ok(all)
+}
+
+fn parse_pools(json: &Value, asked: &[&str]) -> Vec<Pool> {
+    (rows(&json["data"]).iter())
+        .filter_map(|pool| {
+            let pool = &pool["attributes"];
+            // Ethereum's can be written in capitals, which say nothing.
+            let address = pool["address"].as_str()?;
+            let as_asked = asked.iter().find(|one| one.eq_ignore_ascii_case(address))?;
+            Some(Pool {
+                address: (*as_asked).to_owned(),
+                name: pool["name"].as_str()?.to_owned(),
+                price: number(&pool["base_token_price_usd"])?,
+                size: number(&pool["reserve_in_usd"])?,
+            })
+        })
+        .collect()
+}
+
 /// The finished `interval` bars from `from` to `to` of `pool`, a chain and an address, in dollars:
 /// the last six months at most.
 ///
@@ -195,6 +235,20 @@ mod tests {
             name: "SOLC / SOL".into(),
         };
         assert_eq!(parse_tickers(&json, "solana"), [ticker]);
+    }
+
+    #[test]
+    fn a_pool_is_named_as_it_was_asked_for() {
+        let json = json!({"data": [{"attributes": {"address": "0xab12", "name": "PEPE / WETH",
+            "base_token_price_usd": "0.0000071", "reserve_in_usd": "44574.0171"}},
+            {"attributes": {"address": "0xcd34", "name": "GONE", "base_token_price_usd": null}}]});
+        let pool = Pool {
+            address: "0xAB12".into(),
+            name: "PEPE / WETH".into(),
+            price: 0.0000071,
+            size: 44574.0171,
+        };
+        assert_eq!(parse_pools(&json, &["0xAB12", "0xcd34"]), [pool]);
     }
 
     #[test]

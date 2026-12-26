@@ -40,6 +40,7 @@ fn product(id: i64, symbol: &str, kind: Kind, currency: &str, margin: i64) -> Pr
         kind,
         currency: currency.into(),
         margin,
+        decimals: 2,
         name: symbol.into(),
     }
 }

@@ -31,7 +31,7 @@ pub const WORLD_USAGE: &str = "world [war|reports|disasters|straits|warnings|odd
          an exposure, never a forecast. Odds chart as odds:TICKER.";
 
 /// The words of `args` that aren't the options in `named`, and those options' values.
-fn options<'a, const N: usize>(
+pub(crate) fn options<'a, const N: usize>(
     args: &'a [String],
     named: [&str; N],
     command: &str,

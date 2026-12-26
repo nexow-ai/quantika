@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use quantika_core::num::SCALE;
 use quantika_core::{Money, Price, Qty, Ts};
+use quantika_data::yahoo::format_price;
 
 use crate::{Product, Result};
 
@@ -244,6 +245,28 @@ pub fn places(currency: &str) -> usize {
     }
 }
 
+/// `amount` as a person reads it: `1,040.16 EUR`.
+pub fn amount_text(amount: Money, currency: &str) -> String {
+    let amount = format_price(amount.to_f64(), places(currency));
+    format!("{amount} {currency}")
+}
+
+/// `qty` without its sign, as a person reads it: `10,000` or `0.25`.
+pub fn qty_text(qty: Qty) -> String {
+    let text = qty.abs().to_string();
+    let decimals = text
+        .split_once('.')
+        .map_or(0, |(_, decimals)| decimals.len());
+    format_price(qty.abs().to_f64(), decimals)
+}
+
+/// `price` with its market's `decimals`, or with all it has of its own if those are more.
+pub fn price_text(price: Price, decimals: usize) -> String {
+    let text = price.to_string();
+    let own = text.split_once('.').map_or(0, |(_, own)| own.len());
+    format_price(price.to_f64(), own.max(decimals))
+}
+
 /// `amount` to the smallest coin of `currency`, halves away from zero.
 pub fn rounded(amount: Money, currency: &str) -> Money {
     let coin = i128::from(SCALE) / 10_i128.pow(places(currency) as u32);
@@ -289,6 +312,11 @@ impl Book {
         (self.0.range((ledger, None, String::new())..))
             .take_while(move |((of, ..), _)| *of == ledger)
             .map(|((_, product, currency), (amount, _))| (*product, currency.as_str(), *amount))
+    }
+
+    /// Every currency there ever was some of, which can come more than once.
+    pub fn currencies(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(|(_, _, currency)| currency.as_str())
     }
 
     pub fn cash(&self, currency: &str) -> Money {

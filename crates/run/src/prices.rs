@@ -1,0 +1,555 @@
+//! The prices the accounts trade at: what markets are at now, wherever each is from, and what they
+//! did while nobody looked.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+use quantika_broker::{Broker, CURRENCIES, Event, Look, Mark, Product, offered};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now};
+use quantika_core::{AssetClass, Bar, Interval, Price, Ts};
+use quantika_data::binance::{self, Market as Binance};
+use quantika_data::yahoo::{self, Snapshot};
+use quantika_data::{dex, economy, shared_home};
+use rayon::prelude::*;
+
+use crate::commands::{history, split_symbol, traded};
+
+/// How often a market is looked at while it trades.
+pub const PACE: Duration = Duration::from_secs(5);
+/// And while it's shut, or if its prices don't come more often.
+const SLOW: Ts = MINUTE;
+/// How long one that couldn't be asked about waits for the next try.
+const AGAIN: Ts = 30 * SECOND;
+/// A market nobody looked at for this long did things to catch up with.
+const UNSEEN: Ts = 3 * MINUTE;
+/// The latest that prices come, which a night's interest waits for.
+const LATE: Ts = 20 * MINUTE;
+
+/// Where the accounts are kept, for the whole computer: the same ones in every project.
+pub fn folder() -> PathBuf {
+    shared_home().join("accounts")
+}
+
+fn text<E: ToString>(err: E) -> String {
+    err.to_string()
+}
+
+/// A market, for whoever is about to trade it.
+#[derive(Clone, Debug)]
+pub struct Market {
+    /// The ways to hold it, the usual one first.
+    pub ways: Vec<Product>,
+    pub look: Look,
+    /// How far ahead of UTC its exchange's clock is.
+    pub zone: Ts,
+    /// The most of it there is to hold, by its value: what's in its pool.
+    pub most: Option<f64>,
+}
+
+/// `given` as its market is known by: Yahoo's symbols in capitals, a pair of currencies' without
+/// its `=X` too, and the dollar's by one of the two names they have.
+pub fn known_as(given: &str) -> String {
+    if given.contains(':') {
+        return given.to_owned();
+    }
+    let symbol = given.to_uppercase();
+    let pair = symbol.strip_suffix("=X").unwrap_or(&symbol);
+    let known = |currency: &str| CURRENCIES.contains(&currency);
+    match pair.split_at_checked(3) {
+        Some(("USD", other)) if other.len() == 3 => format!("{other}=X"),
+        Some((one, other)) if known(one) && known(other) => format!("{pair}=X"),
+        _ => symbol,
+    }
+}
+
+/// The market `given` names, as it is now, or why it can't be traded.
+pub fn market(given: &str) -> Result<Market, String> {
+    let given = known_as(given);
+    let (venue, symbol) = split_symbol(&given)?;
+    let coin = |currency: &str, name: &str, look: Look, decimals| {
+        offered(&given, AssetClass::Crypto, (currency, decimals), name).map(|ways| Market {
+            ways,
+            look,
+            zone: 0,
+            most: None,
+        })
+    };
+    match (venue, Binance::from_venue(venue), symbol.split_once(':')) {
+        (yahoo::VENUE, ..) => {
+            let found = yahoo::quote(&[symbol])?.pop();
+            let found = found.ok_or_else(|| format!("Yahoo has no quote of {symbol}"))?;
+            let class = match found.kind.as_str() {
+                // Priced once a day, for whoever ordered before.
+                "MUTUALFUND" => AssetClass::Other,
+                _ => found.class(),
+            };
+            let decimals = match class {
+                AssetClass::Fx => pips(found.price),
+                _ => found.decimals,
+            };
+            let quoted = (found.currency.as_str(), decimals);
+            Ok(Market {
+                ways: offered(&found.symbol, class, quoted, &found.name)?,
+                look: look(&found),
+                zone: found.zone,
+                most: None,
+            })
+        }
+        (_, Some(Binance::Spot), _) => {
+            let at = now();
+            let found = binance::instrument(Binance::Spot, symbol)?;
+            let price = binance::mids(&[symbol])?.pop();
+            let (_, price) = price.ok_or_else(|| format!("{given} doesn't trade now"))?;
+            let decimals = (-found.tick.to_f64().log10()).ceil().max(0.0) as usize;
+            coin(&found.currency, &found.name, live(price, at), decimals)
+        }
+        (dex::VENUE, _, Some((chain, address))) => {
+            let at = now() - MINUTE;
+            let pool = dex::pools(chain, &[address])?.pop();
+            let pool = pool.ok_or_else(|| format!("there's no pool {address} on {chain}"))?;
+            let decimals = quantika_data::decimals(pool.price);
+            let found = coin("USD", &pool.name, live(pool.price, at), decimals)?;
+            Ok(Market {
+                // Half of it is what the coin is paid with.
+                most: Some(pool.size / 2.0),
+                ..found
+            })
+        }
+        _ => Err(offered(&given, AssetClass::Other, ("USD", 2), "")
+            .map_or_else(|why| why, |_| format!("{given} can't be traded yet"))),
+    }
+}
+
+/// The decimals a currency at `price` trades with, to a tenth of a pip.
+fn pips(price: f64) -> usize {
+    match price {
+        high if high >= 20.0 => 3,
+        unit if unit >= 1.0 => 5,
+        low => quantika_data::decimals(low) + 1,
+    }
+}
+
+/// `price` as `symbol` trades: Yahoo works a currency's out to more.
+fn tick(symbol: &str, price: Price) -> Price {
+    match symbol.ends_with("=X") {
+        true => price.round_to(Price(10_i64.pow(9 - pips(price.to_f64()).min(9) as u32))),
+        false => price,
+    }
+}
+
+/// One that's always open, and `price` at `at`.
+fn live(price: f64, at: Ts) -> Look {
+    Look {
+        price: Price::from_f64(price),
+        at,
+        delay: 0,
+        open: true,
+        day: None,
+    }
+}
+
+fn look(found: &Snapshot) -> Look {
+    let price = |price| tick(&found.symbol, Price::from_f64(price));
+    let day = [found.day_open, found.day_high, found.day_low];
+    Look {
+        price: price(found.price),
+        at: found.at,
+        delay: found.delay as Ts * MINUTE,
+        open: found.open,
+        day: match day {
+            [Some(open), Some(high), Some(low)] => Some([open, high, low].map(price)),
+            _ => None,
+        },
+    }
+}
+
+/// `ask`s about each of `items`, four at a time: the answers, in their order.
+fn each<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+    if items.len() < 2 {
+        return items.iter().map(ask).collect();
+    }
+    match rayon::ThreadPoolBuilder::new().num_threads(4).build() {
+        Ok(four) => four.install(|| items.par_iter().map(&ask).collect()),
+        Err(_) => items.iter().map(ask).collect(),
+    }
+}
+
+/// What each of `symbols` is at now, or why that isn't known, in their order: every source is
+/// asked once for all of its own.
+fn looks(symbols: &[String]) -> Vec<Result<(String, Look), String>> {
+    let source = |given: &str| match given.strip_prefix("dex:") {
+        Some(pool) => format!("dex:{}", pool.split(':').next().unwrap_or_default()),
+        None => split_symbol(given)
+            .map_or(yahoo::VENUE, |(venue, _)| venue)
+            .into(),
+    };
+    let mut sources: Vec<(String, Vec<&str>)> = Vec::new();
+    for given in symbols {
+        let source = source(given);
+        let bare = given.strip_prefix(&format!("{source}:")).unwrap_or(given);
+        match sources.iter_mut().find(|(one, _)| *one == source) {
+            Some((_, all)) => all.push(bare),
+            None => sources.push((source, vec![bare])),
+        }
+    }
+    let answers = each(
+        &sources,
+        |(source, bare)| -> Result<HashMap<_, _>, String> {
+            let at = now();
+            let name = |bare: String| format!("{source}:{bare}");
+            Ok(
+                match (Binance::from_venue(source), source.split_once(':')) {
+                    (Some(_), _) => (binance::mids(bare)?.into_iter())
+                        .map(|(symbol, price)| (name(symbol), live(price, at)))
+                        .collect(),
+                    // Asked for within a minute, it says the same again.
+                    (_, Some((_, chain))) => (dex::pools(chain, bare)?.into_iter())
+                        .map(|pool| (name(pool.address), live(pool.price, at - MINUTE)))
+                        .collect(),
+                    _ => (yahoo::quote(bare)?.into_iter())
+                        .map(|found| (found.symbol.clone(), look(&found)))
+                        .collect(),
+                },
+            )
+        },
+    );
+    let answered: HashMap<&str, _> = (sources.iter())
+        .map(|(source, _)| source.as_str())
+        .zip(&answers)
+        .collect();
+    let found = |given: &String| match answered.get(source(given).as_str()) {
+        Some(Ok(found)) => match found.get(given) {
+            Some(look) => Ok((given.clone(), *look)),
+            None => Err(format!("there's no price of {given}")),
+        },
+        Some(Err(why)) => Err(why.clone()),
+        None => Err(format!("nobody was asked about {given}")),
+    };
+    symbols.iter().map(found).collect()
+}
+
+/// What the market `symbol` did since `mark`, of what's known by `to`: the shortest bars that are
+/// kept from that long ago, and if it's a share its dividends and splits.
+fn past(symbol: &str, mark: &Mark, share: bool, to: Ts) -> Result<Vec<(Ts, Event)>, String> {
+    let from = mark.look.at;
+    let interval = match (to - from) / DAY {
+        ..=28 => Interval::M1,
+        29..=58 => Interval::M5,
+        59..=728 => Interval::H1,
+        _ => Interval::D1,
+    };
+    let span = interval.nanos();
+    // The bar it was in the middle of too.
+    let from = from - span;
+    let (history, actions) = match share {
+        true => traded(symbol, interval, from, to)?,
+        false => (history(symbol, interval, from, to)?, Vec::new()),
+    };
+    let price = |price| tick(symbol, price);
+    let bars = (history.bars.into_iter())
+        .map(|bar| Bar {
+            open: price(bar.open),
+            high: price(bar.high),
+            low: price(bar.low),
+            close: price(bar.close),
+            ..bar
+        })
+        .map(|bar| (bar.ts + span, Event::Bar(symbol.to_owned(), bar)))
+        .filter(|(end, _)| *end <= to - mark.look.delay);
+    let actions =
+        (actions.into_iter()).map(|(ts, action)| (ts, Event::Action(symbol.to_owned(), action)));
+    Ok(bars.chain(actions).collect())
+}
+
+/// `events` as they came: at one moment, a bar that ends before the dividend or the split of a
+/// market that opens, and before the night.
+fn in_order(events: &mut [(Ts, Event)]) {
+    events.sort_by_key(|(ts, event)| {
+        let turn = match event {
+            Event::Bar(..) => 0,
+            Event::Action(..) => 1,
+            Event::Night => 2,
+        };
+        (*ts, turn)
+    });
+}
+
+/// Each central bank's rate, in percent a year, by its currency.
+fn rates() -> Result<HashMap<String, f64>, String> {
+    let readings = economy::readings_by("RATE")?;
+    let of = |currency: &&str| {
+        let reading = readings
+            .iter()
+            .find(|one| currency.starts_with(one.country))?;
+        Some((currency.to_string(), reading.value))
+    };
+    Ok(CURRENCIES.iter().filter_map(of).collect())
+}
+
+/// The accounts, kept up with their markets.
+pub struct Desk {
+    pub broker: Broker,
+    /// When to ask again about the markets that couldn't be asked about, and the rates, by "".
+    again: HashMap<String, Ts>,
+}
+
+impl Desk {
+    /// The accounts kept in `dir`.
+    pub fn open(dir: &Path) -> Result<Desk, String> {
+        let broker = Broker::open(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+        Ok(Desk {
+            broker,
+            again: HashMap::new(),
+        })
+    }
+
+    /// How `symbol` was last seen.
+    pub fn mark(&self, symbol: &str) -> Option<Mark> {
+        self.broker.world().marks.0.get(symbol).copied()
+    }
+
+    fn waits(&self, what: &str, now: Ts) -> bool {
+        self.again.get(what).is_some_and(|at| *at > now)
+    }
+
+    /// Notes why `what` couldn't be asked about, among what's `said`, and to ask later.
+    fn put_off(&mut self, what: &str, why: String, said: &mut Vec<String>) {
+        self.again.insert(what.to_owned(), now() + AGAIN);
+        if !said.contains(&why) {
+            said.push(why);
+        }
+    }
+
+    /// Brings the accounts up to now: all their markets did since they were last looked at, the
+    /// interest of the nights since, and the prices now of those it's time to look at, and of
+    /// `also`. Returns why anything is missing.
+    ///
+    /// Any number of windows and commands can do this at once: each looks at what no other just
+    /// did, and nothing happens twice.
+    pub fn refresh(&mut self, also: &[String]) -> Result<Vec<String>, String> {
+        self.broker.read().map_err(text)?;
+        let mut said = Vec::new();
+        let behind = self.catch_up(&mut said)?;
+
+        let start = now();
+        let due = |symbol: &String| {
+            let Some(mark) = self.mark(symbol) else {
+                return !self.waits(symbol, start);
+            };
+            let since = start - mark.looked;
+            let pace = match mark.look.open && !symbol.starts_with("dex:") {
+                // A little before it's due rather than a whole beat after.
+                true => PACE.as_nanos() as Ts - SECOND / 2,
+                false => SLOW,
+            };
+            since >= pace && !self.waits(symbol, start)
+        };
+        let mut asked = self.broker.watched();
+        asked.retain(due);
+        for symbol in also {
+            if !asked.contains(symbol) {
+                asked.push(symbol.clone());
+            }
+        }
+        // What a market is at now would hide what it did before.
+        asked.retain(|symbol| !behind.contains(symbol));
+        if asked.is_empty() {
+            return Ok(said);
+        }
+        let mut seen = Vec::new();
+        for (symbol, look) in asked.iter().zip(looks(&asked)) {
+            match look {
+                Ok(look) => seen.push(look),
+                Err(why) => self.put_off(symbol, why, &mut said),
+            }
+        }
+        self.open_sessions(&mut seen, &mut said)?;
+        self.broker.look(&seen, now()).map_err(text)?;
+        Ok(said)
+    }
+
+    fn is_share(&self, symbol: &str) -> bool {
+        let mut products = self.broker.world().products.values();
+        products.any(|one| one.symbol == symbol && one.is_share())
+    }
+
+    /// What the markets did while nobody looked, and the nights since, all in its order. Returns
+    /// those that it couldn't be had of.
+    fn catch_up(&mut self, said: &mut Vec<String>) -> Result<Vec<String>, String> {
+        let now = now();
+        let unseen = (self.broker.watched().into_iter()).filter_map(|symbol| {
+            let (mark, share) = (self.mark(&symbol)?, self.is_share(&symbol));
+            (now - mark.looked > UNSEEN).then_some((symbol, mark, share))
+        });
+        let (waiting, unseen): (Vec<_>, Vec<_>) =
+            unseen.partition(|(symbol, ..)| self.waits(symbol, now));
+        let mut behind: Vec<String> = waiting.into_iter().map(|(symbol, ..)| symbol).collect();
+        let pasts = each(&unseen, |(symbol, mark, share)| {
+            past(symbol, mark, *share, now)
+        });
+        let mut events = Vec::new();
+        for ((symbol, ..), past) in unseen.iter().zip(pasts) {
+            match past {
+                Ok(past) => events.extend(past),
+                Err(why) => {
+                    self.put_off(symbol, format!("{symbol}: {why}"), said);
+                    behind.push(symbol.clone());
+                }
+            }
+        }
+        let nights = self.broker.nights(now - LATE);
+        if !nights.is_empty() && !self.waits("", now) {
+            match rates() {
+                Ok(rates) => {
+                    self.broker.set_rates(rates);
+                    events.extend(nights.into_iter().map(|night| (night, Event::Night)));
+                }
+                Err(why) => self.put_off("", why, said),
+            }
+        }
+        in_order(&mut events);
+        // Not all at once, for no other window to wait long for its turn to write.
+        for some in events.chunks(10_000) {
+            self.broker.advance(some).map_err(text)?;
+        }
+        Ok(behind)
+    }
+
+    /// Pays the dividends and does the splits of the shares that `seen` finds in a new session,
+    /// or too far from where they were, before those prices count. One that they can't be had of
+    /// isn't seen this time.
+    fn open_sessions(
+        &mut self,
+        seen: &mut Vec<(String, Look)>,
+        said: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let new: Vec<(String, Ts)> = (seen.iter())
+            .filter(|(symbol, _)| self.is_share(symbol))
+            .filter_map(|(symbol, look)| {
+                let mark = self.mark(symbol)?;
+                let session = look.at - mark.look.at > 3 * HOUR;
+                (session || mark.far(look.price)).then(|| (symbol.clone(), mark.look.at))
+            })
+            .collect();
+        let told = each(&new, |(symbol, last)| {
+            yahoo::actions(symbol, last - 7 * DAY)
+        });
+        let mut events = Vec::new();
+        for ((symbol, _), actions) in new.iter().zip(told) {
+            match actions {
+                Ok(actions) => events.extend(
+                    (actions.into_iter())
+                        .map(|(ts, action)| (ts, Event::Action(symbol.clone(), action))),
+                ),
+                Err(why) => {
+                    seen.retain(|(one, _)| one != symbol);
+                    self.put_off(symbol, format!("{symbol}: {why}"), said);
+                }
+            }
+        }
+        if events.is_empty() {
+            return Ok(());
+        }
+        in_order(&mut events);
+        self.broker.advance(&events).map_err(text)
+    }
+}
+
+/// Keeps the accounts in `dir` up with their markets, from when the first is opened, and shows
+/// `tell` how they are, with why anything is missing, for as long as it says to go on.
+pub fn tend(dir: &Path, mut tell: impl FnMut(&Broker, &[String]) -> bool) {
+    let mut desk = None;
+    loop {
+        if desk.is_none() && dir.join("accounts.db").exists() {
+            desk = Desk::open(dir).ok();
+        }
+        if let Some(desk) = &mut desk {
+            let said = desk.refresh(&[]).unwrap_or_else(|why| vec![why]);
+            if !tell(&desk.broker, &said) {
+                return;
+            }
+        }
+        thread::sleep(PACE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quantika_core::Qty;
+    use quantika_data::yahoo::Action;
+
+    use super::*;
+
+    #[test]
+    fn at_one_moment_a_bar_that_ends_comes_before_what_a_market_opens_with() {
+        let bar = Bar {
+            ts: 0,
+            open: Price(1),
+            high: Price(1),
+            low: Price(1),
+            close: Price(1),
+            volume: Qty::ZERO,
+        };
+        let bar = |symbol: &str| Event::Bar(symbol.into(), bar);
+        let dividend = || Event::Action("AAPL".into(), Action::Dividend(0.26));
+        let mut events = vec![
+            (2, Event::Night),
+            (2, dividend()),
+            (2, bar("EUR=X")),
+            (2, bar("AAPL")),
+            (1, bar("MSFT")),
+        ];
+        in_order(&mut events);
+        let order = [
+            (1, bar("MSFT")),
+            (2, bar("EUR=X")),
+            (2, bar("AAPL")),
+            (2, dividend()),
+            (2, Event::Night),
+        ];
+        assert_eq!(events, order);
+    }
+
+    #[test]
+    fn a_market_is_known_by_one_name() {
+        let pairs = ["eurusd", "EURUSD=X", "USDJPY=X", "usdsgd", "JPY=X"].map(known_as);
+        assert_eq!(pairs, ["EURUSD=X", "EURUSD=X", "JPY=X", "SGD=X", "JPY=X"]);
+        let same = ["AAPL", "USDT-USD", "GOOGL", "^GSPC", "dex:solana:ab12"];
+        assert_eq!(same.map(known_as), same);
+    }
+
+    #[test]
+    fn a_currency_trades_to_a_tenth_of_a_pip() {
+        let at = |price: f64| tick("EURUSD=X", Price::from_f64(price)).to_f64();
+        let traded = [1.0716162, 157.31249, 0.0062, 0.93319].map(at);
+        assert_eq!(traded, [1.07162, 157.312, 0.0062, 0.93319]);
+        let share = Price::from_f64(343.7650123);
+        assert_eq!(tick("AAPL", share), share);
+    }
+
+    #[test]
+    fn a_look_has_its_session_when_all_of_it_is_known() {
+        let found = Snapshot {
+            price: 345.67,
+            at: 5 * SECOND,
+            delay: 15,
+            open: true,
+            day_open: Some(344.0),
+            day_high: Some(346.5),
+            ..Snapshot::default()
+        };
+        let seen = look(&found);
+        let when = (seen.at, seen.delay, seen.open, seen.day);
+        assert_eq!(when, (5 * SECOND, 15 * MINUTE, true, None));
+        let all = Snapshot {
+            day_low: Some(343.0),
+            ..found
+        };
+        assert_eq!(
+            look(&all).day,
+            Some([344.0, 346.5, 343.0].map(Price::from_f64))
+        );
+    }
+}

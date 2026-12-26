@@ -37,3 +37,5 @@ futures-util.workspace = true
 [dev-dependencies]
 # A stand-in for ElevenLabs.
 tokio-tungstenite.workspace = true
+# Accounts with a past, for the commands that trade them.
+quantika-broker.workspace = true

@@ -77,7 +77,8 @@ says.
 
 Real money: anything that trades it, like a mainnet run or a change to a live account, waits for \
 the user to type yes in the app. Tell them what you started and that it waits for them. Never try to \
-get around that.
+get around that. `account`, `buy`, `sell`, `orders` and `close` trade virtual money, in accounts the \
+user says yes to once each.
 
 Code: strategies, widgets and scripts are a coding agent's work. When the user asks for one, hand it \
 over: `app open claude '{\"prompt\":\"…\"}'` starts a Claude Code on it, which knows nothing of this \
@@ -880,6 +881,7 @@ async fn command(ctx: &Ctx, args: &[String]) -> Result<String, String> {
         .args(args)
         .current_dir(&ctx.root)
         .env(control::VAR, socket)
+        .env("QUANTIKA_WHO", "kwami")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

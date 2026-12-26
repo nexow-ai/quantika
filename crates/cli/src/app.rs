@@ -61,6 +61,8 @@ use crate::usage;
 use crate::welcome::{self, home};
 use crate::widget;
 
+mod trade;
+
 /// The panes Alt+Shift+T can bring back.
 const CLOSED: usize = 50;
 /// How far a key moves a border: two columns, or a row, which is about as tall.
@@ -3033,8 +3035,10 @@ impl App {
     fn on_control(&mut self, request: Value, answer: control::Answer) {
         let verb = request["verb"].as_str().unwrap_or_default().to_owned();
         let widget = [&request["kind"], &request["state"]["pane"]].contains(&&json!("widget"));
-        if verb == "confirm" {
-            return self.ask_allow(&request, answer);
+        match verb.as_str() {
+            "confirm" => return self.ask_allow(&request, answer),
+            "trade" => return self.trade(request, answer),
+            _ => {}
         }
         // A coding agent runs commands and writes files: what Kwami hands one, which a page or a
         // headline it read may have put to it, the user reads and says yes to first.
@@ -3342,7 +3346,12 @@ impl App {
         // What to type first: a long command is cut at the prompt's end, and shows whole in
         // its terminal, behind.
         let what = request["what"].as_str().unwrap_or("a command");
-        let title = format!("Real money: type yes to let a terminal run {what}");
+        // The app's own words, about an account of virtual money: the socket's say who asks.
+        let own = (request["question"].as_str()).filter(|_| request.get("pid").is_none());
+        let title = own.map_or_else(
+            || format!("Real money: type yes to let a terminal run {what}"),
+            str::to_owned,
+        );
         self.modal = Some(Modal::input(title, "", Then::Allow(self.next_allow)));
         self.allowing.push((self.next_allow, answer, None));
         self.next_allow += 1;
@@ -6085,6 +6094,58 @@ mod tests {
                 if input.text().is_empty()),
             "the prompt waits, empty"
         );
+    }
+
+    #[test]
+    fn a_command_trades_an_account_once_the_user_says_yes_in_the_app_and_no_agent_can() {
+        let mut rig = Rig::new("trade");
+        rig.show(json!({"pane": "watchlist"}));
+        let wait = std::time::Duration::from_secs(20);
+        let trade = |rig: &mut Rig, args: &[&str]| {
+            let request = json!({"verb": "trade", "command": "account", "args": args,
+                                 "who": "claude", "pid": std::process::id()});
+            let (answer, answered) = std::sync::mpsc::channel();
+            rig.app.handle(Event::Control(request, answer));
+            // The command runs on a thread, which asks the app for the yes.
+            let Ok(Event::Control(question, told)) = rig._rx.recv_timeout(wait) else {
+                panic!("it didn't ask");
+            };
+            rig.app.handle(Event::Control(question, told));
+            answered
+        };
+        let answered = trade(&mut rig, &["open", "Main", "--currency", "usd"]);
+        let asked = "Type yes to open Main, an account of virtual money that commands and agents";
+        assert!(rig.draw().contains(asked));
+        let typed = ask(&mut rig, json!({"verb": "keys", "text": "yes\n"}));
+        let error = typed["error"].as_str().unwrap_or_default();
+        assert!(error.contains("only they answer"), "{typed}");
+        for c in "yes".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        let opened = answered.recv_timeout(wait).unwrap();
+        assert!(
+            opened["text"].as_str().unwrap().contains("100,000.00 USD"),
+            "{opened}"
+        );
+
+        // Taken back, the next command asks again, and Esc is a no.
+        let request = json!({"verb": "trade", "command": "account", "args": ["agents", "off"],
+                             "who": "claude", "pid": std::process::id()});
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app.handle(Event::Control(request, answer));
+        assert_eq!(answered.recv_timeout(wait).unwrap()["ok"], true);
+        let answered = trade(&mut rig, &["deposit", "100"]);
+        assert!(
+            rig.draw()
+                .contains("Type yes to let commands and agents trade Main")
+        );
+        rig.key(KeyCode::Esc, NONE);
+        let refused = answered.recv_timeout(wait).unwrap();
+        assert_eq!(refused["error"], control::REFUSED);
+        // One that isn't the app's own isn't its to run.
+        let stranger = json!({"verb": "trade", "command": "account", "args": [], "pid": 1});
+        assert_eq!(ask(&mut rig, stranger)["error"], control::NOT_MINE);
     }
 
     #[test]

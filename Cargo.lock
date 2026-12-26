@@ -2589,6 +2589,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "quantika-agents",
+ "quantika-broker",
  "quantika-core",
  "quantika-data",
  "quantika-engine",
@@ -2660,6 +2661,7 @@ dependencies = [
 name = "quantika-run"
 version = "0.44.0-dev.2"
 dependencies = [
+ "quantika-broker",
  "quantika-core",
  "quantika-data",
  "quantika-engine",

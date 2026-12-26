@@ -10,6 +10,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 quantika-agents = { path = "crates/agents" }
+quantika-broker = { path = "crates/broker" }
 quantika-core = { path = "crates/core" }
 quantika-data = { path = "crates/data" }
 quantika-engine = { path = "crates/engine" }

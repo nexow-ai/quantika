@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::book::{Book, Diff, Recent, Synced, Taken};
 use crate::ticks::{Recorder, TRADE, Tick};
 use crate::ws::{self, Message};
-use crate::{History, Ticker, caught_up, download, note, rows, unzip, yearly};
+use crate::{History, Ticker, caught_up, download, escape, note, rows, unzip, yearly};
 
 /// Nanoseconds in a millisecond, Binance's unit of time.
 pub const MS: Ts = 1_000_000;
@@ -171,6 +171,33 @@ pub fn tickers(market: Market) -> Result<Vec<Ticker>, String> {
         fund(&mut tickers, &rates, &hours);
     }
     Ok(tickers)
+}
+
+/// What `symbols` of the spot market are at now, each in the middle of its best bid and ask, of
+/// those that trade.
+pub fn mids(symbols: &[&str]) -> Result<Vec<(String, f64)>, String> {
+    let list = escape(&Value::from(symbols.to_vec()).to_string());
+    let rest = Market::Spot.rest(false);
+    match get(&format!("{rest}/ticker/bookTicker?symbols={list}")) {
+        Ok(json) => Ok(parse_mids(&json)),
+        // It refuses them all for one it doesn't know.
+        Err(_) if symbols.len() > 1 => {
+            let each = symbols.iter().filter_map(|symbol| mids(&[*symbol]).ok());
+            Ok(each.flatten().collect())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_mids(json: &Value) -> Vec<(String, f64)> {
+    (rows(json).iter())
+        .filter_map(|book| {
+            let (bid, ask) = (number(&book["bidPrice"])?, number(&book["askPrice"])?);
+            let symbol = book["symbol"].as_str()?.to_owned();
+            // One that stopped trading has zeros.
+            (bid > 0.0 && ask > 0.0).then_some((symbol, (bid + ask) / 2.0))
+        })
+        .collect()
 }
 
 /// Turns the `tickers`' turnover from what each is quoted in, bitcoin or rupiah, into dollars, by
@@ -930,6 +957,16 @@ mod tests {
             parse_archive(b"1,2\nnot,a,row\n", bar).is_err(),
             "only a first row is a header"
         );
+    }
+
+    #[test]
+    fn a_pair_is_in_the_middle_of_its_book_while_it_trades() {
+        let book = |symbol: &str, bid: &str, ask: &str| json!({"symbol": symbol, "bidPrice": bid, "askPrice": ask});
+        let json = json!([
+            book("ETHUSDT", "1588.82", "1588.84"),
+            book("LUNAUSDT", "0.0", "0.0")
+        ]);
+        assert_eq!(parse_mids(&json), [("ETHUSDT".to_owned(), 1588.83)]);
     }
 
     #[test]

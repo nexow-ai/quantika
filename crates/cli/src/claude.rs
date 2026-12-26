@@ -32,7 +32,8 @@ const RULES: &str = "You are in Quantika's terminal app, in the user's project f
     a widget or a dashboard, write a widget, which `quantika-cli widget --help` explains. Your shell \
     commands run in a sandbox that hides Quantika's keys: one that needs a key, such as `live \
     --testnet`, fails there, so ask the user to start it. Anything that trades real money waits for \
-    the user to type yes in the app: never try to get around that.";
+    the user to type yes in the app: never try to get around that. `quantika-cli account`, `buy`, \
+    `sell`, `orders` and `close` trade virtual money, in accounts the user says yes to once each.";
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// A coding agent's CLI other than Claude Code, which runs as it is, offered for install first if
@@ -184,7 +185,13 @@ pub fn launch(
     let mut command = command("claude", "Claude Code", INSTALL, root, env);
     command.args(["--model", model, "--effort", effort]);
     command.args(["--append-system-prompt", RULES]);
-    command.args(["--settings", &hidden(&crate::keys::folder(), &writes())]);
+    let accounts = quantika_run::prices::folder();
+    // Made first, as what it may write is.
+    let _ = std::fs::create_dir_all(&accounts);
+    command.args([
+        "--settings",
+        &hidden(&crate::keys::folder(), &accounts, &writes()),
+    ]);
     command.args([if resume { "--resume" } else { "--session-id" }, id]);
     if let Some(prompt) = prompt {
         command.arg(prompt);
@@ -195,16 +202,21 @@ pub fn launch(
 /// Claude Code's settings that keep it from the keys in `keys`, on top of the user's own. Its
 /// file tools are refused there, and its shell's commands run in the system's sandbox
 /// (bubblewrap on Linux): there the keys' folder is empty, nothing but the project and `writes`
-/// can be written, and the sockets that would run a command outside it, Docker's and systemd's,
-/// aren't there. Claude Code doesn't start without that sandbox, nor runs a command outside it.
-pub fn hidden(keys: &Path, writes: &[PathBuf]) -> String {
+/// can be written, less the virtual `accounts` in it, which quantika-cli has the app trade, and the
+/// sockets that would run a command outside it, Docker's and systemd's, aren't there. Claude Code
+/// doesn't start without that sandbox, nor runs a command outside it.
+pub fn hidden(keys: &Path, accounts: &Path, writes: &[PathBuf]) -> String {
     // `//` starts an absolute path in a rule.
     let absolute = |path: &Path| {
         let path = path.display().to_string();
         format!("//{}", path.trim_start_matches('/'))
     };
-    let under = format!("{}/**", absolute(keys));
-    let deny = [format!("Read({under})"), format!("Edit({under})")];
+    let under = |dir: &Path| format!("{}/**", absolute(dir));
+    let deny = [
+        format!("Read({})", under(keys)),
+        format!("Edit({})", under(keys)),
+        format!("Edit({})", under(accounts)),
+    ];
     let mut unseen = vec![absolute(keys)];
     unseen.extend(
         [
@@ -230,7 +242,8 @@ pub fn hidden(keys: &Path, writes: &[PathBuf]) -> String {
             "allowUnsandboxedCommands": false,
             // What the user is asked stays as it was: the sandbox only takes away.
             "autoAllowBashIfSandboxed": false,
-            "filesystem": {"denyRead": unseen, "allowWrite": writes},
+            "filesystem": {"denyRead": unseen, "allowWrite": writes,
+                "denyWrite": [absolute(accounts)]},
             // Every site, as quantika-cli's data comes from many, and every Unix socket, as the
             // app's own, for `quantika-cli app`, can't be let through alone on Linux.
             "network": {"allowedDomains": ["*"], "allowAllUnixSockets": true},

@@ -310,15 +310,15 @@ pub fn unit(quoted: &str) -> (&str, i64) {
 }
 
 /// `symbol`'s bars as [`history`]'s, but at the prices they traded at then, in what its market
-/// quotes, pence or cents: with the dividends and splits since `from`, which they aren't
-/// adjusted for.
+/// quotes, pence or cents: with the dividends and splits they aren't adjusted for, since `from`
+/// and, as one can be told of late, the week before it.
 pub fn traded(
     symbol: &str,
     interval: Interval,
     from: Ts,
     to: Ts,
 ) -> Result<(History, Vec<(Ts, Action)>), String> {
-    let actions = actions(symbol, from)?;
+    let actions = actions(symbol, from - 7 * DAY)?;
     let mut history = chart(symbol, interval, from, to, false)?;
     unsplit(&mut history.bars, &actions);
     Ok((history, actions))
@@ -907,13 +907,22 @@ pub struct Snapshot {
     /// `EQUITY`, `ETF`, `INDEX`, `CURRENCY`, `FUTURE`, `CRYPTOCURRENCY`…
     pub kind: String,
     pub exchange: String,
+    /// How far ahead of UTC its exchange's clock is.
+    pub zone: Ts,
+}
+
+impl Snapshot {
+    pub fn class(&self) -> AssetClass {
+        asset_class(&self.kind)
+    }
 }
 
 /// What's asked of each symbol: Yahoo sends twice as much unasked.
 const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMarketTime,\
     exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
     regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,marketCap,fiftyTwoWeekLow,\
-    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName,underlyingSymbol,expireDate";
+    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName,underlyingSymbol,expireDate,\
+    gmtOffSetMilliseconds";
 
 /// What Yahoo has now of each of `symbols` it knows, in their order.
 pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
@@ -977,6 +986,7 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
                 expires: row["expireDate"].as_i64().map(|at| at * SECOND),
                 kind: text(row, "quoteType"),
                 exchange: text(row, "fullExchangeName"),
+                zone: row["gmtOffSetMilliseconds"].as_i64().unwrap_or(0) * SECOND / 1000,
             })
         })
         .collect()

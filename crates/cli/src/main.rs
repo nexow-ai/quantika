@@ -107,13 +107,16 @@ const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 const CHANNEL_SIZE: usize = 32;
 /// quantika-cli's help: every command and how to use it.
 fn help() -> String {
-    format!(
-        "{USAGE}{}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n  quantika-cli {}\n\n{DATA}",
+    let usages = [
         commands::BACKTEST_USAGE,
         commands::SWEEP_USAGE,
         commands::WALK_USAGE,
         commands::MC_USAGE,
         commands::LIVE_USAGE,
+        quantika_run::account::ACCOUNT_USAGE,
+        quantika_run::account::ORDER_USAGE,
+        quantika_run::account::ORDERS_USAGE,
+        quantika_run::account::CLOSE_USAGE,
         quantika_run::library::USAGE,
         quantika_run::listings::TICKERS_USAGE,
         quantika_run::listings::OPTIONS_USAGE,
@@ -131,12 +134,13 @@ fn help() -> String {
         widget::USAGE,
         tools::USAGE,
         keys::USAGE,
-        portfolio::USAGE
-    )
+        portfolio::USAGE,
+    ];
+    format!("{USAGE}{}\n\n{DATA}", usages.join("\n  quantika-cli "))
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 28] = [
+const COMMANDS: [&str; 33] = [
     "app",
     "bars",
     "fetch",
@@ -147,6 +151,11 @@ const COMMANDS: [&str; 28] = [
     "walk",
     "mc",
     "live",
+    "account",
+    "buy",
+    "sell",
+    "orders",
+    "close",
     "tape",
     "oanda",
     "bench",
@@ -314,6 +323,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "tool" => tools::command(args),
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
+        "account" | "buy" | "sell" | "orders" | "close" => say(control::trade(command, args)?),
         "library" => quantika_run::library::run(args),
         "tickers" => quantika_run::listings::run_tickers(args),
         "options" => quantika_run::listings::run_options(args),
@@ -403,11 +413,12 @@ fn bars(args: &[String]) -> Result<(), String> {
         let mut said = json!({"symbol": symbol, "interval": interval.name(), "bars": bars});
         if raw {
             said["currency"] = json!(history.instrument.currency);
-            let actions = actions.iter().map(|(ts, action)| match action {
+            let since = actions.iter().filter(|(ts, _)| *ts >= from);
+            said["actions"] = (since.map(|(ts, action)| match action {
                 Action::Dividend(paid) => json!({"time": fmt_rfc3339(*ts), "dividend": paid}),
                 Action::Split(new, old) => json!({"time": fmt_rfc3339(*ts), "split": [new, old]}),
-            });
-            said["actions"] = actions.collect();
+            }))
+            .collect();
         }
         return say(said);
     }
@@ -602,6 +613,7 @@ fn event_loop(
     app.fresh = std::env::var_os(FRESH_VAR).is_some();
     usage::watch(tx, app.in_window);
     app.watch_quotes();
+    app.watch_accounts();
     app.restore_session();
     app.message = app.message.take().or(made);
     let mut next_frame = Instant::now();
