@@ -151,6 +151,7 @@ impl View for Chart {
         match (self.symbol.is_empty(), self.candles) {
             (true, _) => &[("↵ Symbol", Enter)],
             (false, true) => &[
+                ("b Buy or sell", Char('b')),
                 ("[ Shorter", Char('[')),
                 ("] Longer", Char(']')),
                 ("c Line", Char('c')),
@@ -162,6 +163,7 @@ impl View for Chart {
                 ("↵ Symbol", Enter),
             ],
             (false, false) => &[
+                ("b Buy or sell", Char('b')),
                 ("[ Shorter", Char('[')),
                 ("] Longer", Char(']')),
                 ("c Candles", Char('c')),
@@ -195,6 +197,7 @@ impl View for Chart {
             KeyCode::Char('c') => self.candles = !self.candles,
             KeyCode::Char('l') => return Cmd::AskLowPass(self.lowpass),
             KeyCode::Char('!') => return Cmd::AskAlert(Some(self.symbol.clone())),
+            KeyCode::Char('b') => return Cmd::Order,
             KeyCode::Char('r') => shared.bars.refresh(&self.bars()),
             _ => {}
         }

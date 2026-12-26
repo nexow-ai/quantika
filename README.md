@@ -160,6 +160,7 @@ A pane shows one of these:
 | Runs | Every backtest, to sort and compare |
 | Live | The live run: its account, orders and log, and the project's bots |
 | Alerts | Prices to be told of, on screen and as a desktop notice |
+| Order | Buy or sell any market with virtual money: market, limit, stop and trailing orders, sized in units, money or risk, with a stop loss and a target. It says what the order does to your cash and margin before you send it. `F2` opens it from any pane |
 | Account | An account of virtual money that trades every market: its value beside the S&P 500's, margin, positions, orders, fills and statement, with keys to close, reverse, protect and convert. An OANDA account's positions and orders too |
 | Portfolio | What the accounts the project connects hold, venue by venue, read only |
 | WhatsApp | Your WhatsApp chats, read and written here once your phone links Quantika by the QR code it shows: search them, start one with a number, see read receipts and reactions, see photos, stickers and video stills in the chat, play voice messages, open documents, send a file by its path or by dropping it on the window, and get a desktop notice for new messages; Ctrl+O twice signs out. It needs Node.js 20 or newer, and speaks WhatsApp Web's protocol through [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial library; the link and the chats stay in `~/.config/quantika/whatsapp`, which only you open |

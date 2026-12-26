@@ -36,7 +36,7 @@ pub enum Kind {
 
 /// What a field gives the command line.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Part {
+pub enum Part {
     /// The first word.
     Strategy,
     /// A new account's name, whole, after the command that opens it.
@@ -56,20 +56,20 @@ enum Part {
 
 const YES_NO: [&str; 2] = ["no", "yes"];
 
-struct Field {
-    label: &'static str,
-    part: Part,
-    input: LineInput,
+pub struct Field {
+    pub label: &'static str,
+    pub part: Part,
+    pub input: LineInput,
     /// What a choice can be, which ←/→ go through. Empty for text.
-    choices: Vec<&'static str>,
+    pub choices: Vec<&'static str>,
     /// Shown while it's empty: an example, or what empty means.
-    hint: &'static str,
+    pub hint: &'static str,
     /// Folded under More options.
     more: bool,
 }
 
 impl Field {
-    fn text(label: &'static str, part: Part, hint: &'static str) -> Field {
+    pub fn text(label: &'static str, part: Part, hint: &'static str) -> Field {
         Field {
             label,
             part,
@@ -80,7 +80,7 @@ impl Field {
         }
     }
 
-    fn choice(label: &'static str, part: Part, choices: Vec<&'static str>) -> Field {
+    pub fn choice(label: &'static str, part: Part, choices: Vec<&'static str>) -> Field {
         Field {
             input: LineInput::new(choices[0]),
             choices,
@@ -92,12 +92,48 @@ impl Field {
         Field { more: true, ..self }
     }
 
-    fn value(&self) -> &str {
+    pub fn value(&self) -> &str {
         self.input.text().trim()
     }
 
-    fn set(&mut self, text: &str) {
+    pub fn set(&mut self, text: &str) {
         self.input = LineInput::new(text);
+    }
+
+    /// Edits its text, or picks another of its choices: the next, the one before, or the one that
+    /// starts with a letter.
+    pub fn on_key(&mut self, key: KeyEvent) {
+        if self.choices.is_empty() {
+            self.input.edit_key(key);
+            return;
+        }
+        let count = self.choices.len();
+        let now = (self.choices.iter()).position(|one| *one == self.value());
+        let after = |step: usize| Some((now.unwrap_or(0) + step) % count);
+        let at = match key.code {
+            KeyCode::Left => after(count - 1),
+            KeyCode::Right | KeyCode::Char(' ') => after(1),
+            KeyCode::Char(c) => (1..=count)
+                .filter_map(after)
+                .find(|at| self.choices[*at].starts_with(c)),
+            _ => None,
+        };
+        if let Some(at) = at {
+            self.set(self.choices[at]);
+        }
+    }
+
+    /// Draws its value on `area`, or its hint while it's empty.
+    pub fn draw(&self, frame: &mut Frame, area: Rect, focused: bool) {
+        let value = match (focused, self.choices.is_empty()) {
+            (true, true) => return self.input.draw(frame, area),
+            (true, false) => Paragraph::new(format!("‹ {} ›", self.value())),
+            (false, _) if self.value().is_empty() => {
+                Paragraph::new(self.hint).style(Style::new().fg(MUTED))
+            }
+            (false, _) => Paragraph::new(self.input.text()),
+        };
+        frame.render_widget(value, area);
     }
 
     /// What names this field in the parser's errors.
@@ -495,30 +531,23 @@ impl Form {
                     return Outcome::None;
                 };
                 let field = &mut self.fields[at];
-                if field.choices.is_empty() {
-                    field.input.edit_key(key);
+                let was = field.value().to_owned();
+                field.on_key(key);
+                let (part, next) = (field.part, field.value().to_owned());
+                if next == was {
                     return Outcome::None;
                 }
-                let step = match key.code {
-                    KeyCode::Left => field.choices.len() - 1,
-                    KeyCode::Right | KeyCode::Char(' ') => 1,
-                    _ => return Outcome::None,
-                };
-                let now = (field.choices.iter()).position(|c| *c == field.value());
-                let next = field.choices[(now.unwrap_or(0) + step) % field.choices.len()];
-                let was = field.value().to_owned();
-                field.set(next);
                 // A round figure of its own for each currency, unless one was typed.
-                if field.part == Part::Option("--currency")
+                if part == Part::Option("--currency")
                     && let Some(cash) =
                         (self.fields.iter_mut()).find(|field| field.part == Part::Option("--cash"))
                     && cash.value() == opening_cash(&was).to_string()
                 {
-                    cash.set(&opening_cash(next).to_string());
+                    cash.set(&opening_cash(&next).to_string());
                     return Outcome::None;
                 }
-                if self.fields[at].part == Part::Strategy
-                    && let Some(strategy) = self.strategy(next)
+                if part == Part::Strategy
+                    && let Some(strategy) = self.strategy(&next)
                 {
                     self.pick_strategy(strategy);
                     if self.kind == Kind::Sweep {
@@ -648,19 +677,7 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
             width: line.width.saturating_sub(LABEL),
             ..line
         };
-        if !field.choices.is_empty() {
-            let text = match focused {
-                true => format!("‹ {} ›", field.value()),
-                false => field.value().to_owned(),
-            };
-            frame.render_widget(Paragraph::new(text), value);
-        } else if focused {
-            field.input.draw(frame, value);
-        } else if field.value().is_empty() {
-            frame.render_widget(Paragraph::new(field.hint).style(muted), value);
-        } else {
-            frame.render_widget(Paragraph::new(field.input.text()), value);
-        }
+        field.draw(frame, value, focused);
         let mut under = |text: String, style: Style| {
             if y + 1 < inner.bottom() {
                 y += 1;

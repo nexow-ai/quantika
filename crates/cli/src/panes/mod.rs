@@ -35,6 +35,7 @@ mod surface;
 mod sweep;
 mod system;
 mod tape;
+mod ticket;
 mod watchlist;
 mod whatsapp;
 mod widget;
@@ -291,6 +292,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(Account::open(saved))),
     },
     Kind {
+        key: "ticket",
+        name: "Order",
+        about: "Buy or sell any market, with a stop and a target",
+        icon: r#"<path d="M4 3h12l4 4v14H4z"/><path d="M8 9h5M8 13h8M8 17h4"/><path d="M17 14.500v5M14.500 17h5"/>"#,
+        glyph: "±",
+        open: |_, saved| Ok(Box::new(ticket::Ticket::open(saved))),
+    },
+    Kind {
         key: "portfolio",
         name: "Portfolio",
         about: "What your accounts hold, venue by venue",
@@ -431,6 +440,12 @@ pub trait View: Any {
         self.saved(shared)
     }
 
+    /// The market selected in it, which `b` and F2 trade.
+    fn market(&self, shared: &Shared) -> Option<String> {
+        let symbol = self.saved(shared)["symbol"].as_str()?.to_owned();
+        Some(symbol).filter(|symbol| !symbol.is_empty())
+    }
+
     /// Lets go of what only it uses. Returns what reopens it.
     fn close(&mut self, shared: &mut Shared) -> Value {
         self.saved(shared)
@@ -513,6 +528,8 @@ pub enum Cmd {
     OpenAccount,
     /// Pick another account, or do something to the one the app shows.
     Accounts,
+    /// Fill in an order for the pane's market.
+    Order,
     /// Run this in the pane.
     Run(term::Kind),
     /// The actions that didn't fit their row.
@@ -662,6 +679,7 @@ fn blank(shared: &Shared, mut saved: Value) -> Value {
     let spec = || newest.map_or(SAMPLE.to_owned(), |run| run.spec.clone());
     match saved["pane"].as_str().unwrap_or_default() {
         "chart" if none(&saved, "symbol") => saved["symbol"] = json!("^GSPC"),
+        "ticket" if none(&saved, "symbol") => saved["symbol"] = json!("AAPL"),
         "tape" | "book" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
         "backtest" if none(&saved, "run") => saved["run"] = json!(newest.map(|run| run.id)),
         "replay" if none(&saved, "run") && none(&saved, "symbol") => {

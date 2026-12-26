@@ -137,6 +137,16 @@ impl App {
         self.needs_draw = true;
     }
 
+    /// Goes to the order ticket, for the market selected in the focused pane if there's one.
+    pub(super) fn open_ticket(&mut self) {
+        let market = self.pane().view.market(&self.shared);
+        let ticket = self.show(json!({"pane": "ticket", "symbol": market}), true);
+        let areas = self.layout.areas(self.main);
+        let area = areas.into_iter().find(|(id, _)| Some(*id) == ticket);
+        // Alt+Z goes back to the panes it was too small among.
+        self.zoom |= area.is_some_and(|(_, area)| area.width < 56 || area.height < 22);
+    }
+
     /// Asks for the account to open, in a form that's all filled in.
     pub(super) fn open_account(&mut self) {
         let seen = self.shared.accounts.seen.iter();

@@ -473,7 +473,8 @@ fn a_frame_says_when_its_data_is_from_what_its_rows_open_and_each_column_s_forma
 #[test]
 fn every_pane_is_one_a_frame_opens_or_one_it_never_does() {
     // Those that run programs, trade, type or sign in, and those not needed from a frame yet.
-    const NEVER: [&str; 21] = [
+    const NEVER: [&str; 22] = [
+        "ticket",
         "watchlist",
         "news",
         "strategies",

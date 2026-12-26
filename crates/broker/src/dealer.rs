@@ -11,7 +11,7 @@ use crate::book::rounded;
 use crate::prices::point;
 use crate::{
     Account, AccountKind, Book, CURRENCIES, Day, Entry, Kind, Ledger, Marks, Order, Product,
-    Result, Standing, Status, Store, Worst, amount_text, is_dollar_coin, margin, qty_text,
+    Result, Standing, Status, Store, What, Worst, amount_text, is_dollar_coin, margin, qty_text,
 };
 
 /// What's the same for every account.
@@ -58,6 +58,33 @@ pub struct Dealer {
     pub(crate) last: i64,
     /// The least it was worth since that was last noted.
     low: Option<Money>,
+}
+
+/// Gives what there is in the currencies `from`, one after another, for the `short` of `to`: the
+/// entries that do.
+fn exchange(
+    world: &World,
+    at: (Ts, &str),
+    from: &[(String, Money)],
+    (to, mut short): (&str, Money),
+) -> Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for (one, has) in from.iter().filter(|(_, has)| *has > Money::ZERO) {
+        if short <= Money::ZERO {
+            break;
+        }
+        let worth = world.marks.convert(*has, one, to)?;
+        let (given, taken) = match worth > short {
+            true => (world.marks.convert(short, to, one)?, short),
+            false => (*has, worth),
+        };
+        let entry = Entry::conversion(at, (one, given), (to, taken));
+        if !entry.postings.is_empty() {
+            entries.push(entry);
+        }
+        short -= taken;
+    }
+    Ok(entries)
 }
 
 impl Dealer {
@@ -249,6 +276,48 @@ impl Dealer {
         }
     }
 
+    /// Whether `order` for `product` only closes some of what's held. One that's sent to do that
+    /// doesn't open another position if that's closed first.
+    fn reduces(&self, product: i64, order: &Order) -> bool {
+        let held = self.book.position(product).qty;
+        order.signed().is_none_or(|qty| {
+            let against = held.0.signum() * qty.0.signum() < 0;
+            against && qty.abs() <= held.abs()
+        })
+    }
+
+    /// It with `order` for `product` filled, and how that stands: at the order's own price, or at
+    /// the one now if that's better or it has none. Or why it can't be placed.
+    pub fn tried(
+        &self,
+        world: &World,
+        product: &Product,
+        order: &Order,
+    ) -> Result<(Dealer, Standing)> {
+        let order = Order {
+            product: product.id,
+            reduce: self.reduces(product.id, order),
+            ..order.clone()
+        };
+        self.check(world, product, &order)?;
+        let last = world.marks.price(product)?;
+        let price = match (order.stop, order.limit, order.side) {
+            (None, Some(limit), Side::Buy) => limit.min(last),
+            (None, Some(limit), Side::Sell) => limit.max(last),
+            _ => order.near().unwrap_or(last),
+        };
+        let held = self.book.position(product.id).qty;
+        let qty = order.signed().unwrap_or(-held);
+        let (mut after, mut world) = (self.clone(), world.clone());
+        for entry in self.filled(&world, (order.placed, String::new()), product, qty, price)? {
+            after.book.apply(&entry)?;
+        }
+        world.products.insert(product.id, product.clone());
+        world.marks.put(&product.symbol, price);
+        let stands = after.standing(&world)?;
+        Ok((after, stands))
+    }
+
     /// Places `order` for `product`, or says why it can't be, and returns it as it stands: filled
     /// already, where the market is live.
     pub(crate) fn place(
@@ -261,12 +330,7 @@ impl Dealer {
     ) -> Result<Order> {
         (order.id, order.account, order.product) = (0, self.account.id, product.id);
         (order.placed, order.status) = (now, Status::Working);
-        let held = self.book.position(product.id).qty;
-        // One that's sent to close some of a position doesn't open another if that's closed first.
-        order.reduce = order.signed().is_none_or(|qty| {
-            let against = held.0.signum() * qty.0.signum() < 0;
-            against && qty.abs() <= held.abs()
-        });
+        order.reduce = self.reduces(product.id, &order);
         self.check(world, product, &order)?;
         let id = match order.qty.is_none() && order.waits() {
             true => self.exit(store, order)?,
@@ -554,22 +618,10 @@ impl Dealer {
             }
         }
         let key = format!("fill:{}", order.id);
-        if self.is_cash() {
-            let currency = product.pays_in();
-            let cost = rounded(product.value(qty, price), currency);
-            let short = cost - self.book.cash(currency);
-            let mut from: Vec<_> = (self.book.of(Ledger::Cash))
-                .filter(|(_, one, _)| *one != currency)
-                .map(|(_, one, has)| (one.to_owned(), has))
-                .collect();
-            from.sort_by_key(|(one, _)| *one != self.account.currency);
-            self.exchange(store, world, (ts, &key), &from, (currency, short))?;
+        for entry in self.filled(world, (ts, key), &product, qty, price)? {
+            let order = (entry.what == What::Fill).then_some(order.id);
+            self.post(store, &Entry { order, ..entry })?;
         }
-        let entry = Entry {
-            order: Some(order.id),
-            ..Entry::fill((ts, key), &product, held, qty, price)
-        };
-        self.post(store, &entry)?;
         self.finish(store, order.id, (Status::Filled, ""), (ts, Some(price)))?;
 
         let now = self.book.position(product.id).qty;
@@ -605,33 +657,31 @@ impl Dealer {
         Ok(None)
     }
 
-    /// Gives what it has in the currencies `from`, one after another, for the `short` of `to`.
-    /// Returns whether that moved anything.
-    fn exchange(
-        &mut self,
-        store: &Store,
+    /// What buying `qty` of `product` at `price` puts in the book, or selling it: first what a cash
+    /// account converts to pay for it.
+    fn filled(
+        &self,
         world: &World,
-        (ts, why): (Ts, &str),
-        from: &[(String, Money)],
-        (to, mut short): (&str, Money),
-    ) -> Result<bool> {
-        let mut moved = false;
-        for (one, has) in from.iter().filter(|(_, has)| *has > Money::ZERO) {
-            if short <= Money::ZERO {
-                break;
-            }
-            let worth = world.marks.convert(*has, one, to)?;
-            let (given, taken) = match worth > short {
-                true => (world.marks.convert(short, to, one)?, short),
-                false => (*has, worth),
-            };
-            let entry = Entry::conversion((ts, why), (one, given), (to, taken));
-            if !entry.postings.is_empty() {
-                moved |= self.post(store, &entry)?;
-            }
-            short -= taken;
+        (ts, key): (Ts, String),
+        product: &Product,
+        qty: Qty,
+        price: Price,
+    ) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        if self.is_cash() {
+            let currency = product.pays_in();
+            let cost = rounded(product.value(qty, price), currency);
+            let short = cost - self.book.cash(currency);
+            let mut from: Vec<_> = (self.book.of(Ledger::Cash))
+                .filter(|(_, one, _)| *one != currency)
+                .map(|(_, one, has)| (one.to_owned(), has))
+                .collect();
+            from.sort_by_key(|(one, _)| *one != self.account.currency);
+            entries = exchange(world, (ts, &key), &from, (currency, short))?;
         }
-        Ok(moved)
+        let held = self.book.position(product.id);
+        entries.push(Entry::fill((ts, key), product, held, qty, price));
+        Ok(entries)
     }
 
     /// Closes what lost it the most, then the next, for as long as it's worth less than half the
@@ -679,7 +729,11 @@ impl Dealer {
                         break now;
                     };
                     let paid = (currency.as_str(), -*owed);
-                    if !self.exchange(store, world, (ts, &why), &now.within, paid)? {
+                    let mut moved = false;
+                    for entry in exchange(world, (ts, &why), &now.within, paid)? {
+                        moved |= self.post(store, &entry)?;
+                    }
+                    if !moved {
                         break now;
                     }
                 }

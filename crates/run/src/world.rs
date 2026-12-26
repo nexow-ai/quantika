@@ -344,7 +344,7 @@ fn world_text(asked: &[(Layer, Result<Vec<geo::Event>, String>)], all: bool, now
 }
 
 /// The day of the week `ts` is in, by its name's first three letters.
-pub(crate) fn weekday(ts: Ts) -> &'static str {
+pub fn weekday(ts: Ts) -> &'static str {
     // 1970-01-01 was a Thursday.
     ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][ts.div_euclid(DAY).rem_euclid(7) as usize]
 }

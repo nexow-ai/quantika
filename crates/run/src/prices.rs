@@ -14,7 +14,9 @@ use quantika_data::yahoo::{self, Snapshot};
 use quantika_data::{dex, economy, shared_home};
 use rayon::prelude::*;
 
+use crate::account::rates_of;
 use crate::commands::{history, split_symbol, traded};
+use crate::world::weekday;
 
 /// How often a market is looked at while it trades.
 pub const PACE: Duration = Duration::from_secs(5);
@@ -46,6 +48,58 @@ pub struct Market {
     pub zone: Ts,
     /// The most of it there is to hold, by its value: what's in its pool.
     pub most: Option<f64>,
+    /// What it closed at the day before.
+    pub close: Option<Price>,
+    /// When its session now began and ends, or its last one did, if that was asked for.
+    pub session: Option<(Ts, Ts)>,
+}
+
+/// The market `given` names, or `had` with its price asked for again, with the prices to trade it
+/// at: its own, and what each of `currencies` is worth and the one it's paid in.
+pub fn quoted(
+    given: &str,
+    had: Option<&Market>,
+    currencies: &[&str],
+) -> Result<(Market, Vec<(String, Look)>), String> {
+    let mut found = had.map_or_else(|| market(given), |had| Ok(had.clone()))?;
+    let product = found.ways[0].clone();
+    let mut asked = rates_of(&[currencies, &[product.pays_in()]].concat());
+    asked.retain(|symbol| *symbol != product.symbol);
+    asked.extend(had.map(|_| product.symbol.clone()));
+    let mut seen = looks(&asked)
+        .into_iter()
+        .collect::<Result<Vec<_>, String>>()?;
+    match had.and(seen.last()) {
+        Some((_, look)) => found.look = *look,
+        None => seen.push((product.symbol.clone(), found.look)),
+    }
+    let over = found.session.is_some_and(|(_, end)| end <= now());
+    let listed = product.is_share() || product.symbol.starts_with('^');
+    if listed && (had.is_none() || found.look.open && over) {
+        // Without it, nothing says when it opens, and it trades the same.
+        found.session = yahoo::hours(&product.symbol).ok();
+    }
+    Ok((found, seen))
+}
+
+impl Market {
+    /// When it closes, if it's open, or opens next: at the time it last did, on the next day that
+    /// isn't its weekend. Its holidays aren't known.
+    pub fn turns(&self, now: Ts) -> Option<Ts> {
+        let (mut start, end) = self.session?;
+        if self.look.open {
+            return Some(end).filter(|end| *end > now);
+        }
+        let ends = |list: &[&str]| list.iter().any(|end| self.ways[0].symbol.ends_with(end));
+        let weekend = match ends(&[".SR", ".QA", ".KW", ".CA"]) {
+            true => ["Fri", "Sat"],
+            false => ["Sat", "Sun"],
+        };
+        while start <= now || weekend.contains(&weekday(start + self.zone)) {
+            start += DAY;
+        }
+        Some(start)
+    }
 }
 
 /// `given` as its market is known by: Yahoo's symbols in capitals, a pair of currencies' without
@@ -74,6 +128,8 @@ pub fn market(given: &str) -> Result<Market, String> {
             look,
             zone: 0,
             most: None,
+            close: None,
+            session: None,
         })
     };
     match (venue, Binance::from_venue(venue), symbol.split_once(':')) {
@@ -95,6 +151,10 @@ pub fn market(given: &str) -> Result<Market, String> {
                 look: look(&found),
                 zone: found.zone,
                 most: None,
+                close: Some(found.price / (1.0 + found.change / 100.0))
+                    .filter(|close| close.is_finite())
+                    .map(Price::from_f64),
+                session: None,
             })
         }
         (_, Some(Binance::Spot), _) => {
@@ -489,9 +549,54 @@ pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[
 #[cfg(test)]
 mod tests {
     use quantika_core::Qty;
+    use quantika_core::time::{fmt_rfc3339, parse_rfc3339};
     use quantika_data::yahoo::Action;
 
     use super::*;
+
+    #[test]
+    fn a_shut_market_opens_when_it_last_did_on_its_next_working_day() {
+        let at = |text: &str| parse_rfc3339(&format!("2026-12-{text}:00Z")).unwrap();
+        let turns = |symbol: &str, zone: Ts, open: bool, session: [&str; 2], now: &str| {
+            let found = Market {
+                ways: offered(symbol, AssetClass::Equity, ("USD", 2), symbol).unwrap(),
+                look: Look {
+                    open,
+                    ..Look::default()
+                },
+                zone,
+                most: None,
+                close: None,
+                session: Some((at(session[0]), at(session[1]))),
+            };
+            found
+                .turns(at(now))
+                .map(|ts| fmt_rfc3339(ts)[8..16].to_owned())
+        };
+        // New York: open, shut for the night, and for a holiday and the weekend.
+        let new_york = |open, now| turns("AAPL", -5 * HOUR, open, ["17T14:30", "17T21:00"], now);
+        assert_eq!(new_york(true, "17T15:00").unwrap(), "17T21:00");
+        assert_eq!(new_york(true, "17T21:10"), None);
+        assert_eq!(new_york(false, "17T22:00").unwrap(), "18T14:30");
+        assert_eq!(new_york(false, "18T22:00").unwrap(), "21T14:30");
+        // Sydney's Monday starts on Sunday, and Riyadh works on Sundays.
+        let sydney = turns(
+            "BHP.AX",
+            11 * HOUR,
+            false,
+            ["17T23:00", "18T05:00"],
+            "19T12:00",
+        );
+        assert_eq!(sydney.unwrap(), "20T23:00");
+        let riyadh = turns(
+            "2222.SR",
+            3 * HOUR,
+            false,
+            ["17T07:00", "17T12:00"],
+            "18T12:00",
+        );
+        assert_eq!(riyadh.unwrap(), "20T07:00");
+    }
 
     #[test]
     fn at_one_moment_a_bar_that_ends_comes_before_what_a_market_opens_with() {
