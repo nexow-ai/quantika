@@ -4,7 +4,7 @@
 //! header, never on a command line or in the environment.
 
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -254,7 +254,7 @@ pub fn defaults() -> Map<String, Value> {
     let defaults = json!({
         "persona": "", "show": "all", "model": MODEL, "speed": 1.0, "stability": 0.5,
         "similarity": 0.75, "style": 0.0, "boost": true, "aloud": "spoken", "language": "",
-        "pause": PAUSE, "quiet": 20.0, "threshold": 0.4,
+        "pause": PAUSE, "quiet": 20.0, "threshold": 0.4, "wake": false, "barge": true,
     });
     defaults.as_object().cloned().unwrap_or_default()
 }
@@ -310,6 +310,8 @@ pub fn tab() -> Value {
             range("pause", "Pause ends my turn", 0.3, 3.0, 0.1, " s"),
             range("quiet", "Silence hangs up", 5.0, 120.0, 5.0, " s"),
             range("threshold", "Hears a voice above", 0.1, 0.9, 0.05, ""),
+            {"key": "barge", "label": "Talking over stops it", "kind": "toggle", "random": false},
+            {"key": "wake", "label": "Wakes to Hey Kwami", "kind": "toggle", "random": false},
         ]},
     ])
 }
@@ -370,6 +372,16 @@ impl Speech {
             "always" => true,
             _ => spoken,
         }
+    }
+
+    /// Whether "Hey Kwami" starts a conversation: the microphone then stays open to Scribe.
+    pub fn wakes(&self) -> bool {
+        self.0.get("wake").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// Whether talking over its answer stops it, to listen.
+    pub fn barges(&self) -> bool {
+        self.0.get("barge").and_then(Value::as_bool).unwrap_or(true)
     }
 
     fn quiet(&self) -> Duration {
@@ -518,16 +530,79 @@ fn level(pcm: &[u8]) -> f32 {
 
 /// What the ears tell.
 enum Heard {
-    /// Someone is speaking.
-    Partial,
+    /// Someone is speaking: what they've said so far.
+    Partial(String),
     Said(String),
     Failed(String),
+}
+
+/// What the ears do with what the microphone hears: send it and move the blob with it, send
+/// silence in its place, or send it and leave the blob alone, as when Kwami speaks or waits to
+/// be woken.
+const LIVE: u8 = 0;
+const MUTED: u8 = 1;
+const OVERHEARD: u8 = 2;
+
+/// A text's words, lowercase, each with where it is in the text.
+fn words(text: &str) -> Vec<(String, usize, usize)> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                words.push((text[from..at].to_lowercase(), from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Whether `heard` is Kwami's own voice back through the speakers: no word of three letters or
+/// more, or mostly words among the last it said.
+pub fn echo(heard: &str, spoken: &str) -> bool {
+    let heard = words(heard);
+    let spoken = words(spoken);
+    let recent: std::collections::HashSet<&str> = (spoken.iter().rev().take(80))
+        .map(|(word, ..)| word.as_str())
+        .collect();
+    let new = (heard.iter())
+        .filter(|(word, ..)| !recent.contains(word.as_str()))
+        .count();
+    heard.iter().all(|(word, ..)| word.chars().count() < 3) || new * 2 < heard.len()
+}
+
+/// What follows "Hey Kwami" in `heard`, if it was said: Kwami as Scribe tends to spell it, or
+/// the soul's `name`, after a greeting.
+pub fn woken(heard: &str, name: &str) -> Option<String> {
+    const GREETINGS: [&str; 9] = [
+        "hey", "hi", "hello", "ok", "okay", "oye", "hola", "ey", "eh",
+    ];
+    const KWAMI: [&str; 8] = [
+        "kwami", "kwame", "quami", "kuami", "qwami", "kwamie", "quamie", "guami",
+    ];
+    let name = name.trim().to_lowercase();
+    let said = words(heard);
+    let at = said.windows(2).position(|pair| {
+        GREETINGS.contains(&pair[0].0.as_str())
+            && (KWAMI.contains(&pair[1].0.as_str()) || pair[1].0 == name)
+    })?;
+    let rest = &heard[said[at + 1].2..];
+    Some(
+        rest.trim_start_matches(|c: char| !c.is_alphanumeric())
+            .trim()
+            .to_owned(),
+    )
 }
 
 /// The microphone, open to Scribe until it drops.
 pub struct Ears {
     heard: UnboundedReceiver<Heard>,
-    muted: Arc<AtomicBool>,
+    mode: Arc<AtomicU8>,
+    /// Why it stopped, heard while waiting for something else.
+    failed: Option<String>,
     /// How long it listens to nothing before it stops.
     quiet: Duration,
     until: Instant,
@@ -558,17 +633,18 @@ impl Ears {
             .take()
             .ok_or("the microphone has no output")?;
         let (told, heard) = unbounded_channel();
-        let muted = Arc::new(AtomicBool::new(false));
+        let mode = Arc::new(AtomicU8::new(LIVE));
         let task = tokio::spawn(hear(
             socket,
             (recorder, microphone),
-            muted.clone(),
+            mode.clone(),
             talk,
             told,
         ));
         Ok(Ears {
             heard,
-            muted,
+            mode,
+            failed: None,
             quiet: speech.quiet(),
             until: Instant::now() + speech.quiet(),
             task,
@@ -577,10 +653,13 @@ impl Ears {
 
     /// What the user said next, or None after its quiet time of nothing.
     pub async fn next(&mut self) -> Result<Option<String>, String> {
+        if let Some(why) = self.failed.take() {
+            return Err(why);
+        }
         loop {
             tokio::select! {
                 heard = self.heard.recv() => match heard {
-                    Some(Heard::Partial) => self.until = Instant::now() + self.quiet,
+                    Some(Heard::Partial(_)) => self.until = Instant::now() + self.quiet,
                     Some(Heard::Said(text)) if !text.trim().is_empty() => return Ok(Some(text)),
                     Some(Heard::Said(_)) => {}
                     Some(Heard::Failed(why)) => return Err(why),
@@ -593,19 +672,53 @@ impl Ears {
 
     /// Closes the microphone, Scribe then hearing silence, or opens it again.
     pub fn mute(&mut self, muted: bool) {
-        self.muted.store(muted, Ordering::Relaxed);
+        self.mode
+            .store(if muted { MUTED } else { LIVE }, Ordering::Relaxed);
         self.until = Instant::now() + self.quiet;
+    }
+
+    /// Keeps hearing, the blob left to what Kwami does: while it speaks, to be talked over.
+    pub fn overhear(&mut self) {
+        self.mode.store(OVERHEARD, Ordering::Relaxed);
+    }
+
+    /// Ears that wait to be woken: overhearing, and never tired of silence.
+    pub fn waiting(mut self) -> Ears {
+        self.overhear();
+        self.quiet = Duration::from_secs(86_400);
+        self.until = Instant::now() + self.quiet;
+        self
+    }
+
+    /// Waits until the user talks over Kwami: words heard that aren't its own, back through the
+    /// speakers. What they said, if they've finished saying it.
+    pub async fn talked_over(&mut self, talk: &Mutex<Talk>) -> Option<String> {
+        loop {
+            let heard = self.heard.recv().await;
+            let spoken = lock(talk).spoken.clone();
+            match heard {
+                Some(Heard::Partial(text)) if !echo(&text, &spoken) => return None,
+                Some(Heard::Said(text)) if !echo(&text, &spoken) => return Some(text),
+                Some(Heard::Failed(why)) => {
+                    // Told once Kwami's done speaking.
+                    self.failed = Some(why);
+                    return std::future::pending().await;
+                }
+                None => return std::future::pending().await,
+                Some(_) => {}
+            }
+        }
     }
 }
 
 async fn hear(
     socket: ws::Socket,
     (_recorder, mut microphone): (Child, tokio::process::ChildStdout),
-    muted: Arc<AtomicBool>,
+    mode: Arc<AtomicU8>,
     talk: Arc<Mutex<Talk>>,
     told: UnboundedSender<Heard>,
 ) {
-    let why = listen(socket, &mut microphone, &muted, &talk, &told).await;
+    let why = listen(socket, &mut microphone, &mode, &talk, &told).await;
     let _ = told.send(Heard::Failed(why));
 }
 
@@ -613,7 +726,7 @@ async fn hear(
 async fn listen(
     socket: ws::Socket,
     microphone: &mut (impl AsyncRead + Unpin),
-    muted: &AtomicBool,
+    mode: &AtomicU8,
     talk: &Mutex<Talk>,
     told: &UnboundedSender<Heard>,
 ) -> String {
@@ -629,11 +742,13 @@ async fn listen(
                 }
                 while pending.len() >= CHUNK {
                     let mut audio: Vec<u8> = pending.drain(..CHUNK).collect();
-                    if muted.load(Ordering::Relaxed) {
-                        audio.fill(0);
-                    } else {
-                        let mut talk = lock(talk);
-                        (talk.mood, talk.level) = (Mood::Listening, level(&audio));
+                    match mode.load(Ordering::Relaxed) {
+                        MUTED => audio.fill(0),
+                        LIVE => {
+                            let mut talk = lock(talk);
+                            (talk.mood, talk.level) = (Mood::Listening, level(&audio));
+                        }
+                        _ => {}
                     }
                     let chunk = json!({
                         "message_type": "input_audio_chunk", "audio_base_64": Base64::encode_string(&audio),
@@ -648,7 +763,10 @@ async fn listen(
                 Some(Ok(Message::Text(text))) => {
                     let message: Value = serde_json::from_str(&text).unwrap_or_default();
                     match message["message_type"].as_str().unwrap_or_default() {
-                        "partial_transcript" => drop(told.send(Heard::Partial)),
+                        "partial_transcript" => {
+                            let said = message["text"].as_str().unwrap_or_default().to_owned();
+                            let _ = told.send(Heard::Partial(said));
+                        }
                         "committed_transcript" => {
                             let said = message["text"].as_str().unwrap_or_default().to_owned();
                             let _ = told.send(Heard::Said(said));
@@ -724,6 +842,7 @@ enum Out {
 /// stops the voice at once.
 pub struct Speaker {
     out: UnboundedSender<Out>,
+    talk: Arc<Mutex<Talk>>,
     pending: String,
     said: String,
     started: bool,
@@ -739,9 +858,11 @@ impl Drop for Speaker {
 impl Speaker {
     pub fn start(setup: &Setup, talk: Arc<Mutex<Talk>>) -> Speaker {
         let (out, said) = unbounded_channel();
-        let task = tokio::spawn(speak(setup.clone(), said, talk));
+        let task = tokio::spawn(speak(setup.clone(), said, talk.clone()));
+        lock(&talk).spoken.clear();
         Speaker {
             out,
+            talk,
             pending: String::new(),
             said: String::new(),
             started: false,
@@ -764,6 +885,7 @@ impl Speaker {
     fn say(&mut self, text: String) {
         if !text.trim().is_empty() {
             self.said += &text;
+            lock(&self.talk).spoken += &text;
             let _ = self.out.send(Out::Text(text));
         }
     }
@@ -1255,6 +1377,29 @@ mod tests {
             ),
             ('?', "calm", "")
         );
+    }
+
+    #[test]
+    fn its_own_voice_heard_back_is_not_the_user_talking_over_it_and_hey_kwami_wakes_it() {
+        let spoken = "SPY is at 731 dollars, up a bit since the open.";
+        assert!(echo("is at 731 dollars", spoken), "its own words");
+        assert!(echo("uh mm", spoken), "noise");
+        assert!(!echo("stop", spoken) && !echo("wait, what about QQQ?", spoken));
+        assert_eq!(
+            woken("Hey Kwami, what's SPY at?", "Kwami").as_deref(),
+            Some("what's SPY at?")
+        );
+        assert_eq!(woken("okay, Kwame", "Kwami").as_deref(), Some(""));
+        assert_eq!(
+            woken("Oye Jarvis: abre el oro", "Jarvis").as_deref(),
+            Some("abre el oro")
+        );
+        assert_eq!(
+            woken("the kwami library", "Kwami"),
+            None,
+            "no greeting, no wake"
+        );
+        assert_eq!(woken("hey there", "Kwami"), None);
     }
 
     #[test]

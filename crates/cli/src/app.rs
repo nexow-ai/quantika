@@ -600,8 +600,6 @@ pub struct App {
     answers: Vec<(control::Answer, Value)>,
     /// While a request of Kwami's runs: whether a key it pressed was kept from a terminal.
     kwami_asks: Option<bool>,
-    /// Whether what's done now was asked through the socket, not by the user's own keys.
-    from_socket: bool,
     /// Commands that would trade real money, waiting for the user's yes: by their number. With
     /// Kwami's request to do once they say yes, when it hands something to a coding agent.
     allowing: Vec<(u64, control::Answer, Option<Value>)>,
@@ -731,7 +729,6 @@ impl App {
             carrying: None,
             answers: Vec::new(),
             kwami_asks: None,
-            from_socket: false,
             allowing: Vec::new(),
             next_allow: 0,
             approved: Vec::new(),
@@ -2519,7 +2516,7 @@ impl App {
     /// pane first if none is open. Only the user's own key opens the microphone: never a request
     /// through the socket.
     fn talk_to_kwami(&mut self) {
-        if self.from_socket {
+        if self.shared.from_socket {
             return;
         }
         if self.shared.kwami.upgrade().is_none() {
@@ -3105,9 +3102,9 @@ impl App {
             _ => {
                 let focus = self.focus;
                 self.kwami_asks = (request["by"] == "kwami").then_some(false);
-                self.from_socket = true;
+                self.shared.from_socket = true;
                 let mut done = self.control(&verb, &request);
-                self.from_socket = false;
+                self.shared.from_socket = false;
                 if self.kwami_asks.take() == Some(true) {
                     done = done.and(Err(NO_TYPING.into()));
                 }
@@ -5069,14 +5066,23 @@ impl App {
     fn notice(&self) -> Option<Line<'static>> {
         let mut says: Vec<Span> = Vec::new();
         // Wherever its pane is, even out of sight.
-        if self
+        if let Some(open) = self
             .shared
             .kwami
             .upgrade()
-            .is_some_and(|kwami| kwami.talk().listening)
+            .map(|kwami| {
+                let talk = kwami.talk();
+                (talk.listening, talk.waking)
+            })
+            .filter(|&(listening, waking)| listening || waking)
         {
             let listening = Style::new().fg(Color::Black).bg(theme::accent());
-            says.push(Span::styled(" ● Kwami is listening ", listening));
+            let says_it = if open.0 {
+                " ● Kwami is listening "
+            } else {
+                " ● Kwami waits for Hey Kwami "
+            };
+            says.push(Span::styled(says_it, listening));
         }
         if !self.alarms.is_empty() {
             let texts: Vec<&str> = self.alarms.iter().map(|(_, text)| text.as_str()).collect();

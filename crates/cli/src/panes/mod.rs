@@ -593,6 +593,8 @@ pub struct Shared {
     pub covered: ratatui::layout::Rect,
     /// The project's Kwami, while a pane shows it.
     pub kwami: std::rc::Weak<crate::kwami::Kwami>,
+    /// Whether what's done now was asked through the socket, not by the user's own keys.
+    pub from_socket: bool,
     /// Each symbol's live feed, while a pane has it.
     feeds: HashMap<String, std::sync::Weak<feed::Feed>>,
 }
@@ -632,6 +634,7 @@ impl Shared {
             pointer: None,
             covered: ratatui::layout::Rect::default(),
             kwami: std::rc::Weak::new(),
+            from_socket: false,
             feeds: HashMap::new(),
         }
     }
