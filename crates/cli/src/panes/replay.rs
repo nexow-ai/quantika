@@ -1,17 +1,20 @@
 //! A replay: a run's bars, or a stored series', one after another as they came, with the fills and
-//! the equity up to then and nothing from after it.
+//! the equity up to then and nothing from after it. Or a market's by the clock of the account that
+//! trades the past, which each bar moves on.
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
-use quantika_core::time::{fmt_date, fmt_ts};
-use quantika_core::{Bar, Interval, Ts};
+use quantika_broker::{Status, World};
+use quantika_core::time::{DAY, fmt_date, fmt_ts, now};
+use quantika_core::{Bar, Interval, Price, Qty, Side, Ts};
 use quantika_data::yahoo::format_price;
 use quantika_data::{FillRow, Series as Stored};
+use quantika_run::{past, prices};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -20,9 +23,10 @@ use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
 use super::bars::decimals;
-use super::chart::{draw_prices, draw_times};
+use super::chart::{draw_price, draw_prices, draw_times};
 use super::pictures::{Lines, Pictures, short};
 use super::{Action, Cmd, Shared, View, hint};
+use crate::accounts::Held;
 use crate::app::Event;
 use crate::chart::{self, Fill, Mark, Plot, Series};
 use crate::commands;
@@ -39,6 +43,8 @@ const LATE: Duration = Duration::from_millis(500);
 /// The columns a bar takes, and the fewest bars it has room for.
 const COLUMNS: usize = 2;
 const FEWEST: usize = 10;
+/// The most bars of the past it keeps, which is as many as a wide screen shows.
+const KEPT: usize = 1_000;
 
 /// What it plays: a run of the catalog's, or a series of it by its symbol, as the command line
 /// names it, and its interval.
@@ -46,11 +52,30 @@ const FEWEST: usize = 10;
 pub(super) enum What {
     Run(i64),
     Bars(String, Interval),
+    /// This market, by the clock of the account that trades the past.
+    Past(String),
+}
+
+/// Where its bars are: a catalog's in their file, and those of the past here.
+enum Kept {
+    Stored(Stored),
+    Past(Vec<Bar>),
+}
+
+/// What its threads say, for the past, whose bars and orders take a while.
+#[derive(Default)]
+pub(super) struct Said {
+    /// Since when the account is moving on, while it is.
+    busy: Option<Instant>,
+    /// Why it couldn't.
+    why: Option<String>,
+    /// The bars of a market by a time there.
+    pub(super) bars: Option<(String, Ts, Result<past::Charted, String>)>,
 }
 
 /// The bars it plays, and a run's fills and equity.
 pub(super) struct Tape {
-    stored: Stored,
+    kept: Kept,
     /// The part of the series it plays.
     range: Range<usize>,
     interval: Interval,
@@ -76,6 +101,7 @@ impl Tape {
         let catalog = &shared.catalog;
         let (symbols, interval, run) = match what {
             What::Bars(symbol, interval) => (vec![symbol.clone()], *interval, None),
+            What::Past(symbol) => return Err(format!("{symbol} isn't stored")),
             What::Run(id) => {
                 let run = (shared.runs.iter().find(|run| run.id == *id))
                     .ok_or_else(|| format!("Run #{id} isn't in the catalog any more."))?;
@@ -118,12 +144,61 @@ impl Tape {
             equity,
             symbol,
             symbols,
-            stored,
+            kept: Kept::Stored(stored),
         })
     }
 
+    /// The market `symbol` by the time it is for `held`'s account, what that traded of it, at the
+    /// prices since its splits, and what the account was worth.
+    fn past(symbol: &str, (held, world): (&Held, &World), charted: past::Charted) -> Tape {
+        let past::Charted { bars, splits, tick } = charted;
+        let mut fills = Vec::new();
+        for (_, entry) in held.entries.iter() {
+            let product = entry.product.and_then(|id| world.products.get(&id));
+            let postings = entry.postings.iter();
+            let qty = postings.fold(Qty::ZERO, |sum, one| sum + one.qty);
+            let (Some(price), false) = (entry.price, qty.is_zero()) else {
+                continue;
+            };
+            if product.is_none_or(|product| product.symbol != symbol) {
+                continue;
+            }
+            let since = splits.iter().filter(|(ts, _)| *ts > entry.ts);
+            let split: f64 = since.map(|(_, made)| made).product();
+            let side = if qty > Qty::ZERO {
+                Side::Buy
+            } else {
+                Side::Sell
+            };
+            fills.push(FillRow {
+                ts: entry.ts,
+                symbol: symbol.to_owned(),
+                side: side.name().to_owned(),
+                price: Price::from_f64(price.to_f64() / split),
+                qty: Qty::from_f64(qty.to_f64().abs() * split),
+                fee: 0.0,
+            });
+        }
+        let days = held.record().days;
+        let equity = days.iter().map(|(ts, day)| (*ts, day.equity.to_f64()));
+        Tape {
+            range: 0..bars.len(),
+            interval: past::step(held.now()),
+            decimals: decimals(tick),
+            fills,
+            equity: equity.collect(),
+            symbol: symbol.to_owned(),
+            symbols: vec![symbol.to_owned()],
+            kept: Kept::Past(bars),
+        }
+    }
+
     pub(super) fn bars(&self) -> &[Bar] {
-        &self.stored.bars()[self.range.clone()]
+        let all = match &self.kept {
+            Kept::Stored(stored) => stored.bars(),
+            Kept::Past(bars) => bars,
+        };
+        &all[self.range.clone()]
     }
 
     /// What was known when the last of the first `count` bars closed. The equity is stamped as its
@@ -234,6 +309,22 @@ pub struct Replay {
     speed: usize,
     beat: Option<Beat>,
     pictures: Pictures,
+    /// Of the past: what its threads say, the time and how many of its account's orders were over
+    /// when the bars on screen were asked for, and how many bars are due.
+    pub(super) said: Arc<Mutex<Said>>,
+    pub(super) asked: Option<(Ts, usize)>,
+    due: usize,
+}
+
+/// Whether what began at `since` takes long enough to say so.
+fn is_slow(since: Instant) -> bool {
+    since.elapsed() > Duration::from_secs(1)
+}
+
+/// The account that trades the past, if there's one, and what its markets are at.
+fn trader(shared: &Shared) -> Option<(&Held, &World)> {
+    let then = shared.accounts.then.as_ref()?;
+    Some((then.held.first()?, &then.world))
 }
 
 impl Replay {
@@ -244,8 +335,13 @@ impl Replay {
             Some(What::Bars(saved["symbol"].as_str()?.to_owned(), interval))
         };
         let at = (saved["at"].as_u64()).map_or(1, |at| at.max(1) as usize);
+        let past = || {
+            let symbol = saved["symbol"].as_str().filter(|_| saved["past"] == true)?;
+            Some(What::Past(symbol.to_owned()))
+        };
+        let run = || saved["run"].as_i64().map(What::Run);
         Replay {
-            what: saved["run"].as_i64().map(What::Run).or_else(bars),
+            what: past().or_else(run).or_else(bars),
             nth: saved["nth"].as_u64().unwrap_or(0) as usize,
             tape: None,
             at,
@@ -253,7 +349,148 @@ impl Replay {
             speed: SPEED,
             beat: None,
             pictures: Pictures::default(),
+            said: Arc::default(),
+            asked: None,
+            due: 0,
         }
+    }
+
+    /// Replays the market `symbol` in place of the one it does, for the account in the past.
+    pub fn set_market(&mut self, symbol: &str) {
+        self.pause();
+        (self.what, self.asked) = (Some(What::Past(prices::known_as(symbol))), None);
+    }
+
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps up with the account that trades the past: asks for the bars by the time it is there,
+    /// and has them on the tape once they come. It pauses when the account did something. Returns
+    /// whether anything changed.
+    fn follow(&mut self, symbol: &str, shared: &Shared) -> bool {
+        let Some((held, world)) = trader(shared) else {
+            self.pause();
+            return self.tape.take().is_some();
+        };
+        let over = held
+            .orders
+            .iter()
+            .filter(|one| one.status != Status::Working);
+        let (clock, over) = (held.now(), over.count());
+        let mut changed = false;
+        if self.asked != Some((clock, over)) {
+            if self.asked.is_some_and(|(_, had)| had != over) {
+                self.pause();
+            }
+            self.asked = Some((clock, over));
+            let (said, tx) = (Arc::clone(&self.said), shared.tx.clone());
+            let symbol = symbol.to_owned();
+            thread::spawn(move || {
+                let bars = past::chart(&symbol, clock, KEPT);
+                let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
+                said.bars = Some((symbol, clock, bars));
+                drop(said);
+                let _ = tx.send(Event::Wake);
+            });
+        }
+        let came = self.said().bars.take();
+        // One that took longer than the next is late.
+        let wanted = came.filter(|(of, at, _)| of == symbol && *at == clock);
+        if let Some((.., bars)) = wanted {
+            let tape = bars.map(|bars| Tape::past(symbol, (held, world), bars));
+            let tape = tape.and_then(|tape| match tape.range.is_empty() {
+                true => Err(format!("{symbol} has no price by {}.", fmt_date(clock))),
+                false => Ok(tape),
+            });
+            self.at = tape.as_ref().map_or(1, |tape| tape.range.len());
+            self.tape = Some(tape);
+            changed = true;
+        }
+        if self.said().why.is_some() && self.beat.is_some() {
+            self.pause();
+            changed = true;
+        }
+        if let Some(beat) = &mut self.beat {
+            // Those that a slow computer is behind by are left out, not played in one jump.
+            let speed = SPEEDS[self.speed];
+            self.due = (self.due + beat.due(Instant::now(), speed)).min(speed.div_ceil(2) as usize);
+        }
+        let busy = self.said().busy;
+        changed |= busy.is_some_and(is_slow);
+        if self.due > 0 && busy.is_none() {
+            let bars = std::mem::take(&mut self.due);
+            self.go_on(symbol, bars, shared);
+        }
+        changed
+    }
+
+    /// Moves the account in the past on by so many `bars` of the market `symbol`, unless it is
+    /// already.
+    fn go_on(&self, symbol: &str, bars: usize, shared: &Shared) {
+        let mut said = self.said();
+        if said.busy.is_some() {
+            return;
+        }
+        (said.busy, said.why) = (Some(Instant::now()), None);
+        let (told, tx, symbol) = (Arc::clone(&self.said), shared.tx.clone(), symbol.to_owned());
+        let (dir, changed) = (shared.accounts.dir.clone(), shared.accounts.changed.clone());
+        thread::spawn(move || {
+            let went = past::play(&dir, &symbol, bars);
+            changed.tell();
+            let mut said = told.lock().unwrap_or_else(PoisonError::into_inner);
+            (said.busy, said.why) = (None, went.err());
+            drop(said);
+            let _ = tx.send(Event::Wake);
+        });
+    }
+
+    /// The keys of a replay of the past: it only goes on.
+    fn on_past_key(&mut self, key: KeyEvent, symbol: &str, shared: &Shared) -> Cmd {
+        let Some((held, _)) = trader(shared) else {
+            return match key.code {
+                KeyCode::Enter => Cmd::OpenAccount,
+                _ => Cmd::None,
+            };
+        };
+        let bars = match key.code {
+            KeyCode::Enter => {
+                let title = "Which market of the past? AAPL, EURUSD, ^GSPC, BTC-USD";
+                return Cmd::AskLine(title.into(), symbol.to_owned());
+            }
+            KeyCode::Char('+' | '=') => {
+                self.speed = (self.speed + 1).min(SPEEDS.len() - 1);
+                return Cmd::None;
+            }
+            KeyCode::Char('-') => {
+                self.speed = self.speed.saturating_sub(1);
+                return Cmd::None;
+            }
+            KeyCode::Char(' ') if self.beat.is_some() => {
+                self.pause();
+                return Cmd::None;
+            }
+            KeyCode::Char(' ') => 0,
+            KeyCode::Right => 1,
+            KeyCode::PageDown => 20,
+            _ => return Cmd::None,
+        };
+        if shared.from_socket {
+            // An agent's go through its command, which needs the account's yes.
+            let words = ["account", "play", &held.dealer.account.number];
+            return Cmd::Trade(String::new(), vec![words.map(str::to_owned).to_vec()]);
+        }
+        match bars {
+            0 => {
+                self.said().why = None;
+                self.beat = Some(Beat::start(shared));
+            }
+            bars => {
+                self.pause();
+                self.go_on(symbol, bars, shared);
+            }
+        }
+        Cmd::None
     }
 
     /// Reads its bars, once.
@@ -261,6 +498,9 @@ impl Replay {
         let Some(what) = self.what.as_ref().filter(|_| self.tape.is_none()) else {
             return;
         };
+        if let What::Past(_) = what {
+            return;
+        }
         let tape = Tape::read(shared, what, self.nth);
         if let Ok(tape) = &tape {
             self.go(self.at, tape.range.len());
@@ -277,7 +517,7 @@ impl Replay {
     }
 
     fn pause(&mut self) {
-        self.beat = None;
+        (self.beat, self.due) = (None, 0);
         self.rested = self.at;
     }
 }
@@ -287,8 +527,13 @@ impl View for Replay {
         "replay"
     }
 
-    fn title(&self, _: &Shared) -> String {
+    fn title(&self, shared: &Shared) -> String {
         match &self.what {
+            Some(What::Past(symbol)) => {
+                let account =
+                    trader(shared).map_or(String::new(), |(held, _)| format!(", {}", held.name()));
+                format!("{symbol} in the past{account}")
+            }
             None => "Replay".into(),
             Some(What::Run(id)) => format!("run #{id} replay"),
             Some(What::Bars(symbol, interval)) => format!("{symbol} {} replay", interval.name()),
@@ -299,6 +544,14 @@ impl View for Replay {
         use KeyCode::{Char, Enter, Left, Right};
         match self.what {
             None => &[("↵ Replay", Enter)],
+            Some(What::Past(_)) => &[
+                ("␣ Play, pause", Char(' ')),
+                ("→ On", Right),
+                ("b Order", Char('b')),
+                ("+ Faster", Char('+')),
+                ("- Slower", Char('-')),
+                ("↵ Another market", Enter),
+            ],
             Some(What::Run(_)) => &[
                 ("␣ Play, pause", Char(' ')),
                 ("← Back", Left),
@@ -329,6 +582,9 @@ impl View for Replay {
     /// Space plays and pauses, ←/→ step a bar and PgUp/PgDn twenty, Home and End go to the first
     /// and the last, `f` to the next fill, `+`/`-` change its speed, and `s` its symbol.
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
+        if let Some(What::Past(symbol)) = self.what.clone() {
+            return self.on_past_key(key, &symbol, shared);
+        }
         if key.code == KeyCode::Enter {
             return Cmd::AskReplay;
         }
@@ -382,6 +638,9 @@ impl View for Replay {
     }
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
+        if let Some(What::Past(symbol)) = self.what.clone() {
+            return self.follow(&symbol, shared);
+        }
         self.load(shared);
         let Some(Ok(tape)) = &self.tape else {
             return false;
@@ -403,9 +662,11 @@ impl View for Replay {
         let (run, symbol, interval) = match &self.what {
             Some(What::Run(id)) => (Some(id), None, None),
             Some(What::Bars(symbol, interval)) => (None, Some(symbol), Some(interval.name())),
+            Some(What::Past(symbol)) => (None, Some(symbol), None),
             None => (None, None, None),
         };
         json!({
+            "past": matches!(self.what, Some(What::Past(_))),
             "run": run,
             "symbol": symbol,
             "interval": interval,
@@ -416,7 +677,9 @@ impl View for Replay {
     }
 
     fn shows(&self, saved: &Value) -> bool {
-        Replay::open(saved).what == self.what
+        // There's one account in the past, whichever market shows it.
+        let past = saved["past"] == true && matches!(self.what, Some(What::Past(_)));
+        past || Replay::open(saved).what == self.what
     }
 
     /// The moment, then the bars up to it with their fills, and under them the equity.
@@ -425,6 +688,16 @@ impl View for Replay {
         let tape = match &self.tape {
             Some(Ok(tape)) => tape,
             Some(Err(err)) => return hint(frame, area, &format!("{err} Enter picks another.")),
+            None if matches!(self.what, Some(What::Past(_))) => {
+                let text = match trader(shared) {
+                    Some(_) => "Asking for its prices then…",
+                    None => {
+                        "No account is in the past. Enter opens one: give it a day to start on, and \
+                         trade from there, a bar at a time, not knowing what came after."
+                    }
+                };
+                return hint(frame, area, text);
+            }
             None => {
                 let text = "Enter asks for a run or a stored series, and plays its bars one after \
                             another, with nothing from later on.";
@@ -447,11 +720,40 @@ impl View for Replay {
             Some(_) => Span::styled("▶ ", Style::new().fg(theme::accent())),
             None => Span::styled("‖ ", gray),
         };
+        let past = match self.what {
+            Some(What::Past(_)) => trader(shared),
+            _ => None,
+        };
+        // How far through it is: of the past, from the day its account opened until now.
+        let (part, count) = match past {
+            Some((held, _)) => {
+                let (from, at) = (held.dealer.account.opened, held.now());
+                let days = |ts: Ts| ts.div_euclid(DAY);
+                let count = format!(
+                    "day {} of {}, {} until now",
+                    days(at) - days(from) + 1,
+                    held.name(),
+                    days(now()) - days(at)
+                );
+                ((at - from) as f64 / (now() - from) as f64, count)
+            }
+            None => {
+                let count = format!("bar {} of {len}", self.at);
+                (self.at as f64 / len as f64, count)
+            }
+        };
         let mut top = vec![
             Line::from(vec![playing, Span::styled(when(last), bold)]),
-            Line::styled(format!("bar {} of {len}", self.at), gray),
+            Line::styled(count, gray),
             Line::styled(format!("{} a second", SPEEDS[self.speed]), gray),
         ];
+        let said = self.said();
+        if let Some(why) = &said.why {
+            top.push(Line::styled(why.clone(), Style::new().fg(theme::NOTE)));
+        } else if said.busy.is_some_and(is_slow) {
+            top.push(Line::styled("asking what happened next…", gray));
+        }
+        drop(said);
         let close = last.close.to_f64();
         if tape.symbols.len() > 1 {
             let others = tape.symbols.len();
@@ -528,7 +830,10 @@ impl View for Replay {
                 buy: fill.side == "buy",
             })
             .collect();
-        let range = chart::range(shown);
+        let levels = past.map_or(Vec::new(), |(held, world)| {
+            held.on_chart(&tape.symbol, world).levels
+        });
+        let range = chart::reach(chart::range(shown), &levels);
         let candles = Plot {
             bars: shown,
             candles: true,
@@ -536,10 +841,11 @@ impl View for Replay {
             cursor: None,
             range,
             marks: &marks,
-            levels: &[],
+            levels: &levels,
             room,
         };
-        let key = format!("replay {:?} {} {}", self.what, self.nth, self.at);
+        let of = (last.ts, seen.fills.len(), &levels);
+        let key = format!("replay {:?} {} {} {of:?}", self.what, self.nth, self.at);
         let render = |width, height| chart::render(&candles, width, height);
         let pixels = (self.pictures).picture(frame, picture, (0, key.clone()), render);
         let color = if last.close >= last.open { RISE } else { FALL };
@@ -550,6 +856,9 @@ impl View for Replay {
             (close, color),
             &price,
         );
+        for &level in &levels {
+            draw_price(frame, (picture, axis), (range, pixels.1), level, &price);
+        }
         let columns = usize::from(picture.width);
         draw_times(frame, (times.x, times.y, picture.width), |column| {
             shown.get(column * room / columns).map(when)
@@ -557,7 +866,7 @@ impl View for Replay {
 
         // How far through it is.
         let wide = usize::from(through.width);
-        let done = (self.at * wide).div_ceil(len).min(wide);
+        let done = ((part * wide as f64).ceil() as usize).min(wide);
         let bar = Line::from(vec![
             Span::styled("━".repeat(done), Style::new().fg(theme::accent())),
             Span::styled("─".repeat(wide - done), gray),

@@ -10,7 +10,7 @@ use quantika_broker::{
     self as broker, AccountKind, CLOSE_OUT, Day, Entry, Kind, Ledger, Order, Product, Status,
     Verdict, What, World, amount_text, places, price_text, qty_text, rate_symbol,
 };
-use quantika_core::time::{DAY, civil_from_days, fmt_date, fmt_rfc3339, fmt_ts, now};
+use quantika_core::time::{DAY, civil_from_days, fmt_date, fmt_rfc3339, fmt_ts};
 use quantika_core::{Interval, Money, Price, Qty, Side, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::format_price;
@@ -119,7 +119,7 @@ impl Account {
             KeyCode::Char('[') => self.pick_tab(self.tab.checked_sub(1).unwrap_or(last)),
             KeyCode::Left if self.tab == STATEMENT => {
                 let first = months(held.dealer.account.opened);
-                self.back = (self.back + 1).min(months(now()) - first);
+                self.back = (self.back + 1).min(months(held.now()) - first);
                 self.list = List::default();
             }
             KeyCode::Right if self.tab == STATEMENT => {
@@ -159,7 +159,7 @@ impl Account {
             let text = match self.none {
                 false => "Reading your accounts…",
                 true => {
-                    "No account yet. Enter opens one: 100,000 of virtual money to trade every \
+                    "No account is open. Enter opens one: 100,000 of virtual money to trade every \
                      market with, at its real prices, with no commission and a broker's accounting."
                 }
             };
@@ -174,7 +174,7 @@ impl Account {
             "Performance".to_owned(),
             "Records".to_owned(),
         ];
-        let missing = (shared.accounts.seen.as_ref()).map_or(&[][..], |seen| &seen.missing);
+        let missing = (shared.accounts.place()).map_or(&[][..], |seen| &seen.missing);
         let foot = u16::from(!missing.is_empty() && area.height > 6);
         // What's left once the tabs, and a table of a few rows, have their room.
         let head = head(
@@ -728,12 +728,12 @@ fn did(record: &Record, shared: &Shared) -> Performance {
         let bars = shared.bars.get(&(symbol.to_owned(), Interval::D1))?;
         Some(&bars.bars[..])
     };
-    performance(&record.days, level(bars, &record.account.currency))
+    performance(&record.days, level(bars, &record.account))
 }
 
 /// Every account there was with how it did, the one that made the most first.
 fn records(shared: &Shared) -> Vec<(Record, Performance)> {
-    let Some(seen) = &shared.accounts.seen else {
+    let Some(seen) = shared.accounts.place() else {
         return Vec::new();
     };
     let open = seen.held.iter().map(Held::record);
@@ -755,7 +755,7 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
     let bare = |amount: Money| format_price(amount.to_f64(), places(currency));
     let bold = Style::new().add_modifier(Modifier::BOLD);
 
-    let (day, part) = today(&held.days, stands, now());
+    let (day, part) = today(&held.days, stands, held.now());
     let all = stands.equity - stands.paid_in;
     let did = did(&held.record(), shared);
     let mut worth = vec![
@@ -837,10 +837,13 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
     };
     let about = Line::styled(
         format!(
-            "{} · {} account · since {} · {who}",
+            "{} · {} account · since {}{} · {who}",
             account.number,
             account.kind.name(),
-            fmt_date(account.opened)
+            fmt_date(account.opened),
+            account.clock.map_or(String::new(), |clock| {
+                format!(", and it's {} UTC there", fmt_ts(clock))
+            })
         ),
         Style::new().fg(MUTED),
     );
@@ -970,7 +973,12 @@ fn orders_table(held: &Held, world: &World) -> Table {
         let product = world.products.get(&order.product)?;
         let mark = world.marks.0.get(&product.symbol).copied();
         let state = match is_working(order) {
-            true => waits_for(order, &mark.unwrap_or_default(), now()),
+            true => waits_for(
+                order,
+                &mark.unwrap_or_default(),
+                world.now(),
+                world.clock.is_some(),
+            ),
             false => {
                 let price = order.price.map(|price| price_text(price, product.decimals));
                 let said = (order.status.name().to_owned())
@@ -1036,7 +1044,7 @@ fn months(ts: Ts) -> i64 {
 /// The entries of the month `back` months ago, the newest first, once for each currency that one
 /// moved.
 fn month(held: &Held, back: i64) -> Vec<(&Entry, Option<Moved<'_>>)> {
-    let shown = months(now()) - back;
+    let shown = months(held.now()) - back;
     let mut rows = Vec::new();
     for (entry, cash) in moves(&held.entries) {
         if months(entry.ts) != shown {
@@ -1054,7 +1062,7 @@ fn month(held: &Held, back: i64) -> Vec<(&Entry, Option<Moved<'_>>)> {
 /// What the account was worth as that month began, what was paid in and made in it, and what it
 /// was worth as it ended.
 fn month_line(held: &Held, back: i64) -> Line<'static> {
-    let shown = months(now()) - back;
+    let shown = months(held.now()) - back;
     let by = |month: i64| {
         let mut days = held.days.iter().rev();
         let day = days.find(|(day, _)| months(*day) <= month);
