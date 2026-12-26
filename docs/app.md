@@ -374,8 +374,11 @@ without it: install `bubblewrap` and `socat`. There the keys' folder is empty to
 nothing but the project, Quantika's data and cargo's crates can be written, and the sockets that
 would run a command outside it, Docker's and systemd's, aren't there; its own file tools are
 refused the keys too. Fetching, backtests, its own strategies, live feeds and paper runs work in
-it; a run that needs a key, such as `live --testnet`, doesn't, so you start that one. It isn't a
-wall against what the app runs: a project's strategies and widgets' programs run outside it.
+it; a run that needs a key, such as `live --testnet`, doesn't, so you start that one. Nor can
+anything in it write the accounts of virtual money: `buy`, `sell` and the other commands that
+trade hand their request to the app, which writes it once the account lets commands trade. It
+isn't a wall against what the app runs: a project's strategies and widgets' programs run outside
+it.
 
 **Widget** shows one of the project's [widgets](./widgets.md), and **System** what the machine and
 Quantika use: CPU, memory, GPU, disk and network, then Quantika's own share, its project tabs and
