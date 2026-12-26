@@ -4,6 +4,18 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.46.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.45.1-dev.1...v0.46.0-dev.1) (2026-12-26)
+
+### Features
+
+* **broker:** futures, settled every night until they expire ([d33483e](https://github.com/nexow-ai/quantika/commit/d33483e9d8c4427331c90edf098e9a020e501533))
+* **cli:** futures in the order ticket and in Account ([1d91cb2](https://github.com/nexow-ai/quantika/commit/1d91cb2703ef3ed932bd768d2320d69fe12377d8))
+* **data:** the months of a future ([dccc689](https://github.com/nexow-ai/quantika/commit/dccc6899fc927c39c9aa3dd31b29b60ad6cd3bf1))
+
+### Documentation
+
+* trading futures, and what a CFD on one does as they expire ([c69c3ec](https://github.com/nexow-ai/quantika/commit/c69c3ec38ea82276617203455d916ee07dfff642))
+
 ## [0.45.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.45.0...v0.45.1-dev.1) (2026-12-26)
 
 ### Chores
