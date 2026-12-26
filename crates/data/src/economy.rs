@@ -387,6 +387,12 @@ fn readings_of(indicator: &'static Indicator) -> Result<Vec<Reading>, String> {
         .collect())
 }
 
+/// Every country's latest of the indicator `key` names.
+pub fn readings_by(key: &str) -> Result<Vec<Reading>, String> {
+    let indicator = INDICATORS.iter().find(|indicator| indicator.key == key);
+    readings_of(indicator.ok_or_else(|| format!("no indicator {key}"))?)
+}
+
 /// Every country's latest of every indicator, each asked for on a thread of its own. One whose
 /// source fails is noted and left out.
 pub fn readings() -> Vec<Reading> {

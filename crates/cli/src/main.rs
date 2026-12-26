@@ -403,11 +403,12 @@ fn bars(args: &[String]) -> Result<(), String> {
         let mut said = json!({"symbol": symbol, "interval": interval.name(), "bars": bars});
         if raw {
             said["currency"] = json!(history.instrument.currency);
-            let actions = actions.iter().map(|(ts, action)| match action {
+            let since = actions.iter().filter(|(ts, _)| *ts >= from);
+            said["actions"] = (since.map(|(ts, action)| match action {
                 Action::Dividend(paid) => json!({"time": fmt_rfc3339(*ts), "dividend": paid}),
                 Action::Split(new, old) => json!({"time": fmt_rfc3339(*ts), "split": [new, old]}),
-            });
-            said["actions"] = actions.collect();
+            }))
+            .collect();
         }
         return say(said);
     }
