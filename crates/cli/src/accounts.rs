@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use quantika_broker::{
-    Broker, Day, Dealer, Entry, Line, Look, Order, Standing, Status, What, World,
+    Broker, Day, Dealer, Entry, Line, Look, Order, Product, Standing, Status, What, World,
 };
 use quantika_core::{Price, Qty, Ts};
 use quantika_data::yahoo;
@@ -144,10 +144,19 @@ impl Accounts {
         }
         (had.pending, had.asked, had.currencies) = (true, Some(Instant::now()), currencies);
         let (known, currencies) = (had.found.clone(), had.currencies.clone());
+        // Of a future, the month that's held is the one meant.
+        let held = self.current().and_then(|(held, world)| {
+            let contract = held.dealer.contract(world, &prices::known_as(symbol))?;
+            Some(contract.symbol.clone())
+        });
         let (symbol, tx) = (symbol.to_owned(), tx.clone());
         thread::spawn(move || {
             let currencies: Vec<&str> = currencies.iter().map(String::as_str).collect();
-            let answer = prices::quoted(&symbol, known.as_ref(), &currencies);
+            let answer = prices::quoted(
+                held.as_ref().unwrap_or(&symbol),
+                known.as_ref(),
+                &currencies,
+            );
             let _ = tx.send(Event::Quoted(symbol, answer.map(Box::new)));
         });
     }
@@ -178,7 +187,8 @@ impl Accounts {
         let Some((held, world)) = self.current() else {
             return on;
         };
-        for product in world.products.values().filter(|one| one.symbol == symbol) {
+        let on_it = |one: &&Product| one.symbol == symbol || one.market() == symbol;
+        for product in world.products.values().filter(on_it) {
             let per = yahoo::unit(&product.currency).1 as f64;
             let price = |price: Price| price.to_f64() / per;
             for order in held
@@ -315,6 +325,21 @@ pub fn news(had: &Seen, seen: &Seen) -> Vec<String> {
             };
             said.push(name.clone() + &line);
         }
+        let last = before.entries.last().map_or(0, |(id, _)| *id);
+        let new = held.entries.iter().filter(|(id, _)| *id > last);
+        let rolls = new.filter(|(_, entry)| entry.what == What::Roll);
+        let products = &seen.world.products;
+        said.extend(rolls.map(|(_, one)| name.clone() + &account::entry_text(one, products)));
+        // As the nights go by, those that happened with nobody looking too.
+        for line in &held.stands.lines {
+            let soon = |one: &Held| {
+                let product = seen.world.products.get(&line.product)?;
+                account::expires_soon(product, one.dealer.account.night)
+            };
+            if soon(before).is_none() {
+                said.extend(soon(held).map(|soon| name.clone() + &soon));
+            }
+        }
         let out = |one: &Held| one.stands.used > one.stands.equity;
         if out(held) && !out(before) {
             said.push(format!(
@@ -409,8 +434,8 @@ pub fn sample(dir: &std::path::Path) -> Seen {
 
 #[cfg(test)]
 mod tests {
-    use quantika_broker::{AccountKind, offered};
-    use quantika_core::time::{SECOND, now};
+    use quantika_broker::{AccountKind, Event, offered};
+    use quantika_core::time::{DAY, SECOND, now};
     use quantika_core::{AssetClass, Money, Side};
 
     use super::*;
@@ -485,6 +510,42 @@ mod tests {
         let said = told(&broker);
         assert_eq!(said, ["Small lost all it had, and is over"]);
         assert!(told(&broker).is_empty());
+
+        // A future says it's about to expire as the nights go by, and a CFD on one moves on.
+        let contract = |month: &str, way: usize, days: i64| Product {
+            expires: Some(ts / DAY * DAY + days * DAY),
+            ..offered(month, AssetClass::Future, ("USD", 2), month).unwrap()[way].clone()
+        };
+        let (now, next) = ("MGCF27.CMX", "MGCG27.CMX");
+        let ts = see(&mut broker, now, 3_600.0);
+        let rich = broker.store().account("Main").unwrap().unwrap().id;
+        for way in [0, 1] {
+            let order = Order::new(Side::Buy, Some(Qty::from_f64(1.0)), "you");
+            (broker.place(rich, &contract(now, way, 6), order, ts)).unwrap();
+        }
+        assert!(told(&broker).is_empty());
+        let night = ts / DAY * DAY + DAY;
+        broker.set_rates(["EUR", "USD"].map(|of| (of.to_owned(), 2.5)).into());
+        broker.advance(&[(night, Event::Night)]).unwrap();
+        let said = told(&broker);
+        assert!(
+            said.len() == 1 && said[0].starts_with("MGCF27 expires on "),
+            "{said:?}"
+        );
+        assert!(told(&broker).is_empty(), "once");
+        let old = broker.expiring(night + 9 * DAY).remove(0).id;
+        let look = Look {
+            price: Price::from_f64(3_620.0),
+            at: night,
+            open: true,
+            ..Look::default()
+        };
+        broker.roll(old, &contract(next, 1, 40), look).unwrap();
+        let rolled = [
+            "Rolled: -1 MGCF27 CFD at 3,600.00",
+            "Rolled: +1 MGCG27 CFD at 3,620.00",
+        ];
+        assert_eq!(told(&broker), rolled);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
