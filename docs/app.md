@@ -255,8 +255,8 @@ last of them closes.
 **Order Book** shows a symbol's asks over its bids, the best of each next to the other, with each
 level's size, the sizes up to it and a bar of them, and its trades beside them when the pane is
 wide. Above, the middle, the spread in basis points, and how the bids and asks within 10 basis
-points of the middle weigh against each other. Binance's spot and futures books show their 100
-best levels a side, Hyperliquid's 20; other venues send their best bid and ask alone. It takes
+points of the middle weigh against each other. Binance's spot and futures books and Deribit's show
+their 100 best levels a side, Hyperliquid's 20; other venues send their best bid and ask alone. It takes
 the same keys as the Tape, and shares its connection.
 
 **Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what

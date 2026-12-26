@@ -19,11 +19,12 @@ use crate::commands::split_symbol;
 
 pub const USAGE: &str = "tape SYMBOL [--json]
          A symbol's live trades as they happen, until Ctrl+C: binance:BTCUSDT,
-         binance-usdm:BTCUSDT, hyperliquid:BTC, or alpaca:SPY with its keys. oanda:EUR_USD has
-         quotes only. Whether each was a buy or a sell is the venue's word, but for Alpaca's,
-         which are guessed from the quotes. --json prints quotes too, ten times a second at
-         most, and for Binance and Hyperliquid the order book's 100 best levels a side as it
-         changes, after a first line of the recent bars, with how much was bought, and trades.";
+         binance-usdm:BTCUSDT, hyperliquid:BTC, deribit:BTC-PERPETUAL, or alpaca:SPY with its
+         keys. oanda:EUR_USD has quotes only. Whether each was a buy or a sell is the venue's
+         word, but for Alpaca's, which are guessed from the quotes. --json prints quotes too, ten
+         times a second at most, and for Binance, Hyperliquid and Deribit the order book's 100
+         best levels a side as it changes, after a first line of the recent bars, with how much
+         was bought, and trades.";
 
 /// How long trades gather before they're printed, each time on a tenth of a second of the clock,
 /// for the app to draw what several tapes say at once.
@@ -167,7 +168,7 @@ pub fn check(symbol: &str) -> Result<(), String> {
             "Yahoo has no live trades: name a venue's, like alpaca:{symbol} or binance:BTCUSDT"
         )),
         (ibkr::VENUE, _) => Err("Interactive Brokers sends bars here, not trades".into()),
-        (venue @ (binance_options::VENUE | deribit::VENUE | dex::VENUE), _) => {
+        (venue @ (binance_options::VENUE | dex::VENUE), _) => {
             Err(format!("{venue} sends prices here, not live trades"))
         }
         (_, "") => Err(format!("{symbol} which?")),
@@ -205,6 +206,10 @@ fn start(
                 hyperliquid::book(name, books);
             }
         }
+        None if venue == deribit::VENUE => {
+            deribit::instrument(name)?;
+            deribit::live(name, events, books);
+        }
         None if venue == alpaca::VENUE => {
             let keys = alpaca::Keys::from_env()?;
             alpaca::feed(keys, symbols, next, interval, events, None);
@@ -224,12 +229,14 @@ fn recent(symbol: &str) -> Option<Receiver<Result<Recent, String>>> {
     let (venue, name) = split_symbol(symbol).ok()?;
     let (venue, name) = (venue.to_owned(), name.to_owned());
     let market = Market::from_venue(&venue);
-    (market.is_some() || venue == hyperliquid::VENUE).then_some(())?;
+    let venues = [hyperliquid::VENUE, deribit::VENUE];
+    (market.is_some() || venues.contains(&venue.as_str())).then_some(())?;
     let (send, came) = mpsc::channel();
     thread::spawn(move || {
         let recent = match market {
             Some(market) => binance::recent(market, &name),
-            None => hyperliquid::recent(&name),
+            None if venue == hyperliquid::VENUE => hyperliquid::recent(&name),
+            None => deribit::recent(&name),
         };
         drop(send.send(recent));
     });
@@ -413,6 +420,7 @@ mod tests {
         assert_eq!(left(1_766_325_605_123_000_000), Duration::from_millis(77));
         assert_eq!(left(1_766_325_605_100_000_000), EVERY);
         assert!(check("binance:BTCUSDT").is_ok() && check("oanda:EUR_USD").is_ok());
+        assert!(check("deribit:BTC-PERPETUAL").is_ok());
         assert!(check("SPY").unwrap_err().contains("alpaca:SPY"));
         assert!(check("ibkr:SPY").unwrap_err().contains("bars"));
         assert!(check("kraken:XBT").unwrap_err().contains("no venue kraken"));

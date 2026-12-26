@@ -287,7 +287,10 @@ fn what_a_venue_does_not_have_is_said_without_asking_it() {
         (&["tape", "SPY"], "Yahoo has no live trades"),
         (&["tape", "ibkr:SPY", "--json"], "bars here, not trades"),
         (&["tape", "kraken:XBT"], "no venue kraken"),
-        (&["tape", "deribit:BTC-PERPETUAL"], "not live trades"),
+        (
+            &["tape", "binance-options:BTC-261227-60000-C"],
+            "not live trades",
+        ),
         (&["tickers"], "usage: quantika-cli tickers VENUE"),
         (&["tickers", "ibkr"], "ibkr doesn't list what it trades"),
         (&["tickers", "dex:dogechain"], "there are solana, base"),

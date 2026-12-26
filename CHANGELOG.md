@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.48.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.47.1...v0.48.0-dev.1) (2026-12-26)
+
+### Features
+
+* **data:** Deribit books and trades, keyless ([6e082af](https://github.com/nexow-ai/quantika/commit/6e082af3c4a6fe01f049c4f06933800ad3e2cee5))
+* **run:** the tape follows Deribit's contracts ([4ca2488](https://github.com/nexow-ai/quantika/commit/4ca24880f4e2a49225624b7d45e49979f433501f))
+
+### Bug Fixes
+
+* **kwami:** Cartesia speaks without a voice id typed in ([8f68a16](https://github.com/nexow-ai/quantika/commit/8f68a160ab762b16dafabe9cd75124a12450be2e))
+
+### Documentation
+
+* Deribit's live trades and order books ([6f0bc6c](https://github.com/nexow-ai/quantika/commit/6f0bc6c75082965728a69960c92701dff64061c9))
+
 ## [0.47.1](https://github.com/nexow-ai/quantika/compare/v0.47.0...v0.47.1) (2026-12-26)
 
 ### Bug Fixes

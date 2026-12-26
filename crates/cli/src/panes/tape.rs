@@ -159,8 +159,8 @@ impl View for Tape {
     /// book's are drawn by [`book`].
     fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, _: &mut Shared) {
         if self.symbol.is_empty() {
-            let text = "Enter asks for a symbol: binance:BTCUSDT, hyperliquid:BTC, or alpaca:SPY \
-                        with its keys.";
+            let text = "Enter asks for a symbol: binance:BTCUSDT, hyperliquid:BTC, \
+                        deribit:BTC-PERPETUAL, or alpaca:SPY with its keys.";
             return hint(frame, area, text);
         }
         let heard = match (&self.paused, &self.feed) {
