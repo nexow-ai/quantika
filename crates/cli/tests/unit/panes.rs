@@ -2707,7 +2707,7 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         pane.view.tend(&mut rig.shared);
         rig.rows(pane, 120, 30).join("\n")
     };
-    until("read", || screen(&mut rig, &mut pane).contains("Totals"));
+    until("read", || screen(&mut rig, &mut pane).contains("BTCUSDT"));
     let shown = screen(&mut rig, &mut pane);
     for part in [
         "binance",
@@ -2719,7 +2719,7 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         "USD-M futures: 401: Invalid API-key",
         "no test keys: quantika-cli keys set NAME --venue oanda",
         "Nothing held",
-        "Totals  1,020.50 USDT",
+        "Totals  100,455.00 EUR   1,020.50 USDT",
     ] {
         assert!(shown.contains(part), "no {part:?}:\n{shown}");
     }
@@ -3181,4 +3181,80 @@ fn b_trades_the_market_selected_in_a_pane() {
     }
     let econ = rig.open(json!({"pane": "economy"}));
     assert_eq!(econ.view.market(&rig.shared), None);
+}
+
+#[test]
+fn a_chart_shows_what_the_account_has_in_its_market() {
+    let rig = Rig::new("levels");
+    let accounts = &rig.shared.accounts;
+    // Bought 25 at 340 with a stop loss at 320, a target at 380 and more wanted at 330.
+    let on = accounts.on_chart("AAPL");
+    let mut prices: Vec<f64> = on.levels.iter().map(|(price, _)| *price).collect();
+    prices.sort_by(f64::total_cmp);
+    assert_eq!(prices, [320.0, 330.0, 340.0, 380.0]);
+    let [(what, line)] = &on.held[..] else {
+        panic!("{} held", on.held.len());
+    };
+    assert_eq!((what.as_str(), line.qty.to_f64()), ("held", 25.0));
+    assert!(matches!(on.fills[..], [(_, 340.0, true)]), "{:?}", on.fills);
+    // One that's closed leaves its two fills.
+    let sold = accounts.on_chart("SAP.DE");
+    assert!(sold.levels.is_empty() && sold.held.is_empty());
+    assert!(matches!(
+        sold.fills[..],
+        [(_, 180.0, true), (_, 190.0, false)]
+    ));
+    assert!(accounts.on_chart("SPY").levels.is_empty());
+}
+
+#[test]
+fn a_chart_draws_the_account_s_prices_in_its_unit() {
+    let mut rig = Rig::new("lines");
+    let mut series = bars(300, Interval::D1);
+    for bar in &mut series {
+        let price = |to: f64| Price::from_f64(to);
+        (bar.open, bar.high, bar.low, bar.close) =
+            (price(338.0), price(350.0), price(325.0), price(344.0));
+    }
+    let key = ("AAPL".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Ok((series, 2)));
+    let mut pane = rig.open(json!({"pane": "chart", "symbol": "AAPL", "timeframe": "1d"}));
+    let rows = rig.rows(&mut pane, 100, 40);
+    let screen = rows.join("\n");
+    assert!(screen.contains("25 held +90.00 EUR"), "{screen}");
+    // 380 is further than half of what's shown again: it doesn't flatten the chart.
+    let ends = |text: &str| rows.iter().any(|row| row.trim_end().ends_with(text));
+    for (price, drawn) in [
+        ("320.00", true),
+        ("330.00", true),
+        ("340.00", true),
+        ("380.00", false),
+    ] {
+        assert_eq!(ends(price), drawn, "{price} in\n{screen}");
+    }
+}
+
+#[test]
+fn the_portfolio_lists_accounts_of_virtual_money_with_the_venues() {
+    let mut rig = Rig::new("owned");
+    let read = crate::portfolio::owned(rig.shared.accounts.seen.as_ref().unwrap());
+    // What the account is worth, and its rows add up to that: at 0.9 a dollar, its S&P 500 by
+    // what it made.
+    let totals = crate::portfolio::totals(&read);
+    assert_eq!(totals, [("EUR".to_owned(), 100_455.0)]);
+    let mut pane = rig.open(json!({"pane": "portfolio"}));
+    let screen = rig.rows(&mut pane, 80, 30).join("\n");
+    for text in [
+        "Main, virtual money",
+        "Cash",
+        "AAPL",
+        "^GSPC",
+        "EUR",
+        "Totals  100,455.00",
+    ] {
+        assert!(screen.contains(text), "{text} in\n{screen}");
+    }
+    let mut live = rig.open(json!({"pane": "portfolio", "live": true}));
+    let screen = rig.rows(&mut live, 80, 30).join("\n");
+    assert!(!screen.contains("virtual money"), "{screen}");
 }
