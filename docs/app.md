@@ -145,8 +145,9 @@ Claude Code with a new conversation.
 
 The footer's Layout popover has the splits, zoom and move, and two layouts with no keys: even
 sizes for every pane, and classic three panes, with the lists, the programs and the rest in
-columns. In the window it also has full screen and the window's opacity, from 40% to 100% (70%
-by default).
+columns. In the window it also has full screen, whether full screen covers the desktop's bars
+(on by default; off, the window fills the screen up to them), and the window's opacity, from 40%
+to 100% (70% by default).
 
 ### Saved per project
 
