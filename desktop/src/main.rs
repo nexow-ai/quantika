@@ -123,7 +123,7 @@ impl App {
 
     /// A new window with `start` in it. Without one it's still there, for more tabs.
     fn open_window(&mut self, event_loop: &ActiveEventLoop, start: &Start) -> Result<(), String> {
-        let win = Win::new(event_loop, self.proxy.clone())
+        let win = Win::new(event_loop, self.proxy.clone(), full_screen())
             .map_err(|err| format!("couldn't open a window: {err}"))?;
         self.windows.push(win);
         self.open_tab(self.windows.len() - 1, start)
@@ -205,8 +205,9 @@ impl App {
     ///
     /// `tab` and `window` open the welcome, `next`, `previous` and `activate` go to a tab, `move` takes
     /// it to a place in its window, `close`, `duplicate` and `rename` it, `reopen` brings back the one
-    /// closed last, `fullscreen` fills the screen and `quit` closes them all, to be reopened. Those
-    /// about a tab take its pane, or else are about the one in front.
+    /// closed last, `fullscreen` fills the screen or comes down from it, `fill` fills it as the
+    /// settings now say and `quit` closes them all, to be reopened. Those about a tab take its
+    /// pane, or else are about the one in front.
     fn ask(&mut self, event_loop: &ActiveEventLoop, pane: u64, what: &str) -> Result<(), String> {
         let (what, rest) = what.split_once(' ').unwrap_or((what, ""));
         let (of, rest) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -250,8 +251,10 @@ impl App {
                     }
                 }
             }
-            // Not the whole screen: some desktops draw what's behind as black then.
-            "fullscreen" => win.window.set_maximized(!win.window.is_maximized()),
+            // The whole screen unless the settings say otherwise: some desktops draw what's
+            // behind as black then, which shows through at under 100% opacity.
+            "fullscreen" => win.toggle_fill(full_screen()),
+            "fill" => win.fill(Some(full_screen())),
             "quit" => {
                 event_loop.exit();
                 return Ok(());
@@ -587,6 +590,14 @@ fn config_folder() -> PathBuf {
         .or_else(|| Some(home()?.join(".config")))
         .unwrap_or_else(|| ".".into())
         .join("quantika")
+}
+
+/// Whether windows fill the whole screen, over the desktop's bars: unless the settings say
+/// `"full_screen": false`.
+fn full_screen() -> bool {
+    let settings = std::fs::read_to_string(config_folder().join("config.json"));
+    let settings: Value = serde_json::from_str(&settings.unwrap_or_default()).unwrap_or_default();
+    settings["full_screen"] != false
 }
 
 /// The folder to open: the one given, or else the one it's started in, unless that's home or `/`,
