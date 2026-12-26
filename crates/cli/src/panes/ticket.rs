@@ -507,6 +507,18 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
     let one = product.value(Qty::from_f64(1.0), mark.look.price);
     let one = format!("One is worth {}.", amount_text(one, paid));
     match (product.kind, product.last_day().map(fmt_date)) {
+        (Kind::Outcome, _) => {
+            let (yes, no) = (mark.look.price.to_f64(), 100.0 - mark.look.price.to_f64());
+            lines.push(match order.side {
+                Side::Buy => {
+                    format!("Each costs {yes:.2} cents and pays 100 if that's how it ends.")
+                }
+                Side::Sell => format!(
+                    "Sold without having it, each ties up {no:.2} cents and makes {yes:.2} if that \
+                     isn't how it ends."
+                ),
+            });
+        }
         (Kind::Option, Some(day)) => {
             let qty = after.book.position(product.id).qty;
             let ends = at_expiry(&held.dealer.account, product, qty);
