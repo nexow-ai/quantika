@@ -42,7 +42,8 @@ pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
          The orders that wait, and with --all those that don't any more.
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
-pub const CLOSE_USAGE: &str = "close SYMBOL|--all [--account NAME] [--json]
+pub const CLOSE_USAGE: &str =
+    "close SYMBOL|--all [--as share|cfd|coin|fx] [--account NAME] [--json]
          Closes a position, or every one.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
@@ -519,12 +520,7 @@ impl Client<'_> {
             stop_loss: Level::given(stop_loss)?,
             take_profit: Level::given(take_profit)?,
         };
-        let way = match way {
-            Some(way) => {
-                Some(Kind::parse(way).ok_or_else(|| format!("no --as {way}: share, cfd…"))?)
-            }
-            None => None,
-        };
+        let way = way.map(way_of).transpose()?;
 
         let account = self.entitled(name)?;
         let found = market(symbol)?;
@@ -721,7 +717,8 @@ impl Client<'_> {
     }
 
     fn close(&mut self, words: &[String]) -> Result<String, String> {
-        let (symbols, [name]) = options(words, ["--account"], "close")?;
+        let (symbols, [way, name]) = options(words, ["--as", "--account"], "close")?;
+        let way = way.map(way_of).transpose()?;
         let symbol = match (self.all, &symbols[..]) {
             (true, []) => None,
             (false, [symbol]) => Some(known_as(symbol)),
@@ -738,6 +735,7 @@ impl Client<'_> {
                 };
                 Some((world.products.get(&id)?.clone(), out))
             })
+            .filter(|(one, _)| way.is_none_or(|way| one.kind == way))
             .filter(|(one, _)| {
                 let named = |symbol: &String| {
                     one.symbol == *symbol || one.title().eq_ignore_ascii_case(symbol)
@@ -779,6 +777,11 @@ fn number(text: &str) -> Result<f64, String> {
         true => format!("{text}: write it without commas, 1250.50"),
         false => format!("{text} isn't a number"),
     })
+}
+
+/// How a market is held, by its name: `cfd`.
+fn way_of(name: &str) -> Result<Kind, String> {
+    Kind::parse(name).ok_or_else(|| format!("no --as {name}: share, cfd…"))
 }
 
 fn over_zero(text: &str) -> Result<f64, String> {

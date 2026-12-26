@@ -217,7 +217,9 @@ fn a_share_is_bought_and_sold_at_its_price_and_only_while_commands_may() {
     assert!(too_many.contains("you can buy 975"), "{too_many}");
 
     desk.quotes(210.0, now());
-    let sold = desk.cli(&["close", "aapl"]).unwrap();
+    let not_held = desk.cli(&["close", "aapl", "--as", "cfd"]).unwrap_err();
+    assert!(not_held.contains("there's no AAPL to close"), "{not_held}");
+    let sold = desk.cli(&["close", "aapl", "--as", "share"]).unwrap();
     assert_eq!(
         sold,
         "Sold 25 AAPL at 210.00, 5,250.00 USD: made 250.00 USD"
