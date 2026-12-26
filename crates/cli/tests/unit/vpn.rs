@@ -13,7 +13,7 @@ here=$(dirname "$0")
 name=$(basename "$0")
 { printf '%s' "$name"; for arg; do printf ' [%s]' "$arg"; done; echo; } >> "$here/said"
 cat "$here/$name.says" 2>/dev/null
-exit 0
+[ ! -e "$here/$name.fails" ]
 "#;
 
 /// Shared state of its own, with a stand-in for every VPN's program, NetworkManager's and curl
@@ -250,6 +250,28 @@ fn a_typed_place_goes_to_the_vpn_as_text_and_is_never_run() {
         rig.said()
     );
     assert!(!rig.root.join("pwned").exists());
+}
+
+#[test]
+fn a_stopped_tailscale_says_how_to_turn_it_on_and_asks_for_no_exit_node() {
+    let mut rig = Rig::new("stopped");
+    fs::write(rig.root.join("bin/tailscale.fails"), "").unwrap();
+    let mut vpns = checked(&[]);
+    rig.press(&mut vpns, KeyCode::Char('5'));
+    let number = vpns.running.expect("it runs in the pane");
+    until("it says Tailscale is off", || {
+        rig.pump();
+        let term = rig.shared.terms.get(number);
+        term.is_some_and(|term| term.contents().contains("Tailscale is off. Press s"))
+    });
+    assert!(!rig.said().contains("exit-node"), "{}", rig.said());
+    rig.press(&mut vpns, KeyCode::Enter);
+    until("the list comes back", || {
+        rig.pump();
+        vpns.tend(&mut rig.shared);
+        vpns.running.is_none()
+    });
+    assert!(!rig.said().contains("exit-node"), "{}", rig.said());
 }
 
 #[test]

@@ -121,7 +121,9 @@ pub const VPNS: [Vpn; 10] = [
         on: "",
         off: "tailscale set --exit-node= 2>/dev/null || sudo tailscale set --exit-node=",
         sign_in: "sudo tailscale up",
-        places: "tailscale exit-node list",
+        places: "tailscale status >/dev/null 2>&1 || { printf 'Tailscale is off. Press s to turn it \
+                 on, then Enter to choose an exit node.\\n\\nPress Enter to go back.'; read -r _; exit 0; }\n\
+                 tailscale exit-node list",
         to: "tailscale set --exit-node=\"$1\" --exit-node-allow-lan-access 2>/dev/null || sudo tailscale set --exit-node=\"$1\" --exit-node-allow-lan-access",
         status: "tailscale status --json",
         on_line: "\"ExitNodeStatus\": {",
