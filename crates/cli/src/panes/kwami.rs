@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -26,7 +26,7 @@ use crate::media;
 use crate::modal::LineInput;
 use crate::surface::Ticker;
 use crate::theme::{self, MUTED, NOTE, RISE};
-use crate::voice::{VOICE, VOICES};
+use crate::voice::{self, Listed, PERSONAS, Sample, Speech, VOICE, VOICES};
 
 /// Kwami's pink, of its blob.
 const PINK: Color = Color::Rgb(0xFF, 0x00, 0x66);
@@ -40,12 +40,14 @@ const ACTIONS: &[Action] = &[
     ("F3 Voice", KeyCode::F(3)),
 ];
 
+/// The voices in the user's ElevenLabs account, or why not.
+type Account = Result<Vec<Listed>, String>;
+
 /// A list chosen from in place of the conversation, and where in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Picking {
     /// One of a listed setting's choices, the setting's key and value before kept apart.
     Choice(usize),
-    Voice(usize),
 }
 
 pub struct Kwami {
@@ -61,6 +63,10 @@ pub struct Kwami {
     picking: Option<Picking>,
     /// The listed setting chosen for, and what it was.
     listing: Option<(String, String)>,
+    /// What's typed to find a voice, the account's voices once asked for, and a sample playing.
+    search: String,
+    account: Option<Arc<Mutex<Option<Account>>>>,
+    sample: Option<Sample>,
     blob: Blob,
     /// Where its face is drawn, the last press on it, and a click's act waiting to see whether
     /// another click makes it a double one.
@@ -106,6 +112,9 @@ impl Kwami {
             unkept: None,
             picking: None,
             listing: None,
+            search: String::new(),
+            account: None,
+            sample: None,
             blob: Blob::default(),
             stage: Rect::default(),
             press: None,
@@ -265,6 +274,11 @@ impl Kwami {
                 .into_iter()
                 .filter(|(key, _)| key.ends_with("Linked")),
         );
+        values.extend(Speech::of(&self.settings.speech).values().clone());
+        values.insert("voice".into(), json!(self.voice()));
+        if let Some(voice) = self.voices(true).into_iter().find(|v| v.id == self.voice()) {
+            values.insert("voiceLabel".into(), json!(voice.name));
+        }
         values.insert("avatar".into(), json!(self.settings.avatar));
         values.insert(
             "template".into(),
@@ -302,6 +316,20 @@ impl Kwami {
                             self.settings.choose(value.as_str());
                             return self.shown();
                         }
+                        "voice" => {
+                            self.settings.voice = value.as_str().map(str::to_owned);
+                            self.keep();
+                        }
+                        speech if voice::is_speech(speech) => {
+                            // A character starts with its own voice, and lists its own.
+                            let persona = (PERSONAS.iter()).find(|(id, ..)| value == *id);
+                            if let Some((id, _, first)) = persona {
+                                self.settings.voice = Some((*first).to_owned());
+                                self.settings.speech.insert("show".into(), json!(id));
+                            }
+                            self.settings.speech.insert(key.clone(), value);
+                            self.keep();
+                        }
                         linked if linked.ends_with("Linked") => {
                             self.settings.edit(&Map::from_iter([(key.clone(), value)]));
                             self.unkept = unkept(&self.settings);
@@ -324,18 +352,83 @@ impl Kwami {
                 self.settings.scene.clear();
                 self.shown();
             }
-            Asked::List(key) => {
-                let was = self.chosen(&key);
-                let at = self
-                    .choices(&key)
-                    .iter()
-                    .position(|choice| choice.value == was);
-                self.picking = Some(Picking::Choice(at.unwrap_or(0)));
-                self.listing = Some((key, was));
-            }
+            Asked::List(key) => self.open_list(key),
             Asked::Close => self.controls = None,
             Asked::Do(_) | Asked::Nothing => {}
         }
+    }
+
+    /// Opens a listed setting's list at what it's set to: the voices asking ElevenLabs for the
+    /// account's, the first time.
+    fn open_list(&mut self, key: String) {
+        if key == "voice" && self.account.is_none() {
+            let account = Arc::new(Mutex::new(None));
+            self.account = Some(account.clone());
+            std::thread::spawn(move || {
+                let found = match crate::keys::voice() {
+                    Some((key, _)) => voice::account(&key),
+                    None => Err("Your account's voices come with an ElevenLabs key: \
+                                 quantika-cli keys set voice --venue elevenlabs"
+                        .into()),
+                };
+                *account.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
+            });
+        }
+        self.search.clear();
+        let was = self.chosen(&key);
+        let at = (self.choices(&key).iter()).position(|choice| choice.value == was);
+        self.picking = Some(Picking::Choice(at.unwrap_or(0)));
+        self.listing = Some((key, was));
+    }
+
+    /// Every voice offered, the account's after the apps' own: those the list shows, found by
+    /// what's typed, unless `all`.
+    fn voices(&self, all: bool) -> Vec<Listed> {
+        let account = (self.account.as_ref())
+            .and_then(|account| {
+                account
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+            })
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let mut voices: Vec<(Listed, &str)> = (VOICES.iter())
+            .map(|(name, id, gender, sounds, from)| {
+                let sample = account.iter().find(|voice| voice.id == *id);
+                let voice = Listed {
+                    id: (*id).to_owned(),
+                    name: (*name).to_owned(),
+                    gender: *gender,
+                    sounds: (*sounds).to_owned(),
+                    sample: sample.map(|voice| voice.sample.clone()).unwrap_or_default(),
+                };
+                (voice, *from)
+            })
+            .collect();
+        for voice in &account {
+            if !voices.iter().any(|(listed, _)| listed.id == voice.id) {
+                voices.push((voice.clone(), "yours"));
+            }
+        }
+        let speech = Speech::of(&self.settings.speech);
+        let show = if all { "all" } else { speech.word("show") };
+        let words = self.search.to_lowercase();
+        let found = |voice: &Listed| {
+            words.is_empty()
+                || voice.name.to_lowercase().contains(&words)
+                || voice.sounds.to_lowercase().contains(&words)
+        };
+        (voices.into_iter())
+            .filter(|(voice, from)| match show {
+                "m" | "f" => show.starts_with(voice.gender),
+                "yours" => account.iter().any(|listed| listed.id == voice.id),
+                "all" | "" => true,
+                group => *from == group,
+            })
+            .filter(|(voice, _)| all || found(voice))
+            .map(|(voice, _)| voice)
+            .collect()
     }
 
     /// What a listed setting's set to now.
@@ -343,6 +436,7 @@ impl Kwami {
         let values = self.values().unwrap_or_default();
         match key {
             "template" => self.settings.template().unwrap_or_default(),
+            "voice" => self.voice().to_owned(),
             _ => values
                 .get(key)
                 .and_then(Value::as_str)
@@ -353,6 +447,16 @@ impl Kwami {
 
     /// A listed setting's choices, and what it's called.
     fn choices(&self, key: &str) -> Vec<Choice> {
+        if key == "voice" {
+            let voices = self.voices(false).into_iter();
+            return voices
+                .map(|voice| Choice {
+                    value: voice.id,
+                    label: voice.name,
+                    colors: Vec::new(),
+                })
+                .collect();
+        }
         let schema = self.schema();
         let field = (schema.as_deref()).and_then(|schema| schema.field(&self.settings.avatar, key));
         match field.map(|field| &field.kind) {
@@ -367,6 +471,8 @@ impl Kwami {
             return;
         };
         match key {
+            // Heard with Space, never as the cursor passes.
+            "voice" => {}
             "template" => face.show(json!({
                 "avatar": self.settings.avatar, "template": value, "edits": {},
                 "scene": self.settings.scene,
@@ -470,6 +576,9 @@ impl Kwami {
                         .map(Line::raw)
                         .collect();
                 }
+                if key == "voice" {
+                    return self.voice_list(chosen, width, room);
+                }
                 let kept = self.chosen(key);
                 let title = match key.as_str() {
                     "template" => "Templates",
@@ -490,35 +599,113 @@ impl Kwami {
                     lines.push(row(n == chosen, choice.value == kept, spans));
                 }
             }
-            Picking::Voice(chosen) => {
-                lines.push(Line::styled("Voices", Style::new().fg(PINK).bold()));
-                for (n, (name, id, sounds)) in VOICES.iter().enumerate() {
-                    if n == chosen {
-                        at = lines.len();
-                    }
-                    let spans = vec![
-                        Span::raw(format!("{name:<9}")),
-                        Span::styled((*sounds).to_owned(), Style::new().fg(MUTED)),
-                    ];
-                    lines.push(row(n == chosen, *id == self.voice(), spans));
-                }
-            }
         }
-        let from = (at + 1)
-            .saturating_sub(room / 2)
-            .min(lines.len().saturating_sub(room));
-        lines.into_iter().skip(from).take(room).collect()
+        in_sight(lines, at, room)
+    }
+
+    /// The voices, found by what's typed, each with how it sounds; the chosen in sight.
+    fn voice_list(&self, chosen: usize, width: usize, room: usize) -> Vec<Line<'static>> {
+        let accent = theme::accent();
+        let muted = Style::new().fg(MUTED);
+        let voices = self.voices(false);
+        let mut lines = vec![Line::from(vec![
+            Span::styled("Voices", Style::new().fg(PINK).bold()),
+            Span::styled(format!("  {}", voices.len()), muted),
+        ])];
+        lines.push(match self.search.is_empty() {
+            true => Line::styled("Type to find one", muted),
+            false => Line::from(vec![
+                Span::styled("Find ", muted),
+                Span::styled(format!("{}▏", self.search), Style::new().fg(accent)),
+            ]),
+        });
+        let account = (self.account.as_ref()).map(|account| {
+            account
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        });
+        let note = match account {
+            Some(None) => Some("Asking ElevenLabs for your account's voices…".to_owned()),
+            Some(Some(Err(why))) => Some(why),
+            _ => None,
+        };
+        let why = self.sample.as_ref().and_then(Sample::why);
+        for note in note
+            .into_iter()
+            .chain(why.map(|why| format!("No sample: {why}")))
+        {
+            lines.extend(
+                wrap(&note, width)
+                    .into_iter()
+                    .map(|line| Line::styled(line, muted)),
+            );
+        }
+        let mut at = 0;
+        for (n, voice) in voices.iter().enumerate() {
+            if n == chosen {
+                at = lines.len();
+            }
+            let gender = match voice.gender {
+                'm' => "♂ ",
+                'f' => "♀ ",
+                _ => "  ",
+            };
+            let mark = if n == chosen { "› " } else { "  " };
+            let style = match n == chosen {
+                true => Style::new().add_modifier(Modifier::BOLD),
+                false => Style::new(),
+            };
+            let mut spans = vec![
+                Span::styled(mark, Style::new().fg(accent)),
+                Span::styled(gender, muted),
+                Span::raw(format!("{:<12}", voice.name)),
+                Span::styled(voice.sounds.clone(), muted),
+            ];
+            if voice.id == self.voice() {
+                spans.push(Span::styled("  ✓", Style::new().fg(RISE)));
+            }
+            lines.push(Line::from(spans).style(style));
+        }
+        in_sight(lines, at, room)
     }
 
     /// Keys while choosing: moving, keeping what's chosen, or going back.
     fn pick_key(&mut self, picking: Picking, key: KeyEvent) -> Cmd {
         let (setting, was) = self.listing.clone().unwrap_or_default();
         let choices = self.choices(&setting);
-        let (at, len) = match picking {
-            Picking::Choice(at) => (at, choices.len()),
-            Picking::Voice(at) => (at, VOICES.len()),
-        };
+        let Picking::Choice(at) = picking;
+        let len = choices.len();
         let last = len.saturating_sub(1);
+        // Among the voices, what's typed finds one, and Space plays its sample.
+        if setting == "voice" {
+            match key.code {
+                KeyCode::Char(' ') => {
+                    let voices = self.voices(false);
+                    let playing = self.sample.take().is_some();
+                    if let Some(voice) = voices.get(at)
+                        && !playing
+                        && let Some((key, _)) = crate::keys::voice()
+                    {
+                        let (id, url) = (voice.id.clone(), voice.sample.clone());
+                        self.sample = Some(Sample::play(key, id, url));
+                    }
+                    return Cmd::None;
+                }
+                KeyCode::Char(typed) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.search.push(typed);
+                    self.picking = Some(Picking::Choice(0));
+                    return Cmd::None;
+                }
+                KeyCode::Backspace => {
+                    self.search.pop();
+                    self.picking = Some(Picking::Choice(0));
+                    return Cmd::None;
+                }
+                KeyCode::Esc | KeyCode::Enter => self.sample = None,
+                _ => {}
+            }
+        }
         let to = match key.code {
             KeyCode::Up => at.saturating_sub(1),
             KeyCode::Down => (at + 1).min(last),
@@ -530,7 +717,6 @@ impl Kwami {
                 self.picking = None;
                 // Back to what it was.
                 match setting.as_str() {
-                    _ if !matches!(picking, Picking::Choice(_)) => {}
                     "template" => self.shown(),
                     _ => self.try_on(&setting, &was),
                 }
@@ -538,25 +724,24 @@ impl Kwami {
             }
             KeyCode::Enter if len > 0 => {
                 self.picking = None;
-                let said = match picking {
-                    Picking::Choice(at) => {
-                        let Some(choice) = choices.get(at) else {
-                            return Cmd::None;
-                        };
-                        if setting == "template" {
-                            self.settings.choose(Some(&choice.value));
-                            self.shown();
-                            format!("Kwami looks like {} now.", choice.label)
-                        } else {
-                            // Already tried on, which keeps it.
-                            format!("{} now.", choice.label)
-                        }
+                let Some(choice) = choices.get(at) else {
+                    return Cmd::None;
+                };
+                let said = match setting.as_str() {
+                    "template" => {
+                        self.settings.choose(Some(&choice.value));
+                        self.shown();
+                        format!("Kwami looks like {} now.", choice.label)
                     }
-                    Picking::Voice(at) => {
-                        let (name, id, _) = VOICES[at];
-                        self.settings.voice = Some(id.to_owned());
-                        format!("Kwami speaks as {name} now.")
+                    "voice" => {
+                        self.settings.voice = Some(choice.value.clone());
+                        format!(
+                            "Kwami speaks as {} now, from its next answer.",
+                            choice.label
+                        )
                     }
+                    // Already tried on, which keeps it.
+                    _ => format!("{} now.", choice.label),
                 };
                 return match face::keep(&self.settings) {
                     Ok(()) => Cmd::Say(said),
@@ -565,18 +750,21 @@ impl Kwami {
             }
             _ => return Cmd::None,
         };
-        self.picking = Some(match picking {
-            Picking::Choice(_) => {
-                // Tried on as the cursor comes to it.
-                if let Some(choice) = choices.get(to) {
-                    self.try_on(&setting, &choice.value);
-                }
-                Picking::Choice(to)
-            }
-            Picking::Voice(_) => Picking::Voice(to),
-        });
+        // Tried on as the cursor comes to it.
+        if let Some(choice) = choices.get(to) {
+            self.try_on(&setting, &choice.value);
+        }
+        self.picking = Some(Picking::Choice(to));
         Cmd::None
     }
+}
+
+/// `room` of `lines`, with line `at` in sight.
+fn in_sight(lines: Vec<Line<'static>>, at: usize, room: usize) -> Vec<Line<'static>> {
+    let from = (at + 1)
+        .saturating_sub(room / 2)
+        .min(lines.len().saturating_sub(room));
+    lines.into_iter().skip(from).take(room).collect()
 }
 
 /// Keeps `settings`, saying why not if it can't.
@@ -793,8 +981,10 @@ impl View for Kwami {
         }
         if self.input.text().is_empty() {
             let hint = match self.picking {
-                Some(Picking::Choice(_)) => "↑↓ try one · ↵ keep it · Esc back",
-                Some(Picking::Voice(_)) => "↑↓ choose a voice · ↵ keep it · Esc back",
+                Some(_) if self.listing.as_ref().is_some_and(|(key, _)| key == "voice") => {
+                    "Type to find · Space hear it · ↑↓ · ↵ keep it · Esc back"
+                }
+                Some(_) => "↑↓ try one · ↵ keep it · Esc back",
                 None if self.controls.as_ref().is_some_and(Panel::editing) => {
                     "↵ keep it · Esc back"
                 }
@@ -847,8 +1037,7 @@ impl View for Kwami {
                 return Cmd::None;
             }
             KeyCode::F(3) => {
-                let at = VOICES.iter().position(|(_, id, _)| *id == self.voice());
-                self.picking = Some(Picking::Voice(at.unwrap_or(0)));
+                self.open_list("voice".into());
                 return Cmd::None;
             }
             KeyCode::Enter => {

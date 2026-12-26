@@ -36,6 +36,8 @@ pub struct Settings {
     pub scene: Map<String, Value>,
     /// An ElevenLabs voice, else the key's, else the default.
     pub voice: Option<String>,
+    /// How it speaks and listens: what's changed of the Voice tab's settings.
+    pub speech: Map<String, Value>,
 }
 
 impl Default for Settings {
@@ -44,6 +46,7 @@ impl Default for Settings {
             avatar: "blob".into(),
             looks: Map::new(),
             scene: Map::new(),
+            speech: Map::new(),
             voice: None,
         }
     }
@@ -130,6 +133,7 @@ fn read(file: &Path) -> Settings {
         settings.choose(Some(&template));
     }
     settings.voice = word("voice").map(str::to_owned);
+    settings.speech = kept["speech"].as_object().cloned().unwrap_or_default();
     settings
 }
 
@@ -144,7 +148,7 @@ fn write(file: &Path, settings: &Settings) -> Result<(), String> {
     }
     let kept = json!({
         "avatar": settings.avatar, "looks": settings.looks, "scene": settings.scene,
-        "voice": settings.voice,
+        "voice": settings.voice, "speech": settings.speech,
     });
     fs::write(file, kept.to_string()).map_err(wrong)
 }
@@ -251,6 +255,10 @@ impl Schema {
                 Tab {
                     title: "Mouse".into(),
                     sections: controls::sections(&json["mouse"]),
+                },
+                Tab {
+                    title: "Voice".into(),
+                    sections: controls::sections(&crate::voice::tab()),
                 },
             ];
             (id, tabs)
@@ -630,6 +638,7 @@ mod tests {
             })
         );
         chosen.scene.insert("overlay".into(), json!("orbs"));
+        chosen.speech.insert("speed".into(), json!(1.1));
         write(&file, &chosen).unwrap();
         assert_eq!(read(&file), chosen);
         chosen.reset();
@@ -678,7 +687,7 @@ mod tests {
             blob.iter()
                 .map(|tab| tab.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Avatar", "Audio", "Scene", "Mouse"]
+            ["Avatar", "Audio", "Scene", "Mouse", "Voice"]
         );
         let titles: Vec<_> = blob[0].sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Look", "Skin"]);

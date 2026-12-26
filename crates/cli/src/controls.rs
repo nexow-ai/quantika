@@ -545,7 +545,10 @@ fn control(
             if !spans.is_empty() {
                 spans.push(Span::raw(" "));
             }
-            let label = option.map_or(now.to_owned(), |option| option.label.clone());
+            // One its owner lists but the schema doesn't: by the name the owner gives it.
+            let named = word(values, &format!("{}Label", field.key));
+            let named = if named.is_empty() { now } else { named };
+            let label = option.map_or(named.to_owned(), |option| option.label.clone());
             spans.push(Span::styled(format!("‹ {label} ›"), bold(Style::new())));
             if *listed && chosen {
                 spans.push(Span::styled("  ↵ all", Style::new().fg(MUTED)));
