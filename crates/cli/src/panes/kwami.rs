@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -15,6 +15,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph};
 use serde_json::{Map, Value, json};
 use unicode_width::UnicodeWidthChar;
 
+use super::browser::{CLICKS, NEAR, pointer};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View};
 use crate::blob::{Blob, Mood};
@@ -61,6 +62,11 @@ pub struct Kwami {
     /// The listed setting chosen for, and what it was.
     listing: Option<(String, String)>,
     blob: Blob,
+    /// Where its face is drawn, the last press on it, and a click's act waiting to see whether
+    /// another click makes it a double one.
+    stage: Rect,
+    press: Option<(Instant, MouseButton, (f64, f64), u32)>,
+    waiting: Option<(Instant, String, (f64, f64))>,
     pictures: Pictures,
     input: LineInput,
     /// How many lines it's scrolled up from the newest.
@@ -101,6 +107,9 @@ impl Kwami {
             picking: None,
             listing: None,
             blob: Blob::default(),
+            stage: Rect::default(),
+            press: None,
+            waiting: None,
             pictures: Pictures::default(),
             input: LineInput::default(),
             scroll: 0,
@@ -366,6 +375,69 @@ impl Kwami {
         }
     }
 
+    /// Where `mouse` is on the face's page, in its pixels: only over it, unless `clamp`.
+    fn on_stage(
+        &self,
+        mouse: MouseEvent,
+        pixels: Option<(u32, u32)>,
+        clamp: bool,
+    ) -> Option<(f64, f64)> {
+        let (width, height) = media::cell_size();
+        let (width, height) = (u32::from(width.max(1)), u32::from(height.max(1)));
+        let (x, y) = pixels.unwrap_or((
+            u32::from(mouse.column) * width + width / 2,
+            u32::from(mouse.row) * height + height / 2,
+        ));
+        let stage = self.stage;
+        let (left, top) = (u32::from(stage.x) * width, u32::from(stage.y) * height);
+        let (right, bottom) = (
+            left + u32::from(stage.width) * width,
+            top + u32::from(stage.height) * height,
+        );
+        let inside = (left..right).contains(&x) && (top..bottom).contains(&y);
+        if stage.is_empty() || !inside && !clamp {
+            return None;
+        }
+        let (x, y) = (x.clamp(left, right - 1), y.clamp(top, bottom - 1));
+        Some((f64::from(x - left), f64::from(y - top)))
+    }
+
+    /// Does what a click on the avatar asks.
+    fn act(&mut self, act: &str) {
+        let next = |all: Vec<Choice>, now: &str| {
+            let at = all.iter().position(|choice| choice.value == now);
+            let next = at.map_or(0, |at| (at + 1) % all.len().max(1));
+            all.get(next).map(|choice| choice.value.clone())
+        };
+        match act {
+            "talk" => self.brain.voice(),
+            "think" | "pulse" => {
+                if let Some(face) = &self.face {
+                    face.act(act);
+                }
+            }
+            "random" => {
+                if let Some(face) = &self.face {
+                    face.random(None);
+                }
+            }
+            "avatar" => {
+                if let Some(avatar) = next(self.choices("avatar"), &self.settings.avatar) {
+                    self.settings.avatar = avatar;
+                    self.shown();
+                }
+            }
+            "template" => {
+                let now = self.settings.template().unwrap_or_default();
+                if let Some(template) = next(self.choices("template"), &now) {
+                    self.settings.choose(Some(&template));
+                    self.shown();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn voice(&self) -> &str {
         self.settings.voice.as_deref().unwrap_or(VOICE)
     }
@@ -583,9 +655,11 @@ impl View for Kwami {
             self.face = None;
             self.faceless = Some(why);
         }
+        let mut acts = Vec::new();
         let drawn = match &mut self.face {
             Some(face) => {
                 face.draw(frame, whole, mood, level);
+                acts = face.acts();
                 let changes = face.changes();
                 if !changes.is_empty() {
                     // The scene's settings kept apart from the avatar's.
@@ -597,10 +671,19 @@ impl View for Kwami {
                     self.settings.edit(&own);
                     self.unkept = unkept(&self.settings);
                 }
+                // A click's own act, once no second click came.
+                if let Some((when, act, at)) = self.waiting.take() {
+                    match (when.elapsed() >= CLICKS, &self.face) {
+                        (true, Some(face)) => face.hit(at, act),
+                        (true, None) => {}
+                        (false, _) => self.waiting = Some((when, act, at)),
+                    }
+                }
                 self.face.as_ref().is_some_and(Face::ready)
             }
             None => false,
         };
+        self.stage = whole;
         if !drawn {
             let state = (0, format!("{}", (seconds * every).floor()));
             self.pictures.picture(frame, blob, state, |width, height| {
@@ -624,6 +707,10 @@ impl View for Kwami {
         let waiting = talk.busy && !matches!(talk.live.last(), Some(Said::Kwami(_)));
         let note = self.unkept.clone().or_else(|| talk.note.clone());
         drop(talk);
+        // What clicks on the avatar asked, once its talk isn't held: one asks it to talk.
+        for act in acts {
+            self.act(&act);
+        }
         // The conversation on a card, over glass in the Quantika window, with where to write
         // at its foot.
         theme::panel(chat);
@@ -795,6 +882,81 @@ impl View for Kwami {
             _ => {
                 self.input.edit_key(key);
             }
+        }
+        Cmd::None
+    }
+
+    /// The mouse over its face: passed to the page, which leans, looks, ripples and turns with it,
+    /// and a click on the avatar does what the Mouse tab says, here, so only the user's own click
+    /// opens the microphone.
+    fn on_mouse(&mut self, mouse: MouseEvent, shared: &mut Shared) -> Cmd {
+        let ends = matches!(mouse.kind, MouseEventKind::Up(_) | MouseEventKind::Drag(_));
+        let Some(at) = self.on_stage(mouse, shared.pointer, ends) else {
+            return Cmd::None;
+        };
+        let values = self.values().unwrap_or_default();
+        let Some(face) = self.face.as_ref().filter(|face| face.ready()) else {
+            return Cmd::None;
+        };
+        let word = |key: &str| {
+            values
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("none")
+                .to_owned()
+        };
+        let drag = values.get("drag").and_then(Value::as_bool).unwrap_or(true);
+        let left = Some(MouseButton::Left);
+        let near = |(x, y): (f64, f64)| (x - at.0).abs() <= NEAR && (y - at.1).abs() <= NEAR;
+        match mouse.kind {
+            MouseEventKind::Moved => face.mouse(pointer("mouseMoved", at, None, None, 0, 0)),
+            MouseEventKind::Down(button) => {
+                let clicks = match self.press {
+                    Some((when, before, from, clicks))
+                        if before == button && when.elapsed() < CLICKS && near(from) =>
+                    {
+                        clicks + 1
+                    }
+                    _ => 1,
+                };
+                self.press = Some((Instant::now(), button, at, clicks));
+                if button == MouseButton::Left && drag {
+                    face.mouse(pointer("mousePressed", at, left, left, clicks, 0));
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) if drag => {
+                face.mouse(pointer("mouseMoved", at, left, left, 0, 0));
+            }
+            MouseEventKind::Up(button) => {
+                let Some((_, _, from, clicks)) = self.press else {
+                    return Cmd::None;
+                };
+                if button == MouseButton::Left {
+                    // Not turning it, the press comes with the release: a ripple, never a drag.
+                    if !drag {
+                        face.mouse(pointer("mousePressed", at, left, left, clicks, 0));
+                    }
+                    face.mouse(pointer("mouseReleased", at, left, None, clicks, 0));
+                }
+                if !near(from) {
+                    return Cmd::None;
+                }
+                let (one, two) = match button {
+                    MouseButton::Left => ("clickLeft", "clickDouble"),
+                    MouseButton::Right => ("clickRight", "clickDoubleRight"),
+                    MouseButton::Middle => return Cmd::None,
+                };
+                let (single, double) = (word(one), word(two));
+                if clicks >= 2 && double != "none" {
+                    self.waiting = None;
+                    face.hit(at, double);
+                } else if double != "none" {
+                    self.waiting = (single != "none").then(|| (Instant::now(), single, at));
+                } else if single != "none" {
+                    face.hit(at, single);
+                }
+            }
+            _ => {}
         }
         Cmd::None
     }

@@ -7,12 +7,16 @@
 //   kwami.change(key, value) one setting; answers the settings it changed, with any it derives
 //   kwami.random(section)    a section's settings at random, or every one's with none; answers them
 //   kwami.palette(name, of)  the colours of a quick palette, for the section `of`; answers them
+//   kwami.hit(x, y)          whether the avatar's at that point of the page, for a click on it
+//   kwami.act(name)          a click's `think` or `pulse`
 //   kwami.set(mood, level)   idle, listening, thinking or speaking, and the voice's loudness, 0 to 1
 //   kwami.gpu()              what WebGL draws with, which says whether it's software
 //   kwami.seen()             that the pane is drawn: at least every second, or the face sleeps
 
+import { Raycaster, Vector2 } from 'three'
 import { Avatar, logger, setMaxFps } from 'kwami'
 import { AVATARS, PALETTES, TEMPLATES, defaults, fields, random } from './fields.js'
+import { MOUSE } from './mouse.js'
 import { SCENE } from './scene.js'
 
 /** LexDictum's lens for the blob: 40° from 14 away. The library's 100° from 6 is a fisheye that
@@ -111,7 +115,8 @@ function fit() {
 }
 addEventListener('resize', fit)
 
-const sceneFields = SCENE.flatMap((section) => section.fields)
+// The scene's and the mouse's: the same whichever avatar's shown, and kept together.
+const sceneFields = [...SCENE, ...MOUSE].flatMap((section) => section.fields)
 const sceneDefaults = Object.fromEntries(sceneFields.map((f) => [f.key, f.value]))
 /** What's behind it: the same whichever avatar's shown. */
 let scene = { ...sceneDefaults }
@@ -149,6 +154,7 @@ window.kwami = {
     avatars: Object.entries(AVATARS).map(([key, a]) => ({ id: key, name: a.name, avatar: plain(a.avatar), audio: plain(a.audio) })),
     templates: TEMPLATES.map(({ id, name, avatar, colors }) => ({ id, name, avatar, colors })),
     scene: plain(SCENE),
+    mouse: plain(MOUSE),
     palettes: Object.keys(PALETTES)
   }),
   look({ avatar: next = 'blob', template, edits = {}, scene: kept = {} } = {}) {
@@ -188,7 +194,7 @@ window.kwami = {
   },
   random(section) {
     // Everything is the avatar's: the scene's sections only one at a time.
-    const all = [...AVATARS[id].avatar, ...AVATARS[id].audio, ...(section ? SCENE : [])]
+    const all = [...AVATARS[id].avatar, ...AVATARS[id].audio, ...(section ? [...SCENE, ...MOUSE] : [])]
     const sections = all.filter((s) => !section || s.title === section)
     const changes = {}
     for (const s of sections) for (const f of s.fields) if (f.random !== false && ['range', 'toggle', 'choice', 'color'].includes(f.kind)) changes[f.key] = random(f)
@@ -207,6 +213,29 @@ window.kwami = {
     store(changes)
     apply(Object.keys(changes))
     return changes
+  },
+  /** Whether the avatar's at `(x, y)` on the page: the blob where its mesh is, the rest round the middle. */
+  hit(x, y) {
+    const blob = avatar.getBlob()
+    if (blob && id === 'blob') {
+      const ray = new Raycaster()
+      ray.setFromCamera(new Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), avatar.getScene().camera)
+      return ray.intersectObject(blob.getMesh()).length > 0
+    }
+    return Math.hypot(x - innerWidth / 2, y - innerHeight / 2) < 0.4 * Math.min(innerWidth, innerHeight)
+  },
+  /** A click's `think` (two seconds of it) or `pulse` (as if it spoke a word). */
+  act(name) {
+    if (name === 'pulse') shown = 1
+    if (name !== 'think') return
+    const blob = avatar.getBlob()
+    if (blob && id === 'blob') {
+      if (!blob.isThinking) blob.startThinking()
+      setTimeout(() => mood !== 'thinking' && blob.isThinking && blob.stopThinking(), 2000)
+    } else {
+      avatar.setState('thinking')
+      setTimeout(() => avatar.setState(mood), 2000)
+    }
   },
   set(nextMood, level) {
     target = Math.min(1, Math.max(0, Number(level) || 0))
