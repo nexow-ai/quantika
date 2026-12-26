@@ -4,6 +4,22 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.5...v0.44.0-dev.6) (2026-12-26)
+
+### Features
+
+* **cli:** the Account pane for accounts of virtual money ([b9a78f6](https://github.com/nexow-ai/quantika/commit/b9a78f6dcb092244a3dfa44491d33f7c00cd4878))
+* **kwami:** a Mouse tab: clicks, drag, touch ripples and pointer follow ([f80f9b5](https://github.com/nexow-ai/quantika/commit/f80f9b5b22c272ed8989fb8904f2b09500aa4140))
+* **run:** close a position by how it's held ([b71d6e0](https://github.com/nexow-ai/quantika/commit/b71d6e0eb696fafd2b5bec7af167fbef9fc4e5b8))
+
+### Bug Fixes
+
+* **broker:** fill an order on a shut market at the next session's price ([59dd2f3](https://github.com/nexow-ai/quantika/commit/59dd2f3af0b5350ff573d5a19f6237629c8f6899))
+
+### Documentation
+
+* the Account pane, the footer's account and how agents get to trade it ([a7eca07](https://github.com/nexow-ai/quantika/commit/a7eca078e5999bb41326d47a429a960ee03843a0))
+
 ## [0.44.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.4...v0.44.0-dev.5) (2026-12-26)
 
 ### Features
