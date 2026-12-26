@@ -432,7 +432,7 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
         }
     }
     let (was, is) = (&held.stands, &draft.stands);
-    if held.dealer.account.kind == AccountKind::Margin {
+    if held.dealer.account.kind != AccountKind::Cash {
         rows.push(money(format!("Margin used, {own}"), was.used, is.used, own));
     }
     rows.push(money(
@@ -534,10 +534,15 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
         }
         _ => {}
     }
-    if let Some(price) = close_out(after, world, product) {
+    let least = (held.challenge).map(|goes| goes.least(held.stands.equity));
+    if let Some(price) = close_out(after, world, product, least) {
         let market = product.underlying.as_ref().unwrap_or(&product.symbol);
         lines.push(format!(
-            "If {market} gets to {price}, your margin runs out and it's closed."
+            "If {market} gets to {price}, {}.",
+            match least {
+                Some(_) => "the challenge is lost",
+                None => "your margin runs out and it's closed",
+            }
         ));
     }
     if let Some((rate, hours)) = funding {

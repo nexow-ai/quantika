@@ -12,8 +12,32 @@ use crate::book::rounded;
 use crate::prices::point;
 use crate::{
     Account, AccountKind, Book, CURRENCIES, Day, Entry, Kind, Ledger, Look, Marks, Order, Product,
-    Result, Standing, Status, Store, What, Worst, amount_text, is_dollar_coin, margin, qty_text,
+    Result, Standing, Status, Store, Verdict, What, Worst, amount_text, is_dollar_coin, margin,
+    qty_text,
 };
+
+/// What a challenge has to make to be won, a part of what it began with, and what loses it: that
+/// much in a day, which starts at 00:00 UTC, or in all. What's open counts as it is now.
+pub const GOAL: f64 = 0.1;
+pub const MOST_IN_A_DAY: f64 = 0.05;
+pub const MOST_IN_ALL: f64 = 0.1;
+
+/// How a challenge goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Challenge {
+    /// What it has yet to make. With that made, it's won once nothing is held.
+    pub to_go: Money,
+    /// What it may lose yet, today and in all.
+    pub today: Money,
+    pub in_all: Money,
+}
+
+impl Challenge {
+    /// What the account that's worth `equity` now must stay over.
+    pub fn least(&self, equity: Money) -> Money {
+        equity - self.today.min(self.in_all)
+    }
+}
 
 /// What's the same for every account.
 #[derive(Clone, Debug, Default)]
@@ -146,12 +170,18 @@ impl Dealer {
         Ok(now)
     }
 
-    /// The nearest price at which the margin would run out if nothing else moved but what `product`
-    /// follows, and the market that price is of: an option's is what it's on.
+    /// The nearest price at which the margin would run out, or the account be worth no more than
+    /// `least`, if nothing else moved but what `product` follows, and the market that price is of:
+    /// an option's is what it's on.
     ///
     /// ponytail: between a hundredth of its price and ten times it. With options it's looked for in
     /// steps of 3%, which miss a gap narrower than that.
-    pub fn closes_at(&self, world: &World, product: i64) -> Option<(String, Price)> {
+    pub fn closes_at(
+        &self,
+        world: &World,
+        product: i64,
+        least: Option<Money>,
+    ) -> Option<(String, Price)> {
         let one = world.products.get(&product)?;
         let market = one.underlying.as_ref().unwrap_or(&one.symbol);
         let was = world.marks.0.get(market)?.look;
@@ -174,7 +204,10 @@ impl Dealer {
                 marks.put(&option.symbol, price);
             }
             let stands = margin::standing(currency, whole, &self.book, &world.products, &marks);
-            stands.is_ok_and(|now| now.level().is_some_and(|level| level < margin::CLOSE_OUT))
+            stands.is_ok_and(|now| {
+                let out = now.level().is_some_and(|level| level < margin::CLOSE_OUT);
+                out || least.is_some_and(|least| now.equity <= least)
+            })
         };
         // An answer pays a dollar at most.
         let most = match one.kind {
@@ -501,6 +534,9 @@ impl Dealer {
         amount: Money,
         now: Ts,
     ) -> Result<()> {
+        if self.account.kind == AccountKind::Challenge {
+            return Err("A challenge goes on with what it began with".into());
+        }
         let currency = self.account.currency.clone();
         if rounded(amount, &currency).is_zero() || amount.to_f64().abs() >= MOST {
             return Err("How much?".into());
@@ -798,10 +834,55 @@ impl Dealer {
         Ok(entries)
     }
 
+    /// How it goes by `ts`, if it's a challenge that stands so `now`.
+    pub fn challenge(&self, store: &Store, now: &Standing, ts: Ts) -> Result<Option<Challenge>> {
+        if self.account.kind != AccountKind::Challenge {
+            return Ok(None);
+        }
+        let began = now.paid_in;
+        let morning = store.worth_before(self.account.id, ts)?.unwrap_or(began);
+        Ok(Some(Challenge {
+            to_go: began * (1.0 + GOAL) - now.equity,
+            today: now.equity - (morning - began * MOST_IN_A_DAY),
+            in_all: now.equity - began * (1.0 - MOST_IN_ALL),
+        }))
+    }
+
+    /// Ends it if it's a challenge that's won or lost by `ts`: then all it has is closed, at the
+    /// last price where a market is shut.
+    pub(crate) fn judge(&mut self, store: &Store, world: &mut World, ts: Ts) -> Result<()> {
+        if self.account.kind != AccountKind::Challenge || self.account.ended.is_some() {
+            return Ok(());
+        }
+        // Some market's price may be still to come.
+        let Ok(now) = self.standing(world) else {
+            return Ok(());
+        };
+        let Some(goes) = self.challenge(store, &now, ts)? else {
+            return Ok(());
+        };
+        let held: Vec<i64> = self.book.positions().map(|(id, _)| id).collect();
+        let verdict = match () {
+            _ if goes.in_all <= Money::ZERO => Verdict::Lost,
+            _ if goes.today <= Money::ZERO => Verdict::LostInADay,
+            _ if goes.to_go <= Money::ZERO && held.is_empty() => Verdict::Won,
+            _ => return Ok(()),
+        };
+        for id in held {
+            self.close(store, world, id, "The challenge was lost", ts)?;
+        }
+        self.low = Some(self.low.map_or(now.equity, |low| low.min(now.equity)));
+        self.note_day(store, world, ts)?;
+        self.account.verdict = Some(verdict);
+        store.judge(self.account.id, verdict)?;
+        self.end(store, ts)
+    }
+
     /// Closes what lost it the most, then the next, for as long as it's worth less than half the
     /// margin it uses. With all of it closed and less than nothing left, the broker bears that,
     /// and the account ends.
     fn close_out(&mut self, store: &Store, world: &mut World, ts: Ts) -> Result<()> {
+        self.judge(store, world, ts)?;
         if self.account.ended.is_some() {
             return Ok(());
         }
@@ -1152,7 +1233,7 @@ impl Dealer {
     /// Pays and charges the interest of the night that ended at `midnight`, and what futures made
     /// by then, once. What expired that day is over.
     pub(crate) fn night(&mut self, store: &Store, world: &mut World, midnight: Ts) -> Result<()> {
-        if midnight <= self.account.night {
+        if midnight <= self.account.night || self.account.ended.is_some() {
             return Ok(());
         }
         if world.rates.is_empty() {
@@ -1168,12 +1249,16 @@ impl Dealer {
             self.post(store, &entry)?;
         }
         self.expire(store, world, midnight)?;
+        self.judge(store, world, midnight)?;
         self.account.night = midnight;
         store.save_night(self.account.id, midnight)
     }
 
     /// Notes what it's worth on the day of `ts`, if every price is there.
     pub(crate) fn note_day(&mut self, store: &Store, world: &World, ts: Ts) -> Result<()> {
+        if self.account.ended.is_some() {
+            return Ok(());
+        }
         let Ok(now) = self.standing(world) else {
             return Ok(());
         };

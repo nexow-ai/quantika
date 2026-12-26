@@ -563,7 +563,8 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
     let old = rusqlite::Connection::open(dir.join("accounts.db")).unwrap();
     old.execute_batch(
         "ALTER TABLE products DROP COLUMN size; ALTER TABLE products DROP COLUMN expires;
-         ALTER TABLE products DROP COLUMN underlying; PRAGMA user_version = 1;",
+         ALTER TABLE products DROP COLUMN underlying;
+         ALTER TABLE accounts DROP COLUMN verdict; PRAGMA user_version = 1;",
     )
     .unwrap();
     // Another window reads the same.

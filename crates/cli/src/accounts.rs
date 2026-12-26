@@ -11,8 +11,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use quantika_broker::{
-    Broker, Day, Dealer, Entry, Line, Look, Order, Product, Standing, Status, What, World,
+    Broker, Challenge, Day, Dealer, Entry, Line, Look, Order, Product, Standing, Status, What,
+    World,
 };
+use quantika_core::time::now;
 use quantika_core::{Price, Qty, Ts};
 use quantika_data::yahoo;
 use quantika_run::account;
@@ -73,8 +75,8 @@ pub struct Seen {
     pub held: Vec<Held>,
     /// Why anything isn't up to date.
     pub missing: Vec<String>,
-    /// Those that lost all they had since the last look, and are over.
-    pub lost: Vec<String>,
+    /// What there's to say of those that are over since the last look, but for their owner.
+    pub over: Vec<String>,
     /// Those that are over, the last to end first.
     pub past: Arc<Vec<Record>>,
 }
@@ -96,6 +98,7 @@ pub struct Held {
     pub entries: Entries,
     /// At what price of its market the margin runs out, by the product held.
     pub close_outs: HashMap<i64, String>,
+    pub challenge: Option<Challenge>,
 }
 
 type Entries = Arc<Vec<(i64, Entry)>>;
@@ -281,8 +284,13 @@ pub fn look(broker: &Broker, missing: &[String], read: &mut Read) -> Seen {
             };
             let last = had.last().map_or(0, |(id, _)| *id);
             let new = store.entries(account.id, last).unwrap_or_default();
-            if new.iter().any(|(_, entry)| entry.what == What::WriteOff) {
-                seen.lost.push(account.name);
+            let name = &account.name;
+            if let Some(verdict) = account.verdict {
+                seen.over
+                    .push(format!("{name}'s challenge is {}", verdict.text()));
+            } else if new.iter().any(|(_, entry)| entry.what == What::WriteOff) {
+                seen.over
+                    .push(format!("{name} lost all it had, and is over"));
             }
         }
         had.retain(|id, _| open.contains(id));
@@ -305,13 +313,17 @@ pub fn look(broker: &Broker, missing: &[String], read: &mut Read) -> Seen {
                 Arc::make_mut(entries).extend(new);
             }
             let world = broker.world();
+            let stands = dealer.standing(world)?;
+            let challenge = dealer.challenge(store, &stands, now())?;
+            let least = challenge.map(|goes| goes.least(stands.equity));
             let closes = |(id, _)| {
                 let product = world.products.get(&id)?;
-                Some((id, account::close_out(dealer, world, product)?))
+                Some((id, account::close_out(dealer, world, product, least)?))
             };
             Ok(Held {
                 close_outs: dealer.book.positions().filter_map(closes).collect(),
-                stands: dealer.standing(world)?,
+                challenge,
+                stands,
                 days: store.days(id)?,
                 orders: store.orders(id, true)?,
                 entries: entries.clone(),
@@ -389,8 +401,7 @@ pub fn news(had: &Seen, seen: &Seen) -> Vec<String> {
             ));
         }
     }
-    let lost = seen.lost.iter();
-    said.extend(lost.map(|name| format!("{name} lost all it had, and is over")));
+    said.extend(seen.over.iter().cloned());
     said
 }
 

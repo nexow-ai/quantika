@@ -270,7 +270,11 @@ impl Form {
             Field::text("Name", Part::Name, "what to call it"),
             Field::choice("Currency", Part::Option("--currency"), CURRENCIES.to_vec()),
             Field::text("Starting cash", Part::Option("--cash"), "100000"),
-            Field::choice("Kind", Part::Option("--kind"), vec!["margin", "cash"]),
+            Field::choice(
+                "Kind",
+                Part::Option("--kind"),
+                vec!["margin", "cash", "challenge"],
+            ),
         ];
         fields[0].set(&name.unwrap_or_default());
         fields[1].set(home);
@@ -691,7 +695,8 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
         if field.part == Part::Option("--kind") {
             let about = match field.value() {
                 "margin" => "Borrows to buy more, sells short and trades CFDs and currencies",
-                _ => "Pays in full for what it buys, and never owes",
+                "cash" => "Pays in full for what it buys, and never owes",
+                _ => "Win by making 10%. Losing 5% in a day, or 10% in all, ends it",
             };
             under(about.to_owned(), muted);
         }

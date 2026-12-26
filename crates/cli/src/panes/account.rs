@@ -7,16 +7,16 @@ use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
-    self as broker, AccountKind, CLOSE_OUT, Day, Entry, Kind, Ledger, Order, Product, Status, What,
-    World, amount_text, places, price_text, qty_text, rate_symbol,
+    self as broker, AccountKind, CLOSE_OUT, Day, Entry, Kind, Ledger, Order, Product, Status,
+    Verdict, What, World, amount_text, places, price_text, qty_text, rate_symbol,
 };
 use quantika_core::time::{DAY, civil_from_days, fmt_date, fmt_rfc3339, fmt_ts, now};
 use quantika_core::{Interval, Money, Price, Qty, Side, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::format_price;
 use quantika_run::account::{
-    Moved, ahead_text, entry_text, exit, expires_soon, gain, moves, order_text, part, percent,
-    signed, today, waits_for,
+    Moved, ahead_text, challenge_text, entry_text, exit, expires_soon, gain, moves, order_text,
+    part, percent, signed, today, waits_for,
 };
 use quantika_run::performance::{INDEX, Performance, Record, level, performance};
 use ratatui::Frame;
@@ -773,8 +773,19 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
         ]));
     }
 
+    if let Some(goes) = &held.challenge {
+        // It's near its end with a fifth of a day's loss left.
+        let near = goes.today.min(goes.in_all) < stands.paid_in * 0.01;
+        let style = if near { Style::new().fg(FALL) } else { bold };
+        let text = challenge_text(goes, stands.paid_in);
+        worth.push(Line::from(vec![
+            label("Challenge"),
+            Span::styled(text, style),
+        ]));
+    }
+
     let mut margin = Vec::new();
-    if account.kind == AccountKind::Margin {
+    if account.kind != AccountKind::Cash {
         let part = match stands.equity > Money::ZERO {
             true => stands.used.to_f64() / stands.equity.to_f64(),
             false => 1.0,
@@ -1231,6 +1242,11 @@ fn records_table(all: &[(Record, Performance)]) -> Table {
             Cell::from(Line::from(vec![
                 account.name.clone().into(),
                 Span::styled(format!("  {}", account.currency), Style::new().fg(MUTED)),
+                match account.verdict {
+                    Some(Verdict::Won) => Span::styled("  challenge won", color(1.0)),
+                    Some(_) => Span::styled("  challenge lost", color(-1.0)),
+                    None => Span::default(),
+                },
             ])),
             right(fmt_date(account.opened)),
             right(account.ended.map_or("open".to_owned(), fmt_date)),
