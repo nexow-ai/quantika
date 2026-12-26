@@ -1233,8 +1233,11 @@ fn the_mouse_picks_drags_and_clicks() {
     // A card of the grid, a quote, then an action of the chart's row.
     tui.sees(GRID).click("Live prices").loses(GRID);
     tui.sees("6,912.40").click("BTC ");
-    tui.sees("BTC-USD · 1d · 299.00").sees("c Line");
-    tui.click("c Line").sees("c Candles");
+    tui.sees("BTC-USD · 1d · 299.00").sees("c Style");
+    tui.click("c Style")
+        .sees("BTC-USD · 1d · hollow candles · 299.00");
+    tui.click("g Log scale")
+        .sees("BTC-USD · 1d · hollow candles · log · 299.00");
     // The border between them, dragged to the left.
     tui.pane_at("2 BTC-USD 1d", (80, 0));
     tui.drag((80, 12), (60, 14))

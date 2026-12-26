@@ -28,13 +28,13 @@ fn candles_rise_and_fall_where_their_prices_are() {
     let bars = [bar(10.0, 20.0), bar(20.0, 10.0)];
     let plot = Plot {
         bars: &bars,
-        candles: true,
+        shape: Shape::Candles,
         overlay: &[],
         cursor: None,
         marks: &[],
         levels: &[],
         room: 0,
-        range: (10.0, 20.0),
+        axis: Axis::new((10.0, 20.0), false),
     };
     let image = render(&plot, 100, 100).unwrap();
     assert_eq!((image.width(), image.height()), (100, 100));
@@ -89,13 +89,13 @@ fn an_indicator_s_line_is_drawn_at_its_values() {
     let bars = [bar(10.0, 20.0), bar(20.0, 10.0)];
     let plot = Plot {
         bars: &bars,
-        candles: true,
+        shape: Shape::Candles,
         overlay: &[12.0, 12.0],
         cursor: None,
         marks: &[],
         levels: &[],
         room: 0,
-        range: (10.0, 20.0),
+        axis: Axis::new((10.0, 20.0), false),
     };
     let image = render(&plot, 100, 100).unwrap();
     let row = (prices_height(100) * 0.8) as u32;
@@ -128,10 +128,10 @@ fn bars_still_to_come_leave_their_room_empty_and_fills_are_marked_on_theirs() {
     };
     let plot = Plot {
         bars: &[bar(10.0, 20.0), bar(20.0, 10.0)],
-        candles: true,
+        shape: Shape::Candles,
         overlay: &[],
         cursor: None,
-        range: (10.0, 20.0),
+        axis: Axis::new((10.0, 20.0), false),
         marks: &[buy],
         levels: &[],
         room: 4,
@@ -167,4 +167,79 @@ fn a_chart_reaches_the_prices_that_are_near_it() {
     );
     let (low, high) = reach(&[60.0]);
     assert!(low < 60.0 && low > 50.0 && high == 200.0, "{low} {high}");
+}
+
+#[test]
+fn a_log_scale_puts_each_doubling_as_far_up_and_needs_prices_over_zero() {
+    let log = Axis::new((1.0, 100.0), true);
+    assert!(
+        (log.down(10.0) - 0.5).abs() < 1e-12,
+        "10 halfway from 1 to 100"
+    );
+    assert!((log.price(0.5) - 10.0).abs() < 1e-9);
+    let linear = Axis::new((1.0, 100.0), false);
+    assert!((linear.down(50.5) - 0.5).abs() < 1e-12);
+    assert_eq!(Axis::new((-1.0, 1.0), true), Axis::new((-1.0, 1.0), false));
+}
+
+#[test]
+fn heikin_ashi_bars_close_at_the_average_and_open_halfway_through_the_one_before() {
+    let price = Price::from_f64;
+    let bars = [
+        Bar {
+            open: price(10.0),
+            high: price(14.0),
+            low: price(8.0),
+            close: price(12.0),
+            ..bar(0.0, 0.0)
+        },
+        bar(12.0, 16.0),
+    ];
+    let smooth = heikin_ashi(&bars);
+    let [first, second] = [&smooth[0], &smooth[1]];
+    assert_eq!((first.open, first.close), (price(11.0), price(11.0)));
+    assert_eq!((second.open, second.close), (price(11.0), price(14.0)));
+    // Its low reaches its open, under the bar's.
+    assert_eq!((second.low, second.high), (price(11.0), price(16.0)));
+}
+
+#[test]
+fn each_shape_draws_its_own_way() {
+    // Up from 10 to 20, then down: the first candle's middle, at 15, at a quarter across.
+    let bars = [bar(10.0, 20.0), bar(20.0, 10.0)];
+    let draw = |shape| {
+        let plot = Plot {
+            bars: &bars,
+            shape,
+            overlay: &[],
+            cursor: None,
+            marks: &[],
+            levels: &[],
+            room: 0,
+            axis: Axis::new((10.0, 20.0), false),
+        };
+        render(&plot, 100, 100).unwrap()
+    };
+    let middle = (prices_height(100) / 2.0) as u32;
+    let alpha = |image: &RgbaImage, x, y| image.get_pixel(x, y).0[3];
+    assert_eq!(at(&draw(Shape::Candles), 25, middle), theme::pixel(RISE));
+    let hollow = draw(Shape::Hollow);
+    assert_eq!(alpha(&hollow, 25, middle), 0, "a rise is hollow");
+    assert_eq!(
+        at(&hollow, 75, middle),
+        theme::pixel(FALL),
+        "a fall is filled"
+    );
+    // Bars: the line from low to high, and nothing where a body would be.
+    let ohlc = draw(Shape::Bars);
+    assert_eq!(at(&ohlc, 25, middle), theme::pixel(RISE));
+    assert_eq!(alpha(&ohlc, 20, middle), 0);
+    // Under the line, an area only has its faint fill.
+    let under = (prices_height(100) * 0.9) as u32;
+    assert_eq!(alpha(&draw(Shape::Line), 50, under), 0);
+    assert!((1..100).contains(&alpha(&draw(Shape::Area), 50, under)));
+    for shape in Shape::ALL {
+        assert_eq!(Shape::named(shape.name()), Some(shape));
+    }
+    assert_eq!(Shape::Area.next(), Shape::Candles);
 }

@@ -2761,7 +2761,7 @@ impl App {
                 let mut chart = json!({"pane": "chart", "symbol": symbol});
                 if weekly {
                     // A value a bar: a candle of it is a dash.
-                    chart["candles"] = json!(false);
+                    chart["style"] = json!("area");
                 }
                 if let Some(timeframe) = timeframe {
                     chart["timeframe"] = json!(panes::TIMEFRAMES[timeframe].0);

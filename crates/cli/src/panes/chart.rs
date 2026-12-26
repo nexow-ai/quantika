@@ -1,4 +1,4 @@
-//! A chart: one symbol at a timeframe of the row above it, as candles or a line.
+//! A chart: one symbol at a timeframe of the row above it, as candles, bars or a line.
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::num::compact;
@@ -18,7 +18,7 @@ use super::account::{color, qty_signed};
 use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
-use crate::chart::{self, Mark, Plot};
+use crate::chart::{self, Axis, Mark, Plot, Shape};
 use crate::media;
 use crate::theme::{self, MUTED};
 use crate::ui::{self, TabHits, tab_line};
@@ -78,6 +78,7 @@ impl Window {
         self.end = self.end.min(len - count);
         true
     }
+
 }
 
 #[derive(Default)]
@@ -85,7 +86,8 @@ pub struct Chart {
     /// As the command line names it: `SPY`, `binance:BTCUSDT`. Empty before one is picked.
     symbol: String,
     pub timeframe: usize,
-    candles: bool,
+    shape: Shape,
+    log: bool,
     /// The period of the low-pass filter over its closes, if it has one.
     lowpass: Option<usize>,
     window: Window,
@@ -107,7 +109,14 @@ impl Chart {
         Chart {
             symbol: saved["symbol"].as_str().unwrap_or_default().to_owned(),
             timeframe,
-            candles: saved["candles"].as_bool().unwrap_or(true),
+            // Before shapes, a chart was candles or a line with its area.
+            shape: (saved["style"].as_str().and_then(Shape::named)).unwrap_or(
+                match saved["candles"].as_bool() {
+                    Some(false) => Shape::Area,
+                    _ => Shape::Candles,
+                },
+            ),
+            log: saved["log"].as_bool().unwrap_or(false),
             lowpass: (saved["lowpass"].as_u64()).and_then(|n| usize::try_from(n).ok()),
             ..Chart::default()
         }
@@ -150,25 +159,14 @@ impl View for Chart {
 
     fn actions(&self) -> &'static [Action] {
         use KeyCode::{Char, Enter};
-        match (self.symbol.is_empty(), self.candles) {
-            (true, _) => &[("↵ Symbol", Enter)],
-            (false, true) => &[
+        match self.symbol.is_empty() {
+            true => &[("↵ Symbol", Enter)],
+            false => &[
                 ("b Buy or sell", Char('b')),
                 ("[ Shorter", Char('[')),
                 ("] Longer", Char(']')),
-                ("c Line", Char('c')),
-                ("l Low-pass", Char('l')),
-                ("+ Zoom in", Char('+')),
-                ("- Zoom out", Char('-')),
-                ("r Refresh", Char('r')),
-                ("! Alert", Char('!')),
-                ("↵ Symbol", Enter),
-            ],
-            (false, false) => &[
-                ("b Buy or sell", Char('b')),
-                ("[ Shorter", Char('[')),
-                ("] Longer", Char(']')),
-                ("c Candles", Char('c')),
+                ("c Style", Char('c')),
+                ("g Log scale", Char('g')),
                 ("l Low-pass", Char('l')),
                 ("+ Zoom in", Char('+')),
                 ("- Zoom out", Char('-')),
@@ -186,7 +184,8 @@ impl View for Chart {
         }
     }
 
-    /// `[`/`]` change its timeframe, `c` its kind, `l` asks for its low-pass filter's period,
+    /// `[`/`]` change its timeframe, `c` its [`Shape`], `g` its scale, `l` asks for its low-pass
+    /// filter's period,
     /// `r` fetches it again and Enter asks for another symbol; ←/→ move its cursor (Esc hides
     /// it), `+`/`-` zoom, PgUp/PgDn scroll and Home/End go to its oldest and newest bars.
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
@@ -196,7 +195,8 @@ impl View for Chart {
             code if self.window.on_key(code, self.size.0, self.size.1) => {}
             KeyCode::Char('[') => self.set_timeframe(self.timeframe.saturating_sub(1)),
             KeyCode::Char(']') => self.set_timeframe(self.timeframe + 1),
-            KeyCode::Char('c') => self.candles = !self.candles,
+            KeyCode::Char('c') => self.shape = self.shape.next(),
+            KeyCode::Char('g') => self.log = !self.log,
             KeyCode::Char('l') => return Cmd::AskLowPass(self.lowpass),
             KeyCode::Char('!') => return Cmd::AskAlert(Some(self.symbol.clone())),
             KeyCode::Char('b') => return Cmd::Order,
@@ -240,7 +240,8 @@ impl View for Chart {
         json!({
             "symbol": self.symbol,
             "timeframe": TIMEFRAMES[self.timeframe].0,
-            "candles": self.candles,
+            "style": self.shape.name(),
+            "log": self.log,
             "lowpass": self.lowpass,
         })
     }
@@ -261,7 +262,7 @@ impl View for Chart {
             );
         }
         let (symbol, timeframe) = (self.symbol.as_str(), self.timeframe);
-        let (candles, lowpass, window) = (self.candles, self.lowpass, self.window);
+        let (shape, log, lowpass, window) = (self.shape, self.log, self.lowpass, self.window);
         let [frames, heading, info, plot, times] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
@@ -297,9 +298,9 @@ impl View for Chart {
         let price = |value: f64| format_price(value, decimals);
         // Room on the right for the widest price.
         let (low, high) = chart::range(&bars);
-        let axis = (price(high).len().max(price(low).len()) + 1) as u16;
+        let wide = (price(high).len().max(price(low).len()) + 1) as u16;
         let picture = Rect {
-            width: plot.width.saturating_sub(axis),
+            width: plot.width.saturating_sub(wide),
             ..plot
         };
         let columns = usize::from(picture.width);
@@ -329,9 +330,19 @@ impl View for Chart {
         };
 
         let arrow = if change >= 0.0 { "▲" } else { "▼" };
+        // Its shape, but for candles, and its scale, but for linear.
+        let shown_as = [
+            (shape != Shape::Candles).then(|| shape.title()),
+            log.then_some("log"),
+        ];
+        let shown_as: String = shown_as
+            .iter()
+            .flatten()
+            .map(|it| format!("{it} · "))
+            .collect();
         let mut title = vec![
             Span::raw(format!(
-                "{symbol} · {name} · {} ",
+                "{symbol} · {name} · {shown_as}{} ",
                 price(last.close.to_f64())
             )),
             Span::styled(
@@ -395,7 +406,15 @@ impl View for Chart {
         frame.render_widget(Paragraph::new(Line::from(values)), info);
 
         // The picture, drawn again only when what it shows changed.
-        let range = chart::reach(chart::range(shown), &mine.levels);
+        let smooth;
+        let painted: &[Bar] = match shape {
+            Shape::HeikinAshi => {
+                smooth = chart::heikin_ashi(&bars);
+                &smooth[start..start + count]
+            }
+            _ => shown,
+        };
+        let axis = Axis::new(chart::reach(chart::range(painted), &mine.levels), log);
         let after = bars.get(start + count).map_or(Ts::MAX, |bar| bar.ts);
         let marks: Vec<Mark> = (mine.fills.iter())
             .filter(|(ts, ..)| (first.ts..after).contains(ts))
@@ -406,16 +425,16 @@ impl View for Chart {
             })
             .collect();
         let drawn = format!(
-            "chart {key:?} {candles} {lowpass:?} {last:?} {start} {count} {cursor:?} {:?} {}",
+            "chart {key:?} {shape:?} {log} {lowpass:?} {last:?} {start} {count} {cursor:?} {:?} {}",
             mine.levels,
             marks.len()
         );
         let candles = Plot {
-            bars: shown,
-            candles,
+            bars: painted,
+            shape,
             overlay: filtered.get(start..start + count).unwrap_or_default(),
             cursor: cursor.map(|at| at - start),
-            range,
+            axis,
             marks: &marks,
             levels: &mine.levels,
             room: 0,
@@ -426,9 +445,9 @@ impl View for Chart {
         (self.pictures).picture(frame, picture, (0, drawn), render);
         self.plot = Some((picture, start, count));
         let last = (last.close.to_f64(), ui::direction_color(change));
-        draw_prices(frame, (picture, axis), (range, pixels.1), last, &price);
+        draw_prices(frame, (picture, wide), (axis, pixels.1), last, &price);
         for &level in &mine.levels {
-            draw_price(frame, (picture, axis), (range, pixels.1), level, &price);
+            draw_price(frame, (picture, wide), (axis, pixels.1), level, &price);
         }
         // The crosshair, and its price and time on the axes.
         let crossed = pointer.zip(hovered).map(|((_, y), at)| {
@@ -437,12 +456,11 @@ impl View for Chart {
             theme::line(MUTED, [corner.0, corner.1 + y, pixels.0, 1]);
             let prices = f64::from(chart::prices_height(pixels.1));
             if f64::from(y) < prices {
-                let (low, high) = range;
-                let value = high - f64::from(y) / prices * (high - low);
+                let value = axis.price(f64::from(y) / prices);
                 draw_price(
                     frame,
-                    (picture, axis),
-                    (range, pixels.1),
+                    (picture, wide),
+                    (axis, pixels.1),
                     (value, MUTED),
                     &price,
                 );
@@ -470,23 +488,23 @@ impl View for Chart {
     }
 }
 
-/// Prices down the right of `picture`, `axis` columns wide, on every few rows of the prices'
-/// part of its `pixels`, and the last one in its color.
+/// Prices down the right of `picture`, `wide` columns wide, by `axis`, on every few rows of the
+/// prices' part of its `pixels`, and the last one in its color.
 pub(super) fn draw_prices(
     frame: &mut Frame,
-    (picture, axis): (Rect, u16),
-    ((low, high), pixels): ((f64, f64), u32),
+    (picture, wide): (Rect, u16),
+    (axis, pixels): (Axis, u32),
     last: (f64, Color),
     price: &dyn Fn(f64) -> String,
 ) {
     let tall = rows(pixels);
     for row in (0..tall as u16).step_by(usize::from((tall as u16 / 5).max(2))) {
-        let value = high - (f64::from(row) + 0.5) / tall * (high - low);
+        let value = axis.price((f64::from(row) + 0.5) / tall);
         let label = Paragraph::new(price(value)).style(Style::new().fg(MUTED));
-        let at = Rect::new(picture.right(), picture.y + row, axis, 1);
+        let at = Rect::new(picture.right(), picture.y + row, wide, 1);
         frame.render_widget(label.right_aligned(), at);
     }
-    draw_price(frame, (picture, axis), ((low, high), pixels), last, price);
+    draw_price(frame, (picture, wide), (axis, pixels), last, price);
 }
 
 /// How many rows tall the prices are in a picture `pixels` tall.
@@ -498,15 +516,15 @@ fn rows(pixels: u32) -> f64 {
 /// The price `value` on its row of what [`draw_prices`] draws, in black on its color.
 pub(super) fn draw_price(
     frame: &mut Frame,
-    (picture, axis): (Rect, u16),
-    ((low, high), pixels): ((f64, f64), u32),
+    (picture, wide): (Rect, u16),
+    (axis, pixels): (Axis, u32),
     (value, color): (f64, Color),
     price: &dyn Fn(f64) -> String,
 ) {
-    let row = ((high - value) / (high - low) * rows(pixels)) as u16;
-    if row < picture.height && (low..=high).contains(&value) {
+    let row = (axis.down(value) * rows(pixels)) as u16;
+    if row < picture.height && (axis.low..=axis.high).contains(&value) {
         let label = Paragraph::new(price(value)).style(Style::new().fg(Color::Black).bg(color));
-        let at = Rect::new(picture.right(), picture.y + row, axis, 1);
+        let at = Rect::new(picture.right(), picture.y + row, wide, 1);
         frame.render_widget(label.right_aligned(), at);
     }
 }
@@ -581,4 +599,5 @@ mod tests {
         assert_eq!(view.cursor, None);
         assert!(!Window::default().on_key(Char('+'), 0, 40), "no bars yet");
     }
+
 }

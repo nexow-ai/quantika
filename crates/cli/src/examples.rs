@@ -47,7 +47,8 @@ fn markets(category: &str, region: &str, view: &str) -> Value {
 }
 
 fn chart(symbol: &str, timeframe: &str, candles: bool) -> Value {
-    json!({"pane": "chart", "symbol": symbol, "timeframe": timeframe, "candles": candles})
+    let style = if candles { "candles" } else { "area" };
+    json!({"pane": "chart", "symbol": symbol, "timeframe": timeframe, "style": style})
 }
 
 fn pane(kind: &str, state: Value) -> Value {
