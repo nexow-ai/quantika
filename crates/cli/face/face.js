@@ -2,17 +2,18 @@
 // the pane shows Chrome's frames. quantika-cli drives it through window.kwami (see face.rs):
 //
 //   kwami.schema()           every avatar's settings, the templates and the quick palettes
-//   kwami.look(look)         {avatar, template, edits}: that avatar, as the template with the edits
+//   kwami.look(look)         {avatar, template, edits, scene}: that avatar, as the template with the edits
 //                            over it; answers every setting's value
 //   kwami.change(key, value) one setting; answers the settings it changed, with any it derives
 //   kwami.random(section)    a section's settings at random, or every one's with none; answers them
-//   kwami.palette(name)      the colours of a quick palette; answers them
+//   kwami.palette(name, of)  the colours of a quick palette, for the section `of`; answers them
 //   kwami.set(mood, level)   idle, listening, thinking or speaking, and the voice's loudness, 0 to 1
 //   kwami.gpu()              what WebGL draws with, which says whether it's software
 //   kwami.seen()             that the pane is drawn: at least every second, or the face sleeps
 
 import { Avatar, logger, setMaxFps } from 'kwami'
 import { AVATARS, PALETTES, TEMPLATES, defaults, fields, random } from './fields.js'
+import { SCENE } from './scene.js'
 
 /** LexDictum's lens for the blob: 40° from 14 away. The library's 100° from 6 is a fisheye that
  *  flattens it; the other avatars are made for that one, the particle face's points sized by it. */
@@ -110,22 +111,35 @@ function fit() {
 }
 addEventListener('resize', fit)
 
-/** Runs the setters of `keys`, each once. */
+const sceneFields = SCENE.flatMap((section) => section.fields)
+const sceneDefaults = Object.fromEntries(sceneFields.map((f) => [f.key, f.value]))
+/** What's behind it: the same whichever avatar's shown. */
+let scene = { ...sceneDefaults }
+const isScene = (key) => key in sceneDefaults
+
+/** Runs the setters of `keys`, each once: the avatar's on its renderer, the scene's on the avatar. */
 function apply(keys) {
-  const r = drawn()
-  if (!r) return
-  const setters = new Set(fields(id).filter((f) => keys.includes(f.key) && f.set).map((f) => f.set))
-  for (const set of setters) {
-    try {
-      set(r, values)
-    } catch (error) {
-      console.warn('kwami: a setting failed', error)
+  const run = (all, target, of) => {
+    const setters = new Set(all.filter((f) => keys.includes(f.key) && f.set).map((f) => f.set))
+    for (const set of setters) {
+      try {
+        set(target, of)
+      } catch (error) {
+        console.warn('kwami: a setting failed', error)
+      }
     }
   }
+  const r = drawn()
+  if (r) run(fields(id), r, values)
+  run(sceneFields, avatar, scene)
   fit()
 }
 
-const field = (key) => fields(id).find((f) => f.key === key)
+const field = (key) => fields(id).find((f) => f.key === key) ?? sceneFields.find((f) => f.key === key)
+/** Keeps `changes`, each with the avatar's settings or the scene's. */
+const store = (changes) => {
+  for (const [key, value] of Object.entries(changes)) (isScene(key) ? scene : values)[key] = value
+}
 const round = (f, v) => (f.kind === 'range' ? Math.min(f.max, Math.max(f.min, Number(v))) : v)
 /** The schema as quantika-cli reads it: without the setters. */
 const plain = (sections) => sections.map(({ title, palettes, fields }) => ({ title, palettes: !!palettes, fields: fields.map(({ set, derive, ...f }) => f) }))
@@ -134,11 +148,13 @@ window.kwami = {
   schema: () => ({
     avatars: Object.entries(AVATARS).map(([key, a]) => ({ id: key, name: a.name, avatar: plain(a.avatar), audio: plain(a.audio) })),
     templates: TEMPLATES.map(({ id, name, avatar, colors }) => ({ id, name, avatar, colors })),
+    scene: plain(SCENE),
     palettes: Object.keys(PALETTES)
   }),
-  look({ avatar: next = 'blob', template, edits = {} } = {}) {
+  look({ avatar: next = 'blob', template, edits = {}, scene: kept = {} } = {}) {
     if (!AVATARS[next]) return null
-    if (next !== id) {
+    const switched = next !== id
+    if (switched) {
       // Before the renderer's made: some keep where the camera is.
       const { fov, distance } = next === 'blob' ? CAMERA : LIBRARY
       const camera = avatar.getScene().camera
@@ -153,34 +169,42 @@ window.kwami = {
     }
     const base = TEMPLATES.find((t) => t.id === template && t.avatar === id)?.values ?? {}
     values = { ...defaults(id), ...base, ...edits }
-    apply(Object.keys(values))
-    return values
+    // The scene's settings that changed, or all of them with a new renderer.
+    const before = scene
+    scene = { ...sceneDefaults, ...kept }
+    const moved = Object.keys(scene).filter((key) => switched || scene[key] !== before[key])
+    apply([...Object.keys(values), ...moved])
+    return { ...values, ...scene }
   },
   change(key, value) {
     const f = field(key)
     if (!f) return {}
     const changes = { [key]: round(f, value) }
-    Object.assign(values, changes)
+    store(changes)
     if (f.derive) Object.assign(changes, f.derive(values, drawn()))
-    Object.assign(values, changes)
+    store(changes)
     apply(Object.keys(changes))
     return changes
   },
   random(section) {
-    const sections = [...AVATARS[id].avatar, ...AVATARS[id].audio].filter((s) => !section || s.title === section)
+    // Everything is the avatar's: the scene's sections only one at a time.
+    const all = [...AVATARS[id].avatar, ...AVATARS[id].audio, ...(section ? SCENE : [])]
+    const sections = all.filter((s) => !section || s.title === section)
     const changes = {}
-    for (const s of sections) for (const f of s.fields) if (f.random !== false && f.kind !== 'text') changes[f.key] = random(f)
-    Object.assign(values, changes)
+    for (const s of sections) for (const f of s.fields) if (f.random !== false && ['range', 'toggle', 'choice', 'color'].includes(f.kind)) changes[f.key] = random(f)
+    store(changes)
     apply(Object.keys(changes))
     return changes
   },
-  palette(name) {
+  palette(name, section) {
     const make = PALETTES[name]
     if (!make) return {}
-    const [a, b, c] = make()
-    const keys = { blob: ['colorX', 'colorY', 'colorZ'], eleven: ['darker', 'lighter'], jarvis: ['primary', 'secondary', 'accent'] }[id] ?? []
-    const changes = Object.fromEntries(keys.map((key, i) => [key, [a, b, c][i]]))
-    Object.assign(values, changes)
+    const colors = make()
+    const sets = section === 'Overlay'
+      ? [['stop1', 'stop2', 'stop3'], ['orb1Color', 'orb2Color', 'orb3Color'], ['solidColor']]
+      : [{ blob: ['colorX', 'colorY', 'colorZ'], eleven: ['darker', 'lighter'], jarvis: ['primary', 'secondary', 'accent'] }[id] ?? []]
+    const changes = Object.fromEntries(sets.flatMap((keys) => keys.map((key, i) => [key, colors[i]])))
+    store(changes)
     apply(Object.keys(changes))
     return changes
   },

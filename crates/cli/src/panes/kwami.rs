@@ -18,7 +18,7 @@ use unicode_width::UnicodeWidthChar;
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View};
 use crate::blob::{Blob, Mood};
-use crate::controls::{Asked, Panel, hex};
+use crate::controls::{Asked, Choice, Kind, Panel, hex};
 use crate::face::{self, Face, Schema, Settings};
 use crate::kwami::{self, Said};
 use crate::media;
@@ -42,7 +42,8 @@ const ACTIONS: &[Action] = &[
 /// A list chosen from in place of the conversation, and where in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Picking {
-    Template(usize),
+    /// One of a listed setting's choices, the setting's key and value before kept apart.
+    Choice(usize),
     Voice(usize),
 }
 
@@ -57,6 +58,8 @@ pub struct Kwami {
     controls: Option<Panel>,
     unkept: Option<String>,
     picking: Option<Picking>,
+    /// The listed setting chosen for, and what it was.
+    listing: Option<(String, String)>,
     blob: Blob,
     pictures: Pictures,
     input: LineInput,
@@ -96,6 +99,7 @@ impl Kwami {
             controls: None,
             unkept: None,
             picking: None,
+            listing: None,
             blob: Blob::default(),
             pictures: Pictures::default(),
             input: LineInput::default(),
@@ -302,21 +306,63 @@ impl Kwami {
                 }
             }
             Asked::Random(section) => face.random(section.as_deref()),
-            Asked::Palette(name) => face.palette(&name),
+            Asked::Palette(name, of) => face.palette(&name, &of),
             Asked::Do(reset) if reset == "reset" => {
                 self.settings.reset();
                 self.shown();
             }
-            Asked::List(_) => {
-                let template = self.settings.template().unwrap_or_default();
-                let at = self.schema().and_then(|schema| {
-                    let all = schema.templates(&self.settings.avatar);
-                    all.iter().position(|choice| choice.value == template)
-                });
-                self.picking = Some(Picking::Template(at.unwrap_or(0)));
+            Asked::Do(reset) if reset == "resetScene" => {
+                self.settings.scene.clear();
+                self.shown();
+            }
+            Asked::List(key) => {
+                let was = self.chosen(&key);
+                let at = self
+                    .choices(&key)
+                    .iter()
+                    .position(|choice| choice.value == was);
+                self.picking = Some(Picking::Choice(at.unwrap_or(0)));
+                self.listing = Some((key, was));
             }
             Asked::Close => self.controls = None,
             Asked::Do(_) | Asked::Nothing => {}
+        }
+    }
+
+    /// What a listed setting's set to now.
+    fn chosen(&self, key: &str) -> String {
+        let values = self.values().unwrap_or_default();
+        match key {
+            "template" => self.settings.template().unwrap_or_default(),
+            _ => values
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    }
+
+    /// A listed setting's choices, and what it's called.
+    fn choices(&self, key: &str) -> Vec<Choice> {
+        let schema = self.schema();
+        let field = (schema.as_deref()).and_then(|schema| schema.field(&self.settings.avatar, key));
+        match field.map(|field| &field.kind) {
+            Some(Kind::Choice { options, .. }) => options.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Tries on a listed setting's choice: a template as the look, anything else as itself.
+    fn try_on(&mut self, key: &str, value: &str) {
+        let Some(face) = &mut self.face else {
+            return;
+        };
+        match key {
+            "template" => face.show(json!({
+                "avatar": self.settings.avatar, "template": value, "edits": {},
+                "scene": self.settings.scene,
+            })),
+            _ => face.change(key, &json!(value)),
         }
     }
 
@@ -341,24 +387,35 @@ impl Kwami {
         };
         let (mut lines, mut at) = (Vec::new(), 0);
         match picking {
-            Picking::Template(chosen) => {
-                let Some(schema) = self.schema() else {
+            Picking::Choice(chosen) => {
+                let Some((key, _)) = &self.listing else {
+                    return Vec::new();
+                };
+                let choices = self.choices(key);
+                if choices.is_empty() {
                     return wrap(&self.why_not(), width)
                         .into_iter()
                         .map(Line::raw)
                         .collect();
+                }
+                let kept = self.chosen(key);
+                let title = match key.as_str() {
+                    "template" => "Templates",
+                    "image" => "Pictures",
+                    "video" => "Videos",
+                    "hdri" => "HDRIs",
+                    _ => "Choices",
                 };
-                let kept = self.settings.template().unwrap_or_default();
-                lines.push(Line::styled("Templates", Style::new().fg(PINK).bold()));
-                for (n, template) in schema.templates(&self.settings.avatar).iter().enumerate() {
+                lines.push(Line::styled(title, Style::new().fg(PINK).bold()));
+                for (n, choice) in choices.iter().enumerate() {
                     if n == chosen {
                         at = lines.len();
                     }
-                    let mut spans: Vec<Span> = (template.colors.iter())
+                    let mut spans: Vec<Span> = (choice.colors.iter())
                         .map(|color| Span::styled("●", Style::new().fg(hex(color))))
                         .collect();
-                    spans.push(Span::raw(format!(" {}", template.label)));
-                    lines.push(row(n == chosen, template.value == kept, spans));
+                    spans.push(Span::raw(format!(" {}", choice.label)));
+                    lines.push(row(n == chosen, choice.value == kept, spans));
                 }
             }
             Picking::Voice(chosen) => {
@@ -383,11 +440,10 @@ impl Kwami {
 
     /// Keys while choosing: moving, keeping what's chosen, or going back.
     fn pick_key(&mut self, picking: Picking, key: KeyEvent) -> Cmd {
-        let schema = self.schema();
-        let templates =
-            (schema.as_deref()).map_or(&[][..], |schema| schema.templates(&self.settings.avatar));
+        let (setting, was) = self.listing.clone().unwrap_or_default();
+        let choices = self.choices(&setting);
         let (at, len) = match picking {
-            Picking::Template(at) => (at, templates.len()),
+            Picking::Choice(at) => (at, choices.len()),
             Picking::Voice(at) => (at, VOICES.len()),
         };
         let last = len.saturating_sub(1);
@@ -400,21 +456,29 @@ impl Kwami {
             KeyCode::End => last,
             KeyCode::Esc => {
                 self.picking = None;
-                if matches!(picking, Picking::Template(_)) {
-                    self.shown();
+                // Back to what it was.
+                match setting.as_str() {
+                    _ if !matches!(picking, Picking::Choice(_)) => {}
+                    "template" => self.shown(),
+                    _ => self.try_on(&setting, &was),
                 }
                 return Cmd::None;
             }
             KeyCode::Enter if len > 0 => {
                 self.picking = None;
                 let said = match picking {
-                    Picking::Template(at) => {
-                        let Some(template) = templates.get(at) else {
+                    Picking::Choice(at) => {
+                        let Some(choice) = choices.get(at) else {
                             return Cmd::None;
                         };
-                        self.settings.choose(Some(&template.value));
-                        self.shown();
-                        format!("Kwami looks like {} now.", template.label)
+                        if setting == "template" {
+                            self.settings.choose(Some(&choice.value));
+                            self.shown();
+                            format!("Kwami looks like {} now.", choice.label)
+                        } else {
+                            // Already tried on, which keeps it.
+                            format!("{} now.", choice.label)
+                        }
                     }
                     Picking::Voice(at) => {
                         let (name, id, _) = VOICES[at];
@@ -430,13 +494,12 @@ impl Kwami {
             _ => return Cmd::None,
         };
         self.picking = Some(match picking {
-            Picking::Template(_) => {
+            Picking::Choice(_) => {
                 // Tried on as the cursor comes to it.
-                if let (Some(face), Some(template)) = (&mut self.face, templates.get(to)) {
-                    let avatar = &self.settings.avatar;
-                    face.show(json!({"avatar": avatar, "template": template.value, "edits": {}}));
+                if let Some(choice) = choices.get(to) {
+                    self.try_on(&setting, &choice.value);
                 }
-                Picking::Template(to)
+                Picking::Choice(to)
             }
             Picking::Voice(_) => Picking::Voice(to),
         });
@@ -496,13 +559,15 @@ impl View for Kwami {
                 (stage, chat)
             }
         };
-        // The blob, with what it's doing just under it.
-        let blob = square(Rect {
+        // The face on the whole stage, so what's behind it fills it, or its own blob in a square
+        // of it; with what it's doing just under them.
+        let whole = Rect {
             height: stage.height.saturating_sub(1),
             ..stage
-        });
+        };
+        let blob = square(whole);
         let status = Rect {
-            y: blob.bottom(),
+            y: whole.bottom(),
             height: 1.min(stage.height),
             ..stage
         };
@@ -520,10 +585,16 @@ impl View for Kwami {
         }
         let drawn = match &mut self.face {
             Some(face) => {
-                face.draw(frame, blob, mood, level);
+                face.draw(frame, whole, mood, level);
                 let changes = face.changes();
                 if !changes.is_empty() {
-                    self.settings.edit(&changes);
+                    // The scene's settings kept apart from the avatar's.
+                    let schema = face.schema();
+                    let is_scene = |key: &String| schema.as_ref().is_some_and(|s| s.is_scene(key));
+                    let (scene, own): (Map<_, _>, Map<_, _>) =
+                        changes.into_iter().partition(|(key, _)| is_scene(key));
+                    self.settings.scene.extend(scene);
+                    self.settings.edit(&own);
                     self.unkept = unkept(&self.settings);
                 }
                 self.face.as_ref().is_some_and(Face::ready)
@@ -635,7 +706,7 @@ impl View for Kwami {
         }
         if self.input.text().is_empty() {
             let hint = match self.picking {
-                Some(Picking::Template(_)) => "↑↓ try a template · ↵ keep it · Esc back",
+                Some(Picking::Choice(_)) => "↑↓ try one · ↵ keep it · Esc back",
                 Some(Picking::Voice(_)) => "↑↓ choose a voice · ↵ keep it · Esc back",
                 None if self.controls.as_ref().is_some_and(Panel::editing) => {
                     "↵ keep it · Esc back"
