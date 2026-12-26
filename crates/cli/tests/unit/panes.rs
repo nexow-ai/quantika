@@ -3067,6 +3067,12 @@ fn a_ticket_says_what_its_order_would_do_and_sends_that() {
         ],
     );
 
+    // In a narrow pane, what it was and what it is.
+    let rows = rig.rows(&mut pane, 42, 48);
+    let used = rows.iter().find(|row| row.contains("Margin used"));
+    let words: Vec<&str> = used.unwrap().split_whitespace().collect();
+    assert_eq!(words[3..], ["4,877.25", "22,060.05"], "{rows:#?}");
+
     // The other fields come before, as the last goes on to the first.
     typed(&mut rig, &mut pane, "");
     let words = |cmd: Cmd| match cmd {

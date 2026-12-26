@@ -437,7 +437,12 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
     let title = format!("{} held", draft.product.title());
     rows.push([title, qty_signed(was), more, qty_signed(is)]);
 
-    let column = (usize::from(width.min(WIDE)).saturating_sub(24) / 3).min(16);
+    // Where three columns don't fit, what the order changes shows by what it was and what it is.
+    let room = usize::from(width).saturating_sub(20);
+    let (all, column) = match room / 3 {
+        0..12 => (false, room / 2),
+        wide => (true, wide.min(16)),
+    };
     rows.into_iter()
         .enumerate()
         .map(move |(at, [label, now, more, then])| {
@@ -445,12 +450,14 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
                 0 => Style::new().fg(MUTED),
                 _ => Style::new(),
             };
+            let more = if all {
+                format!("{more:>column$}")
+            } else {
+                String::new()
+            };
             Line::from(vec![
-                Span::styled(format!("  {label:<20.20}"), Style::new().fg(MUTED)),
-                Span::styled(
-                    format!("{now:>column$}{more:>column$}{then:>column$}"),
-                    style,
-                ),
+                Span::styled(format!("  {label:<18.18}"), Style::new().fg(MUTED)),
+                Span::styled(format!("{now:>column$}{more}{then:>column$}"), style),
             ])
         })
 }
