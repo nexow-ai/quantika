@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.49.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.49.0-dev.2...v0.49.0-dev.3) (2026-12-26)
+
+### Features
+
+* **data:** OANDA price tiers as a thin book ([d17f62a](https://github.com/nexow-ai/quantika/commit/d17f62a88123ac7d5d6eafd46dfa4e0be7f10966))
+
+### Documentation
+
+* OANDA's price tiers as its book ([35d1fc8](https://github.com/nexow-ai/quantika/commit/35d1fc83f0d14077e91e2347a3842e50f0d6cac8))
+
 ## [0.49.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.49.0-dev.1...v0.49.0-dev.2) (2026-12-26)
 
 ### Features
