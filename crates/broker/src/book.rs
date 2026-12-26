@@ -43,6 +43,10 @@ named! {
         Settlement = "settlement",
         /// A position in one month's contract moved to another's, each at its own price.
         Roll = "roll",
+        /// An option that's over: paid what it's worth, or nothing.
+        Expiry = "expiry",
+        /// The shares that one over its strike bought or sold at that.
+        Exercise = "exercise",
         Interest = "interest",
         /// What an account was below zero once all it held was closed, which the broker bears.
         WriteOff = "write-off",

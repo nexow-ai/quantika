@@ -327,14 +327,15 @@ pub fn news(had: &Seen, seen: &Seen) -> Vec<String> {
         }
         let last = before.entries.last().map_or(0, |(id, _)| *id);
         let new = held.entries.iter().filter(|(id, _)| *id > last);
-        let rolls = new.filter(|(_, entry)| entry.what == What::Roll);
+        let by_itself = [What::Roll, What::Expiry, What::Exercise];
+        let rolls = new.filter(|(_, entry)| by_itself.contains(&entry.what));
         let products = &seen.world.products;
         said.extend(rolls.map(|(_, one)| name.clone() + &account::entry_text(one, products)));
         // As the nights go by, those that happened with nobody looking too.
         for line in &held.stands.lines {
             let soon = |one: &Held| {
                 let product = seen.world.products.get(&line.product)?;
-                account::expires_soon(product, one.dealer.account.night)
+                account::expires_soon(&one.dealer.account, product, line.qty)
             };
             if soon(before).is_none() {
                 said.extend(soon(held).map(|soon| name.clone() + &soon));

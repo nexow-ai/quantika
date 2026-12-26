@@ -23,7 +23,7 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 
 - **Currency:** any of 27. The account's value, margin and results are in it.
 - **Kind:** a margin account borrows, sells short, and trades futures, CFDs and currencies. A cash
-  account pays in full for shares, funds and coins, and converts what it needs to on its own.
+  account pays in full for shares, funds, coins and options, and converts what it needs to on its own.
 - **A balance in each currency:** buying Apple with euros leaves a margin account owing dollars, as at
   a broker. `c` in the Account pane converts, at the rate now.
 - **Everywhere the same:** accounts belong to the computer, not to a project. Every window and command
@@ -44,6 +44,7 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 | Major indices | `cfd` | 5% |
 | Other indices | `cfd` | 10% |
 | Futures: indices, commodities, bonds, currencies, coins | `future` | what its exchange asks: 1.6% on the euro, 6.7% on gold, 7.6% on the S&P 500, 22% on bitcoin |
+| US shares', funds' and indices' options | `option` | bought, their price; sold, [what they could lose](#options) |
 | Gold | `cfd` | 5% |
 | Other commodities | `cfd` | 10% |
 | Government bonds' futures | `cfd` | 3.33% |
@@ -54,7 +55,7 @@ every night. A pair with any other currency than the 27 is paid in full.
 
 Not everything on a chart can be bought. Economic figures, bond yields and indices of volatility such
 as the VIX are worked out, not traded, and India's exchanges forbid trading on their prices even with
-virtual money. Options and perpetuals aren't here yet.
+virtual money. Perpetuals and coins' options aren't here yet.
 
 ## Futures
 
@@ -76,6 +77,32 @@ quantika-cli buy GC=F 10 --as cfd       # ten ounces of gold, with nothing that 
 - **A CFD on a future doesn't.** Five days before its month expires it moves to the next, and so do its
   orders, by the difference between the two months' prices. Nothing is made or lost by that, and the
   statement says `Rolled`.
+
+## Options
+
+```sh
+quantika-cli options AAPL                         # what there is, with prices and greeks
+quantika-cli buy AAPL 345C 2027-02-19 2           # two calls at 345 that end on 19 February
+quantika-cli sell SPY 700P 2027-02-19 1           # a put sold without having it
+```
+
+In the app, `b` on a contract of the Options pane fills in its order.
+
+- **One is on 100 shares,** or a hundred times an index, so it costs a hundred times its price. They
+  trade whole. What you can lose with one you buy is what you paid.
+- **Its price is the middle of its bid and ask,** 15 to 20 minutes late, as an option can go days
+  without a trade.
+- **What you sell ties up what it could lose** if what it's on moved 20% either way, or 15% for the
+  broad indices and their funds, now or when the first of them ends. All you have on the same thing
+  counts together: shares cover the calls you sell on them, and a spread needs no more than what's
+  between its strikes. Selling what covers another needs the margin that one asks alone.
+- **On its last day** Quantika says what will become of it. One on a share or fund that ends worth a
+  cent or more is exercised: a call buys 100 shares at its strike and a put sells them, and if you
+  sold it, you're the other side. One on an index is paid in cash, and so is a cash account's. The
+  rest end worth nothing.
+- **Nobody is exercised early,** where a real one can be, most often before a dividend.
+- `SPX`, `NDX`, `RUT`, `DJX` and `VIX` contracts trade until the day before theirs, and `SPXW`,
+  `NDXP` and `RUTW` until their own.
 
 ## Orders
 
@@ -137,6 +164,12 @@ yes is for virtual money only: real money [asks every time](./live.md).
 - CFDs on indices get no dividends, as no free source has them. Those on shares do.
 - A future that expired while Quantika was closed settles at the last price it saw of it, as Yahoo
   drops those that are over.
+- Nobody keeps what options did, so their stops and limits only work while Quantika is open. Until
+  the next price, one is valued by what it's on, at the volatility it had.
+- Options settle at the last price of what they're on as their last day ends, not at an official
+  one. Those that a real exchange settles at the next morning's opening can differ by more.
+- A share's split closes the options on it at their last price. An exchange would change them.
+- Selling options, a jump in volatility isn't in the margin until it's in their prices.
 - Futures' margins are a part of their value, from one day. Exchanges set an amount for each contract
   and raise it in rough markets.
 - A share that's no longer listed can't be sold. Ending the account, or starting it again, is the way

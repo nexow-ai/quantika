@@ -4,6 +4,7 @@ use quantika_core::num::SCALE;
 use quantika_core::time::DAY;
 use quantika_core::{AssetClass, Money, Price, Qty, Ts, notional};
 use quantika_data::library::{self, Category};
+use quantika_data::options::Terms;
 use quantika_data::yahoo;
 
 use crate::prices::is_dollar_coin;
@@ -24,13 +25,16 @@ named! {
         /// An exchange's contract for a day to come: what its price changes by is paid every
         /// night, and the rest once it expires.
         Future = "future",
+        /// The right to buy a hundred of something at a price until a day, or to sell them, owned
+        /// or owed.
+        Option = "option",
     }
 }
 
 impl Kind {
     /// Whether it's paid for in full and belongs to whoever holds it, as a contract doesn't.
     pub fn owned(self) -> bool {
-        matches!(self, Kind::Share | Kind::Coin)
+        matches!(self, Kind::Share | Kind::Coin | Kind::Option)
     }
 }
 
@@ -53,7 +57,13 @@ pub struct Product {
     pub size: i64,
     /// The day it expires, UTC's midnight, or the contract it follows does.
     pub expires: Option<Ts>,
+    /// What an option is on: `^SPX` for `SPXW270205C07430000`.
+    pub underlying: Option<String>,
 }
+
+/// The names of the options on indices that settle at the prices of the morning of their day: they
+/// trade until the day before.
+const MORNING: [&str; 7] = ["SPX", "SPXO", "NDX", "RUT", "DJX", "VIX", "VIXW"];
 
 impl Product {
     /// The currency it's paid in: pounds for one quoted in pence.
@@ -76,6 +86,7 @@ impl Product {
     pub fn title(&self) -> String {
         let month = || self.symbol.split('.').next().unwrap_or_default();
         match self.kind {
+            Kind::Option => (self.terms()).map_or(self.symbol.clone(), |terms| terms.title()),
             Kind::Future => month().to_owned(),
             Kind::Cfd if self.on_future() => format!("{} CFD", month()),
             Kind::Cfd if self.is_share() => format!("{} CFD", self.symbol),
@@ -110,9 +121,9 @@ impl Product {
     }
 
     /// `qty` of it as it's traded, and no more: whole ones, or ten-thousandths of a coin and of
-    /// less than one. There's no part of a future.
+    /// less than one.
     pub fn round(&self, qty: f64) -> Qty {
-        let whole = self.kind == Kind::Future || qty >= 1.0 && self.kind != Kind::Coin;
+        let whole = self.is_whole() || qty >= 1.0 && self.kind != Kind::Coin;
         Qty::from_f64(if whole {
             qty.floor()
         } else {
@@ -131,9 +142,28 @@ impl Product {
         yahoo::front(&self.symbol).is_some()
     }
 
-    /// Whether it's over by `ts`: it trades through the day it expires.
+    /// Whether it's an exchange's contract, which there's no part of.
+    pub fn is_whole(&self) -> bool {
+        matches!(self.kind, Kind::Future | Kind::Option)
+    }
+
+    /// What an option is.
+    pub fn terms(&self) -> Option<Terms<'_>> {
+        Terms::of(&self.symbol).filter(|_| self.kind == Kind::Option)
+    }
+
+    /// The last day it trades, UTC's midnight: the one it expires, for most.
+    pub fn last_day(&self) -> Option<Ts> {
+        let morning = self
+            .terms()
+            .is_some_and(|terms| MORNING.contains(&terms.root));
+        self.expires
+            .map(|day| if morning { day - DAY } else { day })
+    }
+
+    /// Whether it's over by `ts`.
     pub fn is_over(&self, ts: Ts) -> bool {
-        self.expires.is_some_and(|day| day + DAY <= ts)
+        self.last_day().is_some_and(|day| day + DAY <= ts)
     }
 
     /// The market it's in, as charts and lists know it: `ES=F` for a contract of any month.
@@ -169,6 +199,30 @@ pub(crate) fn fx_margin(one: &str, other: &str) -> i64 {
         // With no official rate to lend it at, borrowing it would be free.
         _ => 1_000_000,
     }
+}
+
+/// The option `symbol` on `underlying`, as an account holds it.
+pub fn option(symbol: &str, underlying: &str, currency: &str) -> Result<Product, String> {
+    let terms = Terms::of(symbol).ok_or_else(|| format!("{symbol} isn't a US option"))?;
+    if terms.root.ends_with(|last: char| last.is_ascii_digit()) {
+        return Err(format!(
+            "{symbol} was changed by a split or a merger: it's not on 100 shares any more"
+        ));
+    }
+    let known = library::find(underlying).map(|market| market.name);
+    Ok(Product {
+        id: 0,
+        symbol: symbol.to_owned(),
+        kind: Kind::Option,
+        currency: currency.to_owned(),
+        // What's sold is on a margin of its own.
+        margin: 1_000_000,
+        decimals: 2,
+        name: known.unwrap_or(underlying).to_owned(),
+        size: 100_000_000,
+        expires: Some(terms.day),
+        underlying: Some(underlying.to_owned()),
+    })
 }
 
 /// The ways an account can hold the market `symbol`, which is of `class` and quoted in
@@ -269,6 +323,7 @@ pub fn offered(
             1_000_000
         },
         expires: None,
+        underlying: None,
     };
     Ok(ways.into_iter().map(product).collect())
 }

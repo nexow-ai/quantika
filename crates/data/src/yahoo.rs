@@ -888,7 +888,8 @@ fn crumbed(url: &str) -> Result<Value, String> {
     Err("Yahoo turned away a new crumb too".into())
 }
 
-/// Where a symbol is now, as Yahoo's quotes have it.
+/// Where a symbol is now, as Yahoo's quotes have it. An option, which can go without a trade for
+/// days, is at the middle of its bid and ask.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub symbol: String,
@@ -981,7 +982,7 @@ const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMark
     exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
     regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,marketCap,fiftyTwoWeekLow,\
     fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName,underlyingSymbol,expireDate,\
-    gmtOffSetMilliseconds";
+    gmtOffSetMilliseconds,bid,ask";
 
 /// What Yahoo has now of each of `symbols` it knows, in their order.
 pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
@@ -1021,21 +1022,43 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
             let at = row["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
             // Currencies are always `REGULAR` to it, on a Sunday too.
             let shut = row["quoteType"] == "CURRENCY" && !since_weekend(at, now);
+            let delay = row["exchangeDataDelayedBy"].as_u64().unwrap_or(0);
+            let zone = row["gmtOffSetMilliseconds"].as_i64().unwrap_or(0) * SECOND / 1000;
+            let open = row["marketState"] == "REGULAR" && !shut;
+            let last = number(row, "regularMarketPrice");
+            let day = |key| some(row, key).filter(|_| row["quoteType"] != "OPTION");
+            let (price, at, open) = match (row["quoteType"] == "OPTION", some(row, "ask")) {
+                (false, _) => (last?, at, open),
+                // With nobody quoting it, all there is is its last trade.
+                (true, None) => (last?, at, open),
+                (true, Some(ask)) => {
+                    let price = match (some(row, "bid"), last) {
+                        (Some(bid), _) => (bid + ask) / 2.0,
+                        // Nobody wants it: half of what's asked can be a lot more than it's worth.
+                        (None, last) => last.unwrap_or(ask).min(ask / 2.0),
+                    };
+                    // Its quotes are as late as its trades: what they say of a session comes later.
+                    let quoted = now - delay as Ts * time::MINUTE;
+                    let began = (quoted + zone).rem_euclid(DAY) >= OPENS;
+                    let at = if open && began { quoted } else { at };
+                    (price.max(0.01), at, open && began)
+                }
+            };
             Some(Snapshot {
                 symbol: symbol.to_owned(),
                 name: (row["longName"].as_str().or(row["shortName"].as_str()))
                     .unwrap_or("")
                     .to_owned(),
                 currency: currency(symbol, &row["currency"]).unwrap_or("").to_owned(),
-                price: number(row, "regularMarketPrice")?,
+                price,
                 at,
-                delay: row["exchangeDataDelayedBy"].as_u64().unwrap_or(0),
-                open: row["marketState"] == "REGULAR" && !shut,
+                delay,
+                open,
                 change: number(row, "regularMarketChangePercent").unwrap_or(0.0),
                 decimals: row["priceHint"].as_u64().unwrap_or(2).min(6) as usize,
-                day_open: some(row, "regularMarketOpen"),
-                day_high: some(row, "regularMarketDayHigh"),
-                day_low: some(row, "regularMarketDayLow"),
+                day_open: day("regularMarketOpen"),
+                day_high: day("regularMarketDayHigh"),
+                day_low: day("regularMarketDayLow"),
                 volume: number(row, "regularMarketVolume"),
                 market_cap: number(row, "marketCap"),
                 year_low: some(row, "fiftyTwoWeekLow"),
@@ -1045,11 +1068,14 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
                 expires: row["expireDate"].as_i64().map(|at| at * SECOND),
                 kind: text(row, "quoteType"),
                 exchange: text(row, "fullExchangeName"),
-                zone: row["gmtOffSetMilliseconds"].as_i64().unwrap_or(0) * SECOND / 1000,
+                zone,
             })
         })
         .collect()
 }
+
+/// When the US exchanges open, on their own clock.
+const OPENS: Ts = 9 * time::HOUR + 30 * time::MINUTE;
 
 /// When the options of a day Yahoo names by its midnight expire.
 // ponytail: 4pm in New York in winter, an hour late in summer; a time zone table if it matters.
@@ -1316,6 +1342,34 @@ mod tests {
             (got[0].market_cap, got[0].pe, got[0].year_high),
             (Some(1.6e11), None, Some(2950.0))
         );
+    }
+
+    #[test]
+    fn an_option_is_at_the_middle_of_its_quotes_once_they_are_of_today() {
+        let at = |text: &str| time::parse_rfc3339(text).unwrap();
+        // It last traded on Wednesday, for 13.20, and it's Thursday the 24th in New York.
+        let look = |bid: f64, ask: f64, state: &str, now: &str| {
+            let json = json!({"quoteResponse": {"result": [{"symbol": "SPY270219C00740000",
+                "quoteType": "OPTION", "marketState": state, "currency": "USD",
+                "regularMarketPrice": 13.2, "bid": bid, "ask": ask, "exchangeDataDelayedBy": 20,
+                "regularMarketTime": at("2026-12-23T20:59:00Z") / SECOND,
+                "regularMarketDayHigh": 13.9, "regularMarketDayLow": 12.8,
+                "gmtOffSetMilliseconds": -18_000_000, "underlyingSymbol": "SPY"}]}});
+            let one = parse_quote(&json, at(now)).remove(0);
+            assert_eq!((one.day_high, one.day_low), (None, None), "of its trades");
+            assert_eq!(one.underlying.as_deref(), Some("SPY"));
+            (one.price, one.at, one.open)
+        };
+        let (last, noon) = (at("2026-12-23T20:59:00Z"), "2026-12-24T17:00:00Z");
+        let quoted = at("2026-12-24T16:40:00Z");
+        assert_eq!(look(13.0, 14.0, "REGULAR", noon), (13.5, quoted, true));
+        // Its quotes of ten minutes into the session are still yesterday's.
+        let early = look(13.0, 14.0, "REGULAR", "2026-12-24T14:40:00Z");
+        assert_eq!(early, (13.5, last, false));
+        assert_eq!(look(13.0, 14.0, "CLOSED", noon), (13.5, last, false));
+        // Nobody bids, and nobody quotes it at all.
+        assert_eq!(look(0.0, 0.1, "REGULAR", noon).0, 0.05);
+        assert_eq!(look(0.0, 0.0, "REGULAR", noon), (13.2, last, true));
     }
 
     #[test]

@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-use quantika_broker::{Broker, CURRENCIES, Event, Look, Mark, Product, offered};
+use quantika_broker::{Broker, CURRENCIES, Event, Look, Mark, Product, offered, option};
 use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now};
 use quantika_core::{AssetClass, Bar, Interval, Price, Ts};
 use quantika_data::binance::{self, Market as Binance};
+use quantika_data::options::Terms;
 use quantika_data::yahoo::{self, Snapshot};
 use quantika_data::{dex, economy, shared_home};
 use rayon::prelude::*;
@@ -67,6 +68,7 @@ pub fn quoted(
     let product = found.ways[0].clone();
     let mut asked = rates_of(&[currencies, &[product.pays_in()]].concat());
     asked.retain(|symbol| *symbol != product.symbol);
+    asked.extend(product.underlying.clone());
     asked.extend(had.map(|_| product.symbol.clone()));
     let mut seen = looks(&asked)
         .into_iter()
@@ -76,10 +78,11 @@ pub fn quoted(
         None => seen.push((product.symbol.clone(), found.look)),
     }
     let over = found.session.is_some_and(|(_, end)| end <= now());
-    let listed = product.is_share() || product.symbol.starts_with('^');
+    let listed = product.is_share() || product.symbol.starts_with('^') || product.terms().is_some();
     if listed && (had.is_none() || found.look.open && over) {
         // Without it, nothing says when it opens, and it trades the same.
-        found.session = yahoo::hours(&product.symbol).ok();
+        let on = product.underlying.as_ref();
+        found.session = yahoo::hours(on.unwrap_or(&product.symbol)).ok();
     }
     Ok((found, seen))
 }
@@ -105,8 +108,12 @@ impl Market {
 }
 
 /// `given` as its market is known by: Yahoo's symbols in capitals, a pair of currencies' without
-/// its `=X` too, and the dollar's by one of the two names they have.
+/// its `=X` too, and the dollar's by one of the two names they have. `AAPL 345C 2027-02-19` is an
+/// option.
 pub fn known_as(given: &str) -> String {
+    if let Some(symbol) = Terms::named(given) {
+        return symbol;
+    }
     if given.contains(':') {
         return given.to_owned();
     }
@@ -154,6 +161,9 @@ fn contract(future: Snapshot) -> Result<Snapshot, String> {
 
 /// What the ways to hold what Yahoo `found` are.
 fn ways(found: &Snapshot, class: AssetClass) -> Result<Vec<Product>, String> {
+    if let ("OPTION", Some(on)) = (found.kind.as_str(), &found.underlying) {
+        return Ok(vec![option(&found.symbol, on, &found.currency)?]);
+    }
     let decimals = match class {
         AssetClass::Fx => pips(found.price),
         _ => found.decimals,
@@ -549,7 +559,10 @@ impl Desk {
     /// those that it couldn't be had of.
     fn catch_up(&mut self, said: &mut Vec<String>) -> Result<Vec<String>, String> {
         let now = now();
-        let unseen = (self.broker.watched().into_iter()).filter_map(|symbol| {
+        // Nobody keeps what options did: they go on from what they're at now.
+        let watched = self.broker.watched().into_iter();
+        let kept = watched.filter(|symbol| Terms::of(symbol).is_none());
+        let unseen = kept.filter_map(|symbol| {
             let (mark, share) = (self.mark(&symbol)?, self.is_share(&symbol));
             (now - mark.looked > UNSEEN).then_some((symbol, mark, share))
         });
@@ -747,6 +760,7 @@ mod tests {
         assert_eq!(pairs, ["EURUSD=X", "EURUSD=X", "JPY=X", "SGD=X", "JPY=X"]);
         let same = ["AAPL", "USDT-USD", "GOOGL", "^GSPC", "dex:solana:ab12"];
         assert_eq!(same.map(known_as), same);
+        assert_eq!(known_as("aapl 345c 2027-02-19"), "AAPL270219C00345000");
     }
 
     #[test]

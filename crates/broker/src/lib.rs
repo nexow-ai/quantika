@@ -67,7 +67,7 @@ pub use dealer::{Dealer, Event, World};
 pub use margin::{CLOSE_OUT, Line, Standing, Worst, night, standing};
 pub use orders::{Order, Status};
 pub use prices::{Look, Mark, Marks, is_dollar_coin, rate_symbol};
-pub use product::{Kind, Product, offered};
+pub use product::{Kind, Product, offered, option};
 pub use store::{Account, AccountKind, Day, Store};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

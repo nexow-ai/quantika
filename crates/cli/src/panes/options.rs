@@ -78,6 +78,7 @@ const WAITING: &[Action] = &[
 ];
 
 const SHOWN: &[Action] = &[
+    ("b Buy or sell", KeyCode::Char('b')),
     ("↵ Chart", KeyCode::Enter),
     ("← → Side", KeyCode::Right),
     ("] Expiry", KeyCode::Char(']')),
@@ -411,8 +412,12 @@ impl View for Options {
         (self.typing.is_some()).then_some("a symbol with options · ↵ show · Esc back")
     }
 
+    fn market(&self, _: &Shared) -> Option<String> {
+        self.selected().map(|contract| contract.symbol.clone())
+    }
+
     /// The arrows go through its strikes and pick a side, `[` and `]` through its expiries, and
-    /// Enter charts the contract selected. `/` types another symbol, `s` shows its surface.
+    /// Enter charts the contract selected, which `b` buys or sells. `/` types another symbol, `s` shows its surface.
     fn on_key(&mut self, key: KeyEvent, _: &mut Shared) -> Cmd {
         if let Some(text) = &mut self.typing {
             match key.code {
@@ -450,6 +455,7 @@ impl View for Options {
             KeyCode::Char('[') => self.step(-1),
             KeyCode::Char('/') => self.typing = Some(String::new()),
             KeyCode::Char('r') => self.when = None,
+            KeyCode::Char('b') if self.selected().is_some() => return Cmd::Order,
             KeyCode::Char('s') => {
                 return Cmd::Show(json!({"pane": "surface", "symbol": self.symbol}));
             }
