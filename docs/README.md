@@ -11,7 +11,7 @@ pages go into how it works.
 | [Data](./data.md) | Where data lives, the bar and tick file formats, the catalog's tables, what `fetch` does for each source |
 | [Strategies](./strategies.md) | How to write a strategy, register it, test it, and tune its parameters without fooling yourself |
 | [Trading with virtual money](./trading.md) | How the accounts of virtual money work: what trades and on how much margin, when each kind of order fills, interest, dividends, close-outs, and who may trade |
-| [Live trading](./live.md) | How to trade on the testnet, on paper or on mainnet, where keys are kept and how a project names them, its bots, how to replay a run's ticks, and how the live daemon and the app talk |
+| [Live trading](./live.md) | How a strategy trades on the testnet, on paper, in an account of virtual money or on mainnet, where keys are kept and how a project names them, its bots, how to replay a run's ticks, and how the live daemon and the app talk |
 | [Roadmap](./roadmap.md) | Where Quantika is going: a platform that trades every market, from virtual accounts to one margin account, and what each stage takes |
 
 For working on Quantika itself — branches, commits, the test lanes, CI and releases — see

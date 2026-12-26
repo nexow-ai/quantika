@@ -253,7 +253,8 @@ quantika-cli account records            # every account you had, the best first
 ## Who may trade
 
 Your own keys in Quantika's panes always do. Anything else needs your yes, typed once for each
-account: a command, Claude or another agent, Kwami, a widget's program. You can take it back in the
+account: a command, Claude or another agent, Kwami, a widget's program, [a strategy that runs
+live](./live.md#an-account-of-virtual-money). You can take it back in the
 footer's account list or with `quantika-cli account agents off`, and each order says who sent it. The
 yes is for virtual money only: real money [asks every time](./live.md).
 

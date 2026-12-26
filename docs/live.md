@@ -2,26 +2,58 @@
 
 ```sh
 quantika-cli live NAME --symbols binance:A,B [--interval 1m] [--from YYYY-MM-DD]
-                       [--paper | --mainnet] [backtest's options…] [param=value…]
+                       [--paper | --account NAME | --mainnet] [backtest's options…] [param=value…]
 ```
 
 A live run trades a registered strategy on Binance, spot or USDⓈ-M futures, on Hyperliquid,
-Alpaca, Interactive Brokers or [OANDA](#oanda), through the same engine a backtest uses, until
+Alpaca, Interactive Brokers or [OANDA](#oanda), or on any market in [an account of virtual
+money](#an-account-of-virtual-money), through the same engine a backtest uses, until
 Ctrl+C or SIGTERM. Stopping it keeps the run in the catalog like a
 backtest, with its equity curve and fills.
 
-## Three modes
+## Four modes
 
 | Mode | Orders go to | Prices come from | Keys |
 |---|---|---|---|
 | testnet (default) | Binance's testnet | The testnet, so fills and prices come from the same book | Testnet keys |
 | `--paper` | The simulator, which fills them on the live quotes and trades, as a replay of the run will | Binance's production feed | None |
+| `--account NAME` | Your account of virtual money | Where the market is: every one the accounts trade | None |
 | `--mainnet` | Binance, with real money | Binance's production feed | Mainnet keys |
 
 A testnet or mainnet run starts from what the Binance account holds; `--cash` sets only a
 `--paper` run's starting cash. The app asks you to type `yes` before it starts a `--mainnet` run,
 and so does a `--mainnet` run started in one of its terminal panes, by you or by an agent: it
 waits for your yes in the app, which an agent driving the app can't give.
+
+## An account of virtual money
+
+```sh
+quantika-cli live sma_cross --symbols AAPL,MSFT --interval 1h --account Main fast=10 slow=50
+```
+
+The strategy trades in [your own account](./trading.md) next to you, on any market the account can:
+shares, funds, indices, currencies, commodities, futures and coins at Yahoo, and the crypto venues'.
+In the app, pick `Account Main` as the form's Mode. An account's name with a space in it, such as
+`Main 2`, goes by its number: `--account QK-4417-2093`.
+
+- **Your yes.** The first strategy, command or agent to trade an account waits until you type `yes`
+  in the app. `quantika-cli account agents off` takes it back, and the run's next order is refused.
+- **Orders** are the account's: they fill at the market's price with no commission, need margin, wait
+  for a shut market to open, and are in its statement under the strategy's name. One the account
+  turns down is in the log with the reason, and the strategy goes on without it.
+- **What it starts from** is all the account holds in its symbols, and the account's whole value.
+  What you trade, pay in or take out meanwhile reaches it within 5 seconds. It counts in what its
+  symbols are priced in: dollars for Apple's, though the account is in euros.
+- **Bars** of Binance and Hyperliquid are streamed. The rest are asked for a few seconds after each
+  minute, and between them the strategy is told the price every 5 seconds. A market whose prices
+  come 15 minutes late has bars that late, and the order fills at the price of the moment it was
+  sent, once that's known.
+- **It ends** with Ctrl+C, at `--max-drawdown`, or when the account does, as a challenge that's lost.
+
+One future counts as its contract: one of `ES=F` is worth 50 times the index. A strategy can't trade
+contracts that aren't a whole number of their market yet, such as the micro Dow's half and the
+questions of prediction markets. Once the month of a future expires, start the run again for the
+next one.
 
 ## Keys
 
@@ -147,7 +179,8 @@ confirm, by typing `yes` on a live account.
 7. **Stop.** Ctrl+C or SIGTERM stops the run. Orders still open at Binance are reported, not
    cancelled.
 
-A run trades on one market: its symbols are all spot or all USDⓈ-M, and priced in one currency.
+A run trades on one market: its symbols are all spot or all USDⓈ-M, and priced in one currency. In an
+account of virtual money they can be of any markets, in one currency too.
 
 ## Replaying a run
 
