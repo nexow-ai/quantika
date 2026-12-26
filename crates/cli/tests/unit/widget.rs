@@ -505,4 +505,6 @@ fn every_pane_is_one_a_frame_opens_or_one_it_never_does() {
             kind.key
         );
     }
+    // `claude` too, which opens an agent's pane on a prompt but is no kind of its own.
+    assert!(NEVER.iter().all(|kind| !OPENS.contains(kind)));
 }

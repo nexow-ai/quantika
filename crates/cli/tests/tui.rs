@@ -1133,7 +1133,8 @@ fn reopening_brings_back_the_layout_and_claudes_conversation() {
     let desk = Desk::new("reopen");
     let tui = desk.start();
     tui.send(ENTER).sees("^GSPC · 1d · 299.00");
-    tui.send(&split(BELOW)).pick("Claude Code");
+    tui.send(&split(BELOW)).pick("Agent");
+    tui.sees("Which agent should this pane run?").send("1");
     // Its conversation's id, whole, before anything moves it.
     let said = |text: &str| -> Option<String> {
         let (_, id) = text.split_once("claude--session-id ")?;

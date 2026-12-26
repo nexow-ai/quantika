@@ -1009,15 +1009,15 @@ impl App {
                 let title = "Runs: Enter opens one".to_owned();
                 (title, items)
             }
-            Popover::Claude => {
+            Popover::Agent => {
                 let mut items = commands_where(&|command| match command.action {
-                    Action::Open(kind) => ["terminal", "claude", "agent"].contains(&kind),
+                    Action::Open(kind) => ["terminal", "agent"].contains(&kind),
                     _ => matches!(command.place, Place::Program),
                 });
                 items.extend(claude::MODELS.map(|model| format!("{MODEL}{model}")));
                 items.extend(claude::EFFORTS.map(|effort| format!("{EFFORT}{effort}")));
                 (
-                    "Claude: model and effort are for new ones".to_owned(),
+                    "Agent: model and effort are for new Claude Codes".to_owned(),
                     items,
                 )
             }
@@ -3169,7 +3169,7 @@ impl App {
             }
             "open" => {
                 let kind = request["kind"].as_str().unwrap_or_default();
-                if !panes::KINDS.iter().any(|known| known.key == kind) {
+                if panes::kind(kind).is_none() {
                     let kinds: Vec<&str> = panes::KINDS.iter().map(|known| known.key).collect();
                     return Err(format!("no kind {kind:?}: one of {}", kinds.join(", ")));
                 }

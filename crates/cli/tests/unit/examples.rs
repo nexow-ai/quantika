@@ -32,8 +32,11 @@ fn every_example_is_made_once_with_its_panes_bots_and_prompts() {
         kinds(&saved["layout"], &mut found);
         assert!(found.len() >= 5, "{}: {found:?}", example.name);
         for kind in &found {
-            let known = crate::panes::KINDS.iter().any(|known| known.key == kind);
-            assert!(known, "{}: {kind}", example.name);
+            assert!(
+                crate::panes::kind(kind).is_some(),
+                "{}: {kind}",
+                example.name
+            );
         }
         assert_eq!(
             saved[crate::app::FIRST].as_str(),
