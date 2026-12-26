@@ -240,8 +240,8 @@ options, or `curve:` and a country, and `r` asks for it again.
 **Options** shows an expiry's calls left of their strikes and puts right of them, with prices,
 implied volatility, open interest and greeks, those in the money shaded, and the volatility smile
 under them. `↑` and `↓` go through the strikes, `←` and `→` between the call and the put, `]` and
-`[` through the expiries; `Enter` charts the contract selected, `b` buys or sells it if it's a US
-one, `s` opens its surface, `/` asks for another symbol, and `r` asks again.
+`[` through the expiries; `Enter` charts the contract selected, `b` buys or sells it, `s` opens its
+surface, `/` asks for another symbol, and `r` asks again.
 
 **Correlation** shows how much the watchlist's symbols, or a library group's, moved together, day
 by day, over 60, 120 or 250 days (`d`). `Enter` charts the row's symbol and `r` fetches the bars
