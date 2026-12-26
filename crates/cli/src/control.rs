@@ -174,12 +174,13 @@ pub fn trade(command: &str, args: &[String]) -> Result<String, String> {
     if let Some(answer) = ask_own(&request) {
         return said(answer);
     }
-    account::run(&prices::folder(), command, args, &who, &|what| {
+    let ask = |what: &str| {
         let no_one =
             format!("there's no one to type yes to {what}: run it in Quantika or in a terminal");
         let asks = format!("Type yes to {what}: ");
         ask_on(Path::new("/dev/tty"), &asks, &no_one).map(|()| true)
-    })
+    };
+    account::run(&prices::folder(), command, args, &who, Some(&ask))
 }
 
 /// What an answer says, or why it's not one.

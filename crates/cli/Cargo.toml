@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 quantika-core.workspace = true
+quantika-broker.workspace = true
 quantika-data.workspace = true
 quantika-engine.workspace = true
 quantika-exec.workspace = true
@@ -37,5 +38,3 @@ futures-util.workspace = true
 [dev-dependencies]
 # A stand-in for ElevenLabs.
 tokio-tungstenite.workspace = true
-# Accounts with a past, for the commands that trade them.
-quantika-broker.workspace = true

@@ -72,7 +72,7 @@ impl Desk {
         fs::write(self.0.join("bin/quote.json"), json.to_string()).unwrap();
     }
 
-    fn env(&self) -> [(&'static str, String); 5] {
+    fn env(&self) -> [(&'static str, String); 6] {
         let path = |name: &str| self.0.join(name).display().to_string();
         [
             ("PATH", format!("{}:/usr/bin:/bin", path("bin"))),
@@ -80,6 +80,8 @@ impl Desk {
             ("XDG_DATA_HOME", path("share")),
             ("XDG_RUNTIME_DIR", path("home")),
             ("LANG", "C.UTF-8".into()),
+            // As an agent could say of itself: it isn't believed.
+            ("QUANTIKA_WHO", "you".into()),
         ]
     }
 

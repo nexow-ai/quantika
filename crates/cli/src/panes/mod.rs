@@ -59,13 +59,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
 use serde_json::{Value, json};
 
+use crate::accounts::Accounts;
 use crate::app::Event;
+use crate::modal::Trades;
 use crate::oanda::{self, Act};
 use crate::term::{self, Terminals};
 use crate::theme::{self, MUTED};
 use crate::ui::{self, Column, TabHits, action_row};
 use crate::usage::Usage;
 
+pub use account::{Account, ask_cash};
 pub use bars::TIMEFRAMES;
 pub use chart::Chart;
 pub use live::LiveRun;
@@ -282,10 +285,10 @@ pub const KINDS: &[Kind] = &[
     Kind {
         key: "account",
         name: "Account",
-        about: "An OANDA account's positions and orders",
+        about: "Your positions, orders and statement",
         icon: r#"<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M15 14.5h3"/>"#,
         glyph: "$",
-        open: |_, saved| Ok(Box::new(account::Account::open(saved))),
+        open: |_, saved| Ok(Box::new(Account::open(saved))),
     },
     Kind {
         key: "portfolio",
@@ -439,6 +442,9 @@ pub trait View: Any {
     }
 }
 
+/// A command and its arguments: `buy`, `AAPL`, `25`.
+pub type Words = Vec<String>;
+
 /// What a key or click in a pane asks of the app.
 pub enum Cmd {
     None,
@@ -498,6 +504,15 @@ pub enum Cmd {
     Account(Env),
     /// Close or cancel something on an OANDA account, once asked.
     OandaAct(Env, Act),
+    /// Run these commands on the accounts of virtual money, then say this, if anything, or else
+    /// what the last of them said.
+    Trade(String, Vec<Words>),
+    /// The same, for what they answer to this question: typed, over this, or with none a yes.
+    AskTrade(String, Option<String>, Trades),
+    /// Open an account, by its form.
+    OpenAccount,
+    /// Pick another account, or do something to the one the app shows.
+    Accounts,
     /// Run this in the pane.
     Run(term::Kind),
     /// The actions that didn't fit their row.
@@ -544,8 +559,8 @@ pub struct Shared {
     pub live: LiveRun,
     /// The OANDA accounts, practice's and live's.
     pub oanda: [oanda::View; 2],
-    /// Where the accounts of virtual money are kept: in a test, its own.
-    pub accounts: PathBuf,
+    /// The accounts of virtual money.
+    pub accounts: Accounts,
     pub terms: Terminals,
     /// What the data home holds, and what the machine and Quantika use.
     pub stats: Vec<String>,
@@ -569,10 +584,10 @@ impl Shared {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> Shared {
         Shared {
             terms: Terminals::new(root.clone(), tx.clone()),
-            accounts: match cfg!(test) {
+            accounts: Accounts::new(match cfg!(test) {
                 true => root.join("accounts"),
                 false => quantika_run::prices::folder(),
-            },
+            }),
             root,
             config: crate::session::config_path(),
             quantika: match cfg!(test) {

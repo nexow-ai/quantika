@@ -1,21 +1,79 @@
-//! The app's side of the accounts of virtual money: it keeps them up with their markets, and runs
-//! the commands on them that come from its terminals.
+//! The app's side of the accounts of virtual money: it keeps them up with their markets, shows how
+//! they are, and has them do what the user's keys ask and the commands that come from its
+//! terminals.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, SyncSender};
 use std::thread;
 
+use quantika_broker::amount_text;
+use quantika_core::time::now;
+use quantika_data::oanda::Env;
+use quantika_data::yahoo::format_price;
 use quantika_run::{account, prices};
+use ratatui::style::Style;
+use ratatui::text::Span;
 use serde_json::{Value, json};
 
 use super::{App, Event};
+use crate::accounts::{self, Held, Seen};
 use crate::control;
+use crate::form::Form;
+use crate::modal::Modal;
+use crate::panes::{Account, Cmd, Pane, Words, ask_cash};
+use crate::theme;
+
+/// The Accounts popover's rows, after the accounts.
+const OPEN: &str = "Open an account…";
+const SHOW: &str = "Show it: positions, orders and statement";
+const CASH: &str = "Pay into it, or take out…";
+const AGENTS: &str = "Commands and agents may trade it";
+const RESET: &str = "Start it again…";
+const END: &str = "End it…";
+const OANDA: [(Env, &str); 2] = [
+    (Env::Practice, "OANDA's practice account"),
+    (Env::Live, "OANDA's live account"),
+];
+
+/// Asks the user in the app for a yes to `what`: `Ok(false)` is that another prompt is open.
+/// `pid` is the command that waits for it, if one does.
+fn asked(tx: &SyncSender<Event>, pid: Option<u32>, what: &str) -> Result<bool, String> {
+    let (told, yes) = mpsc::channel();
+    let question = json!({"verb": "confirm", "question": format!("Type yes to {what}")});
+    let quit = || "Quantika has quit".to_owned();
+    tx.send(Event::Control(question, told))
+        .map_err(|_| quit())?;
+    let said = yes.recv().map_err(|_| quit())?;
+    match said["error"].as_str() {
+        Some(control::BUSY) => Ok(false),
+        Some(why) => Err(why.to_owned()),
+        // Whoever gave up waiting for the yes may have asked again.
+        None if pid.is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists()) => {
+            Err("the command was stopped".to_owned())
+        }
+        None => Ok(true),
+    }
+}
 
 impl App {
     /// Keeps the accounts up with their markets for as long as the app is open.
-    pub fn watch_accounts(&self) {
-        let dir = self.shared.accounts.clone();
-        thread::spawn(move || prices::tend(&dir, |_, _| true));
+    pub fn watch_accounts(&mut self) {
+        let (tell, changed) = mpsc::channel();
+        self.shared.accounts.changed = Some(tell);
+        let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());
+        thread::spawn(move || {
+            let mut had = HashMap::new();
+            prices::tend(&dir, &changed, |broker, missing| {
+                let seen = accounts::look(broker, missing, &mut had);
+                tx.send(Event::Accounts(Box::new(seen))).is_ok()
+            });
+        });
+    }
+
+    pub(super) fn on_accounts(&mut self, seen: Seen) {
+        self.shared.accounts.seen = Some(seen);
+        self.needs_draw = true;
     }
 
     /// Runs the command on the accounts that `request` is, and answers with what it says. It runs
@@ -25,35 +83,224 @@ impl App {
         let Some(pid) = pid.filter(|&pid| control::descends(pid, std::process::id())) else {
             return drop(answer.send(control::failed(control::NOT_MINE)));
         };
-        let (dir, tx) = (self.shared.accounts.clone(), self.shared.tx.clone());
+        let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());
+        let changed = self.shared.accounts.changed.clone();
         thread::spawn(move || {
-            let ask = |what: &str| {
-                let (told, yes) = mpsc::channel();
-                let question =
-                    json!({"verb": "confirm", "question": format!("Type yes to {what}")});
-                let quit = || "Quantika has quit".to_owned();
-                tx.send(Event::Control(question, told))
-                    .map_err(|_| quit())?;
-                let said = yes.recv().map_err(|_| quit())?;
-                match said["error"].as_str() {
-                    Some(control::BUSY) => Ok(false),
-                    Some(why) => Err(why.to_owned()),
-                    // Whoever gave up waiting for the yes may have asked again.
-                    None if !Path::new(&format!("/proc/{pid}")).exists() => {
-                        Err("the command was stopped".to_owned())
-                    }
-                    None => Ok(true),
-                }
-            };
+            let ask = |what: &str| asked(&tx, Some(pid), what);
             let word = |key: &str| request[key].as_str().unwrap_or_default();
             let args: Vec<String> = (request["args"].as_array().into_iter().flatten())
                 .filter_map(|arg| arg.as_str().map(str::to_owned))
                 .collect();
-            let done = account::run(&dir, word("command"), &args, word("who"), &ask);
+            let done = account::run(&dir, word("command"), &args, word("who"), Some(&ask));
             let _ = answer.send(match done {
                 Ok(text) => json!({"ok": true, "text": text}),
                 Err(why) => control::failed(&why),
             });
+            changed.map(|changed| changed.send(()));
         });
     }
+
+    /// Runs `all` on the accounts, one after another, and says `done`, or else what the last of
+    /// them said. The user's own keys are their yes. Those that came through the socket are an
+    /// agent's, which needs the account's as its commands do.
+    pub(super) fn send(&mut self, done: String, all: Vec<Words>) {
+        if all.is_empty() {
+            return;
+        }
+        let who = match self.kwami_asks {
+            Some(_) => "kwami",
+            None if self.from_socket => "command",
+            None => "you",
+        };
+        self.message = Some("Sending…".to_owned());
+        let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());
+        let changed = self.shared.accounts.changed.clone();
+        thread::spawn(move || {
+            let ask = |what: &str| asked(&tx, None, what);
+            let ask = (who != "you").then_some(&ask as account::Ask);
+            let mut said = Ok(String::new());
+            for words in &all {
+                said = account::run(&dir, &words[0], &words[1..], who, ask);
+                if said.is_err() {
+                    break;
+                }
+            }
+            changed.map(|changed| changed.send(()));
+            let said = said.map(|said| if done.is_empty() { said } else { done });
+            let _ = tx.send(Event::Traded(said));
+        });
+    }
+
+    pub(super) fn on_traded(&mut self, done: Result<String, String>) {
+        let said = done.unwrap_or_else(|why| why);
+        self.message = Some(said.lines().collect::<Vec<_>>().join(" · "));
+        self.needs_draw = true;
+    }
+
+    /// Asks for the account to open, in a form that's all filled in.
+    pub(super) fn open_account(&mut self) {
+        let seen = self.shared.accounts.seen.iter();
+        let held = seen.flat_map(|seen| &seen.held);
+        let taken = held.map(|one| one.name().to_owned()).collect();
+        self.modal = Some(Modal::Form(Box::new(Form::account(taken))));
+    }
+
+    /// Opens the account that the form's `words` are, and shows it.
+    pub(super) fn opened_account(&mut self, words: Words) {
+        let name = words[2].clone();
+        self.send(format!("Opened {name}"), vec![words]);
+        // One an agent asks for waits for a yes that may not come.
+        if !self.from_socket {
+            self.pick_account(&name);
+        }
+        self.show(json!({"pane": "account"}), true);
+    }
+
+    /// Has the app show the account called `name` from now on.
+    fn pick_account(&mut self, name: &str) {
+        self.shared.accounts.name = name.to_owned();
+        self.save_setting("account", json!(name));
+        if let Some(pane) = self.panes.get_mut(&self.focus)
+            && let Some(account) = pane.is_mut::<Account>()
+        {
+            account.env = None;
+        }
+    }
+
+    /// The Accounts popover's rows.
+    pub(super) fn account_rows(&self) -> Vec<String> {
+        let accounts = &self.shared.accounts;
+        let mut rows: Vec<String> = (accounts.seen.iter().flat_map(|seen| &seen.held))
+            .map(|one| {
+                let worth = amount_text(one.stands.equity, one.currency());
+                format!(
+                    "{}  {:<14} {worth:>20}",
+                    one.dealer.account.number,
+                    one.name()
+                )
+            })
+            .collect();
+        let oanda = OANDA.iter().filter(|(env, _)| env.has_token());
+        rows.extend(oanda.map(|(_, row)| (*row).to_owned()));
+        rows.push(OPEN.to_owned());
+        if accounts.current().is_some() {
+            rows.extend([SHOW, CASH, AGENTS, RESET, END].map(str::to_owned));
+        }
+        rows
+    }
+
+    /// Whether what the Accounts popover's row `item` names is so, if it's that kind of row.
+    pub(super) fn is_account_set(&self, item: &str) -> Option<bool> {
+        let (held, _) = self.shared.accounts.current()?;
+        let account = &held.dealer.account;
+        match item {
+            AGENTS => Some(account.agents),
+            _ if item.starts_with("QK-") => Some(item.starts_with(&account.number)),
+            _ => None,
+        }
+    }
+
+    /// Does what the Accounts popover's row `item` says.
+    pub(super) fn account_row(&mut self, item: &str) {
+        self.modal = None;
+        if item == OPEN {
+            return self.open_account();
+        }
+        if let Some(&(env, _)) = OANDA.iter().find(|(_, row)| *row == item) {
+            let pane = self.panes.get_mut(&self.focus);
+            return match pane.and_then(Pane::is_mut::<Account>) {
+                Some(account) => account.env = Some(env),
+                None => self.run(Cmd::Account(env)),
+            };
+        }
+        let seen = self.shared.accounts.seen.iter();
+        let mut held = seen.flat_map(|seen| &seen.held);
+        let picked = held.find(|one| item.starts_with(&one.dealer.account.number));
+        if let Some(name) = picked.map(|one| one.name().to_owned()) {
+            return self.pick_account(&name);
+        }
+        let Some((held, _)) = self.shared.accounts.current() else {
+            return;
+        };
+        let (name, number) = (held.name(), held.dealer.account.number.clone());
+        let words = |words: &[&str]| -> Words {
+            let words = [&["account"], words, &[&number]].concat();
+            words.into_iter().map(str::to_owned).collect()
+        };
+        let sure = |question: String, all: Words| {
+            Cmd::AskTrade(question, None, Box::new(move |_| Ok(vec![all.clone()])))
+        };
+        let cmd = match item {
+            SHOW => Cmd::Show(json!({"pane": "account"})),
+            CASH => ask_cash(held),
+            AGENTS if held.dealer.account.agents => Cmd::Trade(
+                format!("Only you may trade {name} now"),
+                vec![words(&["agents", "off"])],
+            ),
+            AGENTS => Cmd::Trade(
+                format!("Commands and agents may trade {name} from now on"),
+                vec![words(&["agents", "on"])],
+            ),
+            RESET => sure(
+                format!(
+                    "Start {name} again? This one ends, its statement kept, for another like it"
+                ),
+                words(&["reset"]),
+            ),
+            END => sure(
+                format!("End {name} for good? Its statement is kept, by its number {number}"),
+                words(&["end"]),
+            ),
+            _ => return,
+        };
+        self.run(cmd);
+    }
+
+    /// The account the app shows, for the footer, on up to `room` columns.
+    pub(super) fn account_strip(&self, room: usize) -> Vec<Span<'static>> {
+        let muted = Style::new().fg(theme::MUTED);
+        let ways = match self.shared.accounts.current() {
+            Some((held, _)) => strips(held),
+            None if self.shared.accounts.is_reading() => Vec::new(),
+            None => vec![vec![Span::styled(" $ Open an account", muted)]],
+        };
+        let width = |spans: &Vec<Span>| spans.iter().map(Span::width).sum::<usize>();
+        let fits = ways.into_iter().find(|spans| width(spans) <= room);
+        fits.unwrap_or_default()
+    }
+}
+
+/// How `held` stands, from the longest way to say it to the shortest.
+fn strips(held: &Held) -> Vec<Vec<Span<'static>>> {
+    let (stands, currency) = (&held.stands, held.currency());
+    let muted = Style::new().fg(theme::MUTED);
+    let (_, part) = account::today(&held.days, stands, now());
+    let (arrow, style) = match part {
+        _ if part < 0.0 => ("▼", Style::new().fg(theme::FALL)),
+        _ if part > 0.0 => ("▲", Style::new().fg(theme::RISE)),
+        _ => ("", muted),
+    };
+    let whole = format_price(stands.equity.to_f64(), 0);
+    let name = Span::styled(format!(" {}", held.name()), muted);
+    let worth = Span::raw(format!(" {}", amount_text(stands.equity, currency)));
+    let round = Span::raw(format!(" {whole} {currency}"));
+    let day = Span::styled(format!(" {arrow}{:.2}%", part.abs()), style);
+    let mut margin = Vec::new();
+    if let Some(level) = stands.level() {
+        let style = match level {
+            _ if level < 1.0 => Style::new().fg(theme::FALL),
+            _ if level < 1.33 => Style::new().fg(theme::NOTE),
+            _ => muted,
+        };
+        margin.push(Span::styled(
+            format!("  margin {:.0}%", 100.0 / level),
+            style,
+        ));
+    }
+    let mut long = vec![name, worth.clone(), day.clone()];
+    long.extend(margin.clone());
+    // Margin that runs out shows for as long as there's room for anything.
+    margin.retain(|one| one.style != muted);
+    let short = |worth| [vec![worth, day.clone()], margin.clone()].concat();
+    vec![long, short(worth), short(round)]
 }

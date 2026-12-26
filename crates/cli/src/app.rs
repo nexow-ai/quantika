@@ -18,6 +18,7 @@ use crossterm::event::{
     Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
     MouseEventKind,
 };
+use quantika_broker::amount_text;
 use quantika_core::time::{fmt_date, parse_date};
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::oanda::Env;
@@ -34,6 +35,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
+use crate::accounts::Seen;
 use crate::alerts;
 use crate::bots;
 use crate::claude;
@@ -135,6 +137,8 @@ const WALK: &str = "Walk the last backtest forward…";
 /// Its rows that open the live run's pane, and every run's.
 const LIVE_RUN: &str = "Live run…";
 const ALL_RUNS: &str = "All runs, to sort and compare…";
+/// The columns of the footer that its quotes keep, whatever else is to its right.
+const QUOTES_ROOM: usize = 28;
 /// Seconds before the footer's quotes move on by one, when they don't all fit.
 const QUOTE_TURN: u32 = 3;
 /// What the footer says in move mode.
@@ -194,6 +198,10 @@ pub enum Event {
     Oanda(Env, Result<Value, String>),
     /// What closing or canceling something on an OANDA account came to.
     Acted(Env, Result<String, String>),
+    /// The accounts of virtual money as they are now.
+    Accounts(Box<Seen>),
+    /// What the user's keys had done to one came to.
+    Traded(Result<String, String>),
     /// What `quantika-cli app` asks, from a terminal, and where to answer.
     Control(Value, control::Answer),
     /// What a source's thread ran into, such as a country's curve that didn't come.
@@ -806,6 +814,7 @@ impl App {
             self.shared.terms.effort = effort.to_owned();
         }
         self.show_quotes = config["market_quotes"].as_bool().unwrap_or(true);
+        self.shared.accounts.name = config["account"].as_str().unwrap_or_default().into();
         let timeframe = (yahoo::TIMEFRAMES.iter())
             .position(|(label, ..)| config["market_timeframe"] == *label)
             .unwrap_or(yahoo::D1);
@@ -933,6 +942,10 @@ impl App {
 
     /// Opens `kind`'s popover above the footer item just clicked, or else above its button.
     fn open_popover(&mut self, kind: Popover) {
+        // With nothing to pick from, what's left to do is to open one.
+        if kind == Popover::Accounts && self.account_rows().len() == 1 {
+            return self.open_account();
+        }
         let anchor = self.anchor.take().or_else(|| {
             (self.footer.iter())
                 .find(|(command, _)| matches!(command.action, Action::Popover(k) if k == kind))
@@ -1007,6 +1020,7 @@ impl App {
                     items,
                 )
             }
+            Popover::Accounts => ("Accounts of virtual money".to_owned(), self.account_rows()),
             Popover::Layout => {
                 let mut items = commands_where(&|command| {
                     command.name.starts_with("Split")
@@ -1171,6 +1185,8 @@ impl App {
                     self.show(json!({"pane": "backtest", "run": id}), true);
                 } else if let Some(dir) = project_in(item) {
                     self.open_project(dir);
+                } else {
+                    self.account_row(item);
                 }
             }
         }
@@ -1210,6 +1226,7 @@ impl App {
                 self.go_live(false);
             }
             form::Kind::MonteCarlo => self.monte_carlo(words.join(" ")),
+            form::Kind::Account => self.opened_account(words),
             form::Kind::Sweep => {
                 let sweep = json!({"pane": "sweep", "spec": words.join(" ")});
                 if let Some(id) = self.show(sweep, true)
@@ -1444,7 +1461,7 @@ impl App {
         } else if item.starts_with(ZOOM) {
             Some(self.zoom)
         } else {
-            None
+            self.is_account_set(item)
         }
     }
 
@@ -1796,6 +1813,8 @@ impl App {
                 }
                 self.needs_draw = true;
             }
+            Event::Accounts(seen) => self.on_accounts(*seen),
+            Event::Traded(done) => self.on_traded(done),
             Event::Acted(env, result) => {
                 self.message = Some(result.unwrap_or_else(|err| err));
                 self.shared.oanda[env as usize].on_key(KeyCode::Char('r'));
@@ -2827,6 +2846,19 @@ impl App {
             }
             Cmd::StartLive => self.go_live(false),
             Cmd::StopLive => self.message = Some(self.shared.live.stop()),
+            Cmd::Trade(done, all) => self.send(done, all),
+            Cmd::AskTrade(question, now, trades) => {
+                let then = Then::Trade(trades);
+                self.modal = Some(match now {
+                    Some(now) => Modal::input(question, &now, then),
+                    None => Modal::Confirm {
+                        title: question,
+                        then,
+                    },
+                });
+            }
+            Cmd::OpenAccount => self.open_account(),
+            Cmd::Accounts => self.open_popover(Popover::Accounts),
             Cmd::OandaAct(env, act) => {
                 self.modal = Some(match env {
                     Env::Practice => Modal::Confirm {
@@ -3482,6 +3514,15 @@ impl App {
                 others.join(", ")
             );
             lines.insert(0, shown);
+        }
+        if let Some((held, _)) = self.shared.accounts.current() {
+            lines.push(format!(
+                "Account: {} {}, {} positions, {} orders waiting. `quantika-cli account` has it all",
+                held.name(),
+                amount_text(held.stands.equity, held.currency()),
+                held.stands.lines.len(),
+                held.dealer.orders.len()
+            ));
         }
         if self.zoom {
             lines.push("The focused pane is zoomed: the others are hidden.".into());
@@ -4154,6 +4195,10 @@ impl App {
             Then::Mainnet if value.trim() == "yes" => self.go_live(true),
             Then::Mainnet => self.message = Some("Not started".into()),
             Then::Oanda(env, act) => self.oanda_act(env, act),
+            Then::Trade(trades) => {
+                let all = trades(value)?;
+                self.send(String::new(), all);
+            }
             Then::Allow(id) => self.allow(id, value.trim() == "yes"),
             Then::Trust => self.trust(),
             Then::Bot => {
@@ -4733,7 +4778,15 @@ impl App {
         };
         let hovered =
             |rect: Rect| (self.hover).is_some_and(|(x, y)| rect.contains(Position::new(x, y)));
-        let info = self.project_info();
+        let mut info = self.project_info();
+        let taken: usize = info.iter().map(|(span, _)| span.width()).sum();
+        let buttons: usize = (keymap::FOOTER.iter())
+            .map(|(label, _)| label.width() + 4)
+            .sum();
+        let quotes = if self.show_quotes { QUOTES_ROOM } else { 0 };
+        let room = usize::from(area.width).saturating_sub(taken + buttons + quotes);
+        let strip = self.account_strip(room).into_iter();
+        info.splice(0..0, strip.map(|span| (span, Popover::Accounts)));
         let info_width = info.iter().map(|(span, _)| span.width()).sum::<usize>() as u16;
         let [left, info_area] = Layout::horizontal([
             Constraint::Min(0),
@@ -5159,6 +5212,10 @@ fn agents_mark([blocked, working, done, failed]: [usize; 4]) -> Span<'static> {
 
 #[cfg(test)]
 mod tests {
+    use quantika_broker::Broker;
+
+    use crate::accounts;
+
     use super::*;
 
     /// An app in a home of its own, removed with it, on a screen of 160 by 40.
@@ -6146,6 +6203,151 @@ mod tests {
         // One that isn't the app's own isn't its to run.
         let stranger = json!({"verb": "trade", "command": "account", "args": [], "pid": 1});
         assert_eq!(ask(&mut rig, stranger)["error"], control::NOT_MINE);
+    }
+
+    /// Handles what the accounts' threads send until one is done: what it said. A yes is asked for
+    /// where `asked` says, and refused.
+    fn traded(rig: &mut Rig, asked: Option<&str>) -> String {
+        let wait = std::time::Duration::from_secs(10);
+        let mut questions = asked.into_iter();
+        loop {
+            let Ok(event) = rig._rx.recv_timeout(wait) else {
+                panic!("nothing came of it: {}", rig.draw());
+            };
+            match event {
+                Event::Control(question, told) => {
+                    rig.app.handle(Event::Control(question, told));
+                    let screen = rig.draw();
+                    let asked = questions.next().unwrap_or("nothing");
+                    assert!(screen.contains(asked), "{asked} in\n{screen}");
+                    rig.key(KeyCode::Esc, NONE);
+                }
+                Event::Traded(done) => {
+                    assert_eq!(questions.next(), None, "it didn't ask");
+                    rig.app.handle(Event::Traded(done));
+                    let mut broker = Broker::open(&rig.app.shared.accounts.dir).unwrap();
+                    broker.read().unwrap();
+                    rig.app
+                        .on_accounts(accounts::look(&broker, &[], &mut Default::default()));
+                    rig.draw();
+                    return rig.app.message.clone().unwrap_or_default();
+                }
+                event => rig.app.handle(event),
+            }
+        }
+    }
+
+    #[test]
+    fn the_user_s_own_keys_trade_an_account_and_an_agent_s_ask_first() {
+        let mut rig = Rig::new("own-keys");
+        rig.show(json!({"pane": "account"}));
+        assert!(rig.draw().contains("$ Open an account"), "the footer's");
+        // Enter opens the form, all filled in, and Enter opens the account.
+        rig.key(KeyCode::Enter, NONE);
+        assert!(rig.draw().contains("Open an account of virtual money"));
+        rig.key(KeyCode::Tab, NONE);
+        while !rig.draw().contains("‹ USD ›") {
+            rig.key(KeyCode::Right, NONE); // Whatever country this computer is in.
+        }
+        assert!(rig.draw().contains("100000"), "a round figure of dollars");
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(traded(&mut rig, None), "Opened Main");
+        let screen = rig.draw();
+        assert!(screen.contains("only you may trade it"), "{screen}");
+        let state = ask(&mut rig, json!({"verb": "state"}));
+        let account = "Account: Main 100,000.00 USD, 0 positions, 0 orders waiting";
+        assert!(state["text"].as_str().unwrap().contains(account), "{state}");
+        assert!(screen.contains("Main 100,000.00 USD 0.00%"), "{screen}");
+        assert_eq!(
+            session::load_config(&rig.app.config_path)["account"],
+            "Main"
+        );
+
+        // Cash paid in by the user's keys, and by an agent's only after a yes.
+        let worth = |rig: &Rig| {
+            let (held, _) = rig.app.shared.accounts.current().unwrap();
+            (held.stands.equity.to_f64(), held.dealer.account.agents)
+        };
+        rig.key(KeyCode::Char('$'), NONE);
+        for c in "500".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        traded(&mut rig, None);
+        assert_eq!(worth(&rig), (100_500.0, false));
+        let asks = "Type yes to let commands and agents trade Main";
+        for by in ["claude", "kwami"] {
+            let typed = json!({"verb": "keys", "text": "$700\n", "by": by});
+            assert_eq!(ask(&mut rig, typed)["ok"], true);
+            assert_eq!(traded(&mut rig, Some(asks)), control::REFUSED);
+        }
+        // Nor does the popover let it in.
+        ask(
+            &mut rig,
+            json!({"verb": "do", "name": "Accounts: pick, open, pay into, reset or end one"}),
+        );
+        ask(&mut rig, json!({"verb": "keys", "text": "agents may\n"}));
+        assert_eq!(traded(&mut rig, Some(asks)), control::REFUSED);
+        ask(
+            &mut rig,
+            json!({"verb": "do", "name": "Accounts: pick, open, pay into, reset or end one"}),
+        );
+        ask(&mut rig, json!({"verb": "keys", "text": "open an\n\n"}));
+        let asked = traded(
+            &mut rig,
+            Some("Type yes to open Main 2, an account of virtual money"),
+        );
+        assert_eq!(asked, control::REFUSED);
+        assert_eq!(worth(&rig), (100_500.0, false));
+
+        // The user's own yes is a key in the popover, and then the agent's keys trade.
+        rig.app.open_popover(Popover::Accounts);
+        for c in "agents may".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        let said = traded(&mut rig, None);
+        assert_eq!(said, "Commands and agents may trade Main from now on");
+        ask(&mut rig, json!({"verb": "keys", "text": "$-700\n"}));
+        traded(&mut rig, None);
+        assert_eq!(worth(&rig), (99_800.0, true));
+
+        // Ended, the footer offers to open one again.
+        rig.app.open_popover(Popover::Accounts);
+        for c in "end it".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert!(rig.draw().contains("End Main for good?"));
+        rig.key(KeyCode::Char('y'), NONE);
+        assert!(traded(&mut rig, None).starts_with("Ended Main: account statement QK-"));
+        assert!(rig.draw().contains("$ Open an account"));
+    }
+
+    #[test]
+    fn a_name_that_s_taken_or_no_cash_shows_under_its_field() {
+        let mut rig = Rig::new("open-errors");
+        let dir = rig.app.shared.accounts.dir.clone();
+        rig.app.on_accounts(accounts::sample(&dir));
+        rig.app.open_account();
+        assert!(rig.draw().contains("Main 2"), "a name that's free");
+        rig.key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for c in "main".chars() {
+            rig.key(KeyCode::Char(c), NONE);
+        }
+        rig.key(KeyCode::Enter, NONE);
+        assert!(
+            rig.draw()
+                .contains("✗ there's an account called main already")
+        );
+        rig.key(KeyCode::Char('3'), NONE);
+        rig.key(KeyCode::Tab, NONE);
+        rig.key(KeyCode::Tab, NONE);
+        rig.key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        rig.key(KeyCode::Char('0'), NONE);
+        rig.key(KeyCode::Enter, NONE);
+        let screen = rig.draw();
+        assert!(screen.contains("✗ 0 isn't over 0"), "{screen}");
     }
 
     #[test]
