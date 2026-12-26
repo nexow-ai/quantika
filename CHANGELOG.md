@@ -4,6 +4,38 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.47.0](https://github.com/nexow-ai/quantika/compare/v0.46.0...v0.47.0) (2026-12-26)
+
+### Features
+
+* **broker:** accounts whose clock stands in the past ([d93b9ed](https://github.com/nexow-ai/quantika/commit/d93b9eda443eca9bbbcf05b753e7142182cbfce0))
+* **broker:** challenge accounts, won by making 10% and lost by losing too much ([28c1ffd](https://github.com/nexow-ai/quantika/commit/28c1ffd0ed8667ca868128ed1e7bb10026160d6b))
+* **cli:** open a challenge, and see how much is to go and may be lost ([625d7db](https://github.com/nexow-ai/quantika/commit/625d7db16d8729fa9aa61cce02b5758916d4bb09))
+* **cli:** pick an account for a live run in its form ([2235363](https://github.com/nexow-ai/quantika/commit/22353634d0afd0d15b02a2b8c886aad8db358e0f))
+* **cli:** play the past in the Replay pane, with its account on the chart ([c0c95cd](https://github.com/nexow-ai/quantika/commit/c0c95cdc469c4a0fc0408f1560da71dd1d4f6f13))
+* **cli:** the Performance and Records tabs of Account ([20c60b8](https://github.com/nexow-ai/quantika/commit/20c60b8012f462dcdd93a06615ed103ba72fd55b))
+* **run:** how an account did, next to the S&P 500 ([12f565b](https://github.com/nexow-ai/quantika/commit/12f565b34580863a2017438253a7fb9f05168a06))
+* **run:** let strategies trade an account of virtual money ([678928b](https://github.com/nexow-ai/quantika/commit/678928b81f14f83b888f33ce073fd76adbe9168b))
+* **run:** trade the past from any day, a bar at a time ([4f0e159](https://github.com/nexow-ai/quantika/commit/4f0e159ca64c3d84f0badea8cbf13bc6c4c7afec))
+
+### Bug Fixes
+
+* **data:** leave out a late market's bar until its last prices are in ([77f0834](https://github.com/nexow-ai/quantika/commit/77f0834df348439ba328e6df43241bfe600cd231))
+* **data:** read the central banks' rates from the file that's here ([b0b3f84](https://github.com/nexow-ai/quantika/commit/b0b3f844e1e1956f2ed780a29945bc3dba6f3255))
+* **engine:** let a live run start again on what it bought up to its limit ([4fd048f](https://github.com/nexow-ai/quantika/commit/4fd048f252f912429745418beea85479fc229a6a))
+* write a loss of less than a cent as 0.00, not -0.00 ([c770aaf](https://github.com/nexow-ai/quantika/commit/c770aaf4abdb6c5b3c1032f6801a676b916e9e2e))
+
+### Code Refactoring
+
+* **data:** share the loop that asks for closed bars ([a2d0843](https://github.com/nexow-ai/quantika/commit/a2d08432774c761e5d98daf8ca0d09ec56ebd5f9))
+
+### Documentation
+
+* how a challenge is won and lost ([560d75b](https://github.com/nexow-ai/quantika/commit/560d75b8aac1005f61867427b2a38b249165b6ad))
+* how a strategy trades an account of virtual money ([eec71c7](https://github.com/nexow-ai/quantika/commit/eec71c773e1d1437834714c5a7505bfcf93d114f))
+* how an account's return, falls and records are counted ([8dd4982](https://github.com/nexow-ai/quantika/commit/8dd4982f1c6db2e18aa2424229465a1c8fd33327))
+* how the past is traded ([2b9c37f](https://github.com/nexow-ai/quantika/commit/2b9c37fa86183a52272ffdee94b4524051a2a09a))
+
 ## [0.47.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.47.0-dev.3...v0.47.0-dev.4) (2026-12-26)
 
 ### Features
