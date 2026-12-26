@@ -15,6 +15,7 @@ use winit::raw_window_handle::HasWindowHandle;
 use winit::window::{Window, WindowAttributes};
 
 use crate::paint::Canvas;
+use crate::tab::Rgb;
 
 pub struct Gl {
     surface: Surface<WindowSurface>,
@@ -87,12 +88,15 @@ pub fn window(
 }
 
 impl Gl {
-    /// Shows `canvas`, of which only the rows of pixels `changed` aren't on screen yet.
+    /// Shows `canvas`, of which only the rows of pixels `changed` aren't on screen yet, and
+    /// `lines` over it, from the window's corner: they aren't in the canvas, so moving one draws
+    /// nothing else again.
     pub fn show(
         &mut self,
         window: &Window,
         canvas: &Canvas,
         changed: std::ops::Range<usize>,
+        lines: &[(Rgb, [i32; 4])],
     ) -> Result<(), Box<dyn Error>> {
         let (width, height) = (canvas.width as i32, canvas.height as i32);
         self.context.make_current(&self.surface)?;
@@ -157,6 +161,16 @@ impl Gl {
                 glow::COLOR_BUFFER_BIT,
                 glow::NEAREST,
             );
+            if !lines.is_empty() {
+                gl.enable(glow::SCISSOR_TEST);
+                for &(color, [x, y, wide, tall]) in lines {
+                    let [r, g, b] = color.map(|part| f32::from(part) / 255.0);
+                    gl.scissor(x, height - y - tall, wide, tall);
+                    gl.clear_color(r, g, b, 1.0);
+                    gl.clear(glow::COLOR_BUFFER_BIT);
+                }
+                gl.disable(glow::SCISSOR_TEST); // It would cut the next blit too.
+            }
         }
         window.pre_present_notify();
         self.surface.swap_buffers(&self.context)?;

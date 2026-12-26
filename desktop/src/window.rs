@@ -432,20 +432,28 @@ impl Win {
                 None => self.rows.push(line),
             }
         }
+        // From the tab's first cell to the window's corner.
+        let down = i32::from(shift) * cell.1 as i32 + top as i32;
+        let lines: Vec<_> = (said.lines.iter())
+            .map(|&(color, line)| {
+                let [x, y, wide, tall] = line.map(i32::from);
+                (color, [x + left as i32, y + down, wide, tall])
+            })
+            .collect();
         (self.scene, self.cursor) = (scene, cursor);
         let (from, to) = changed.unwrap_or((0, 0));
         if let Some(intro) = &mut self.intro {
             let whole = 0..self.canvas.height;
             match intro.draw(&self.canvas, &mut self.painter) {
-                Some(frame) => return self.gl.show(&self.window, frame, whole),
+                Some(frame) => return self.gl.show(&self.window, frame, whole, &[]),
                 // What it covered, back.
                 None => {
                     self.intro = None;
-                    return self.gl.show(&self.window, &self.canvas, whole);
+                    return self.gl.show(&self.window, &self.canvas, whole, &lines);
                 }
             }
         }
-        self.gl.show(&self.window, &self.canvas, from..to)
+        self.gl.show(&self.window, &self.canvas, from..to, &lines)
     }
 
     /// Sends the tab in front what the mouse did, when it listens: where, in cells, or in
@@ -501,6 +509,16 @@ impl Win {
             self.report(Mouse::Move(self.held), mods);
         }
         self.pixel = pixel;
+    }
+
+    /// The mouse left the window: a tab that listens in pixels hears of it as a move far past its
+    /// last cell, so nothing goes on following it. A button held goes on being followed outside.
+    pub fn mouse_left(&mut self, mods: ModifiersState) {
+        if self.held.is_none() && self.front().is_some_and(|tab| tab.said().pixel_mouse) {
+            let far = u32::from(u16::MAX) - 1; // Reports count from 1.
+            self.pixel = (far, far);
+            self.report(Mouse::Move(None), mods);
+        }
     }
 
     /// A button went down or up. Returns what it was on, if that's the tabs' row.

@@ -3514,6 +3514,81 @@ fn a_chart_draws_the_account_s_prices_in_its_unit() {
 }
 
 #[test]
+fn a_chart_reads_the_bar_under_the_pointer_and_marks_its_price_and_time() {
+    let mut rig = Rig::new("crosshair");
+    let mut series = bars(300, Interval::D1);
+    for (k, bar) in series.iter_mut().enumerate() {
+        let price = |to: f64| Price::from_f64(to);
+        let close = 100.0 + k as f64;
+        (bar.open, bar.high, bar.low, bar.close) = (
+            price(close),
+            price(close + 1.0),
+            price(close - 1.0),
+            price(close),
+        );
+    }
+    let when = |k: usize| quantika_core::time::fmt_date(series[k].ts);
+    let key = ("AAPL".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Ok((series.clone(), 2)));
+    let mut pane = rig.open(json!({"pane": "chart", "symbol": "AAPL", "timeframe": "1d"}));
+    // Not in the Quantika window: no pointer, and no crosshair.
+    let screen = rig.rows(&mut pane, 100, 40).join("\n");
+    assert!(
+        screen.contains(&format!("{}  O 399.00", when(299))),
+        "{screen}"
+    );
+    rig.shared.crosshairs.clear();
+
+    // In it, off the picture: where it is.
+    rig.shared.pointer = Some((0, 0));
+    let screen = rig.rows(&mut pane, 100, 40).join("\n");
+    assert!(
+        screen.contains(&format!("{}  O 399.00", when(299))),
+        "{screen}"
+    );
+    assert_eq!(
+        rig.shared.crosshairs.len(),
+        1,
+        "it follows the pointer there"
+    );
+    let picture = rig.shared.crosshairs.pop().unwrap();
+
+    // Over the picture's 41st column, at the top of its prices: a bar a column, so the 41st shown.
+    let (width, height) = crate::media::cell_size();
+    let (width, height) = (u32::from(width), u32::from(height));
+    let x = (u32::from(picture.x) + 40) * width + width / 2;
+    rig.shared.pointer = Some((x, u32::from(picture.y) * height + height / 2));
+    let rows = rig.rows(&mut pane, 100, 40);
+    let screen = rows.join("\n");
+    let k = 300 - usize::from(picture.width) + 40;
+    assert!(
+        screen.contains(&format!("{}  O {}.00", when(k), 100 + k)),
+        "{screen}"
+    );
+    // Its time on the bottom row, under it.
+    let at = usize::from(picture.x) + 40 - when(k).len() / 2;
+    let bottom: String = rows[39].chars().skip(at).collect();
+    assert!(bottom.starts_with(&when(k)), "{}", rows[39]);
+    // Clear of the axis's own times.
+    let after: String = bottom.chars().skip(when(k).len()).take(1).collect();
+    let before: String = rows[39].chars().skip(at - 1).take(1).collect();
+    assert_eq!(
+        (before.as_str(), after.as_str()),
+        (" ", " "),
+        "{}",
+        rows[39]
+    );
+    // Under a popup, it's left alone.
+    rig.shared.crosshairs.clear();
+    rig.shared.covered = ratatui::layout::Rect::new(0, 0, 100, 40);
+    let screen = rig.rows(&mut pane, 100, 40).join("\n");
+    assert!(
+        screen.contains(&format!("{}  O 399.00", when(299))),
+        "{screen}"
+    );
+}
+
+#[test]
 fn the_portfolio_lists_accounts_of_virtual_money_with_the_venues() {
     let mut rig = Rig::new("owned");
     let read = crate::portfolio::owned(rig.shared.accounts.seen.as_ref().unwrap());
