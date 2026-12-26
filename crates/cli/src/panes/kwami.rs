@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -11,13 +12,14 @@ use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use unicode_width::UnicodeWidthChar;
 
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View};
 use crate::blob::{Blob, Mood};
-use crate::face::{self, Face, Settings};
+use crate::controls::{Asked, Panel, hex};
+use crate::face::{self, Face, Schema, Settings};
 use crate::kwami::{self, Said};
 use crate::media;
 use crate::modal::LineInput;
@@ -33,21 +35,14 @@ const FRAME: Duration = Duration::from_millis(66);
 const ACTIONS: &[Action] = &[
     ("↵ Send", KeyCode::Enter),
     ("Esc Stop", KeyCode::Esc),
-    ("F2 Look", KeyCode::F(2)),
+    ("F2 Controls", KeyCode::F(2)),
     ("F3 Voice", KeyCode::F(3)),
-];
-
-/// The kinds of look, as the library names them and as the list does.
-const KINDS: [(&str, &str); 3] = [
-    ("blob", "Kwami"),
-    ("eleven", "Eleven orb"),
-    ("jarvis", "Jarvis"),
 ];
 
 /// A list chosen from in place of the conversation, and where in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Picking {
-    Look(usize),
+    Template(usize),
     Voice(usize),
 }
 
@@ -58,6 +53,9 @@ pub struct Kwami {
     /// Why there's no face, once there isn't.
     faceless: Option<String>,
     settings: Settings,
+    /// Its settings, open in place of the conversation, and why the last weren't kept.
+    controls: Option<Panel>,
+    unkept: Option<String>,
     picking: Option<Picking>,
     blob: Blob,
     pictures: Pictures,
@@ -82,7 +80,11 @@ impl Kwami {
                 brain
             }
         };
-        let face = Face::start(&shared.tx);
+        let settings = face::settings();
+        let mut face = Face::start(&shared.tx);
+        if let Some(face) = &mut face {
+            face.show(settings.look());
+        }
         let faceless = face
             .is_none()
             .then(|| "This terminal shows no pictures.".to_owned());
@@ -90,7 +92,9 @@ impl Kwami {
             brain,
             face,
             faceless,
-            settings: face::settings(),
+            settings,
+            controls: None,
+            unkept: None,
             picking: None,
             blob: Blob::default(),
             pictures: Pictures::default(),
@@ -213,45 +217,107 @@ fn welcome(asks: &[String], width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// The looks to choose from, kind after kind: each one's kind, name and colours.
-fn choices(looks: &face::Looks) -> Vec<(String, String, Vec<String>)> {
-    (looks.iter())
-        .flat_map(|(kind, all)| {
-            (all.iter()).map(move |(name, colors)| (kind.clone(), name.clone(), colors.clone()))
-        })
-        .collect()
-}
-
-/// `cotton-candy` as `Cotton candy`.
-fn label(name: &str) -> String {
-    let words = name.replace('-', " ");
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
-fn hex(color: &str) -> Color {
-    let n = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0x80_80_80);
-    Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
-}
-
 impl Kwami {
-    fn looks(&self) -> Vec<(String, String, Vec<String>)> {
-        self.face
-            .as_ref()
-            .map(|face| choices(&face.looks()))
-            .unwrap_or_default()
+    /// What the face offers, once it's drawn.
+    fn schema(&self) -> Option<Arc<Schema>> {
+        self.face.as_ref().filter(|face| face.ready())?.schema()
     }
 
-    /// The look shown: the one picked, or the one under the cursor while choosing.
-    fn look(&self) -> (String, String) {
-        if let Some(Picking::Look(at)) = self.picking
-            && let Some((kind, name, _)) = self.looks().into_iter().nth(at)
-        {
-            return (kind, name);
+    /// Why there are no controls of its face.
+    fn why_not(&self) -> String {
+        match &self.faceless {
+            Some(why) => format!(
+                "Kwami's avatars are the kwami library's, which Chrome draws on the GPU. {why} \
+                 Kwami draws its own blob instead."
+            ),
+            None => "Kwami's avatars come once its face has started…".into(),
         }
-        (self.settings.kind.clone(), self.settings.name.clone())
+    }
+
+    /// The face's settings as the controls show them: the page's, with the avatar and template.
+    /// None until the page has said them, as after another avatar's chosen.
+    fn values(&self) -> Option<Map<String, Value>> {
+        let values = self.face.as_ref().map(Face::values);
+        let mut values = values.filter(|values| !values.is_empty())?;
+        self.look_into(&mut values);
+        Some(values)
+    }
+
+    /// Puts the avatar and template in `values`, and which settings move as one.
+    fn look_into(&self, values: &mut Map<String, Value>) {
+        // Whether a setting's X, Y and Z move as one is the controls' own, not the page's.
+        values.extend(
+            self.settings
+                .edits()
+                .into_iter()
+                .filter(|(key, _)| key.ends_with("Linked")),
+        );
+        values.insert("avatar".into(), json!(self.settings.avatar));
+        values.insert(
+            "template".into(),
+            json!(self.settings.template().unwrap_or_default()),
+        );
+    }
+
+    /// Keeps the settings, saying why not if it can't.
+    fn keep(&mut self) {
+        self.unkept = unkept(&self.settings);
+    }
+
+    /// Shows the look kept, and keeps it.
+    fn shown(&mut self) {
+        self.keep();
+        if let Some(face) = &mut self.face {
+            face.show(self.settings.look());
+        }
+    }
+
+    /// Does what the controls ask.
+    fn asked(&mut self, asked: Asked) {
+        let Some(face) = &self.face else {
+            return;
+        };
+        match asked {
+            Asked::Set(set) => {
+                for (key, value) in set {
+                    match key.as_str() {
+                        "avatar" => {
+                            self.settings.avatar = value.as_str().unwrap_or("blob").to_owned();
+                            return self.shown();
+                        }
+                        "template" => {
+                            self.settings.choose(value.as_str());
+                            return self.shown();
+                        }
+                        linked if linked.ends_with("Linked") => {
+                            self.settings.edit(&Map::from_iter([(key.clone(), value)]));
+                            self.unkept = unkept(&self.settings);
+                        }
+                        _ => {
+                            if let Some(face) = &self.face {
+                                face.change(&key, &value);
+                            }
+                        }
+                    }
+                }
+            }
+            Asked::Random(section) => face.random(section.as_deref()),
+            Asked::Palette(name) => face.palette(&name),
+            Asked::Do(reset) if reset == "reset" => {
+                self.settings.reset();
+                self.shown();
+            }
+            Asked::List(_) => {
+                let template = self.settings.template().unwrap_or_default();
+                let at = self.schema().and_then(|schema| {
+                    let all = schema.templates(&self.settings.avatar);
+                    all.iter().position(|choice| choice.value == template)
+                });
+                self.picking = Some(Picking::Template(at.unwrap_or(0)));
+            }
+            Asked::Close => self.controls = None,
+            Asked::Do(_) | Asked::Nothing => {}
+        }
     }
 
     fn voice(&self) -> &str {
@@ -275,37 +341,24 @@ impl Kwami {
         };
         let (mut lines, mut at) = (Vec::new(), 0);
         match picking {
-            Picking::Look(chosen) => {
-                let looks = self.looks();
-                if looks.is_empty() {
-                    let why = match &self.faceless {
-                        Some(why) => format!(
-                            "Kwami's looks are the kwami library's, which Chrome draws on the \
-                             GPU. {why} Kwami draws its own blob instead."
-                        ),
-                        None => "Kwami's looks come once its face has started…".into(),
-                    };
-                    return wrap(&why, width).into_iter().map(Line::raw).collect();
-                }
-                let mut kind = "";
-                for (n, (look_kind, name, colors)) in looks.iter().enumerate() {
-                    if look_kind != kind {
-                        kind = look_kind;
-                        let title = KINDS.iter().find(|(k, _)| *k == kind).map_or(kind, |k| k.1);
-                        if !lines.is_empty() {
-                            lines.push(Line::default());
-                        }
-                        lines.push(Line::styled(title.to_owned(), Style::new().fg(PINK).bold()));
-                    }
+            Picking::Template(chosen) => {
+                let Some(schema) = self.schema() else {
+                    return wrap(&self.why_not(), width)
+                        .into_iter()
+                        .map(Line::raw)
+                        .collect();
+                };
+                let kept = self.settings.template().unwrap_or_default();
+                lines.push(Line::styled("Templates", Style::new().fg(PINK).bold()));
+                for (n, template) in schema.templates(&self.settings.avatar).iter().enumerate() {
                     if n == chosen {
                         at = lines.len();
                     }
-                    let mut spans: Vec<Span> = (colors.iter())
+                    let mut spans: Vec<Span> = (template.colors.iter())
                         .map(|color| Span::styled("●", Style::new().fg(hex(color))))
                         .collect();
-                    spans.push(Span::raw(format!(" {}", label(name))));
-                    let on = (look_kind, name) == (&self.settings.kind, &self.settings.name);
-                    lines.push(row(n == chosen, on, spans));
+                    spans.push(Span::raw(format!(" {}", template.label)));
+                    lines.push(row(n == chosen, template.value == kept, spans));
                 }
             }
             Picking::Voice(chosen) => {
@@ -330,8 +383,11 @@ impl Kwami {
 
     /// Keys while choosing: moving, keeping what's chosen, or going back.
     fn pick_key(&mut self, picking: Picking, key: KeyEvent) -> Cmd {
+        let schema = self.schema();
+        let templates =
+            (schema.as_deref()).map_or(&[][..], |schema| schema.templates(&self.settings.avatar));
         let (at, len) = match picking {
-            Picking::Look(at) => (at, self.looks().len()),
+            Picking::Template(at) => (at, templates.len()),
             Picking::Voice(at) => (at, VOICES.len()),
         };
         let last = len.saturating_sub(1);
@@ -344,18 +400,21 @@ impl Kwami {
             KeyCode::End => last,
             KeyCode::Esc => {
                 self.picking = None;
+                if matches!(picking, Picking::Template(_)) {
+                    self.shown();
+                }
                 return Cmd::None;
             }
             KeyCode::Enter if len > 0 => {
                 self.picking = None;
                 let said = match picking {
-                    Picking::Look(at) => {
-                        let Some((kind, name, _)) = self.looks().into_iter().nth(at) else {
+                    Picking::Template(at) => {
+                        let Some(template) = templates.get(at) else {
                             return Cmd::None;
                         };
-                        let said = format!("Kwami looks like {} now.", label(&name));
-                        (self.settings.kind, self.settings.name) = (kind, name);
-                        said
+                        self.settings.choose(Some(&template.value));
+                        self.shown();
+                        format!("Kwami looks like {} now.", template.label)
                     }
                     Picking::Voice(at) => {
                         let (name, id, _) = VOICES[at];
@@ -371,11 +430,25 @@ impl Kwami {
             _ => return Cmd::None,
         };
         self.picking = Some(match picking {
-            Picking::Look(_) => Picking::Look(to),
+            Picking::Template(_) => {
+                // Tried on as the cursor comes to it.
+                if let (Some(face), Some(template)) = (&mut self.face, templates.get(to)) {
+                    let avatar = &self.settings.avatar;
+                    face.show(json!({"avatar": avatar, "template": template.value, "edits": {}}));
+                }
+                Picking::Template(to)
+            }
             Picking::Voice(_) => Picking::Voice(to),
         });
         Cmd::None
     }
+}
+
+/// Keeps `settings`, saying why not if it can't.
+fn unkept(settings: &Settings) -> Option<String> {
+    face::keep(settings)
+        .err()
+        .map(|why| format!("Couldn't keep that: {why}"))
 }
 
 /// The middle of `area` that's as many pixels wide as tall.
@@ -398,7 +471,9 @@ impl View for Kwami {
     }
 
     fn hints(&self, _: &Shared) -> Option<&'static str> {
-        Some("↵ send · Esc stops · Ctrl+N new conversation · F2 look · F3 voice · PgUp/PgDn scroll")
+        Some(
+            "↵ send · Esc stops · Ctrl+N new conversation · F2 controls · F3 voice · PgUp/PgDn scroll",
+        )
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, _: &mut Shared) {
@@ -443,11 +518,15 @@ impl View for Kwami {
             self.face = None;
             self.faceless = Some(why);
         }
-        let look = self.look();
         let drawn = match &mut self.face {
             Some(face) => {
-                face.draw(frame, blob, (&look.0, &look.1), mood, level);
-                face.ready()
+                face.draw(frame, blob, mood, level);
+                let changes = face.changes();
+                if !changes.is_empty() {
+                    self.settings.edit(&changes);
+                    self.unkept = unkept(&self.settings);
+                }
+                self.face.as_ref().is_some_and(Face::ready)
             }
             None => false,
         };
@@ -472,7 +551,7 @@ impl View for Kwami {
         let mut said = talk.said.clone();
         said.extend(talk.live.iter().cloned());
         let waiting = talk.busy && !matches!(talk.live.last(), Some(Said::Kwami(_)));
-        let note = talk.note.clone();
+        let note = self.unkept.clone().or_else(|| talk.note.clone());
         drop(talk);
         // The conversation on a card, over glass in the Quantika window, with where to write
         // at its foot.
@@ -501,8 +580,24 @@ impl View for Kwami {
         }
         let width = usize::from(log.width.max(1));
         let room = usize::from(log.height);
+        let schema = self.schema();
         let shown = match (self.picking, said.is_empty()) {
             (Some(picking), _) => self.list(picking, width, room),
+            (None, _) if self.controls.is_some() => {
+                let values = self.values();
+                match (&schema, &mut self.controls, values) {
+                    (Some(_), Some(_), None) => vec![Line::styled("  …", Style::new().fg(MUTED))],
+                    (Some(schema), Some(panel), Some(values)) => {
+                        let tabs = schema.tabs(&self.settings.avatar);
+                        panel.draw(frame, log, tabs, &values, &schema.palettes);
+                        Vec::new()
+                    }
+                    _ => wrap(&self.why_not(), width)
+                        .into_iter()
+                        .map(Line::raw)
+                        .collect(),
+                }
+            }
             // Before anything's said, what to ask, in the middle.
             (None, true) => {
                 let lines = welcome(&self.asks, width);
@@ -540,8 +635,14 @@ impl View for Kwami {
         }
         if self.input.text().is_empty() {
             let hint = match self.picking {
-                Some(Picking::Look(_)) => "↑↓ try a look · ↵ keep it · Esc back",
+                Some(Picking::Template(_)) => "↑↓ try a template · ↵ keep it · Esc back",
                 Some(Picking::Voice(_)) => "↑↓ choose a voice · ↵ keep it · Esc back",
+                None if self.controls.as_ref().is_some_and(Panel::editing) => {
+                    "↵ keep it · Esc back"
+                }
+                None if self.controls.is_some() => {
+                    "Tab · ↑↓ · ←→ change (⇧ ×10) · ↵ edit · r/R random · Esc back"
+                }
                 None => "Write to Kwami, or press Alt+K to talk",
             };
             let hint = Span::styled(hint, Style::new().fg(MUTED));
@@ -556,12 +657,35 @@ impl View for Kwami {
         {
             return self.pick_key(picking, key);
         }
+        let editing = self.controls.as_ref().is_some_and(Panel::editing);
+        // Keys while another avatar's coming still choose one: its settings come with it.
+        let values = self.values().unwrap_or_else(|| {
+            let mut values = Map::new();
+            self.look_into(&mut values);
+            values
+        });
+        let schema = self.schema();
+        if let Some(panel) = &mut self.controls
+            && (editing || !matches!(key.code, KeyCode::F(2) | KeyCode::F(3)))
+        {
+            let asked = match schema {
+                Some(schema) => {
+                    let tabs = schema.tabs(&self.settings.avatar);
+                    panel.on_key(key, tabs, &values, &schema.palettes)
+                }
+                _ if key.code == KeyCode::Esc => Asked::Close,
+                _ => Asked::Nothing,
+            };
+            self.asked(asked);
+            return Cmd::None;
+        }
         match key.code {
             KeyCode::F(2) => {
-                let at = (self.looks().iter()).position(|(kind, name, _)| {
-                    (kind, name) == (&self.settings.kind, &self.settings.name)
-                });
-                self.picking = Some(Picking::Look(at.unwrap_or(0)));
+                self.picking = None;
+                self.controls = match self.controls {
+                    Some(_) => None,
+                    None => Some(Panel::default()),
+                };
                 return Cmd::None;
             }
             KeyCode::F(3) => {
