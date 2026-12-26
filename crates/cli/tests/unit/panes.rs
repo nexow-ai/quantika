@@ -1593,6 +1593,139 @@ fn an_order_book_shows_asks_over_bids_beside_the_trades_or_the_quote_alone() {
 }
 
 #[test]
+fn an_order_surface_maps_the_book_since_its_feed_began_flat_or_in_3d() {
+    let mut rig = Rig::new("liquidity");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let book = json!({"book": {"ts": 0, "bids": [["100.0", "1.0"], ["99.0", "2.0"]],
+        "asks": [["101.0", "1.5"], ["102.0", "2.5"]]}});
+    let quote = json!({"quote": {"bid": "500.1", "bid_qty": "3", "ask": "500.2", "ask_qty": "4"}});
+    let script = format!(
+        "#!/bin/sh\ncase \"$2\" in\n alpaca:*) echo '{quote}' ;;\n *) echo '{book}' ;;\nesac\n\
+         exec sleep 60\n"
+    );
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "liquidity", "symbol": "binance:BTCUSDT"}));
+    assert_eq!(pane.title(&rig.shared), "binance:BTCUSDT liquidity");
+    let screen = |rig: &mut Rig, pane: &mut Pane, width: u16| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, width, 20).join("\n")
+    };
+    until("the book", || {
+        screen(&mut rig, &mut pane, 80).contains("liquidity since")
+    });
+    let shown = screen(&mut rig, &mut pane, 80);
+    let clock = |text: &str| {
+        text.len() == 8
+            && text.chars().enumerate().all(|(at, c)| match at {
+                2 | 5 => c == ':',
+                _ => c.is_ascii_digit(),
+            })
+    };
+    let caption = (shown.lines()).find_map(|row| row.trim().strip_prefix("liquidity since "));
+    let (since, why) = caption.and_then(|rest| rest.split_once(": ")).unwrap();
+    assert!(
+        clock(since) && why == "no source gives past depth",
+        "{shown}"
+    );
+    assert!(shown.contains("mid 100.5"), "{shown}");
+    // Prices down the right, from the best bid to the best ask, farther apart than 10 basis
+    // points either side of the middle, and times along the bottom.
+    let prices: Vec<f64> = (shown.lines())
+        .filter_map(|row| row.split_whitespace().last()?.parse().ok())
+        .collect();
+    assert!(prices.len() >= 3, "{shown}");
+    assert!(
+        prices.iter().all(|price| (100.0..=101.0).contains(price)),
+        "{prices:?}"
+    );
+    let last = shown.lines().last().unwrap_or_default();
+    assert!(last.split_whitespace().all(clock), "{shown}");
+
+    // In 3D, and kept so.
+    assert!(
+        pane.view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "3 In 3D")
+    );
+    rig.press(&mut pane, KeyCode::Char('3'));
+    assert_eq!(pane.view.saved(&rig.shared)["3d"], true);
+    let shown = screen(&mut rig, &mut pane, 80);
+    assert!(
+        shown.contains("price") && shown.contains("100.0 … 101.0"),
+        "{shown}"
+    );
+    assert!(shown.contains("resting"), "{shown}");
+    assert!(
+        pane.view
+            .actions()
+            .iter()
+            .any(|(name, _)| *name == "3 Flat")
+    );
+    let saved = pane.view.saved(&rig.shared);
+    let mut again = rig.open(json!({"pane": "liquidity", "symbol": saved["symbol"], "3d": true}));
+    again.view.tend(&mut rig.shared);
+    assert!(rig.rows(&mut again, 80, 20).join("\n").contains("resting"));
+    for (width, height) in [(1, 1), (18, 4), (30, 6), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+        rig.press(&mut pane, KeyCode::Char('3'));
+        rig.rows(&mut pane, width, height);
+    }
+
+    let mut quoted = rig.open(json!({"pane": "liquidity", "symbol": "alpaca:SPY"}));
+    until("quoted", || {
+        screen(&mut rig, &mut quoted, 100).contains("sends no book")
+    });
+}
+
+#[test]
+fn a_trade_surface_counts_what_traded_live_and_before_once() {
+    let mut rig = Rig::new("footprint");
+    let quantika = rig.root.join("bin/quantika-cli");
+    // A trade live 2 seconds ago, then the history line: the same trade again, a sale before it,
+    // a bar of a second as that sale was, and one before.
+    let script = r#"#!/bin/sh
+now=$(date +%s)
+s() { echo "$((now - $1))000000000"; }
+echo "{\"trades\": [{\"ts\": $(s 2), \"price\": \"100.5\", \"qty\": \"3\", \"side\": \"buy\"}], \"count\": 1, \"bought\": 3.0, \"sold\": 0.0}"
+bar() { echo "{\"ts\": $(s $1), \"open\": \"$2\", \"high\": \"$2\", \"low\": \"$2\", \"close\": \"$2\", \"volume\": \"$3\", \"bought\": \"$4\"}"; }
+echo "{\"history\": {\"step\": 1000000000, \"bars\": [$(bar 30 99.0 5 1), $(bar 5 100.5 9 9)], \"trades\": [{\"ts\": $(s 5), \"price\": \"100.0\", \"qty\": \"2\", \"side\": \"sell\"}, {\"ts\": $(s 2), \"price\": \"100.5\", \"qty\": \"3\", \"side\": \"buy\"}]}}"
+exec sleep 60
+"#;
+    stub(&quantika, script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "footprint", "symbol": "binance:BTCUSDT"}));
+    assert_eq!(pane.title(&rig.shared), "binance:BTCUSDT footprint");
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 26).join("\n")
+    };
+    until("both lines", || {
+        screen(&mut rig, &mut pane).contains("4.0×1.0")
+    });
+    let shown = screen(&mut rig, &mut pane);
+    // Sold × bought: the bar's 4 and 1 at 99, the sale of 2 at 100, the live 3 at 100.5, once.
+    for part in [
+        "traded since ",
+        "rows of 0.5",
+        "4.0×1.0",
+        "2.0×0",
+        "0×3.0",
+        "cumulative delta -2.0",
+        "100.5",
+        "99.0",
+        "▆",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    assert!(!shown.contains("×9") && !shown.contains("×6"), "{shown}");
+    for (width, height) in [(1, 1), (18, 4), (30, 6), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
 fn a_flooded_tape_keeps_the_newest_and_wakes_the_app_once() {
     let mut rig = Rig::new("flood");
     let quantika = rig.root.join("bin/quantika-cli");

@@ -190,6 +190,8 @@ const BROWSER: Place = Kind("browser");
 const KWAMI: Place = Kind("kwami");
 const TAPE: Place = Kind("tape");
 const BOOK: Place = Kind("book");
+const LIQUIDITY: Place = Kind("liquidity");
+const FOOTPRINT: Place = Kind("footprint");
 const STRATEGIES: Place = Kind("strategies");
 
 #[rustfmt::skip] // A row each, to read as a table.
@@ -266,6 +268,8 @@ pub const COMMANDS: &[Command] = &[
     open("Open the signals: crosses, breakouts, spikes", "signals"),
     open("Open a tape: live quotes and trades", "tape"),
     open("Open an order book: live bids, asks and trades", "book"),
+    open("Open an order surface: where the book rested, second by second", "liquidity"),
+    open("Open a trade surface: footprint, volume profile and cumulative delta", "footprint"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
     open("Open the strategies", "strategies"),
@@ -389,6 +393,20 @@ pub const COMMANDS: &[Command] = &[
     keys("Order book: pause it to read, or go on", "p", BOOK, &[(Char('p'), NONE)]),
     keys("Order book: chart its symbol", "c", BOOK, &[(Char('c'), NONE)]),
     keys("Order book: connect again", "r", BOOK, &[(Char('r'), NONE)]),
+    keys("Order surface: in 3D, or flat again", "3", LIQUIDITY, &[(Char('3'), NONE)]),
+    keys("Order surface: turn it in 3D", "← →", LIQUIDITY, &[(Left, NONE)]),
+    keys("Order surface: tip it in 3D", "↑ ↓", LIQUIDITY, &[(Up, NONE)]),
+    keys("Order surface: spin it in 3D, or stop", "Space", LIQUIDITY, &[(Char(' '), NONE)]),
+    keys("Order surface: zoom in 3D", "+ -", LIQUIDITY, &[(Char('+'), NONE)]),
+    keys("Order surface: another symbol", "Enter", LIQUIDITY, &[(Enter, NONE)]),
+    keys("Order surface: pause it to read, or go on", "p", LIQUIDITY, &[(Char('p'), NONE)]),
+    keys("Order surface: chart its symbol", "c", LIQUIDITY, &[(Char('c'), NONE)]),
+    keys("Order surface: connect again", "r", LIQUIDITY, &[(Char('r'), NONE)]),
+    keys("Trade surface: another symbol", "Enter", FOOTPRINT, &[(Enter, NONE)]),
+    keys("Trade surface: pause it to read, or go on", "p", FOOTPRINT, &[(Char('p'), NONE)]),
+    keys("Trade surface: buy or sell its symbol", "b", FOOTPRINT, &[(Char('b'), NONE)]),
+    keys("Trade surface: chart its symbol", "c", FOOTPRINT, &[(Char('c'), NONE)]),
+    keys("Trade surface: connect again", "r", FOOTPRINT, &[(Char('r'), NONE)]),
     keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
     keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
     keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),

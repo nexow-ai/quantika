@@ -1755,6 +1755,7 @@ pub fn live(
                 next,
                 interval,
                 events,
+                None,
                 Some(home),
             ))
         }

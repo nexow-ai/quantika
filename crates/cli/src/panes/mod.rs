@@ -14,9 +14,11 @@ mod country;
 mod data;
 mod economy;
 mod feed;
+mod footprint;
 mod globe;
 mod job;
 mod kwami;
+mod liquidity;
 mod live;
 mod markets;
 mod monte_carlo;
@@ -203,6 +205,22 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 4h7M3 7.500h11M3 11h16"/><path d="M3 14h17M3 17.500h12M3 21h6"/>"#,
         glyph: "▤",
         open: |_, saved| Ok(Box::new(Tape::book(saved))),
+    },
+    Kind {
+        key: "liquidity",
+        name: "Order Surface",
+        about: "Where a symbol's book rested, second by second",
+        icon: r#"<path d="M3 3v18h18"/><path d="M7 6h3M12 6h5M7 9h8M7 12h3M13 12h6M7 15h10M7 18h4M14 18h5"/>"#,
+        glyph: "▦",
+        open: |_, saved| Ok(Box::new(Tape::surface(saved))),
+    },
+    Kind {
+        key: "footprint",
+        name: "Trade Surface",
+        about: "What traded at each price, bar by bar",
+        icon: r#"<path d="M3 3v18h18"/><path d="M7 7h4v3H7zM13 9h4v3h-4zM7 12h4v3H7zM13 14h4v3h-4z"/>"#,
+        glyph: "▥",
+        open: |_, saved| Ok(Box::new(Tape::trades(saved))),
     },
     Kind {
         key: "correlation",
@@ -684,7 +702,9 @@ fn blank(shared: &Shared, mut saved: Value) -> Value {
     match saved["pane"].as_str().unwrap_or_default() {
         "chart" if none(&saved, "symbol") => saved["symbol"] = json!("^GSPC"),
         "ticket" if none(&saved, "symbol") => saved["symbol"] = json!("AAPL"),
-        "tape" | "book" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
+        "tape" | "book" | "liquidity" | "footprint" if none(&saved, "symbol") => {
+            saved["symbol"] = json!("binance:BTCUSDT")
+        }
         "backtest" if none(&saved, "run") => saved["run"] = json!(newest.map(|run| run.id)),
         "replay" if none(&saved, "run") && none(&saved, "symbol") => {
             saved["run"] = json!(newest.map(|run| run.id));

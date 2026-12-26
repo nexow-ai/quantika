@@ -111,7 +111,8 @@ price came from. Take that as a rough guide: on Binance's BTCUSDT, where the tru
 guess was right about two times in three. Tick files don't keep the side.
 
 With `--json` it also prints the order book of Binance's, Hyperliquid's and Deribit's symbols, its
-100 best levels a side, each time it changes, and before anything else a line of what traded lately:
+100 best levels a side, each time it changes, OANDA's price tiers as a thin book, and before anything
+else a line of what traded lately:
 Binance spot's last 1,000 seconds a second at a time, a futures market's last 30 minutes a minute at
 a time, each with how much was bought, and the last 500 trades; Hyperliquid's and Deribit's last 30
 minutes, which don't say how much was bought, and Deribit's last 500 trades too. Binance's book starts from its 1,000 best levels and follows each change, a
@@ -121,7 +122,9 @@ the tape also asks for them every second, and the best bid and ask it streams se
 keep the book's edge current in between. Deribit's book comes whole, every level, and follows each
 change, a tenth of a second apart, by the one each names as before it; after one is missed it
 starts again. Its sizes are Deribit's: in dollars for a future settled in its coin, like
-`deribit:BTC-PERPETUAL`, and in the coin for the others. No source gives a book's past:
+`deribit:BTC-PERPETUAL`, and in the coin for the others. OANDA's book is the few tiers each price
+of its stream lists, each a price and how much OANDA offers there: nobody's orders rest in them, and
+a whole book comes with each price. No source gives a book's past:
 it starts when the tape does. Builder-deployed perpetuals, named as `hyperliquid:xyz:TSLA`, have
 their tape and book too.
 
