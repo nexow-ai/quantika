@@ -35,6 +35,7 @@ pub enum Kind {
     Action,
 }
 
+#[derive(Clone)]
 pub struct Choice {
     pub value: String,
     pub label: String,
@@ -71,8 +72,8 @@ pub enum Asked {
     Set(Vec<(String, Value)>),
     /// A section's settings at random, or every section's with none.
     Random(Option<String>),
-    /// The colours of a quick palette, by name.
-    Palette(String),
+    /// The colours of a quick palette, by name, for a section, by title.
+    Palette(String, String),
     /// An action, by key.
     Do(String),
     /// A listed choice's own list, by key.
@@ -285,8 +286,9 @@ impl Panel {
         let field = match row {
             Row::Title(_) => return Asked::Nothing,
             Row::Palette(_) if palettes.is_empty() => return Asked::Nothing,
-            Row::Palette(_) if by == 0 => {
-                return Asked::Palette(palettes[self.palette % palettes.len()].clone());
+            Row::Palette(section) if by == 0 => {
+                let name = palettes[self.palette % palettes.len()].clone();
+                return Asked::Palette(name, section.title.clone());
             }
             Row::Palette(_) => {
                 let len = palettes.len() as isize;
@@ -601,12 +603,13 @@ fn field(json: &Value) -> Option<Field> {
                     })
                 })
                 .collect(),
-            listed: false,
+            listed: json["listed"].as_bool().unwrap_or(false),
         },
         "color" => Kind::Color,
         "text" => Kind::Text {
             max: json["max"].as_u64().unwrap_or(40) as usize,
         },
+        "action" => Kind::Action,
         _ => return None,
     };
     Some(Field {
@@ -615,7 +618,7 @@ fn field(json: &Value) -> Option<Field> {
         kind,
         link: json["link"].as_str().map(str::to_owned),
         random: json["random"].as_bool().unwrap_or(true)
-            && !matches!(json["kind"].as_str(), Some("text")),
+            && !matches!(json["kind"].as_str(), Some("text" | "action")),
     })
 }
 
@@ -707,7 +710,7 @@ mod tests {
         press(&mut panel, &values, KeyCode::Right);
         assert_eq!(
             press(&mut panel, &values, KeyCode::Enter),
-            Asked::Palette("ocean".into())
+            Asked::Palette("ocean".into(), "Material".into())
         );
         assert_eq!(press(&mut panel, &values, KeyCode::Esc), Asked::Close);
     }
