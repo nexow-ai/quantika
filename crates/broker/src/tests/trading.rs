@@ -147,7 +147,12 @@ impl Desk {
         let tried = dealer.map(|dealer| dealer.tried(self.broker.world(), &found, &trial));
         drop(open);
         let sent = self.broker.place(self.account, &product, order, self.now);
+        let ended = self
+            .broker
+            .dealers()
+            .all(|one| one.account.id != self.account);
         match (tried, &sent) {
+            _ if ended => {} // With a challenge that it won, say.
             (Some(Ok((_, tried))), Ok(sent)) if sent.status == Status::Filled => {
                 let stands = |one: Standing| (one.equity, one.used, one.reserved, one.within);
                 assert_eq!(stands(tried), stands(self.stands()));
@@ -1219,6 +1224,116 @@ fn what_covers_an_option_sold_isnt_sold_from_under_it() {
 }
 
 #[test]
+fn a_challenge_is_won_with_its_gain_made_and_lost_with_too_much_gone() {
+    let start = |qty: f64| {
+        let mut desk = Desk::open(AccountKind::Challenge, 100_000.0);
+        desk.see("^GSPC", 7_000.0);
+        desk.sent("^GSPC", buy(qty));
+        desk
+    };
+    let goes = |desk: &Desk| {
+        let dealer = desk.broker.dealers().next()?;
+        let now = dealer.standing(desk.broker.world()).unwrap();
+        let goes = dealer
+            .challenge(desk.broker.store(), &now, desk.now)
+            .unwrap()?;
+        Some([goes.to_go, goes.today, goes.in_all].map(|left| (left.to_f64() / 100.0).round()))
+    };
+    let verdict = |desk: &Desk| desk.broker.store().accounts().unwrap()[0].verdict;
+
+    // 21 units are 1,960 euros for each 100 points.
+    let mut desk = start(21.0);
+    assert_eq!(goes(&desk), Some([100.0, 50.0, 100.0]));
+    let paid = desk.broker.deposit(desk.account, money(5_000.0), desk.now);
+    assert!(paid.unwrap_err().to_string().contains("what it began with"));
+    desk.see("^GSPC", 7_520.0);
+    assert_eq!(
+        goes(&desk),
+        Some([-2.0, 152.0, 202.0]),
+        "enough, once it's closed"
+    );
+    let rest = desk.sent(
+        "^GSPC",
+        Order {
+            limit: Some(p(7_000.0)),
+            ..buy(1.0)
+        },
+    );
+    desk.sent("^GSPC", sell(21.0));
+    assert_eq!((goes(&desk), verdict(&desk)), (None, Some(Verdict::Won)));
+    assert_eq!(desk.order(&rest).status, Status::Cancelled);
+    let days = desk.broker.store().days(desk.account).unwrap();
+    close(
+        days.last().unwrap().1.equity,
+        money(110_190.4),
+        1.0,
+        "its last day",
+    );
+
+    // The price that loses it is known, and it's the day's loss that comes first.
+    let mut desk = start(21.0);
+    let (dealer, world) = (desk.broker.dealers().next().unwrap(), desk.broker.world());
+    let now = dealer.standing(world).unwrap();
+    let goes_now = dealer
+        .challenge(desk.broker.store(), &now, desk.now)
+        .unwrap();
+    let least = goes_now.map(|goes| goes.least(now.equity));
+    assert_eq!(least, Some(money(95_000.0)));
+    let held = dealer.book.positions().next().unwrap().0;
+    let (_, price) = dealer.closes_at(world, held, least).unwrap();
+    desk.see("^GSPC", price.to_f64() + 0.5);
+    assert_eq!(verdict(&desk), None);
+    desk.see("^GSPC", price.to_f64() - 0.5);
+    assert_eq!(verdict(&desk), Some(Verdict::LostInADay));
+
+    // Four percent a day three times: never five in one, but ten in all.
+    let mut desk = start(21.0);
+    for (day, price, left) in [
+        (16, 6_796.0, [140.0, 10.0, 60.0]),
+        (17, 6_592.0, [180.0, 10.0, 20.0]),
+    ] {
+        desk.now = at(&format!("{day}T18:00"));
+        desk.see("^GSPC", price);
+        let now = goes(&desk).unwrap();
+        assert!(
+            (0..3).all(|at| (now[at] - left[at]).abs() <= 1.0),
+            "{now:?}"
+        );
+        let night = at(&format!("{}T00:00", day + 1));
+        desk.broker.advance(&[(night, Event::Night)]).unwrap();
+    }
+    desk.now = at("18T18:00");
+    desk.see("^GSPC", 6_480.0);
+    assert_eq!((goes(&desk), verdict(&desk)), (None, Some(Verdict::Lost)));
+    let orders = desk.broker.store().orders(desk.account, true).unwrap();
+    assert_eq!(orders.last().unwrap().reason, "The challenge was lost");
+    assert_eq!(orders.last().unwrap().status, Status::Filled);
+
+    // And five in one, with nobody looking: nothing happens to it after that.
+    let mut desk = start(21.0);
+    let minute = |day: &str, price: f64| {
+        let ts = at(day);
+        let bar = crate::prices::point(ts, p(price));
+        (ts + MINUTE, Event::Bar("^GSPC".into(), bar))
+    };
+    let events = [
+        minute("16T16:00", 6_800.0),
+        minute("16T17:00", 6_740.0),
+        (at("17T00:00"), Event::Night),
+        minute("17T16:00", 7_900.0),
+    ];
+    desk.broker.advance(&events).unwrap();
+    let all = desk.broker.store().accounts().unwrap();
+    let (ended, verdict) = (all[0].ended.unwrap(), all[0].verdict);
+    assert_eq!(
+        (ended, verdict),
+        (at("16T17:00"), Some(Verdict::LostInADay))
+    );
+    let entries = desk.broker.store().entries(desk.account, 0).unwrap();
+    assert!(entries.iter().all(|(_, entry)| entry.ts <= ended));
+}
+
+#[test]
 fn the_margin_runs_out_at_the_price_it_was_said_to() {
     let closes = |desk: &Desk, symbol: &str| {
         let dealer = desk.broker.dealers().next().unwrap();
@@ -1226,7 +1341,7 @@ fn the_margin_runs_out_at_the_price_it_was_said_to() {
         let mut held = dealer.book.positions();
         let of = |id| world.products[&id].symbol == symbol;
         let id = held.find(|(id, _)| of(*id)).unwrap().0;
-        dealer.closes_at(world, id)
+        dealer.closes_at(world, id, None)
     };
     // Up for one sold, down for one bought, and never for shares paid in full.
     for (order, over) in [(buy(20.0), false), (sell(20.0), true)] {

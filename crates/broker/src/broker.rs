@@ -334,6 +334,7 @@ impl Broker {
             }
             for dealer in dealers.values_mut() {
                 dealer.wait(store, world, now)?;
+                dealer.judge(store, world, now)?;
                 dealer.note_day(store, world, now)?;
             }
             Ok(())
