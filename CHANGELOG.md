@@ -4,6 +4,12 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.8...v0.44.0-dev.9) (2026-12-26)
+
+### Features
+
+* **kwami:** several Kwamis saved by name, each its look, voice and soul ([4861050](https://github.com/nexow-ai/quantika/commit/48610508ae04200b87d5b52af1f98d842a23ed20))
+
 ## [0.44.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.7...v0.44.0-dev.8) (2026-12-26)
 
 ### Features
