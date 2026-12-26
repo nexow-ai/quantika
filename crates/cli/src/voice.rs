@@ -250,11 +250,84 @@ pub const PERSONAS: [(&str, &str, &str); 2] = [
 
 /// What the Voice tab sets, each at its default: the voice's model and tuning (ElevenLabs' own
 /// defaults), when it speaks, and how it listens.
+/// The other engines' voices: Deepgram's Aura 2, OpenAI's and Gemini's own, by id and name.
+const DEEPGRAM: [(&str, &str); 22] = [
+    ("thalia", "Thalia · woman"),
+    ("andromeda", "Andromeda · woman"),
+    ("helena", "Helena · woman"),
+    ("amalthea", "Amalthea · Filipino woman"),
+    ("athena", "Athena · mature woman"),
+    ("aurora", "Aurora · woman"),
+    ("cora", "Cora · woman"),
+    ("luna", "Luna · woman"),
+    ("minerva", "Minerva · woman"),
+    ("pandora", "Pandora · British woman"),
+    ("theia", "Theia · Australian woman"),
+    ("apollo", "Apollo · man"),
+    ("arcas", "Arcas · man"),
+    ("aries", "Aries · man"),
+    ("atlas", "Atlas · mature man"),
+    ("jupiter", "Jupiter · man"),
+    ("mars", "Mars · man"),
+    ("neptune", "Neptune · man"),
+    ("orpheus", "Orpheus · man"),
+    ("zeus", "Zeus · deep man"),
+    ("draco", "Draco · British man"),
+    ("hyperion", "Hyperion · Australian man"),
+];
+const OPENAI: [&str; 13] = [
+    "marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage",
+    "shimmer", "verse",
+];
+const GEMINI: [(&str, &str); 30] = [
+    ("Kore", "firm"),
+    ("Puck", "upbeat"),
+    ("Zephyr", "bright"),
+    ("Charon", "informative"),
+    ("Fenrir", "excitable"),
+    ("Leda", "youthful"),
+    ("Orus", "firm"),
+    ("Aoede", "breezy"),
+    ("Callirrhoe", "easy-going"),
+    ("Autonoe", "bright"),
+    ("Enceladus", "breathy"),
+    ("Iapetus", "clear"),
+    ("Umbriel", "easy-going"),
+    ("Algieba", "smooth"),
+    ("Despina", "smooth"),
+    ("Erinome", "clear"),
+    ("Algenib", "gravelly"),
+    ("Rasalgethi", "informative"),
+    ("Laomedeia", "upbeat"),
+    ("Achernar", "soft"),
+    ("Alnilam", "firm"),
+    ("Schedar", "even"),
+    ("Gacrux", "mature"),
+    ("Pulcherrima", "forward"),
+    ("Achird", "friendly"),
+    ("Zubenelgenubi", "casual"),
+    ("Vindemiatrix", "gentle"),
+    ("Sadachbia", "lively"),
+    ("Sadaltager", "knowledgeable"),
+    ("Sulafat", "warm"),
+];
+
+/// The engines Kwami speaks or hears with, each by the key venue its key is kept under.
+const ENGINES: [(&str, &str); 5] = [
+    ("elevenlabs", "ElevenLabs"),
+    ("cartesia", "Cartesia"),
+    ("deepgram", "Deepgram"),
+    ("openai", "OpenAI"),
+    ("gemini", "Gemini"),
+];
+
 pub fn defaults() -> Map<String, Value> {
     let defaults = json!({
         "persona": "", "show": "all", "model": MODEL, "speed": 1.0, "stability": 0.5,
         "similarity": 0.75, "style": 0.0, "boost": true, "aloud": "spoken", "language": "",
         "pause": PAUSE, "quiet": 20.0, "threshold": 0.4, "wake": false, "barge": true,
+        "engine": "elevenlabs", "hearing": "elevenlabs", "deepgramVoice": "thalia",
+        "openaiVoice": "marin", "geminiVoice": "Kore", "cartesiaVoice": "",
     });
     defaults.as_object().cloned().unwrap_or_default()
 }
@@ -313,6 +386,14 @@ pub fn tab() -> Value {
             {"key": "barge", "label": "Talking over stops it", "kind": "toggle", "random": false},
             {"key": "wake", "label": "Wakes to Hey Kwami", "kind": "toggle", "random": false},
         ]},
+        {"title": "Engines", "fields": [
+            choice("engine", "Speaks with", json!(ENGINES)),
+            choice("hearing", "Hears with", json!([["elevenlabs", "ElevenLabs Scribe"], ["deepgram", "Deepgram Nova 3"]])),
+            choice("deepgramVoice", "Deepgram's voice", json!(DEEPGRAM)),
+            choice("openaiVoice", "OpenAI's voice", json!(OPENAI.map(|id| [id, id]))),
+            choice("geminiVoice", "Gemini's voice", json!(GEMINI.map(|(id, sounds)| [id.to_owned(), format!("{id} · {sounds}")]))),
+            {"key": "cartesiaVoice", "label": "Cartesia voice id", "kind": "text", "max": 64},
+        ]},
     ])
 }
 
@@ -339,6 +420,29 @@ impl Speech {
 
     pub fn word(&self, key: &str) -> &str {
         self.0.get(key).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    /// Its `key`, else the default's.
+    fn chosen(&self, key: &str) -> String {
+        match self.word(key) {
+            "" => defaults()[key].as_str().unwrap_or_default().to_owned(),
+            word => word.to_owned(),
+        }
+    }
+
+    /// The engine it speaks or hears with, if not ElevenLabs: its name and key, or why not.
+    fn engine(&self, setting: &str) -> Result<Option<(String, String)>, String> {
+        let engine = self.chosen(setting);
+        let Some((venue, name)) = ENGINES.iter().find(|(venue, _)| *venue == engine) else {
+            return Ok(None);
+        };
+        if *venue == "elevenlabs" {
+            return Ok(None);
+        }
+        let key = crate::keys::secret(venue).ok_or(format!(
+            "Kwami needs a {name} key: quantika-cli keys set {venue} --venue {venue}"
+        ))?;
+        Ok(Some(((*venue).to_owned(), key)))
     }
 
     fn number(&self, key: &str, min: f64, max: f64) -> f64 {
@@ -418,9 +522,19 @@ pub struct Setup {
 impl Setup {
     /// ElevenLabs with the user's key, and this machine's sound, or why not.
     pub fn find() -> Result<Setup, String> {
-        let (key, voice) = crate::keys::voice().ok_or(
-            "Kwami needs an ElevenLabs key to talk: quantika-cli keys set voice --venue elevenlabs",
-        )?;
+        let speech = Speech::of(&crate::face::settings().speech);
+        let others = (speech.engine("engine")?, speech.engine("hearing")?);
+        let (key, voice) = match crate::keys::voice() {
+            Some(found) => found,
+            None if others.0.is_some() && others.1.is_some() => Default::default(),
+            None => {
+                return Err(
+                    "Kwami needs an ElevenLabs key to talk: quantika-cli keys set voice \
+                                --venue elevenlabs"
+                        .into(),
+                );
+            }
+        };
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
         let record = if have("parec") {
             words(&[
@@ -446,7 +560,7 @@ impl Setup {
             api: API.into(),
             key,
             voice,
-            speech: Speech::of(&crate::face::settings().speech),
+            speech,
             record,
             play: player()?,
         })
@@ -492,11 +606,18 @@ fn lock(talk: &Mutex<Talk>) -> std::sync::MutexGuard<'_, Talk> {
 
 /// A request to `url` with the key in its header.
 fn request(url: &str, key: &str) -> Result<tungstenite::handshake::client::Request, String> {
+    with_header(url, "xi-api-key", key)
+}
+
+fn with_header(
+    url: &str,
+    name: &'static str,
+    value: &str,
+) -> Result<tungstenite::handshake::client::Request, String> {
     use tungstenite::client::IntoClientRequest;
     let mut request = url.into_client_request().map_err(|err| err.to_string())?;
-    let key = tungstenite::http::HeaderValue::from_str(key)
-        .map_err(|_| "the ElevenLabs key isn't one")?;
-    request.headers_mut().insert("xi-api-key", key);
+    let value = tungstenite::http::HeaderValue::from_str(value).map_err(|_| "the key isn't one")?;
+    request.headers_mut().insert(name, value);
     Ok(request)
 }
 
@@ -529,6 +650,7 @@ fn level(pcm: &[u8]) -> f32 {
 }
 
 /// What the ears tell.
+#[derive(Debug, PartialEq)]
 enum Heard {
     /// Someone is speaking: what they've said so far.
     Partial(String),
@@ -618,15 +740,24 @@ impl Drop for Ears {
 impl Ears {
     pub async fn open(setup: &Setup, talk: Arc<Mutex<Talk>>) -> Result<Ears, String> {
         let speech = &setup.speech;
-        let url = format!(
-            "{}/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_{HEARD}\
-             &commit_strategy=vad&vad_silence_threshold_secs={}&vad_threshold={}{}",
-            setup.api,
-            speech.number("pause", 0.3, 3.0),
-            speech.number("threshold", 0.1, 0.9),
-            speech.language(),
-        );
-        let socket = ws::connect(request(&url, &setup.key)?).await?;
+        let deepgram = speech.engine("hearing")?.map(|(_, key)| key);
+        let socket = match &deepgram {
+            Some(key) => {
+                let pause = (speech.number("pause", 0.3, 3.0) * 1000.0).round();
+                let language = match speech.word("language") {
+                    code if code.len() == 2 => code,
+                    _ => "multi",
+                };
+                let url = format!(
+                    "wss://api.deepgram.com/v1/listen?model=nova-3&encoding=linear16\
+                     &sample_rate={HEARD}&channels=1&interim_results=true&smart_format=true\
+                     &endpointing={pause}&utterance_end_ms={}&language={language}",
+                    pause.max(1000.0)
+                );
+                ws::connect(with_header(&url, "authorization", &format!("Token {key}"))?).await?
+            }
+            None => Self::scribe(setup).await?,
+        };
         let mut recorder = spawn(&setup.record, true)?;
         let microphone = recorder
             .stdout
@@ -637,7 +768,7 @@ impl Ears {
         let task = tokio::spawn(hear(
             socket,
             (recorder, microphone),
-            mode.clone(),
+            (mode.clone(), deepgram.is_some()),
             talk,
             told,
         ));
@@ -649,6 +780,20 @@ impl Ears {
             until: Instant::now() + speech.quiet(),
             task,
         })
+    }
+
+    /// ElevenLabs' Scribe, as the Voice tab tunes it.
+    async fn scribe(setup: &Setup) -> Result<ws::Socket, String> {
+        let speech = &setup.speech;
+        let url = format!(
+            "{}/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_{HEARD}\
+             &commit_strategy=vad&vad_silence_threshold_secs={}&vad_threshold={}{}",
+            setup.api,
+            speech.number("pause", 0.3, 3.0),
+            speech.number("threshold", 0.1, 0.9),
+            speech.language(),
+        );
+        ws::connect(request(&url, &setup.key)?).await
     }
 
     /// What the user said next, or None after its quiet time of nothing.
@@ -714,11 +859,14 @@ impl Ears {
 async fn hear(
     socket: ws::Socket,
     (_recorder, mut microphone): (Child, tokio::process::ChildStdout),
-    mode: Arc<AtomicU8>,
+    (mode, deepgram): (Arc<AtomicU8>, bool),
     talk: Arc<Mutex<Talk>>,
     told: UnboundedSender<Heard>,
 ) {
-    let why = listen(socket, &mut microphone, &mode, &talk, &told).await;
+    let why = match deepgram {
+        true => listen_deepgram(socket, &mut microphone, &mode, &talk, &told).await,
+        false => listen(socket, &mut microphone, &mode, &talk, &told).await,
+    };
     let _ = told.send(Heard::Failed(why));
 }
 
@@ -783,6 +931,82 @@ async fn listen(
                 Some(Ok(_)) => {}
             },
         }
+    }
+}
+
+/// Sends what the microphone hears and tells what Deepgram makes of it, until something fails.
+async fn listen_deepgram(
+    socket: ws::Socket,
+    microphone: &mut (impl AsyncRead + Unpin),
+    mode: &AtomicU8,
+    talk: &Mutex<Talk>,
+    told: &UnboundedSender<Heard>,
+) -> String {
+    let (mut sink, mut stream) = socket.split();
+    let (mut read, mut pending, mut turn) = (vec![0; CHUNK], Vec::new(), String::new());
+    loop {
+        tokio::select! {
+            count = microphone.read(&mut read) => {
+                match count {
+                    Ok(0) | Err(_) => return "the microphone stopped".into(),
+                    Ok(count) => pending.extend_from_slice(&read[..count]),
+                }
+                while pending.len() >= CHUNK {
+                    let mut audio: Vec<u8> = pending.drain(..CHUNK).collect();
+                    match mode.load(Ordering::Relaxed) {
+                        MUTED => audio.fill(0),
+                        LIVE => {
+                            let mut talk = lock(talk);
+                            (talk.mood, talk.level) = (Mood::Listening, level(&audio));
+                        }
+                        _ => {}
+                    }
+                    if sink.send(Message::binary(audio)).await.is_err() {
+                        return "Deepgram stopped listening".into();
+                    }
+                }
+            }
+            message = stream.next() => match message {
+                Some(Ok(Message::Text(text))) => {
+                    let message: Value = serde_json::from_str(&text).unwrap_or_default();
+                    if let Some(heard) = deepgram_heard(&message, &mut turn) {
+                        let _ = told.send(heard);
+                    }
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    let why = frame.map(|frame| frame.reason.to_string()).unwrap_or_default();
+                    return format!("Deepgram stopped listening {why}").trim().to_owned();
+                }
+                None => return "Deepgram stopped listening".into(),
+                Some(Err(err)) => return format!("Deepgram: {err}"),
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
+/// What a Deepgram message tells: what's being said, or the user's turn, said, once a pause ends
+/// it or the utterance ends. Its final words wait in `turn` until then.
+fn deepgram_heard(message: &Value, turn: &mut String) -> Option<Heard> {
+    let said = message["channel"]["alternatives"][0]["transcript"]
+        .as_str()
+        .unwrap_or_default();
+    match message["type"].as_str().unwrap_or_default() {
+        "Results" if message["is_final"] == true => {
+            if !said.trim().is_empty() {
+                turn.push_str(if turn.is_empty() { "" } else { " " });
+                turn.push_str(said.trim());
+            }
+            let ended = message["speech_final"] == true && !turn.is_empty();
+            Some(if ended {
+                Heard::Said(std::mem::take(turn))
+            } else {
+                Heard::Partial(turn.clone())
+            })
+        }
+        "Results" if !said.trim().is_empty() => Some(Heard::Partial(format!("{turn} {said}"))),
+        "UtteranceEnd" if !turn.is_empty() => Some(Heard::Said(std::mem::take(turn))),
+        _ => None,
     }
 }
 
@@ -910,6 +1134,9 @@ async fn speak(
     mut said: UnboundedReceiver<Out>,
     talk: Arc<Mutex<Talk>>,
 ) -> Result<(), String> {
+    if let Some((engine, key)) = setup.speech.engine("engine")? {
+        return speak_with(&engine, &key, setup, said, talk).await;
+    }
     let (speech, voice) = (&setup.speech, &setup.voice);
     let (model, language) = (speech.word("model"), speech.language());
     let dialogue = speech.dialogue();
@@ -992,6 +1219,214 @@ async fn speak(
     drop(speaker);
     let _ = player.wait().await;
     Ok(())
+}
+
+/// Speaks with `engine`, each sentence asked of it once it's whole, then played.
+async fn speak_with(
+    engine: &str,
+    key: &str,
+    setup: Setup,
+    mut said: UnboundedReceiver<Out>,
+    talk: Arc<Mutex<Talk>>,
+) -> Result<(), String> {
+    let mut player = spawn(&setup.play, false)?;
+    let mut speaker = player.stdin.take().ok_or("the speaker takes nothing")?;
+    let (mut clock, mut pending, mut ended) = (Clock::default(), String::new(), false);
+    while !ended {
+        let whole = match said.recv().await {
+            Some(Out::Text(text)) => {
+                pending += &text;
+                false
+            }
+            Some(Out::Flush) => true,
+            Some(Out::End) | None => {
+                ended = true;
+                true
+            }
+        };
+        let cut = if whole {
+            pending.len()
+        } else {
+            sentences(&pending)
+        };
+        let sentence: String = pending.drain(..cut).collect();
+        if sentence.trim().is_empty() {
+            continue;
+        }
+        // ponytail: one sentence at a time, the next asked once this one's played; ask ahead if
+        // the pauses between them show.
+        let (url, headers, body) = engine_request(engine, key, &setup.speech, sentence.trim());
+        let answer = post(&url, &headers, &body).await?;
+        let pcm = match engine {
+            "gemini" => gemini_sound(&answer)?,
+            _ => answer,
+        };
+        clock.play(&mut speaker, &pcm, &talk).await?;
+    }
+    drop(speaker);
+    let _ = player.wait().await;
+    Ok(())
+}
+
+/// Where the whole sentences in `text` end: after the last stop followed by a space, if what's
+/// before it is long enough to ask for on its own.
+fn sentences(text: &str) -> usize {
+    let mut cut = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map(|(_, next)| *next);
+        if matches!(c, '.' | '!' | '?' | '\n' | ';' | ':') && next.is_some_and(char::is_whitespace)
+        {
+            cut = at + c.len_utf8();
+        }
+    }
+    if text[..cut].trim().chars().count() >= 15 {
+        cut
+    } else {
+        0
+    }
+}
+
+/// What `engine` is asked to say `text` as 16-bit PCM at [`SPOKEN`]: its address, headers and
+/// body.
+fn engine_request(
+    engine: &str,
+    key: &str,
+    speech: &Speech,
+    text: &str,
+) -> (String, Vec<String>, Value) {
+    let speed = speech.number("speed", 0.7, 1.2);
+    let voice = |key: &str| speech.chosen(key);
+    let json = "Content-Type: application/json".to_owned();
+    match engine {
+        "cartesia" => (
+            "https://api.cartesia.ai/tts/bytes".into(),
+            vec![
+                format!("Authorization: Bearer {key}"),
+                "Cartesia-Version: 2026-08-14".into(),
+                json,
+            ],
+            json!({"model_id": "sonic-3.6", "transcript": text, "voice": {"id": voice("cartesiaVoice")},
+                   "output_format": {"container": "raw", "encoding": "pcm_s16le", "sample_rate": SPOKEN},
+                   "generation_config": {"speed": speed}}),
+        ),
+        "deepgram" => {
+            let name: String = (voice("deepgramVoice").chars())
+                .filter(char::is_ascii_alphanumeric)
+                .collect();
+            (
+                format!(
+                    "https://api.deepgram.com/v1/speak?model=aura-2-{name}-en&encoding=linear16\
+                         &sample_rate={SPOKEN}&container=none"
+                ),
+                vec![format!("Authorization: Token {key}"), json],
+                json!({"text": text.chars().take(2000).collect::<String>()}),
+            )
+        }
+        "openai" => (
+            "https://api.openai.com/v1/audio/speech".into(),
+            vec![format!("Authorization: Bearer {key}"), json],
+            // Its PCM is 24 kHz, 16-bit, little-endian: SPOKEN's.
+            json!({"model": "gpt-4o-mini-tts", "voice": voice("openaiVoice"), "input": text,
+                   "response_format": "pcm", "speed": speed}),
+        ),
+        _ => (
+            "https://generativelanguage.googleapis.com/v1beta/interactions".into(),
+            vec![format!("x-goog-api-key: {key}"), json],
+            json!({"model": "gemini-3.8-flash-tts",
+                   "input": [{"type": "user_input", "content": [{"type": "text", "text": text}]}],
+                   "response_format": {"type": "audio", "mime_type": "audio/l16", "sample_rate": SPOKEN},
+                   "generation_config": {"speech_config": [{"voice": voice("geminiVoice")}]}}),
+        ),
+    }
+}
+
+/// The sound in Gemini's answer: the first audio in it, without a WAV header if it has one.
+fn gemini_sound(answer: &[u8]) -> Result<Vec<u8>, String> {
+    fn audio(value: &Value) -> Option<&str> {
+        match value {
+            Value::Object(map) => {
+                let is_audio = (["type", "mime_type", "mimeType"].iter())
+                    .filter_map(|kind| map.get(*kind).and_then(Value::as_str))
+                    .any(|kind| kind.contains("audio"));
+                match map.get("data").and_then(Value::as_str) {
+                    Some(data) if is_audio => Some(data),
+                    _ => map.values().find_map(audio),
+                }
+            }
+            Value::Array(items) => items.iter().find_map(audio),
+            _ => None,
+        }
+    }
+    let answer: Value = serde_json::from_slice(answer).map_err(|_| "Gemini answered no JSON")?;
+    let data = audio(&answer).ok_or("Gemini sent no sound")?;
+    let sound = Base64::decode_vec(data).map_err(|_| "Gemini sent no sound")?;
+    let start = match sound.starts_with(b"RIFF") {
+        true => sound
+            .windows(4)
+            .position(|four| four == b"data")
+            .map_or(44, |at| at + 8),
+        false => 0,
+    };
+    Ok(sound.get(start..).unwrap_or_default().to_vec())
+}
+
+/// What `url` answers `body`, posted with `headers`: through curl, its headers and body in its
+/// config on its input, never on a command line.
+async fn post(url: &str, headers: &[String], body: &Value) -> Result<Vec<u8>, String> {
+    let quoted = |text: &str| {
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace(['\n', '\r'], "")
+    };
+    let mut config = format!(
+        "url = \"{}\"\ndata-binary = \"{}\"\n",
+        quoted(url),
+        quoted(&body.to_string())
+    );
+    for header in headers {
+        config += &format!("header = \"{}\"\n", quoted(header));
+    }
+    let mut curl = Command::new("curl")
+        .args([
+            "-sS",
+            "--fail-with-body",
+            "-m",
+            "60",
+            "--proto",
+            "=https",
+            "-K",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|err| format!("couldn't run curl: {err}"))?;
+    if let Some(mut input) = curl.stdin.take() {
+        input
+            .write_all(config.as_bytes())
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    let out = curl
+        .wait_with_output()
+        .await
+        .map_err(|err| err.to_string())?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(if out.stdout.is_empty() {
+            &out.stderr
+        } else {
+            &out.stdout
+        });
+        let host = url.split('/').nth(2).unwrap_or(url);
+        return Err(format!(
+            "{host}: {}",
+            why.trim().chars().take(200).collect::<String>()
+        ));
+    }
+    Ok(out.stdout)
 }
 
 /// What was written to the speaker, since when.
@@ -1376,6 +1811,68 @@ mod tests {
                 voices[1].sample.as_str()
             ),
             ('?', "calm", "")
+        );
+    }
+
+    #[test]
+    fn other_engines_are_asked_for_its_sound_and_deepgram_heard() {
+        let speech = Speech::of(&Map::from_iter([("openaiVoice".into(), json!("cedar"))]));
+        let (url, headers, body) = engine_request("openai", "k", &speech, "Hi.");
+        assert_eq!(url, "https://api.openai.com/v1/audio/speech");
+        assert_eq!(headers[0], "Authorization: Bearer k");
+        assert_eq!(
+            (body["voice"].as_str(), body["response_format"].as_str()),
+            (Some("cedar"), Some("pcm"))
+        );
+        let (url, ..) = engine_request("deepgram", "k", &speech, "Hi.");
+        assert!(
+            url.contains(
+                "model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none"
+            )
+        );
+        let (_, _, body) = engine_request("gemini", "k", &speech, "Hi.");
+        assert_eq!(
+            body["generation_config"]["speech_config"][0]["voice"],
+            "Kore"
+        );
+        // Gemini's answer, its sound in a WAV.
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        wav.extend([0; 16]);
+        wav.extend(b"data\x04\0\0\0");
+        wav.extend([1, 2, 3, 4]);
+        let answer = json!({"steps": [{"type": "model_output", "content": [
+            {"type": "audio", "mime_type": "audio/wav", "data": Base64::encode_string(&wav)}]}]});
+        assert_eq!(
+            gemini_sound(answer.to_string().as_bytes()),
+            Ok(vec![1, 2, 3, 4])
+        );
+        // Sentences go once whole and long enough, numbers not cut.
+        assert_eq!(
+            sentences("SPY is at 731.5 now. And"),
+            "SPY is at 731.5 now.".len()
+        );
+        assert_eq!(sentences("Yes. And"), 0);
+        // Deepgram: what's being said, then the turn once a pause ends it.
+        let results = |said: &str, last: bool, ended: bool| {
+            json!({"type": "Results",
+            "is_final": last, "speech_final": ended, "channel": {"alternatives": [{"transcript": said}]}})
+        };
+        let mut turn = String::new();
+        assert_eq!(
+            deepgram_heard(&results("how is", false, false), &mut turn),
+            Some(Heard::Partial(" how is".into()))
+        );
+        assert_eq!(
+            deepgram_heard(&results("How is SPY", true, false), &mut turn),
+            Some(Heard::Partial("How is SPY".into()))
+        );
+        assert_eq!(
+            deepgram_heard(&results("doing?", true, true), &mut turn),
+            Some(Heard::Said("How is SPY doing?".into()))
+        );
+        assert_eq!(
+            deepgram_heard(&json!({"type": "UtteranceEnd"}), &mut turn),
+            None
         );
     }
 
