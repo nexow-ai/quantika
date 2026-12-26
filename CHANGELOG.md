@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.51.0](https://github.com/nexow-ai/quantika/compare/v0.50.0...v0.51.0) (2026-12-26)
+
+### Features
+
+* **cli:** a crosshair that follows the mouse over charts ([81b2897](https://github.com/nexow-ai/quantika/commit/81b2897789f29c1ecc3015cd0978d89ef62fc2e9))
+* **desktop:** lines drawn over the picture, as a tab asks ([fd7f7a6](https://github.com/nexow-ai/quantika/commit/fd7f7a687cbd3d856e06f85e6621cc8a162fdf8e))
+
+### Bug Fixes
+
+* **cli:** say a stopped Tailscale is off, not that it has no exit nodes ([88ea866](https://github.com/nexow-ai/quantika/commit/88ea866e93469a5015ee800965c732550fbc384c))
+
+### Documentation
+
+* the chart's crosshair ([2a3198a](https://github.com/nexow-ai/quantika/commit/2a3198a43caa67cb20ec2b2734f2e852bc06d01d))
+
 ## [0.51.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.51.0-dev.1...v0.51.0-dev.2) (2026-12-26)
 
 ### Bug Fixes
