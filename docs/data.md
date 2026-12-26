@@ -116,8 +116,9 @@ spot's last 1,000 seconds a second at a time, a futures market's last 30 minutes
 each with how much was bought, and the last 500 trades; Hyperliquid's last 30 minutes, which don't
 say how much was bought. Binance's book starts from its 1,000 best levels and follows each change, a
 tenth of a second apart, as Binance says to; after one is missed it starts again, at most every 5
-seconds. Hyperliquid sends its 20 best levels a side whole, seconds apart, and its best bid and ask
-several times a second, which keep the book's edge current in between. No source gives a book's past:
+seconds. Hyperliquid's stream sends its 20 best levels a side whole only every 5 to 10 seconds, so
+the tape also asks for them every second, and the best bid and ask it streams several times a second
+keep the book's edge current in between. No source gives a book's past:
 it starts when the tape does. Builder-deployed perpetuals, named as `hyperliquid:xyz:TSLA`, have
 their tape and book too.
 
