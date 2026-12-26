@@ -138,6 +138,9 @@ These are the app's own keys, as `F1` lists them.
 With the mouse, a click focuses a pane, dragging the border between two resizes them, dragging a
 pane's title onto another swaps the two, a double click on a title renames it, and a right click
 on it opens its menu: show something else, split, move, zoom, duplicate, rename, reopen and close.
+A right click anywhere else in a pane opens its whole menu: for the market it shows, a chart, its
+order book where it has one, an alert, the watchlist and an order, then finding another market,
+the pane's own keys, and its title's rows. A Browser pane's page has right clicks of its own.
 
 `Alt+Shift+T` brings back the panes closed, the last first, up to 50: a Claude Code with its
 conversation, a terminal in its folder. `Alt+Shift+D` opens a pane like the focused one: the same
@@ -211,6 +214,13 @@ The key is what `layout.json` and `quantika-cli app open` call it. The keys each
 in its row of actions, and in the Keys popover for the focused pane.
 
 ### Markets and charts
+
+Wherever a market is asked for, a chart's, a tape's or the watchlist's, typing lists the library's
+markets ([Data](./data.md#the-library)) that fit, by name or symbol: `toyota` finds `7203.T`. Those
+that fit best come first, and of those the most important in their country. A symbol the library
+hasn't is there too, as typed: first when only a symbol has a venue or a sign, `binance:XYZUSDT`,
+and last when it may be a name. A tape lists only what has live trades, and the watchlist only
+Yahoo's symbols.
 
 **Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
 `Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
