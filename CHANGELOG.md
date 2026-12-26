@@ -4,6 +4,27 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.47.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.47.0-dev.3...v0.47.0-dev.4) (2026-12-26)
+
+### Features
+
+* **cli:** pick an account for a live run in its form ([2235363](https://github.com/nexow-ai/quantika/commit/22353634d0afd0d15b02a2b8c886aad8db358e0f))
+* **run:** let strategies trade an account of virtual money ([678928b](https://github.com/nexow-ai/quantika/commit/678928b81f14f83b888f33ce073fd76adbe9168b))
+
+### Bug Fixes
+
+* **data:** leave out a late market's bar until its last prices are in ([77f0834](https://github.com/nexow-ai/quantika/commit/77f0834df348439ba328e6df43241bfe600cd231))
+* **engine:** let a live run start again on what it bought up to its limit ([4fd048f](https://github.com/nexow-ai/quantika/commit/4fd048f252f912429745418beea85479fc229a6a))
+* write a loss of less than a cent as 0.00, not -0.00 ([c770aaf](https://github.com/nexow-ai/quantika/commit/c770aaf4abdb6c5b3c1032f6801a676b916e9e2e))
+
+### Code Refactoring
+
+* **data:** share the loop that asks for closed bars ([a2d0843](https://github.com/nexow-ai/quantika/commit/a2d08432774c761e5d98daf8ca0d09ec56ebd5f9))
+
+### Documentation
+
+* how a strategy trades an account of virtual money ([eec71c7](https://github.com/nexow-ai/quantika/commit/eec71c773e1d1437834714c5a7505bfcf93d114f))
+
 ## [0.47.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.47.0-dev.2...v0.47.0-dev.3) (2026-12-26)
 
 ### Features
