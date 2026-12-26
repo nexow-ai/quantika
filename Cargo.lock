@@ -2589,6 +2589,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "quantika-agents",
+ "quantika-broker",
  "quantika-core",
  "quantika-data",
  "quantika-engine",

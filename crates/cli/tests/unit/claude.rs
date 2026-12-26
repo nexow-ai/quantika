@@ -237,6 +237,7 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
     assert!(keys.starts_with("//") && keys.ends_with("/keys"), "{keys}");
     let hidden: serde_json::Value = serde_json::from_str(&hidden(
         Path::new("/home/me/.config/quantika/keys"),
+        Path::new("/home/me/.local/share/quantika/accounts"),
         &[PathBuf::from("/home/me/.local/share/quantika")],
     ))
     .unwrap();
@@ -244,7 +245,8 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
         hidden["permissions"]["deny"],
         serde_json::json!([
             "Read(//home/me/.config/quantika/keys/**)",
-            "Edit(//home/me/.config/quantika/keys/**)"
+            "Edit(//home/me/.config/quantika/keys/**)",
+            "Edit(//home/me/.local/share/quantika/accounts/**)"
         ])
     );
     // Its commands are sandboxed, can't leave the sandbox, and nothing runs where there's none.
@@ -260,6 +262,10 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
     assert_eq!(
         sandbox["filesystem"]["allowWrite"],
         serde_json::json!(["//home/me/.local/share/quantika"])
+    );
+    assert_eq!(
+        sandbox["filesystem"]["denyWrite"],
+        serde_json::json!(["//home/me/.local/share/quantika/accounts"])
     );
     assert!(new.contains("--model claude-opus-5-5 --effort xhigh"));
     let picked = launch(

@@ -16,6 +16,7 @@ use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
 
+use quantika_run::{account, prices};
 use serde_json::{Value, json};
 
 use crate::app::Event;
@@ -134,28 +135,81 @@ pub fn failed(why: &str) -> Value {
 /// Where an answer goes once it's ready.
 pub type Answer = Sender<Value>;
 
-/// Before a command that trades real money runs: every Quantika running is asked, not only the
-/// one QUANTIKA_SOCKET names, which an agent could unset. The one it was started from, however
-/// far down, asks the user there and waits for their yes. Started from none, it asks on the
-/// terminal it runs in, and with none, it doesn't run.
+/// Before a command that trades real money runs: the Quantika it was started from asks the user
+/// there and waits for their yes. Started from none, it asks on the terminal it runs in, and with
+/// none, it doesn't run.
 pub fn allow(what: &str) -> Result<(), String> {
     eprintln!("This trades real money: it waits for the user's yes");
-    let request = json!({"verb": "confirm", "what": what});
+    if let Some(answer) = ask_own(&json!({"verb": "confirm", "what": what})) {
+        return said(answer).map(drop);
+    }
+    let asks = format!("{what} trades real money. Type yes to run it: ");
+    let no_one = format!(
+        "{what} trades real money, and there's no one to say yes: run it in Quantika or in a \
+         terminal"
+    );
+    ask_on(Path::new("/dev/tty"), &asks, &no_one)
+}
+
+/// Runs `command` on the accounts of virtual money, and returns what it says. The Quantika it was
+/// started from does it, which may write them where a Claude pane's sandbox can't, and asks the
+/// user for a yes if an account needs one. Started from none, it's done here, and asked on the
+/// terminal it runs in.
+pub fn trade(command: &str, args: &[String]) -> Result<String, String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        let usage = match command {
+            "account" => account::ACCOUNT_USAGE,
+            "orders" => account::ORDERS_USAGE,
+            "close" => account::CLOSE_USAGE,
+            _ => account::ORDER_USAGE,
+        };
+        return Ok(format!("usage: quantika-cli {usage}"));
+    }
+    let who = match std::env::var("QUANTIKA_WHO") {
+        Ok(who) => who,
+        Err(_) if std::env::var_os("CLAUDECODE").is_some() => "claude".to_owned(),
+        Err(_) => "command".to_owned(),
+    };
+    let request = json!({"verb": "trade", "command": command, "args": args, "who": who});
+    if let Some(answer) = ask_own(&request) {
+        return said(answer);
+    }
+    account::run(&prices::folder(), command, args, &who, &|what| {
+        let no_one =
+            format!("there's no one to type yes to {what}: run it in Quantika or in a terminal");
+        let asks = format!("Type yes to {what}: ");
+        ask_on(Path::new("/dev/tty"), &asks, &no_one).map(|()| true)
+    })
+}
+
+/// What an answer says, or why it's not one.
+fn said(answer: Value) -> Result<String, String> {
+    match answer["ok"].as_bool() {
+        Some(true) => Ok(answer["text"].as_str().unwrap_or_default().to_owned()),
+        _ => Err(answer["error"].as_str().unwrap_or(REFUSED).to_owned()),
+    }
+}
+
+/// What the Quantika this was started from, however far down, answers `request` once no other
+/// prompt is open there. Every one running is asked, not only the one QUANTIKA_SOCKET names, which
+/// an agent could unset. None if it was started from none.
+fn ask_own(request: &Value) -> Option<Value> {
     for path in sockets() {
         loop {
             // A socket left by an app that ended, or one that can't be asked: the next.
-            let Ok(answer) = ask_at(&path, &request) else {
+            let Ok(answer) = ask_at(&path, request) else {
                 break;
             };
-            match (answer["ok"].as_bool(), answer["error"].as_str()) {
-                (Some(true), _) => return Ok(()),
-                (_, Some(BUSY)) => thread::sleep(Duration::from_secs(1)),
-                (_, Some(NOT_MINE)) => break,
-                (_, error) => return Err(error.unwrap_or(REFUSED).to_owned()),
+            match answer["error"].as_str() {
+                Some(BUSY) => thread::sleep(Duration::from_secs(1)),
+                // An app older than the request doesn't know it, nor whether it's its own.
+                Some(NOT_MINE) => break,
+                Some(why) if why.starts_with("no verb") => break,
+                _ => return Some(answer),
             }
         }
     }
-    ask_on(Path::new("/dev/tty"), what)
+    None
 }
 
 /// What an app answers a command that none of its terminals or programs started.
@@ -194,21 +248,17 @@ fn sockets() -> Vec<PathBuf> {
     paths
 }
 
-/// Asks on `tty`, the terminal the command runs in, for a typed yes.
-fn ask_on(tty: &Path, what: &str) -> Result<(), String> {
-    let no_one = || {
-        format!(
-            "{what} trades real money, and there's no one to say yes: run it in Quantika or in \
-             a terminal"
-        )
-    };
+/// Asks on `tty`, the terminal the command runs in, for a typed yes to what `asks` says, or fails
+/// with `no_one` where there's none to ask on.
+fn ask_on(tty: &Path, asks: &str, no_one: &str) -> Result<(), String> {
+    let no_one = || no_one.to_owned();
     // Apart: on a file, as in tests, the prompt goes after what's read.
     let mut out = fs::OpenOptions::new()
         .append(true)
         .open(tty)
         .map_err(|_| no_one())?;
     let input = fs::File::open(tty).map_err(|_| no_one())?;
-    write!(out, "{what} trades real money. Type yes to run it: ").map_err(|_| no_one())?;
+    write!(out, "{asks}").map_err(|_| no_one())?;
     let mut line = String::new();
     BufReader::new(input)
         .read_line(&mut line)
@@ -581,8 +631,8 @@ mod tests {
         // Started from no Quantika: its terminal is asked, and with none it doesn't run.
         let dir = std::env::temp_dir().join(format!("quantika-tty-{me}"));
         fs::create_dir_all(&dir).unwrap();
-        let none = ask_on(&dir.join("none"), "quantika-cli live x --mainnet").unwrap_err();
-        assert!(none.contains("there's no one to say yes"), "{none}");
+        let none = ask_on(&dir.join("none"), "Type yes: ", "there's no one to say yes");
+        assert_eq!(none.unwrap_err(), "there's no one to say yes");
         let tty = dir.join("tty");
         for (typed, runs) in [
             ("yes\n", true),
@@ -591,16 +641,10 @@ mod tests {
             ("", false),
         ] {
             fs::write(&tty, typed).unwrap();
-            assert_eq!(
-                ask_on(&tty, "quantika-cli live x --mainnet").is_ok(),
-                runs,
-                "{typed:?}"
-            );
+            let said = ask_on(&tty, "Type yes: ", "there's no one to say yes");
+            assert_eq!(said.is_ok(), runs, "{typed:?}");
             let shown = fs::read_to_string(&tty).unwrap();
-            assert!(
-                shown.ends_with("trades real money. Type yes to run it: "),
-                "{shown}"
-            );
+            assert!(shown.ends_with("Type yes: "), "{shown}");
         }
         fs::remove_dir_all(&dir).unwrap();
     }
