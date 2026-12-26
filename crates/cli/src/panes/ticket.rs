@@ -10,7 +10,9 @@ use quantika_broker::{
 };
 use quantika_core::time::{HOUR, MINUTE, fmt_date, fmt_ts, now};
 use quantika_core::{Money, Price, Qty, Side, Ts};
-use quantika_run::account::{Level, Size, Wanted, at_expiry, exit, order_text, signed, waits_for};
+use quantika_run::account::{
+    Level, Size, Wanted, at_expiry, close_out, exit, order_text, signed, waits_for,
+};
 use quantika_run::prices::Market;
 use quantika_run::world::weekday;
 use ratatui::Frame;
@@ -531,6 +533,12 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
             lines.push("It moves to the next month by itself, at both months' prices.".to_owned());
         }
         _ => {}
+    }
+    if let Some(price) = close_out(after, world, product) {
+        let market = product.underlying.as_ref().unwrap_or(&product.symbol);
+        lines.push(format!(
+            "If {market} gets to {price}, your margin runs out and it's closed."
+        ));
     }
     if let Some((rate, hours)) = funding {
         let (pays, gets) = match rate < 0.0 {

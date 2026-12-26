@@ -84,6 +84,8 @@ pub struct Held {
     /// Every order it ever had, the oldest first.
     pub orders: Vec<Order>,
     pub entries: Entries,
+    /// At what price of its market the margin runs out, by the product held.
+    pub close_outs: HashMap<i64, String>,
 }
 
 type Entries = Arc<Vec<(i64, Entry)>>;
@@ -270,8 +272,14 @@ pub fn look(broker: &Broker, missing: &[String], had: &mut HashMap<i64, Entries>
             if !new.is_empty() {
                 Arc::make_mut(entries).extend(new);
             }
+            let world = broker.world();
+            let closes = |(id, _)| {
+                let product = world.products.get(&id)?;
+                Some((id, account::close_out(dealer, world, product)?))
+            };
             Ok(Held {
-                stands: dealer.standing(broker.world())?,
+                close_outs: dealer.book.positions().filter_map(closes).collect(),
+                stands: dealer.standing(world)?,
                 days: store.days(id)?,
                 orders: store.orders(id, true)?,
                 entries: entries.clone(),

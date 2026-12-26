@@ -32,7 +32,7 @@ pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
     agents on|off [NAME]        lets commands and agents trade it, or no longer: the user types
                                 a yes in Quantika, once for each account";
 pub const ORDER_USAGE: &str =
-    "buy|sell SYMBOL HOW-MANY [--as share|option|future|perpetual|cfd|coin|fx]
+    "buy|sell SYMBOL HOW-MANY [--as share|option|future|perpetual|cfd|coin|fx|outcome]
          [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until today|cancelled|YYYY-MM-DD]
          [--account NAME] [--json]
          Trades a share, a fund, an index, a future, a currency, a commodity or a coin, with
@@ -42,14 +42,15 @@ pub const ORDER_USAGE: &str =
          all that's held. P is a price, 3% away, or for --tp 2R: twice what the stop loss risks.
          A future trades in whole contracts: ES=F is the month that trades most, or the one held.
          So does an option, on 100 shares: AAPL 345C 2027-02-19, with its strike, C or P and its
-         last day, which options AAPL lists. One can be sold without having it.";
+         last day, which options AAPL lists. One can be sold without having it. odds:TICKER is a
+         question's answer: buying it is a bet that it's right, and selling it that it's wrong.";
 pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
          The orders that wait, and with --all those that don't any more.
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
-pub const CLOSE_USAGE: &str =
-    "close SYMBOL|--all [--as share|option|future|perpetual|cfd|coin|fx] [--account NAME] [--json]
-         Closes a position, or every one.";
+pub const CLOSE_USAGE: &str = "close SYMBOL|--all [SYMBOL] [--as KIND] [--account NAME] [--json]
+         Closes a position, or every one. With both, all that's on it: AAPL's shares, CFD and
+         options.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
 /// that they can't be asked now, for another question that's open, and an error that they said no.
@@ -664,7 +665,7 @@ impl Client<'_> {
         let way = way.map(way_of).transpose()?;
         let symbol = match (self.all, &symbols[..]) {
             (true, []) => None,
-            (false, [_, ..]) => Some(known_as(&symbols.join(" "))),
+            (_, [_, ..]) => Some(known_as(&symbols.join(" "))),
             _ => return Err(format!("usage: quantika-cli {CLOSE_USAGE}")),
         };
         let account = self.entitled(name)?;
@@ -682,7 +683,8 @@ impl Client<'_> {
             .filter(|(one, _)| {
                 let named = |symbol: &String| {
                     let known = [&one.symbol, &one.market()].contains(&symbol);
-                    known || one.title().eq_ignore_ascii_case(symbol)
+                    let on = self.all && one.underlying.as_ref() == Some(symbol);
+                    known || on || one.title().eq_ignore_ascii_case(symbol)
                 };
                 symbol.as_ref().is_none_or(named)
             })
@@ -1335,6 +1337,17 @@ pub fn at_expiry(account: &Account, product: &Product, qty: Qty) -> String {
     }
 }
 
+/// Where the margin of `dealer`'s account runs out if only what `product` follows moves, as it's
+/// shown: an option's is a price of what it's on.
+pub fn close_out(dealer: &Dealer, world: &World, product: &Product) -> Option<String> {
+    let (market, price) = dealer.closes_at(world, product.id)?;
+    let decimals = match market == product.symbol {
+        true => product.decimals,
+        false => quantika_data::decimals(price.to_f64()),
+    };
+    Some(yahoo::format_price(price.to_f64(), decimals))
+}
+
 fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
     let currency = &dealer.account.currency;
     let mut rows = vec![[
@@ -1345,6 +1358,7 @@ fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
         format!("value, {currency}"),
         "result".into(),
         String::new(),
+        "close-out".into(),
     ]];
     for line in &stands.lines {
         let Some(product) = world.products.get(&line.product) else {
@@ -1365,6 +1379,7 @@ fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
             bare(line.value),
             bare(line.result),
             format!("{:+.2}%", percent(line)),
+            close_out(dealer, world, product).unwrap_or("–".into()),
         ]);
     }
     let width = |at: usize| rows.iter().map(|row| row[at].chars().count()).max();
@@ -1407,6 +1422,9 @@ fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Valu
                 "result_percent": percent(line), "margin": line.margin.to_f64(),
                 "stop_loss": exit(line.product, true), "take_profit": exit(line.product, false),
                 "expires": product.expires.map(fmt_date), "underlying": product.underlying,
+                "close_out": dealer.closes_at(world, line.product).map(|(market, price)| {
+                    json!({"symbol": market, "price": price.to_f64()})
+                }),
             }))
         })
         .collect()
