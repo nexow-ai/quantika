@@ -4,6 +4,12 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.43.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.4...v0.43.0-dev.5) (2026-12-26)
+
+### Features
+
+* **cli:** one live feed per symbol, shared by every pane ([91fac77](https://github.com/nexow-ai/quantika/commit/91fac77f22faaa95af0aa276120dde5d7317f8d3))
+
 ## [0.43.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.3...v0.43.0-dev.4) (2026-12-26)
 
 ### Features
