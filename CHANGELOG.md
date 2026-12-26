@@ -4,11 +4,35 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
-## [0.43.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.4...v0.43.0-dev.5) (2026-12-26)
+## [0.43.0](https://github.com/nexow-ai/quantika/compare/v0.42.0...v0.43.0) (2026-12-26)
 
 ### Features
 
-* **cli:** one live feed per symbol, shared by every pane ([91fac77](https://github.com/nexow-ai/quantika/commit/91fac77f22faaa95af0aa276120dde5d7317f8d3))
+* **broker:** accounts with a journal, margin and interest ([c8e894c](https://github.com/nexow-ai/quantika/commit/c8e894c8529c9965116e2eeff509094d51d5992b))
+* **broker:** orders, and what the markets do to an account ([eda3211](https://github.com/nexow-ai/quantika/commit/eda3211f63d4cef9b645c8b9707c197f9e550f73))
+* **cli:** a Layout setting for full screen over the desktop's bars ([45d64ad](https://github.com/nexow-ai/quantika/commit/45d64ad9e8dc9b08a6f9e2227e3b749764a364de))
+* **data:** order books kept in step, and what traded lately ([1df3da4](https://github.com/nexow-ai/quantika/commit/1df3da42c7d05aea777e18b74218178a45c7276b))
+* **desktop:** open windows in full screen, unless the settings say not ([ec0e489](https://github.com/nexow-ai/quantika/commit/ec0e48960abd16137d4942528e1bfdb344d5a2d0))
+* **run:** the tape prints the order book and what traded lately ([c1ee4a8](https://github.com/nexow-ai/quantika/commit/c1ee4a852cbb34627ad7174c74c6f2634e5a8023))
+
+### Bug Fixes
+
+* **data:** Hyperliquid's builder-deployed perpetuals have prices ([f3b4e40](https://github.com/nexow-ai/quantika/commit/f3b4e40124f762046855fbac745d36a4ddd1aecb))
+
+### Code Refactoring
+
+* **engine:** let others use the rule that fills an order ([26e0c18](https://github.com/nexow-ai/quantika/commit/26e0c18687731199e8fb667e58fc7cb1772d984c))
+
+### Documentation
+
+* say the window opens in full screen, and where to turn it off ([0e496a4](https://github.com/nexow-ai/quantika/commit/0e496a40ddfc53fb780521f6486083d0783c39d7))
+* the tape's order books and what traded lately ([b54bf0d](https://github.com/nexow-ai/quantika/commit/b54bf0d73f0829992c67a6fba3dcf4d4dd61bafc))
+
+### Chores
+
+* merge dev into feat/broker ([88432d5](https://github.com/nexow-ai/quantika/commit/88432d5dcd33550d492cc661192d7b234b62f944))
+* merge dev into feat/broker ([071872f](https://github.com/nexow-ai/quantika/commit/071872f3e3c2413152148c8e1b02f7a44b0649b9))
+* merge main into dev ([9724a41](https://github.com/nexow-ai/quantika/commit/9724a4181dbd7a6c7db94c3c298740cb480dd0f1))
 
 ## [0.43.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.3...v0.43.0-dev.4) (2026-12-26)
 
