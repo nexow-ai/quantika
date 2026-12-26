@@ -47,10 +47,10 @@ const NO_PICTURES: &str = "A browser pane draws its page as a picture, and this 
                            draws pictures, such as kitty, WezTerm or iTerm2.";
 
 /// How soon a press after another counts as one more click: a double click, then a triple.
-const CLICKS: Duration = Duration::from_millis(500);
+pub(super) const CLICKS: Duration = Duration::from_millis(500);
 
 /// How far apart, in CSS pixels, the presses of a double click may be.
-const NEAR: f64 = 4.0;
+pub(super) const NEAR: f64 = 4.0;
 
 /// How long after a key, the mouse or a new page the page's frames come as fast as they're
 /// drawn. Then one a second, at the app's tick: sending every frame of a page that moves by
@@ -240,7 +240,7 @@ fn button(button: Option<MouseButton>) -> &'static str {
 
 /// What `Input.dispatchMouseEvent` takes for the mouse at `x`, `y`: `kind` with `pressed`, as
 /// `held` is held, the `clicks`th click.
-fn pointer(
+pub(super) fn pointer(
     kind: &str,
     (x, y): (f64, f64),
     pressed: Option<MouseButton>,

@@ -248,12 +248,19 @@ impl Schema {
                     title: "Scene".into(),
                     sections: controls::sections(&json["scene"]),
                 },
+                Tab {
+                    title: "Mouse".into(),
+                    sections: controls::sections(&json["mouse"]),
+                },
             ];
             (id, tabs)
         });
-        let scene = controls::sections(&json["scene"])
+        // The mouse's settings are kept with the scene's: the same whichever avatar's shown.
+        let shared = [&json["scene"], &json["mouse"]].map(controls::sections);
+        let scene = shared
             .into_iter()
-            .flat_map(|s| s.fields);
+            .flatten()
+            .flat_map(|section| section.fields);
         Schema {
             avatars: avatars.collect(),
             scene: scene.map(|field| field.key).collect(),
@@ -274,6 +281,8 @@ struct Heard {
     avatar: String,
     values: Map<String, Value>,
     changes: Map<String, Value>,
+    /// What clicks that turned out to be on the avatar ask to do.
+    acts: Vec<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -401,6 +410,30 @@ impl Face {
             Value::from(name),
             Value::from(of)
         ));
+    }
+
+    /// Passes a mouse event to its page, as `Input.dispatchMouseEvent` takes it.
+    pub fn mouse(&self, event: Value) {
+        self.send("Input.dispatchMouseEvent", event);
+    }
+
+    /// Asks whether the avatar's at `(x, y)` on its page: if so, `act` is among [`Face::acts`].
+    pub fn hit(&self, (x, y): (f64, f64), act: String) {
+        self.ask(&format!("kwami.hit({x}, {y})"), move |heard, hit| {
+            if hit == Value::Bool(true) {
+                heard.acts.push(act);
+            }
+        });
+    }
+
+    /// What clicks on the avatar ask to do, since this was last asked.
+    pub fn acts(&self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.heard).acts)
+    }
+
+    /// A click's `think` or `pulse`, which the page does itself.
+    pub fn act(&self, name: &str) {
+        self.run(format!("kwami.act({})", Value::from(name)));
     }
 
     /// Runs `script`, which answers what it changed: kept, unless another avatar's shown by then.
@@ -634,6 +667,9 @@ mod tests {
                 {"key": "stars", "label": "Stars", "kind": "toggle"},
                 {"key": "resetScene", "label": "Back to the glass", "kind": "action"},
             ]}],
+            "mouse": [{"title": "Clicks on it", "fields": [
+                {"key": "clickLeft", "label": "Click", "kind": "choice", "options": [["none", "Nothing"]]},
+            ]}],
             "palettes": ["triadic"],
         });
         let schema = Schema::parse(&schema);
@@ -642,7 +678,7 @@ mod tests {
             blob.iter()
                 .map(|tab| tab.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Avatar", "Audio", "Scene"]
+            ["Avatar", "Audio", "Scene", "Mouse"]
         );
         let titles: Vec<_> = blob[0].sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Look", "Skin"]);
@@ -675,6 +711,10 @@ mod tests {
             Some(Kind::Action)
         ));
         assert!(schema.is_scene("stars") && !schema.is_scene("skin"));
+        assert!(
+            schema.is_scene("clickLeft"),
+            "the mouse's kept with the scene"
+        );
         let page = html();
         assert!(page.contains("window.kwami") && page.matches("</script>").count() == 1);
     }
