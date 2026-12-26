@@ -109,7 +109,7 @@ impl App {
         }
         let who = match self.kwami_asks {
             Some(_) => "kwami",
-            None if self.from_socket => "command",
+            None if self.shared.from_socket => "command",
             None => "you",
         };
         self.message = Some("Sending…".to_owned());
@@ -160,7 +160,7 @@ impl App {
         let name = words[2].clone();
         self.send(format!("Opened {name}"), vec![words]);
         // One an agent asks for waits for a yes that may not come.
-        if !self.from_socket {
+        if !self.shared.from_socket {
             self.pick_account(&name);
         }
         self.show(json!({"pane": "account"}), true);
