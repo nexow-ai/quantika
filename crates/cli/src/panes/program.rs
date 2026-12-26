@@ -1,4 +1,4 @@
-//! Programs: a shell, Claude Code or another coding agent, which its pane first asks for.
+//! Programs: a shell, or a coding agent, Claude Code or another, which its pane first asks for.
 
 use std::path::Path;
 
@@ -15,9 +15,14 @@ use crate::claude::AGENTS;
 use crate::term::{Kind, SCROLL_HINTS, button_style};
 use crate::ui::TabHits;
 
-const MENU_HINTS: &str = "↑↓ choose  Enter, 1-9 or a-b start  Alt+W closes the pane";
+const MENU_HINTS: &str = "↑↓ choose  Enter, 1-9 or a-c start  Alt+W closes the pane";
 /// The keys that start each agent, in order.
-const MENU_KEYS: &str = "123456789ab";
+const MENU_KEYS: &str = "123456789abc";
+
+/// Every coding agent, as the menu lists them: Claude Code, then the others.
+fn agents() -> impl Iterator<Item = Kind> {
+    std::iter::once(Kind::Claude).chain(AGENTS.iter().map(Kind::Agent))
+}
 
 /// A program that runs, by its number in `Shared::terms`.
 pub struct Program {
@@ -135,17 +140,19 @@ pub struct Agents {
 }
 
 impl Agents {
-    /// The agent `saved` names, or the question.
+    /// The agent `saved` names, by its program or as a `claude` pane, or the question.
     pub fn open(shared: &mut Shared, saved: &Value) -> Result<Box<dyn View>, String> {
-        let agent = (AGENTS.iter()).find(|agent| saved["program"] == agent.program);
-        match agent {
-            Some(agent) => Program::open(shared, Kind::Agent(agent), saved),
+        let named = |agent: &Kind| {
+            saved["program"] == agent.name() || *agent == Kind::Claude && saved["pane"] == "claude"
+        };
+        match agents().find(named) {
+            Some(agent) => Program::open(shared, agent, saved),
             None => Ok(Box::new(Agents::default())),
         }
     }
 
     fn pick(&self, choice: usize) -> Cmd {
-        (AGENTS.get(choice)).map_or(Cmd::None, |agent| Cmd::Run(Kind::Agent(agent)))
+        agents().nth(choice).map_or(Cmd::None, Cmd::Run)
     }
 }
 
@@ -166,7 +173,7 @@ impl View for Agents {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(AGENTS.len() - 1);
+                self.selected = (self.selected + 1).min(agents().count() - 1);
             }
             KeyCode::Enter => return self.pick(self.selected),
             // ASCII keys, so the byte index is the choice's.
@@ -190,8 +197,8 @@ impl View for Agents {
 /// The question, in the middle of where the program will run. Returns where each choice is, for
 /// clicks.
 fn draw_menu(frame: &mut Frame, area: Rect, selected: usize) -> TabHits {
-    let choices: Vec<String> = (MENU_KEYS.chars().zip(&AGENTS))
-        .map(|(key, agent)| format!("  {key} {}  ", agent.label))
+    let choices: Vec<String> = (MENU_KEYS.chars().zip(agents()))
+        .map(|(key, agent)| format!("  {key} {}  ", agent.label()))
         .collect();
     let width = (choices.iter().map(String::len).max().unwrap_or(0) as u16 + 8).min(area.width);
     let height = choices.len() as u16 + 2;
