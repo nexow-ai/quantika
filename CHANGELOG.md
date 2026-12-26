@@ -4,6 +4,24 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.2...v0.44.0-dev.3) (2026-12-26)
+
+### Features
+
+* **broker:** what an account has to watch, and whether agents may trade it ([01789b8](https://github.com/nexow-ai/quantika/commit/01789b8722bd46a3be99e9c39d02de159b92077b))
+* **cli:** commands and agents trade an account once its user says yes ([be37336](https://github.com/nexow-ai/quantika/commit/be37336e0cde1876433abb8844d10583d2b6a981))
+* **data:** prices of many pairs and pools at once, and an exchange's clock ([1c3beeb](https://github.com/nexow-ai/quantika/commit/1c3beebe614f5ad182da26e2589f6c7e126c3ffa))
+* **run:** trade every market with virtual money, from the command line ([962b4bf](https://github.com/nexow-ai/quantika/commit/962b4bf97bedc88ad4b4cb8b89b1896b52ac0e0e))
+
+### Bug Fixes
+
+* **broker:** a dividend told of late leaves an old day's value as it was ([2c118fe](https://github.com/nexow-ai/quantika/commit/2c118fed666f11c014b0a55436459312f7e1e6dc))
+* **data:** Bulgaria pays in euros ([8ca4c65](https://github.com/nexow-ai/quantika/commit/8ca4c656e5ff7a6488d182fd38c3ca7494cf17f9))
+
+### Documentation
+
+* accounts of virtual money, their commands and who may trade them ([dac32ba](https://github.com/nexow-ai/quantika/commit/dac32ba7e213c3a2fc7c7d72d3d0634b5b4459a8))
+
 ## [0.44.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.1...v0.44.0-dev.2) (2026-12-26)
 
 ### Features
