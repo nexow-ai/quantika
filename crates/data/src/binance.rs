@@ -51,7 +51,7 @@ impl Market {
             .find(|market| market.venue() == venue)
     }
 
-    fn rest(self, testnet: bool) -> &'static str {
+    pub(crate) fn rest(self, testnet: bool) -> &'static str {
         match (self, testnet) {
             (Market::Spot, false) => "https://api.binance.com/api/v3",
             (Market::Spot, true) => "https://testnet.binance.vision/api/v3",

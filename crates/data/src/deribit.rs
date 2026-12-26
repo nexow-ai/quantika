@@ -15,7 +15,7 @@ const DVOL: &str = "-DVOL";
 /// The most bars an answer brings.
 const PAGE: usize = 5000;
 
-fn get(path: &str) -> Result<Value, String> {
+pub(crate) fn get(path: &str) -> Result<Value, String> {
     let url = format!("https://www.deribit.com/api/v2/public/{path}");
     let json = crate::get(&url, "Deribit")?;
     match json["error"]["message"].as_str() {
