@@ -213,7 +213,10 @@ in its row of actions, and in the Keys popover for the focused pane.
 **Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
 `Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
 `1h`, `4h`, `1d`, `1wk`), `c` switches between candles and a line, `l` draws a low-pass filter
-over it, `+` and `-` zoom, `!` sets an alert at a price, and `r` fetches it again.
+over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
+again. It shows what your account of virtual money has there: what it holds and what that made, with
+lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
+`▲` and `▼` where it bought and sold.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
@@ -352,6 +355,9 @@ Simulator or Mainnet; `s` stops it, which keeps it in the catalog; `w` keeps it 
 project's and `b` picks a bot to run next. A Mainnet run waits for you to type `yes`. See
 [Live trading](./live.md#the-daemon-and-the-app).
 
+A new project starts on the Trade desk: the watchlist, a chart over your account, and an order.
+`Alt+D` adds it to a project you have.
+
 **Account** shows an account of virtual money, which trades every market at its real prices, with no
 commission and a broker's accounting. `Enter` opens your first, in a form that's all filled in: a
 name, one of 27 currencies, the cash it starts with, and its kind. A margin account borrows, sells
@@ -408,9 +414,15 @@ An order on a market that's open and live fills at once. Where prices come late,
 exchanges, it fills once the feed gets to the moment you sent it, at that moment's price. Where
 it's shut, it waits for the first price of the next session. The ticket says which. `Esc` clears it.
 
-**Portfolio** shows what the accounts the project connects hold, venue by venue: balances,
-positions and totals per currency, none converted, read only, again every 30 seconds while it
-shows. `m` switches between the test accounts and the live ones, and `r` reads them again.
+When an order that waited fills, or is refused or given up, the footer says so for 30 seconds, and
+so does a desktop notice where `notify-send` is installed. So it does for what an agent trades, and
+when the account runs out of margin. What happened while Quantika was closed is told as it opens.
+[Trading with virtual money](./trading.md) has how the accounts work.
+
+**Portfolio** shows what your accounts of virtual money hold, and then those the project connects,
+venue by venue: balances, positions and totals per currency, none converted, read only, again every
+30 seconds while it shows. `m` switches between the test accounts and the live ones, and `r` reads
+them again.
 
 **Alerts** lists the price alerts that wait, how far their prices are, and those that fired: see
 [Alerts and notices](#alerts-and-notices).
