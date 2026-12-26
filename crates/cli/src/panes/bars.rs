@@ -102,6 +102,17 @@ impl Cache {
         }
     }
 
+    /// Has `key`'s bars go back as many more as a chart asks for, of a timeframe `factor` of
+    /// them a bar, from the oldest it has: for a chart whose view nears it.
+    // ponytail: each fetch after gets all of them again, from the oldest; fetch only the newest
+    // and add them to those it has if charts that far back get slow.
+    pub fn older(&mut self, key: &Key, factor: usize) {
+        if let Some(first) = self.bars.get(key).and_then(|bars| bars.bars.first()) {
+            let from = first.ts - BARS * factor as i64 * key.1.nanos();
+            self.reach(key, from);
+        }
+    }
+
     /// Fetches `key`'s bars when it has none or they're a bar old, unless they're on their way
     /// or just failed. Shows the catalog's meanwhile. Returns whether something changed.
     pub fn tend(&mut self, key: Key, catalog: &Catalog, tx: &SyncSender<Event>) -> bool {
@@ -173,7 +184,11 @@ impl Cache {
                 let at = Some(Instant::now());
                 self.bars.insert(key, Bars { bars, decimals, at });
             }
-            Err(err) => drop(self.failed.insert(key, (err, Instant::now()))),
+            Err(err) => {
+                // Not as far back next time: some have no more, and the view would stop there.
+                self.reach.remove(&key);
+                self.failed.insert(key, (err, Instant::now()));
+            }
         }
     }
 }
@@ -267,6 +282,14 @@ mod tests {
             (&bars, 2, None),
             "due again"
         );
+        // A view near the oldest asks for 600 days more; a failed fetch asks no more.
+        cache.older(&key, 1);
+        assert_eq!(
+            cache.reach[&key],
+            20_000 * quantika_core::time::DAY - 600 * Interval::D1.nanos()
+        );
+        cache.on_bars(key.clone(), Err("no more".into()));
+        assert!(!cache.reach.contains_key(&key));
         let offline = cache.offline([key.clone(), ("QQQ".into(), Interval::D1)]);
         assert_eq!(offline.as_deref(), Some("offline, bars to 2024-10-04"));
         std::fs::remove_dir_all(&home).unwrap();

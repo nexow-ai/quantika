@@ -79,6 +79,22 @@ impl Window {
         true
     }
 
+    /// Zooms in, or out, keeping where it was the bar `part` of the way across.
+    fn zoom_at(&mut self, closer: bool, part: f64, len: usize, columns: usize) {
+        let (start, count) = self.window(len, columns);
+        let pinned = start as f64 + part * count as f64;
+        self.on_key(KeyCode::Char(if closer { '+' } else { '-' }), len, columns);
+        let (_, count) = self.window(len, columns);
+        let start = ((pinned - part * count as f64).round().max(0.0) as usize).min(len - count);
+        self.end = len - count - start;
+    }
+
+    /// Scrolls to the bars `bars` to the left of the newest `end` scrolled off, or right if less
+    /// than none.
+    fn drag(&mut self, end: usize, bars: isize, len: usize, columns: usize) {
+        let (_, count) = self.window(len, columns);
+        self.end = end.saturating_add_signed(bars).min(len - count);
+    }
 }
 
 #[derive(Default)]
@@ -98,6 +114,9 @@ pub struct Chart {
     size: (usize, usize),
     /// Where its timeframes were drawn.
     frames: TabHits,
+    /// While its bars are dragged, the column the mouse went down on and how many bars were
+    /// scrolled off then.
+    dragging: Option<(u16, usize)>,
 }
 
 impl Chart {
@@ -206,21 +225,37 @@ impl View for Chart {
         Cmd::None
     }
 
-    /// A click on a timeframe goes to it, and on a bar puts the cursor on it. The wheel zooms.
+    /// A click on a timeframe goes to it, and on a bar puts the cursor on it. Dragging scrolls,
+    /// and the wheel zooms where the pointer is.
     fn on_mouse(&mut self, mouse: MouseEvent, _: &mut Shared) -> Cmd {
         let at = (mouse.column, mouse.row).into();
-        if let Some((area, start, count)) = self.plot.filter(|(area, ..)| area.contains(at)) {
-            let (len, columns) = self.size;
-            let mut zoom = |key| {
-                self.window.on_key(KeyCode::Char(key), len, columns);
-            };
+        let (len, columns) = self.size;
+        if let (Some((from, end)), Some((area, _, count))) = (self.dragging, self.plot) {
             match mouse.kind {
-                MouseEventKind::ScrollUp => zoom('+'),
-                MouseEventKind::ScrollDown => zoom('-'),
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    let moved = isize::from(mouse.column as i16 - from as i16);
+                    let bars = moved * count as isize / area.width.max(1) as isize;
+                    self.window.cursor = None;
+                    self.window.drag(end, bars, len, columns);
+                    return Cmd::None;
+                }
+                MouseEventKind::Up(_) => self.dragging = None,
+                _ => {}
+            }
+        }
+        if let Some((area, start, count)) = self.plot.filter(|(area, ..)| area.contains(at)) {
+            let column = usize::from(mouse.column - area.x);
+            let wide = usize::from(area.width.max(1));
+            match mouse.kind {
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                    let closer = mouse.kind == MouseEventKind::ScrollUp;
+                    let part = (column as f64 + 0.5) / wide as f64;
+                    self.window.zoom_at(closer, part, len, columns);
+                }
                 MouseEventKind::Down(MouseButton::Left) => {
-                    let column = usize::from(mouse.column - area.x);
-                    let at = column * count / usize::from(area.width.max(1));
+                    let at = column * count / wide;
                     self.window.cursor = Some(start + at.min(count.saturating_sub(1)));
+                    self.dragging = Some((mouse.column, len - start - count));
                 }
                 _ => {}
             }
@@ -308,6 +343,10 @@ impl View for Chart {
         self.size = (bars.len(), columns);
         let shown = &bars[start..start + count];
         let (first, last) = (&shown[0], &shown[count - 1]);
+        // Older bars, as the view nears the oldest.
+        if start < count / 2 {
+            shared.bars.older(&key, factor);
+        }
         // In the Quantika window, a crosshair follows the pointer over the picture, on the bar
         // under it: drawn by the window, so a move draws the picture no more.
         let cell = media::cell_size();
@@ -600,4 +639,23 @@ mod tests {
         assert!(!Window::default().on_key(Char('+'), 0, 40), "no bars yet");
     }
 
+    #[test]
+    fn the_wheel_zooms_where_the_pointer_is_and_dragging_scrolls() {
+        // 100 bars in 40 columns, the pointer a quarter across, on bar 70 of 60..100.
+        let mut view = Window::default();
+        view.zoom_at(true, 0.25, 100, 40);
+        let (start, count) = view.window(100, 40);
+        assert_eq!(count, 32);
+        assert_eq!(start + count / 4, 70, "still under the pointer");
+        // Out to 41, which from bar 70 would reach past the newest: it stops there.
+        view.zoom_at(false, 0.25, 100, 40);
+        assert_eq!(view.window(100, 40), (59, 41), "back at the newest");
+        // Dragged right by 10 bars from the newest, then left past it.
+        view.drag(0, 10, 100, 40);
+        assert_eq!(view.window(100, 40), (49, 41));
+        view.drag(10, -30, 100, 40);
+        assert_eq!(view.window(100, 40), (59, 41));
+        view.drag(0, 500, 100, 40);
+        assert_eq!(view.window(100, 40), (0, 41), "no further than the oldest");
+    }
 }
