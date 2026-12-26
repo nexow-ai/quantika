@@ -155,6 +155,11 @@ impl Broker {
         watched(&self.dealers, &self.world)
     }
 
+    /// What the accounts have, or have ordered.
+    pub fn in_use(&self) -> impl Iterator<Item = &Product> {
+        in_use(&self.dealers, &self.world)
+    }
+
     /// The CFDs in the accounts whose contract expires before `by`, or isn't known: they move to
     /// the next one.
     pub fn expiring(&self, by: Ts) -> Vec<Product> {
@@ -358,6 +363,11 @@ impl Broker {
                         }
                         if let Action::Split(new, old) = *action {
                             world.marks.split(symbol, *ts, (new, old));
+                        }
+                    }
+                    Event::Funding(symbol, rate) => {
+                        for dealer in dealers.values_mut() {
+                            dealer.fund(store, world, symbol, *ts, *rate)?;
                         }
                     }
                     Event::Night => {

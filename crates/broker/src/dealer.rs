@@ -37,6 +37,8 @@ pub enum Event {
     Bar(String, Bar),
     /// A dividend on a share, or its split, as its market opened.
     Action(String, Action),
+    /// What the longs of a perpetual pay its shorts, a part of its value.
+    Funding(String, f64),
     /// Midnight, UTC, when interest is paid.
     Night,
 }
@@ -1024,6 +1026,26 @@ impl Dealer {
                         store.save_order(order)?;
                     }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Pays or charges the funding of the perpetual `symbol` at `ts`, once, for what it had then.
+    pub(crate) fn fund(
+        &mut self,
+        store: &Store,
+        world: &World,
+        symbol: &str,
+        ts: Ts,
+        rate: f64,
+    ) -> Result<()> {
+        for product in world.products.values().filter(|one| one.symbol == symbol) {
+            let held = store.held(self.account.id, product.id, ts)?;
+            let price = world.marks.price(product)?;
+            let entry = Entry::funding(ts, product, product.value(held, price) * -rate);
+            if !entry.postings.is_empty() {
+                self.post(store, &entry)?;
             }
         }
         Ok(())

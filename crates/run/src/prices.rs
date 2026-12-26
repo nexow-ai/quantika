@@ -1,18 +1,20 @@
 //! The prices the accounts trade at: what markets are at now, wherever each is from, and what they
 //! did while nobody looked.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-use quantika_broker::{Broker, CURRENCIES, Event, Look, Mark, Product, offered, option};
+use quantika_broker::{
+    Broker, CURRENCIES, Event, Kind, Look, Mark, Product, offered, option, perpetual,
+};
 use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now};
 use quantika_core::{AssetClass, Bar, Interval, Price, Ts};
 use quantika_data::binance::{self, Market as Binance};
 use quantika_data::options::Terms;
 use quantika_data::yahoo::{self, Snapshot};
-use quantika_data::{dex, economy, shared_home};
+use quantika_data::{deribit, dex, economy, hyperliquid, perps, shared_home};
 use rayon::prelude::*;
 
 use crate::account::rates_of;
@@ -55,6 +57,9 @@ pub struct Market {
     pub close: Option<Price>,
     /// When its session now began and ends, or its last one did, if that was asked for.
     pub session: Option<(Ts, Ts)>,
+    /// What the longs of a perpetual last paid its shorts, a part of its value, and for how many
+    /// hours.
+    pub funding: Option<(f64, f64)>,
 }
 
 /// The market `given` names, or `had` with its price asked for again, with the prices to trade it
@@ -188,6 +193,7 @@ pub fn market(given: &str) -> Result<Market, String> {
             most: None,
             close: None,
             session: None,
+            funding: None,
         })
     };
     match (venue, Binance::from_venue(venue), symbol.split_once(':')) {
@@ -211,6 +217,7 @@ pub fn market(given: &str) -> Result<Market, String> {
                     .filter(|close| close.is_finite())
                     .map(Price::from_f64),
                 session: None,
+                funding: None,
             })
         }
         (_, Some(Binance::Spot), _) => {
@@ -220,6 +227,19 @@ pub fn market(given: &str) -> Result<Market, String> {
             let (_, price) = price.ok_or_else(|| format!("{given} doesn't trade now"))?;
             let decimals = (-found.tick.to_f64().log10()).ceil().max(0.0) as usize;
             coin(&found.currency, &found.name, live(price, at), decimals)
+        }
+        (_, Some(Binance::UsdM), _) | (hyperliquid::VENUE | deribit::VENUE, ..) => {
+            let at = now();
+            let found = perps::find(venue, symbol)?;
+            Ok(Market {
+                ways: vec![perpetual(&given, &found)?],
+                look: live(found.price, at),
+                zone: 0,
+                most: None,
+                close: None,
+                session: None,
+                funding: Some((found.funding, found.every)),
+            })
         }
         (dex::VENUE, _, Some((chain, address))) => {
             let at = now() - MINUTE;
@@ -317,9 +337,13 @@ fn looks(symbols: &[String]) -> Vec<Result<(String, Look), String>> {
             let name = |bare: String| format!("{source}:{bare}");
             Ok(
                 match (Binance::from_venue(source), source.split_once(':')) {
-                    (Some(_), _) => (binance::mids(bare)?.into_iter())
+                    (Some(Binance::Spot), _) => (binance::mids(bare)?.into_iter())
                         .map(|(symbol, price)| (name(symbol), live(price, at)))
                         .collect(),
+                    _ if PERPETUALS.contains(&source.as_str()) => (perps::marks(source, bare)?
+                        .into_iter())
+                    .map(|(symbol, price)| (name(symbol), live(price, at)))
+                    .collect(),
                     // Asked for within a minute, it says the same again.
                     (_, Some((_, chain))) => (dex::pools(chain, bare)?.into_iter())
                         .map(|pool| (name(pool.address), live(pool.price, at - MINUTE)))
@@ -366,8 +390,13 @@ fn price_then(symbol: &str, at: Ts) -> Result<Option<Price>, String> {
 }
 
 /// What the market `symbol` did since `mark`, of what's known by `to`: the shortest bars that are
-/// kept from that long ago, and if it's a share its dividends and splits.
-fn past(symbol: &str, mark: &Mark, share: bool, to: Ts) -> Result<Vec<(Ts, Event)>, String> {
+/// kept from that long ago, with the dividends and splits of a share and the funding of a perpetual.
+fn past(
+    symbol: &str,
+    mark: &Mark,
+    (share, perpetual): (bool, bool),
+    to: Ts,
+) -> Result<Vec<(Ts, Event)>, String> {
     let from = mark.look.at;
     let interval = shortest(to - from);
     let span = interval.nanos();
@@ -376,6 +405,10 @@ fn past(symbol: &str, mark: &Mark, share: bool, to: Ts) -> Result<Vec<(Ts, Event
     let (history, actions) = match share {
         true => traded(symbol, interval, from, to)?,
         false => (history(symbol, interval, from, to)?, Vec::new()),
+    };
+    let funding = match perpetual {
+        true => funding(symbol, mark.look.at - LAST_FUNDED)?,
+        false => Vec::new(),
     };
     let price = |price| tick(symbol, price);
     let bars = (history.bars.into_iter())
@@ -390,7 +423,7 @@ fn past(symbol: &str, mark: &Mark, share: bool, to: Ts) -> Result<Vec<(Ts, Event
         .filter(|(end, _)| *end <= to - mark.look.delay);
     let actions =
         (actions.into_iter()).map(|(ts, action)| (ts, Event::Action(symbol.to_owned(), action)));
-    Ok(bars.chain(actions).collect())
+    Ok(bars.chain(actions).chain(funding).collect())
 }
 
 /// `events` as they came: at one moment, a bar that ends before the dividend or the split of a
@@ -399,11 +432,24 @@ fn in_order(events: &mut [(Ts, Event)]) {
     events.sort_by_key(|(ts, event)| {
         let turn = match event {
             Event::Bar(..) => 0,
-            Event::Action(..) => 1,
+            Event::Action(..) | Event::Funding(..) => 1,
             Event::Night => 2,
         };
         (*ts, turn)
     });
+}
+
+/// Where perpetuals trade.
+const PERPETUALS: [&str; 3] = ["binance-usdm", hyperliquid::VENUE, deribit::VENUE];
+
+/// How long before now the funding of perpetuals is asked for: no venue's is further apart.
+const LAST_FUNDED: Ts = 9 * HOUR;
+
+/// The funding of the perpetual `symbol` since `from`.
+fn funding(symbol: &str, from: Ts) -> Result<Vec<(Ts, Event)>, String> {
+    let (venue, name) = split_symbol(symbol)?;
+    let paid = perps::funding(venue, name, from)?.into_iter();
+    Ok((paid.map(|(ts, rate)| (ts, Event::Funding(symbol.to_owned(), rate)))).collect())
 }
 
 /// Each central bank's rate, in percent a year, by its currency.
@@ -496,9 +542,43 @@ impl Desk {
                 Err(why) => self.put_off(symbol, why, &mut said),
             }
         }
+        self.fund(&mut said)?;
         self.open_sessions(&mut seen, &mut said)?;
         self.broker.look(&seen, now()).map_err(text)?;
         Ok(said)
+    }
+
+    /// Pays the funding of the perpetuals that are held, which their venues say of every hour, or
+    /// every few. What was paid already isn't again.
+    fn fund(&mut self, said: &mut Vec<String>) -> Result<(), String> {
+        let now = now();
+        let held = self.broker.in_use();
+        let perpetuals = held.filter(|one| one.kind == Kind::Perpetual);
+        let due: BTreeSet<String> = (perpetuals.map(|one| one.symbol.clone()))
+            .filter(|symbol| !self.waits(&format!("funding:{symbol}"), now))
+            .collect();
+        let due: Vec<String> = due.into_iter().collect();
+        let told = each(&due, |symbol| funding(symbol, now - LAST_FUNDED));
+        let mut events = Vec::new();
+        for (symbol, paid) in due.into_iter().zip(told) {
+            let key = format!("funding:{symbol}");
+            match paid {
+                Ok(paid) => {
+                    events.extend(paid);
+                    // A little after the hour, for the venue to know.
+                    let next = now - now.rem_euclid(HOUR) + HOUR + MINUTE;
+                    self.again.insert(key, next);
+                }
+                Err(why) => self.put_off(&key, format!("{symbol}'s funding: {why}"), said),
+            }
+        }
+        match events.is_empty() {
+            true => Ok(()),
+            false => {
+                in_order(&mut events);
+                self.broker.advance(&events).map_err(text)
+            }
+        }
     }
 
     /// Moves the CFDs on contracts that are about to expire to the next month's: at what both were
@@ -563,14 +643,18 @@ impl Desk {
         let watched = self.broker.watched().into_iter();
         let kept = watched.filter(|symbol| Terms::of(symbol).is_none());
         let unseen = kept.filter_map(|symbol| {
-            let (mark, share) = (self.mark(&symbol)?, self.is_share(&symbol));
-            (now - mark.looked > UNSEEN).then_some((symbol, mark, share))
+            let is = |what: fn(&Product) -> bool| {
+                (self.broker.in_use()).any(|one| one.symbol == symbol && what(one))
+            };
+            let pays = (is(Product::is_share), is(|one| one.kind == Kind::Perpetual));
+            let mark = self.mark(&symbol)?;
+            (now - mark.looked > UNSEEN).then_some((symbol, mark, pays))
         });
         let (waiting, unseen): (Vec<_>, Vec<_>) =
             unseen.partition(|(symbol, ..)| self.waits(symbol, now));
         let mut behind: Vec<String> = waiting.into_iter().map(|(symbol, ..)| symbol).collect();
-        let pasts = each(&unseen, |(symbol, mark, share)| {
-            past(symbol, mark, *share, now)
+        let pasts = each(&unseen, |(symbol, mark, pays)| {
+            past(symbol, mark, *pays, now)
         });
         let mut events = Vec::new();
         for ((symbol, ..), past) in unseen.iter().zip(pasts) {
@@ -694,6 +778,7 @@ mod tests {
                 most: None,
                 close: None,
                 session: Some((at(session[0]), at(session[1]))),
+                funding: None,
             };
             found
                 .turns(at(now))

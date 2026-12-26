@@ -5,6 +5,7 @@ use quantika_core::time::DAY;
 use quantika_core::{AssetClass, Money, Price, Qty, Ts, notional};
 use quantika_data::library::{self, Category};
 use quantika_data::options::Terms;
+use quantika_data::perps::Perpetual;
 use quantika_data::yahoo;
 
 use crate::prices::is_dollar_coin;
@@ -28,6 +29,9 @@ named! {
         /// The right to buy a hundred of something at a price until a day, or to sell them, owned
         /// or owed.
         Option = "option",
+        /// An exchange's contract on a coin that never expires: those who hold it pay each other
+        /// what keeps it near its coin.
+        Perpetual = "perpetual",
     }
 }
 
@@ -123,7 +127,8 @@ impl Product {
     /// `qty` of it as it's traded, and no more: whole ones, or ten-thousandths of a coin and of
     /// less than one.
     pub fn round(&self, qty: f64) -> Qty {
-        let whole = self.is_whole() || qty >= 1.0 && self.kind != Kind::Coin;
+        let parts = matches!(self.kind, Kind::Coin | Kind::Perpetual);
+        let whole = self.is_whole() || qty >= 1.0 && !parts;
         Qty::from_f64(if whole {
             qty.floor()
         } else {
@@ -201,6 +206,29 @@ pub(crate) fn fx_margin(one: &str, other: &str) -> i64 {
     }
 }
 
+/// The perpetual `symbol`, as its venue has `found` it, for an account to hold.
+pub fn perpetual(symbol: &str, found: &Perpetual) -> Result<Product, String> {
+    if !CURRENCIES.contains(&found.currency.as_str()) && !is_dollar_coin(&found.currency) {
+        return Err(cant_pay(symbol, &found.currency));
+    }
+    Ok(Product {
+        id: 0,
+        symbol: symbol.to_owned(),
+        kind: Kind::Perpetual,
+        currency: found.currency.clone(),
+        margin: (1e6 / found.leverage.max(1.0)).ceil() as i64,
+        decimals: quantika_data::decimals(found.price),
+        name: found.name.clone(),
+        size: 1_000_000,
+        expires: None,
+        underlying: None,
+    })
+}
+
+fn cant_pay(symbol: &str, currency: &str) -> String {
+    format!("{symbol} is paid in {currency}, which an account can't hold")
+}
+
 /// The option `symbol` on `underlying`, as an account holds it.
 pub fn option(symbol: &str, underlying: &str, currency: &str) -> Result<Product, String> {
     let terms = Terms::of(symbol).ok_or_else(|| format!("{symbol} isn't a US option"))?;
@@ -265,9 +293,7 @@ pub fn offered(
             vec![(Kind::Coin, 500_000)]
         }
         AssetClass::Crypto => {
-            return Err(format!(
-                "{symbol} is paid in {currency}, which an account can't hold"
-            ));
+            return Err(cant_pay(symbol, currency));
         }
         AssetClass::Fx => match symbol.strip_suffix("=X") {
             Some(pair) if pair.len() == 6 && pair.is_ascii() => {

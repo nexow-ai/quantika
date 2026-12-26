@@ -40,6 +40,17 @@ fn sell_all() -> Order {
 
 /// The way `symbol` is held here: the usual one, but gold as a CFD.
 fn way(symbol: &str) -> Product {
+    if symbol.starts_with("binance-usdm:") {
+        let found = quantika_data::perps::Perpetual {
+            name: "BTC perpetual".into(),
+            currency: "USDT".into(),
+            leverage: 20.0,
+            price: 50_000.0,
+            funding: 0.0001,
+            every: 8.0,
+        };
+        return perpetual(symbol, &found).unwrap();
+    }
     if let Some(terms) = quantika_data::options::Terms::of(symbol) {
         let on = if terms.root == "AAPL" { "AAPL" } else { "^SPX" };
         return option(symbol, on, "USD").unwrap();
@@ -910,6 +921,39 @@ fn a_future_pays_what_it_made_every_night_until_it_expires() {
         (0, Qty::ZERO)
     );
     assert!(desk.refused(es, buy(1.0)).contains("expired on 2026-12-18"));
+}
+
+#[test]
+fn a_perpetual_s_longs_pay_its_shorts_what_they_had_then() {
+    let coin = "binance-usdm:BTCUSDT";
+    let funded = |time: &str, rate| (at(time), Event::Funding(coin.to_owned(), rate));
+    for (order, sign) in [(buy(0.5), 1.0), (sell(0.5), -1.0)] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see("USDT-USD", 1.0);
+        desk.see(coin, 50_000.0);
+        desk.sent(coin, order);
+        let now = desk.stands();
+        close(now.used, money(25_000.0 / 20.0 / 1.0716), 0.01, "20 times");
+        assert_eq!(desk.cash("USDT"), 0.0, "it costs nothing");
+        // It's not for who bought it afterwards, and each time is paid once.
+        let events = [
+            funded("16T08:00", 0.01),
+            funded("16T16:00", 0.0001),
+            funded("17T00:00", -0.0002),
+        ];
+        for _ in 0..2 {
+            desk.now = at("17T00:00");
+            desk.broker.advance(&events).unwrap();
+            assert_eq!(desk.cash("USDT"), sign * (-2.5 + 5.0));
+        }
+        desk.broker
+            .advance(&[(at("17T00:00"), Event::Night)])
+            .unwrap();
+        // Its night's interest is in its funding, but for what that paid.
+        assert_eq!(desk.cash("USDT"), sign * 2.5);
+        // Too much of it isn't lent for.
+        assert!(desk.refused(coin, buy(5.0)).contains("you can buy"));
+    }
 }
 
 #[test]

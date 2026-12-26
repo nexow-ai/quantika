@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use quantika_core::num::SCALE;
+use quantika_core::time::fmt_ts;
 use quantika_core::{Money, Price, Qty, Ts};
 use quantika_data::yahoo::format_price;
 
@@ -43,6 +44,8 @@ named! {
         Settlement = "settlement",
         /// A position in one month's contract moved to another's, each at its own price.
         Roll = "roll",
+        /// What those who hold a perpetual pay each other.
+        Funding = "funding",
         /// An option that's over: paid what it's worth, or nothing.
         Expiry = "expiry",
         /// The shares that one over its strike bought or sold at that.
@@ -230,6 +233,12 @@ impl Entry {
     /// What holding `product` for the night of `day` earns, or costs with less than zero.
     pub fn carry((ts, day): (Ts, &str), product: &Product, amount: Money) -> Entry {
         Entry::income((ts, What::Interest, day), product, amount)
+    }
+
+    /// What holding `product` earns at `ts`, or costs with less than zero, for keeping its price
+    /// near its coin's.
+    pub fn funding(ts: Ts, product: &Product, amount: Money) -> Entry {
+        Entry::income((ts, What::Funding, &fmt_ts(ts)), product, amount)
     }
 
     fn income((ts, what, day): (Ts, What, &str), product: &Product, amount: Money) -> Entry {
