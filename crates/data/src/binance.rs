@@ -12,12 +12,14 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
-use quantika_core::time::{DAY, civil_from_days, days_from_civil, fmt_date, now};
+use futures_util::{SinkExt, StreamExt};
+use quantika_core::time::{DAY, SECOND, civil_from_days, days_from_civil, fmt_date, now};
 use quantika_core::{
     AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Quote, Side, Trade, Ts,
 };
 use serde_json::Value;
 
+use crate::book::{Book, Diff, Recent, Synced, Taken};
 use crate::ticks::{Recorder, TRADE, Tick};
 use crate::ws::{self, Message};
 use crate::{History, Ticker, caught_up, download, note, rows, unzip, yearly};
@@ -94,6 +96,16 @@ fn price(value: &Value) -> Option<Price> {
 
 fn qty(value: &Value) -> Option<Qty> {
     number(value).map(Qty::from_f64)
+}
+
+/// Who traded without waiting, from a trade's `m`: whether the one who waited bought.
+fn taker(maker_bought: &Value) -> Option<Side> {
+    maker_bought
+        .as_bool()
+        .map(|maker_bought| match maker_bought {
+            true => Side::Sell,
+            false => Side::Buy,
+        })
 }
 
 // --- Instruments and history ---
@@ -458,10 +470,7 @@ fn parse_message(
                 ts: data["T"].as_i64()? * MS,
                 price: price(&data["p"])?,
                 qty: qty(&data["q"])?,
-                taker: data["m"].as_bool().map(|maker_bought| match maker_bought {
-                    true => Side::Sell,
-                    false => Side::Buy,
-                }),
+                taker: taker(&data["m"]),
             },
         }),
         "kline" if data["k"]["x"] == true => {
@@ -525,6 +534,218 @@ pub fn tick_venue(market: Market, testnet: bool) -> String {
         true => format!("{}-testnet", market.venue()),
         false => market.venue().to_owned(),
     }
+}
+
+// --- Books and recent trades ---
+
+/// The soonest a book asks for a snapshot again, after a change was missed.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// `symbol`'s book as Binance has it now, its 1,000 best levels a side, and the update it's as
+/// of. It's also how a symbol is checked: Binance has no book of one it doesn't trade.
+pub fn snapshot(market: Market, symbol: &str) -> Result<(Book, u64), String> {
+    let url = format!("{}/depth?symbol={symbol}&limit=1000", market.rest(false));
+    let json = get(&url).map_err(|err| match err.contains("Invalid symbol") {
+        true => format!("{} has no symbol {symbol}", market.venue()),
+        false => err,
+    })?;
+    parse_snapshot(&json).ok_or_else(|| "Binance sent a book that isn't one".into())
+}
+
+fn parse_snapshot(json: &Value) -> Option<(Book, u64)> {
+    let side = |key: &str| {
+        (rows(&json[key]).iter())
+            .map(|level| Some((price(&level[0])?, qty(&level[1])?)))
+            .collect::<Option<Vec<_>>>()
+    };
+    // Spot's carries no time.
+    let ts = json["T"].as_i64().map_or_else(now, |ms| ms * MS);
+    let book = Book::of(ts, &side("bids")?, &side("asks")?);
+    Some((book, json["lastUpdateId"].as_u64()?))
+}
+
+/// A change to a book, from its combined stream's message.
+fn parse_diff(text: &str) -> Option<Diff> {
+    let message: Value = serde_json::from_str(text).ok()?;
+    let data = &message["data"];
+    let side = |key: &str| {
+        (rows(&data[key]).iter())
+            .map(|level| Some((price(&level[0])?, qty(&level[1])?)))
+            .collect::<Option<Vec<_>>>()
+    };
+    (data["e"] == "depthUpdate").then_some(())?;
+    Some(Diff {
+        ts: data["T"].as_i64().or(data["E"].as_i64())? * MS,
+        first: data["U"].as_u64()?,
+        last: data["u"].as_u64()?,
+        previous: data["pu"].as_u64(),
+        bids: side("b")?,
+        asks: side("a")?,
+    })
+}
+
+/// Keeps `symbol`'s book from a thread of its own, sending it into `books` as each change
+/// comes, every tenth of a second at most, until `books`' receiver is gone. It starts from
+/// `first`, a snapshot taken before, which it sends at once; once a change is missed, as the
+/// first after a snapshot taken before its stream opened is, it asks for another, at most once
+/// every 5 seconds.
+pub fn book(market: Market, symbol: &str, first: Option<(Book, u64)>, books: Sender<Book>) {
+    let host = match market {
+        Market::Spot => "wss://stream.binance.com:9443",
+        Market::UsdM => "wss://fstream.binance.com/public",
+    };
+    let url = format!(
+        "{host}/stream?streams={}@depth@100ms",
+        symbol.to_lowercase()
+    );
+    let symbol = symbol.to_owned();
+    thread::spawn(move || {
+        let runtime = match ws::runtime() {
+            Ok(runtime) => runtime,
+            Err(err) => return note(format!("binance book: {err}")),
+        };
+        runtime.block_on(keep_book(&url, market, &symbol, first, &books));
+    });
+}
+
+async fn keep_book(
+    url: &str,
+    market: Market,
+    symbol: &str,
+    mut first: Option<(Book, u64)>,
+    books: &Sender<Book>,
+) {
+    // Shown while the stream connects.
+    if let Some((book, _)) = &first
+        && books.send(book.clone()).is_err()
+    {
+        return;
+    }
+    let mut allowed = tokio::time::Instant::now();
+    loop {
+        let mut socket = match ws::connect(url).await {
+            Ok(socket) => socket,
+            Err(err) => {
+                note(format!("binance book: {err}"));
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        let mut synced = first.take().map(|(book, at)| Synced::new(book, at));
+        // The changes that came while a snapshot was asked for.
+        let mut waiting: Vec<Diff> = Vec::new();
+        let mut asked = None;
+        let mut heard = ws::Heard::default();
+        loop {
+            if synced.is_none() && asked.is_none() && tokio::time::Instant::now() >= allowed {
+                allowed = tokio::time::Instant::now() + AGAIN;
+                let symbol = symbol.to_owned();
+                asked = Some(tokio::task::spawn_blocking(move || {
+                    snapshot(market, &symbol)
+                }));
+            }
+            let mut diff = None;
+            tokio::select! {
+                message = socket.next() => match message {
+                    Some(Ok(Message::Text(text))) => {
+                        heard.heard();
+                        diff = parse_diff(&text);
+                    }
+                    Some(Ok(_)) => heard.heard(),
+                    Some(Err(err)) => {
+                        note(format!("binance book: {err}"));
+                        break;
+                    }
+                    None => break,
+                },
+                got = async { asked.as_mut().expect("asked").await }, if asked.is_some() => {
+                    asked = None;
+                    match got.map_err(|err| err.to_string()).and_then(|got| got) {
+                        Ok((book, at)) => {
+                            let mut fresh = Synced::new(book, at);
+                            // Older than the changes that came meanwhile: another, later.
+                            if waiting.iter().all(|diff| fresh.take(diff) != Taken::Gap) {
+                                waiting.clear();
+                                if books.send(fresh.book.clone()).is_err() {
+                                    return;
+                                }
+                                synced = Some(fresh);
+                            }
+                        }
+                        Err(err) => note(format!("binance book: {err}")),
+                    }
+                }
+                () = tokio::time::sleep_until(allowed), if synced.is_none() && asked.is_none() => {}
+                alive = heard.quiet() => {
+                    if !alive || socket.send(Message::Ping(Default::default())).await.is_err() {
+                        note("binance book: silent for a minute".into());
+                        break;
+                    }
+                }
+            }
+            let Some(diff) = diff else { continue };
+            match &mut synced {
+                None => waiting.push(diff),
+                Some(book) => match book.take(&diff) {
+                    Taken::Applied if books.send(book.book.clone()).is_err() => return,
+                    Taken::Applied | Taken::Stale => {}
+                    Taken::Gap => {
+                        synced = None;
+                        waiting = vec![diff];
+                    }
+                },
+            }
+        }
+        note("binance book: reconnecting".into());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// `symbol`'s recent bars, each with how much was bought, and its last 500 trades: on spot the
+/// last 1,000 seconds' bars, a second each, on futures the last 30 minutes', a minute each.
+pub fn recent(market: Market, symbol: &str) -> Result<Recent, String> {
+    let (name, step, limit) = match market {
+        Market::Spot => ("1s", SECOND, 1000),
+        Market::UsdM => ("1m", Interval::M1.nanos(), 30),
+    };
+    let rest = market.rest(false);
+    let klines = get(&format!(
+        "{rest}/klines?symbol={symbol}&interval={name}&limit={limit}"
+    ))?;
+    let trades = get(&format!("{rest}/aggTrades?symbol={symbol}&limit=500"))?;
+    parse_recent(&klines, &trades, step, now())
+        .ok_or_else(|| "Binance sent bars or trades that aren't".into())
+}
+
+fn parse_recent(klines: &Value, trades: &Value, step: Ts, now: Ts) -> Option<Recent> {
+    let bar = |k: &Value| {
+        let bar = Bar {
+            ts: k[0].as_i64()? * MS,
+            open: price(&k[1])?,
+            high: price(&k[2])?,
+            low: price(&k[3])?,
+            close: price(&k[4])?,
+            volume: qty(&k[5])?,
+        };
+        Some((bar, Some(qty(&k[9])?)))
+    };
+    let trade = |t: &Value| {
+        Some(Trade {
+            ts: t["T"].as_i64()? * MS,
+            price: price(&t["p"])?,
+            qty: qty(&t["q"])?,
+            taker: taker(&t["m"]),
+        })
+    };
+    let bars: Vec<_> = rows(klines).iter().map(bar).collect::<Option<_>>()?;
+    Some(Recent {
+        step,
+        // Not the one still forming, whose trades the tape counts as they come.
+        bars: (bars.into_iter())
+            .filter(|(bar, _)| bar.ts + step <= now)
+            .collect(),
+        trades: rows(trades).iter().map(trade).collect::<Option<_>>()?,
+    })
 }
 
 /// Where a bar stream fetches the bars it missed, and the open time of each symbol's next one.
@@ -630,6 +851,69 @@ mod tests {
     use super::*;
 
     const ID: InstrumentId = InstrumentId(3);
+
+    #[test]
+    fn a_snapshot_and_its_changes_read_as_a_book_kept_in_step() {
+        // Spot's snapshot carries no time; futures' changes name the one before.
+        let snapshot = json!({"lastUpdateId": 10, "bids": [["99.50", "1.0"], ["99.00", "2.0"]],
+            "asks": [["100.00", "3.0"]]});
+        let (book, at) = parse_snapshot(&snapshot).unwrap();
+        assert_eq!((at, book.bids.len(), book.asks.len()), (10, 2, 1));
+        assert!(
+            parse_snapshot(&json!({"bids": [], "asks": []})).is_none(),
+            "of no update"
+        );
+        let spot = r#"{"stream": "btcusdt@depth@100ms", "data": {"e": "depthUpdate",
+            "E": 1798241067039, "s": "BTCUSDT", "U": 9, "u": 12,
+            "b": [["99.50", "0.00000000"]], "a": [["100.50", "4.0"]]}}"#;
+        let diff = parse_diff(spot).unwrap();
+        assert_eq!((diff.first, diff.last, diff.previous), (9, 12, None));
+        assert_eq!(diff.ts, 1798241067039 * MS);
+        let mut synced = Synced::new(book, at);
+        assert_eq!(synced.take(&diff), Taken::Applied);
+        assert_eq!(
+            synced.book.json(5),
+            json!({"ts": 1798241067039 * MS, "bids": [["99", "2"]],
+                "asks": [["100", "3"], ["100.5", "4"]]})
+        );
+        let futures = r#"{"stream": "btcusdt@depth@100ms", "data": {"e": "depthUpdate",
+            "E": 2, "T": 1, "s": "BTCUSDT", "U": 30, "u": 31, "pu": 29, "b": [], "a": []}}"#;
+        let diff = parse_diff(futures).unwrap();
+        assert_eq!((diff.previous, diff.ts), (Some(29), MS), "its trade time");
+        assert!(parse_diff(r#"{"data": {"e": "aggTrade"}}"#).is_none());
+    }
+
+    #[test]
+    fn recent_bars_say_how_much_was_bought_and_leave_out_the_one_forming() {
+        let kline = |open: i64| {
+            json!([
+                open,
+                "1.0",
+                "2.0",
+                "0.5",
+                "1.5",
+                "10.0",
+                open + 999,
+                "15.0",
+                3,
+                "4.0",
+                "6.0",
+                "0"
+            ])
+        };
+        let klines = json!([kline(0), kline(1000), kline(2000)]);
+        let trades = json!([{"a": 1, "p": "1.5", "q": "0.25", "T": 2500, "m": true}]);
+        let recent = parse_recent(&klines, &trades, SECOND, 2500 * MS).unwrap();
+        assert_eq!(recent.bars.len(), 2, "the third ends after now");
+        assert_eq!(recent.bars[1].0.ts, 1000 * MS);
+        assert_eq!(recent.bars[1].1, Some(Qty::from_f64(4.0)));
+        assert_eq!(
+            recent.trades[0].taker,
+            Some(Side::Sell),
+            "the one waiting bought"
+        );
+        assert!(parse_recent(&json!([[0]]), &trades, SECOND, 0).is_none());
+    }
 
     #[test]
     fn archives_are_read_with_or_without_a_header_in_either_unit_of_time() {
