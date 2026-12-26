@@ -13,8 +13,7 @@ use rusqlite::{
     Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
 };
 
-use crate::dealer::MOST;
-use crate::{Book, CURRENCIES, Entry, Look, Mark, Marks, Order, Posting, Product, Result};
+use crate::{Book, Entry, Look, Mark, Marks, Order, Posting, Product, Result};
 
 named! {
     /// What an account may do.
@@ -194,16 +193,8 @@ impl Store {
 
     /// Why no account called `name` can be opened in `currency` with `cash`, if none can.
     pub fn can_open(&self, name: &str, currency: &str, cash: Money) -> Result<()> {
+        crate::can_open(name, currency, cash)?;
         let name = name.trim();
-        if name.is_empty() {
-            return Err("an account needs a name".into());
-        }
-        if !CURRENCIES.contains(&currency) {
-            return Err(format!("no accounts in {currency}: {}", CURRENCIES.join(", ")).into());
-        }
-        if cash <= Money::ZERO || cash >= Money::from_f64(MOST) {
-            return Err("an account opens with some money in it".into());
-        }
         match self.account(name)? {
             Some(_) => Err(format!("there's an account called {name} already").into()),
             None => Ok(()),

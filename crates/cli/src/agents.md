@@ -68,7 +68,7 @@ app. Never try to get around that.
 The user's accounts trade every market with virtual money, no commission, and a broker's
 accounting: `quantika-cli account` shows one, `account list` all, `buy SYMBOL HOW-MANY` and
 `sell` trade (`25`, `5000 EUR`, `10%`, `risk 1%`; `--limit P`, `--stop P`, `--sl 3%`, `--tp 2R`),
-`orders` lists what waits, `close SYMBOL` closes. Each takes `--json` and `--account NAME`, and
+`orders` lists what waits, `close SYMBOL` closes. `app open account` shows it. Each takes `--json` and `--account NAME`, and
 `quantika-cli buy --help` has the rest. Commands and agents may trade an account only once the
 user has typed yes for it, a question the command asks itself: if it's refused, tell the user,
 and never try to get around it. The accounts' file can't be written from here: only the commands

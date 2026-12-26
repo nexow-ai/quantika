@@ -160,7 +160,7 @@ A pane shows one of these:
 | Runs | Every backtest, to sort and compare |
 | Live | The live run: its account, orders and log, and the project's bots |
 | Alerts | Prices to be told of, on screen and as a desktop notice |
-| Account | An OANDA account's positions and orders |
+| Account | An account of virtual money that trades every market: its value beside the S&P 500's, margin, positions, orders, fills and statement, with keys to close, reverse, protect and convert. An OANDA account's positions and orders too |
 | Portfolio | What the accounts the project connects hold, venue by venue, read only |
 | WhatsApp | Your WhatsApp chats, read and written here once your phone links Quantika by the QR code it shows: search them, start one with a number, see read receipts and reactions, see photos, stickers and video stills in the chat, play voice messages, open documents, send a file by its path or by dropping it on the window, and get a desktop notice for new messages; Ctrl+O twice signs out. It needs Node.js 20 or newer, and speaks WhatsApp Web's protocol through [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial library; the link and the chats stay in `~/.config/quantika/whatsapp`, which only you open |
 | Browser | Any web page or app, drawn by the Chrome, Chromium, Brave or Edge you have, with the mouse and keys: still signed in, on the same page, when the project opens again. Each project keeps its own sign-ins, outside its folder. `F9` opens the page in a Chrome window for what needs one, such as a Google sign-in. It needs the Quantika window or a terminal that draws pictures |
@@ -275,7 +275,7 @@ Department's and Kalshi's. See
 | `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md). `live BOT` runs one of the project's bots |
 | `account [NAME] [--json]`, `account open NAME [--currency EUR] [--cash 100000] [--kind margin\|cash]` | Accounts of virtual money that trade every market with no commission: value, cash in each currency, margin, positions and orders. `account list\|statement\|deposit\|withdraw\|convert\|reset\|end\|agents` do the rest |
 | `buy\|sell SYMBOL HOW-MANY [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY] [--as share\|cfd]` | Trades a share, fund, index, currency, commodity or coin in an account, at the price now or at a limit or stop: `25`, `5000 EUR`, `10%` or `risk 1%`, with a stop loss and take profit such as `--sl 3% --tp 2R` |
-| `orders [--all] [cancel ID \| change ID …]`, `close SYMBOL\|--all` | An account's orders, cancelled or changed while they wait; closing a position or all of them |
+| `orders [--all] [cancel ID \| change ID …]`, `close SYMBOL\|--all [--as cfd]` | An account's orders, cancelled or changed while they wait; closing a position or all of them |
 | `portfolio [--live] [--json]` | What the accounts the project connects hold, read only: balances, positions and totals per currency |
 | `keys [set NAME --venue VENUE \| remove NAME]` | The venues' keys, kept outside every project; a project's `quantika.json` names those it uses |
 | `app VERB …` | Drives the Quantika app it runs in, from one of its terminal panes: what an agent uses |

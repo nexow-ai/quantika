@@ -1,11 +1,15 @@
-//! The form for a backtest, a sweep, a Monte Carlo or a live run: a field for each part of its
-//! command line. It builds the words `quantika-cli backtest`, `sweep`, `mc` and `live` take and
-//! checks them with the same parser, so a
-//! mistake shows under the field it's in, and the form stays open.
+//! The form for a backtest, a sweep, a Monte Carlo, a live run or a new account: a field for each
+//! part of its command line. It builds the words `quantika-cli backtest`, `sweep`, `mc`, `live` and
+//! `account open` take and checks them with the same parser, so a mistake shows under the field
+//! it's in, and the form stays open.
+
+use std::iter;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use quantika_broker::{CURRENCIES, opening_cash};
 use quantika_core::Interval;
 use quantika_data::Catalog;
+use quantika_run::account;
 use quantika_run::project::Info;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -26,6 +30,8 @@ pub enum Kind {
     /// A backtest whose trades are drawn at random.
     MonteCarlo,
     Live,
+    /// An account of virtual money to open.
+    Account,
 }
 
 /// What a field gives the command line.
@@ -33,6 +39,8 @@ pub enum Kind {
 enum Part {
     /// The first word.
     Strategy,
+    /// A new account's name, whole, after the command that opens it.
+    Name,
     /// The option, then the field's text.
     Option(&'static str),
     /// The option, when the field says yes.
@@ -97,7 +105,7 @@ impl Field {
         match self.part {
             Part::Option(flag) | Part::Switch(flag) => Some(flag.to_owned()),
             Part::Param(name, _) => Some(format!("{name}=")),
-            Part::Strategy | Part::Mode | Part::Rest => None,
+            Part::Strategy | Part::Name | Part::Mode | Part::Rest => None,
         }
     }
 }
@@ -121,6 +129,8 @@ pub struct Form {
     pub kind: Kind,
     /// The strategies to choose from.
     strategies: Vec<Info>,
+    /// The names of the accounts there are, which a new one can't have.
+    taken: Vec<String>,
     fields: Vec<Field>,
     /// The row with the focus, an index into `rows()`.
     focus: usize,
@@ -146,6 +156,7 @@ impl Form {
         interval.set(match kind {
             Kind::Backtest | Kind::Sweep | Kind::MonteCarlo => "1d",
             Kind::Live => "1m",
+            Kind::Account => unreachable!("Form::account makes its own"),
         });
         let mut fields = vec![
             Field::choice(
@@ -196,6 +207,7 @@ impl Form {
         let mut form = Form {
             kind,
             strategies,
+            taken: Vec::new(),
             fields,
             focus: 0,
             more: false,
@@ -211,10 +223,37 @@ impl Form {
         form
     }
 
+    /// The form for a new account, all filled in: in the currency of where this computer is set to,
+    /// and by a name that isn't one of those `taken`.
+    pub fn account(taken: Vec<String>) -> Form {
+        let free = |name: &String| !taken.iter().any(|one| one.eq_ignore_ascii_case(name));
+        let more = (2..).map(|count| format!("Main {count}"));
+        let name = iter::once("Main".to_owned()).chain(more).find(free);
+        let home = account::home_currency();
+        let mut fields = vec![
+            Field::text("Name", Part::Name, "what to call it"),
+            Field::choice("Currency", Part::Option("--currency"), CURRENCIES.to_vec()),
+            Field::text("Starting cash", Part::Option("--cash"), "100000"),
+            Field::choice("Kind", Part::Option("--kind"), vec!["margin", "cash"]),
+        ];
+        fields[0].set(&name.unwrap_or_default());
+        fields[1].set(home);
+        fields[2].set(&opening_cash(home).to_string());
+        Form {
+            kind: Kind::Account,
+            strategies: Vec::new(),
+            taken,
+            fields,
+            focus: 0,
+            more: false,
+            error: None,
+        }
+    }
+
     /// Takes `strategies` in place of those it had, once the project's are built and their
     /// parameters known. What was filled in stays.
     pub fn learn(&mut self, strategies: Vec<Info>) {
-        if strategies == self.strategies {
+        if strategies == self.strategies || self.kind == Kind::Account {
             return;
         }
         let part = |form: &Form| match form.rows().get(form.focus) {
@@ -359,7 +398,9 @@ impl Form {
                 .map(|(at, _)| Row::Field(at))
         };
         let mut rows: Vec<Row> = shown(false).collect();
-        rows.push(Row::More);
+        if self.kind != Kind::Account {
+            rows.push(Row::More);
+        }
         if self.more {
             rows.extend(shown(true));
         }
@@ -373,6 +414,9 @@ impl Form {
             let value = field.value();
             match field.part {
                 Part::Strategy => words.push(value.to_owned()),
+                Part::Name => {
+                    words.extend(["account", "open", value].map(str::to_owned));
+                }
                 Part::Option(flag) if !value.is_empty() => {
                     words.extend([flag.to_owned(), value.replace(' ', "")])
                 }
@@ -406,13 +450,23 @@ impl Form {
             Kind::Sweep => commands::sweep_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::MonteCarlo => commands::mc_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::Live => commands::live_spec(&words).map(drop),
+            Kind::Account => account::opening(&words[2..]).and_then(|(name, ..)| {
+                match self.taken.iter().any(|one| one.eq_ignore_ascii_case(&name)) {
+                    true => Err(format!("there's an account called {name} already")),
+                    false => Ok(()),
+                }
+            }),
         };
         let Err(err) = checked else {
             return Some(words);
         };
-        let named = match err.contains(" bars of ") {
-            true => (self.fields.iter()).position(|f| f.part == Part::Option("--symbols")),
-            false => (self.fields.iter())
+        let part = |part| self.fields.iter().position(|field| field.part == part);
+        let named = match self.kind {
+            // Its choices can't be wrong, and a wrong name says so.
+            Kind::Account if err.contains("name") || err.contains("called") => part(Part::Name),
+            Kind::Account => part(Part::Option("--cash")),
+            _ if err.contains(" bars of ") => part(Part::Option("--symbols")),
+            _ => (self.fields.iter())
                 .position(|f| f.named_by().is_some_and(|name| err.contains(&name))),
         };
         if let Some(at) = named {
@@ -452,8 +506,18 @@ impl Form {
                 };
                 let now = (field.choices.iter()).position(|c| *c == field.value());
                 let next = field.choices[(now.unwrap_or(0) + step) % field.choices.len()];
+                let was = field.value().to_owned();
                 field.set(next);
-                if field.part == Part::Strategy
+                // A round figure of its own for each currency, unless one was typed.
+                if field.part == Part::Option("--currency")
+                    && let Some(cash) =
+                        (self.fields.iter_mut()).find(|field| field.part == Part::Option("--cash"))
+                    && cash.value() == opening_cash(&was).to_string()
+                {
+                    cash.set(&opening_cash(next).to_string());
+                    return Outcome::None;
+                }
+                if self.fields[at].part == Part::Strategy
                     && let Some(strategy) = self.strategy(next)
                 {
                     self.pick_strategy(strategy);
@@ -507,7 +571,7 @@ const LABEL: u16 = 19;
 pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
     let screen = frame.area();
     let rows = form.rows();
-    // The strategy's line about it, and the error's line, or its blank line and line.
+    // The line about the strategy or the kind, and the error's line, or its blank line and line.
     let extra = 1 + 2 * u16::from(form.error.is_some());
     let height = (rows.len() as u16 + 2 + extra).min(screen.height);
     let width = 90.min(screen.width);
@@ -528,6 +592,7 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
         },
         Kind::MonteCarlo => ("New Monte Carlo".to_owned(), "run"),
         Kind::Live => ("Live run".to_owned(), "start"),
+        Kind::Account => ("Open an account of virtual money".to_owned(), "open"),
     };
     let accent = Style::new()
         .fg(theme::accent())
@@ -604,6 +669,13 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
         };
         if field.part == Part::Strategy {
             let about = form.strategy(field.value()).map_or("", |info| info.about);
+            under(about.to_owned(), muted);
+        }
+        if field.part == Part::Option("--kind") {
+            let about = match field.value() {
+                "margin" => "Borrows to buy more, sells short and trades CFDs and currencies",
+                _ => "Pays in full for what it buys, and never owes",
+            };
             under(about.to_owned(), muted);
         }
         if let Some((Some(named), err)) = &form.error

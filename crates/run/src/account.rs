@@ -42,7 +42,8 @@ pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
          The orders that wait, and with --all those that don't any more.
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
-pub const CLOSE_USAGE: &str = "close SYMBOL|--all [--account NAME] [--json]
+pub const CLOSE_USAGE: &str =
+    "close SYMBOL|--all [--as share|cfd|coin|fx] [--account NAME] [--json]
          Closes a position, or every one.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
@@ -54,20 +55,25 @@ fn text<E: ToString>(err: E) -> String {
 }
 
 /// Runs `command` on the accounts in `dir` for `who`, and returns what it says. One that changes
-/// an account waits for its user's yes, which `ask` gets, unless they gave it before.
+/// an account waits for its user's yes, which `ask` gets, unless they gave it before. With none
+/// to ask it's the user themself, whose own keys are their yes, and only to what they press.
 pub fn run(
     dir: &Path,
     command: &str,
     args: &[String],
     who: &str,
-    ask: Ask,
+    ask: Option<Ask>,
 ) -> Result<String, String> {
     let (as_json, mut words) = json_or_text(args);
     let all = words.iter().any(|word| word == "--all");
     words.retain(|word| word != "--all");
     let mut desk = Client {
         desk: Desk::open(dir)?,
-        who,
+        // A command says who runs it, and may say what isn't so.
+        who: match who {
+            "you" | "broker" if ask.is_some() => "command",
+            who => who,
+        },
         ask,
         as_json,
         all,
@@ -86,7 +92,7 @@ pub fn run(
 struct Client<'a> {
     desk: Desk,
     who: &'a str,
-    ask: Ask<'a>,
+    ask: Option<Ask<'a>>,
     as_json: bool,
     /// Whether they said `--all`.
     all: bool,
@@ -127,7 +133,7 @@ impl Client<'_> {
 
     /// Asks the user for a yes to `what`, once they can be.
     fn yes(&self, what: &str) -> Result<(), String> {
-        while !(self.ask)(what)? {
+        while !self.ask.map_or(Ok(true), |ask| ask(what))? {
             thread::sleep(Duration::from_secs(1));
         }
         Ok(())
@@ -137,6 +143,9 @@ impl Client<'_> {
     fn allowed(&mut self, account: i64) -> Result<(), String> {
         loop {
             let account = &self.dealer(account)?.account;
+            let Some(ask) = self.ask else {
+                return Ok(());
+            };
             if account.agents {
                 return Ok(());
             }
@@ -144,7 +153,7 @@ impl Client<'_> {
             let what = format!(
                 "let commands and agents trade {name}, an account of virtual money, from now on"
             );
-            if (self.ask)(&what)? {
+            if ask(&what)? {
                 return self.broker().let_agents(id, true).map_err(text);
             }
             // Another command may be asking just that.
@@ -212,7 +221,11 @@ impl Client<'_> {
                     _ => return Err("account agents on, or off?".into()),
                 };
                 let account = match may.as_str() {
-                    "on" => self.entitled(name)?,
+                    "on" => {
+                        let account = self.entitled(name)?;
+                        self.broker().let_agents(account, true).map_err(text)?;
+                        account
+                    }
                     "off" => {
                         let account = self.pick(name)?.id;
                         self.broker().let_agents(account, false).map_err(text)?;
@@ -237,33 +250,21 @@ impl Client<'_> {
     }
 
     fn open(&mut self, words: &[String]) -> Result<String, String> {
-        let named = ["--currency", "--cash", "--kind"];
-        let (names, [currency, cash, kind]) = options(words, named, "account open")?;
-        let [name] = names[..] else {
-            return Err("open an account called what? account open Main".into());
-        };
-        let currency = currency.map_or_else(|| home_currency().into(), str::to_uppercase);
-        let cash = match cash {
-            Some(cash) => Money::from_f64(over_zero(cash)?),
-            None => opening_cash(&currency),
-        };
-        let kind = match kind {
-            Some(kind) => AccountKind::parse(kind)
-                .ok_or_else(|| format!("no kind {kind}: an account is margin or cash"))?,
-            None => AccountKind::Margin,
-        };
+        let (name, currency, cash, kind) = &opening(words)?;
+        let (cash, kind) = (*cash, *kind);
         // Checked first: a yes to an account that can't be opened is a wasted one.
         let store = self.desk.broker.store();
-        store.can_open(name, &currency, cash).map_err(text)?;
+        store.can_open(name, currency, cash).map_err(text)?;
         self.yes(&format!(
             "open {name}, an account of virtual money that commands and agents may trade"
         ))?;
         let account = (self
             .broker()
-            .open_account(name, &currency, kind, cash, now()))
+            .open_account(name, currency, kind, cash, now()))
         .map_err(text)?
         .id;
-        self.broker().let_agents(account, true).map_err(text)?;
+        let asked = self.ask.is_some();
+        self.broker().let_agents(account, asked).map_err(text)?;
         let missing = self.desk.refresh(&[])?;
         self.show(account, missing)
     }
@@ -433,21 +434,16 @@ impl Client<'_> {
             None => self.pick(None)?,
         };
         let products = &self.desk.broker.world().products;
-        let mut has: HashMap<String, Money> = HashMap::new();
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
-        for (_, entry) in store.entries(account.id, 0).map_err(text)? {
-            let mut cash: BTreeMap<&str, Money> = BTreeMap::new();
-            for posting in (entry.postings.iter()).filter(|one| one.ledger == Ledger::Cash) {
-                *has.entry(posting.currency.clone()).or_default() += posting.amount;
-                *cash.entry(&posting.currency).or_default() += posting.amount;
-            }
+        let entries = store.entries(account.id, 0).map_err(text)?;
+        for (entry, cash) in moves(&entries) {
             if entry.ts < from || to.is_some_and(|to| entry.ts >= to) {
                 continue;
             }
-            let what = entry_text(&entry, products);
+            let what = entry_text(entry, products);
             let mut moved: Vec<String> = (cash.iter())
-                .map(|(of, amount)| {
-                    let (amount, left) = (signed(*amount, of), amount_text(has[*of], of));
+                .map(|(of, amount, left)| {
+                    let (amount, left) = (signed(*amount, of), amount_text(*left, of));
                     format!("{amount:>20} {left:>20}")
                 })
                 .collect();
@@ -462,14 +458,14 @@ impl Client<'_> {
                 lines.push(format!("{ts:<16}  {what:<44}{moved}").trim_end().to_owned());
             }
             let float = |of: &str, amount: Money| (of.to_owned(), json!(amount.to_f64()));
-            let left = cash.keys().map(|of| float(of, has[*of]));
+            let left = cash.iter().map(|(of, _, left)| float(of, *left));
             rows.push(json!({
                 "time": fmt_rfc3339(entry.ts), "what": entry.what.name(), "text": what,
                 "symbol": entry.product.and_then(|id| products.get(&id)).map(|one| &one.symbol),
                 "order": entry.order, "price": entry.price.map(Price::to_f64),
-                "made": gain(&entry).map(|(made, _)| made.to_f64()),
+                "made": gain(entry).map(|(made, _)| made.to_f64()),
                 "left": left.collect::<serde_json::Map<_, _>>(),
-                "cash": (cash.iter()).map(|(of, amount)| float(of, *amount))
+                "cash": (cash.iter()).map(|(of, amount, _)| float(of, *amount))
                     .collect::<serde_json::Map<_, _>>(),
             }));
         }
@@ -519,12 +515,7 @@ impl Client<'_> {
             stop_loss: Level::given(stop_loss)?,
             take_profit: Level::given(take_profit)?,
         };
-        let way = match way {
-            Some(way) => {
-                Some(Kind::parse(way).ok_or_else(|| format!("no --as {way}: share, cfd…"))?)
-            }
-            None => None,
-        };
+        let way = way.map(way_of).transpose()?;
 
         let account = self.entitled(name)?;
         let found = market(symbol)?;
@@ -721,7 +712,8 @@ impl Client<'_> {
     }
 
     fn close(&mut self, words: &[String]) -> Result<String, String> {
-        let (symbols, [name]) = options(words, ["--account"], "close")?;
+        let (symbols, [way, name]) = options(words, ["--as", "--account"], "close")?;
+        let way = way.map(way_of).transpose()?;
         let symbol = match (self.all, &symbols[..]) {
             (true, []) => None,
             (false, [symbol]) => Some(known_as(symbol)),
@@ -738,6 +730,7 @@ impl Client<'_> {
                 };
                 Some((world.products.get(&id)?.clone(), out))
             })
+            .filter(|(one, _)| way.is_none_or(|way| one.kind == way))
             .filter(|(one, _)| {
                 let named = |symbol: &String| {
                     one.symbol == *symbol || one.title().eq_ignore_ascii_case(symbol)
@@ -763,6 +756,28 @@ impl Client<'_> {
     }
 }
 
+/// The account that the words after `account open` ask for: its name, its currency, the cash it
+/// opens with and its kind.
+pub fn opening(words: &[String]) -> Result<(String, String, Money, AccountKind), String> {
+    let named = ["--currency", "--cash", "--kind"];
+    let (names, [currency, cash, kind]) = options(words, named, "account open")?;
+    let [name] = names[..] else {
+        return Err("open an account called what? account open Main".into());
+    };
+    let currency = currency.map_or_else(|| home_currency().into(), str::to_uppercase);
+    let cash = match cash {
+        Some(cash) => Money::from_f64(over_zero(cash)?),
+        None => opening_cash(&currency),
+    };
+    let kind = match kind {
+        Some(kind) => AccountKind::parse(kind)
+            .ok_or_else(|| format!("no kind {kind}: an account is margin or cash"))?,
+        None => AccountKind::Margin,
+    };
+    quantika_broker::can_open(name, &currency, cash).map_err(text)?;
+    Ok((name.trim().to_owned(), currency, cash, kind))
+}
+
 /// The symbols that say what `currencies` are worth.
 fn rates_of(currencies: &[&str]) -> Vec<String> {
     let mut symbols: Vec<String> = (currencies.iter())
@@ -779,6 +794,11 @@ fn number(text: &str) -> Result<f64, String> {
         true => format!("{text}: write it without commas, 1250.50"),
         false => format!("{text} isn't a number"),
     })
+}
+
+/// How a market is held, by its name: `cfd`.
+fn way_of(name: &str) -> Result<Kind, String> {
+    Kind::parse(name).ok_or_else(|| format!("no --as {name}: share, cfd…"))
 }
 
 fn over_zero(text: &str) -> Result<f64, String> {
@@ -1086,6 +1106,24 @@ pub fn waits_for(order: &Order, mark: &Mark, now: Ts) -> String {
     }
 }
 
+/// Cash that an entry moved: in which currency, how much, and what that left of it.
+pub type Moved<'a> = (&'a str, Money, Money);
+
+/// Each of `entries`, all of an account's from its first, with the cash it moved.
+pub fn moves(entries: &[(i64, Entry)]) -> Vec<(&Entry, Vec<Moved<'_>>)> {
+    let mut has: HashMap<&str, Money> = HashMap::new();
+    let moved = entries.iter().map(|(_, entry)| {
+        let mut cash: BTreeMap<&str, Money> = BTreeMap::new();
+        for posting in (entry.postings.iter()).filter(|one| one.ledger == Ledger::Cash) {
+            *has.entry(&posting.currency).or_default() += posting.amount;
+            *cash.entry(&posting.currency).or_default() += posting.amount;
+        }
+        let cash = cash.into_iter().map(|(of, amount)| (of, amount, has[of]));
+        (entry, cash.collect())
+    });
+    moved.collect()
+}
+
 /// What an entry was for: `Bought 25 AAPL at 343.76`.
 pub fn entry_text(entry: &Entry, products: &HashMap<i64, Product>) -> String {
     let product = entry.product.and_then(|id| products.get(&id));
@@ -1154,14 +1192,14 @@ pub fn fill_text(entry: &Entry, products: &HashMap<i64, Product>) -> String {
 }
 
 /// What the positions that an entry closed made, below zero for a loss, and in which currency.
-fn gain(entry: &Entry) -> Option<(Money, &str)> {
+pub fn gain(entry: &Entry) -> Option<(Money, &str)> {
     let mut postings = entry.postings.iter();
     let gain = postings.find(|one| one.ledger == Ledger::Gain)?;
     Some((-gain.amount, &gain.currency))
 }
 
 /// A line's result in percent of what it cost.
-fn percent(line: &quantika_broker::Line) -> f64 {
+pub fn percent(line: &quantika_broker::Line) -> f64 {
     let cost = (line.value - line.result).to_f64().abs();
     match cost > 0.0 {
         true => line.result.to_f64() / cost * 100.0,
@@ -1215,13 +1253,18 @@ fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
+/// The order that is the stop loss of what `dealer`'s account holds of `product`, or else its
+/// take profit.
+pub fn exit(dealer: &Dealer, product: i64, stop: bool) -> Option<&Order> {
+    dealer.orders.iter().find(|order| {
+        let exit = order.product == product && order.qty.is_none() && order.waits();
+        exit && order.is_stop() == stop
+    })
+}
+
 fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Value> {
-    let exit = |product: i64, stop: bool| {
-        let is_exit = |order: &&Order| {
-            let exit = order.product == product && order.qty.is_none() && order.waits();
-            exit && order.is_stop() == stop
-        };
-        let order = dealer.orders.iter().find(is_exit);
+    let exit = |product, stop| {
+        let order = exit(dealer, product, stop);
         order.and_then(Order::near).map(Price::to_f64)
     };
     (stands.lines.iter())

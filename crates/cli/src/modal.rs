@@ -18,6 +18,7 @@ use crate::grid::Grid;
 use crate::keymap::{Popover, split_row};
 use crate::layout::PaneId;
 use crate::oanda::Act;
+use crate::panes::Words;
 use crate::term::{Term, button_style};
 use crate::theme;
 use crate::ui::{TabHits, tab_line};
@@ -33,6 +34,9 @@ const TILES: usize = 6;
 /// The Project popover's shell, borders included.
 const SHELL_WIDTH: u16 = 92;
 const SHELL_HEIGHT: u16 = 18;
+
+/// The commands on the accounts of virtual money that an answer comes to, or what's wrong with it.
+pub type Trades = Box<dyn Fn(&str) -> Result<Vec<Words>, String>>;
 
 /// What to do when a popup is answered.
 pub enum Then {
@@ -78,6 +82,8 @@ pub enum Then {
     Allow(u64),
     /// `yes`, to close or cancel something on a live OANDA account.
     OandaLive(Env, Act),
+    /// Runs on the accounts of virtual money what the answer comes to.
+    Trade(Trades),
     /// F1's list: run the picked command.
     Command,
     /// Alt+D's list: show the picked dashboard, or name a new one.

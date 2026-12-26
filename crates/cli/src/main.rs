@@ -1,5 +1,6 @@
 //! quantika-cli: the terminal app with no arguments, and commands with them.
 
+mod accounts;
 mod alerts;
 mod app;
 mod blob;

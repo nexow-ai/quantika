@@ -79,6 +79,20 @@ pub const CURRENCIES: [&str; 27] = [
     "IDR",
 ];
 
+/// Why no account can be called `name`, or opened in `currency` with `cash`, if none can.
+pub fn can_open(name: &str, currency: &str, cash: Money) -> Result<()> {
+    if name.trim().is_empty() {
+        return Err("an account needs a name".into());
+    }
+    if !CURRENCIES.contains(&currency) {
+        return Err(format!("no accounts in {currency}: {}", CURRENCIES.join(", ")).into());
+    }
+    if cash <= Money::ZERO || cash >= Money::from_f64(dealer::MOST) {
+        return Err("an account opens with some money in it".into());
+    }
+    Ok(())
+}
+
 /// What an account in `currency` opens with unless it's told: a round figure of it, worth from
 /// 25,000 to 300,000 dollars.
 pub fn opening_cash(currency: &str) -> Money {

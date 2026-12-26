@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::thread;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use quantika_broker::{Broker, CURRENCIES, Event, Look, Mark, Product, offered};
@@ -458,12 +458,21 @@ impl Desk {
 }
 
 /// Keeps the accounts in `dir` up with their markets, from when the first is opened, and shows
-/// `tell` how they are, with why anything is missing, for as long as it says to go on.
-pub fn tend(dir: &Path, mut tell: impl FnMut(&Broker, &[String]) -> bool) {
+/// `tell` how they are, with why anything is missing, for as long as it says to go on. It looks
+/// again as soon as `changed` says that one of them did.
+pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[String]) -> bool) {
     let mut desk = None;
     loop {
         if desk.is_none() && dir.join("accounts.db").exists() {
             desk = Desk::open(dir).ok();
+            // As they were left, while all that happened since is asked for.
+            let catching = ["catching up with the markets".to_owned()];
+            if desk
+                .as_ref()
+                .is_some_and(|desk| !tell(&desk.broker, &catching))
+            {
+                return;
+            }
         }
         if let Some(desk) = &mut desk {
             let said = desk.refresh(&[]).unwrap_or_else(|why| vec![why]);
@@ -471,7 +480,9 @@ pub fn tend(dir: &Path, mut tell: impl FnMut(&Broker, &[String]) -> bool) {
                 return;
             }
         }
-        thread::sleep(PACE);
+        if let Err(RecvTimeoutError::Disconnected) = changed.recv_timeout(PACE) {
+            return;
+        }
     }
 }
 

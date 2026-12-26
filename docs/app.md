@@ -193,7 +193,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `runs` | Runs | Every backtest, to sort and compare |
 | `live` | Live | The live run: its account, orders and log |
 | `alerts` | Alerts | Be told when a price gets where you say |
-| `account` | Account | An OANDA account's positions and orders |
+| `account` | Account | An account's positions, orders, fills and statement: of virtual money, or OANDA's |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `browser` | Browser | Any web page or app, signed in between runs |
@@ -350,9 +350,39 @@ Simulator or Mainnet; `s` stops it, which keeps it in the catalog; `w` keeps it 
 project's and `b` picks a bot to run next. A Mainnet run waits for you to type `yes`. See
 [Live trading](./live.md#the-daemon-and-the-app).
 
-**Account** shows an OANDA account: its balance, positions, trades and pending orders. `m` switches
-between the practice and the live account, `r` reads it again, and `x` closes the position or trade
-selected, or cancels the order, once you confirm. See [OANDA](./live.md#oanda).
+**Account** shows an account of virtual money, which trades every market at its real prices, with no
+commission and a broker's accounting. `Enter` opens your first, in a form that's all filled in: a
+name, one of 27 currencies, the cash it starts with, and its kind. A margin account borrows, sells
+short and trades CFDs and currencies; a cash one pays in full. Accounts belong to the computer, so
+every project shows the same ones, and they go on while Quantika is closed: on opening, they catch
+up with all that happened meanwhile.
+
+Its head has what the account is worth, what it made today and in all, what the S&P 500 made over
+the same days with its dividends and in the account's currency, its cash in each currency, and its
+margin. At 100% of margin only orders that close pass, and at 200% positions are closed for you.
+Under it are four tabs, which `[` and `]` or a click switch:
+
+- **Positions**, each with its average price, its price now, its stop loss and target, and its
+  result. `●` is a market that trades now, `○` one that's shut, and `~` a price that comes late.
+  `x` closes the selected one, `r` reverses it, and `F` closes them all, each once you confirm. `e`
+  sets its stop loss and target: `95 110`, `5% 10%`, or `-` for none.
+- **Orders**, those that wait first, each with what it waits for or why it's no longer there. `x`
+  cancels one, `e` changes its price, and `F` cancels them all.
+- **Fills**, what was bought and sold, and what each closed made.
+- **Statement**, every movement of cash a month at a time, `←` and `→` for another: what it began
+  with, what was paid in, what it made and what it was worth as it ended.
+
+`Enter` charts the selected row's market, `$` pays cash in or takes it out, `c` converts a currency
+to another at the rate now, `w` saves the whole statement as a CSV in the project, and `n` opens
+another account. Prices are in each market's own unit, as London's pence, and money is in the
+account's currency or says its own. Times are in UTC.
+
+`m` lists your accounts to pick another, with OANDA's when they're connected: their balance,
+positions, trades and pending orders, where `x` closes or cancels the selected one once you confirm
+and `r` reads them again. See [OANDA](./live.md#oanda). The same list, which the footer's account
+opens too, pays cash in, starts an account again, ends it, and says whether commands and agents may
+trade it. Your own keys always may. Theirs need your yes, once for each account, however they get
+to it, `quantika-cli app keys` included.
 
 **Portfolio** shows what the accounts the project connects hold, venue by venue: balances,
 positions and totals per currency, none converted, read only, again every 30 seconds while it
@@ -486,6 +516,9 @@ After them, the footer shows the watchlist's quotes. On its right are the projec
 how far it is ahead of and behind its upstream, whether it's clean or how many files changed, the
 live run while one runs, what's working in the background, and the version: a click on them
 opens the Project popover, or for the live run and the work in the background the Runs popover.
+Before them, your account of virtual money: what it's worth, what it made today and how much of it
+its margin takes, or less where there's less room. A click on it lists your accounts, or opens one
+if you have none.
 
 The quotes are the watchlist's: each symbol's price and its change over the watchlist's timeframe,
 green or red. Those of closed markets are gray, and all of them are when they're over three

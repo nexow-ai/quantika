@@ -38,6 +38,8 @@ pub enum Popover {
     Keys,
     /// Backtest runs: a new one, or one to open.
     Runs,
+    /// The accounts of virtual money: another to show, a new one, and what's done to one.
+    Accounts,
     Claude,
     /// Every coding agent's skills.
     Skills,
@@ -195,6 +197,7 @@ pub const COMMANDS: &[Command] = &[
     popover("Project: switch, open, new tab or window", Popover::Project),
     popover("Show the keys for the focused pane", Popover::Keys),
     popover("Runs: backtest, open a run, or go live", Popover::Runs),
+    popover("Accounts: pick, open, pay into, reset or end one", Popover::Accounts),
     popover("Claude: open one, model and effort", Popover::Claude),
     popover("Skills: every agent's, on or off, into its pane", Popover::Skills),
     popover("Layout: split, zoom and quotes", Popover::Layout),
@@ -271,7 +274,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a replay: a run or bars as they came", "replay"),
     open("Open the runs, to sort and compare", "runs"),
     open("Open the live run", "live"),
-    open("Open an OANDA account", "account"),
+    open("Open the account: positions, orders and statement", "account"),
     open("Open the portfolio: what the accounts hold", "portfolio"),
     open("Open WhatsApp: your chats, once your phone scans a QR code", "whatsapp"),
     open("Open a browser: any web page or app, signed in between runs", "browser"),
@@ -327,6 +330,18 @@ pub const COMMANDS: &[Command] = &[
     keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
     keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
     keys("Widget: run its program again", "r", WIDGET, &[(Char('r'), NONE)]),
+    keys("Account: close the position, or cancel the order", "x", ACCOUNT, &[(Char('x'), NONE)]),
+    keys("Account: the position's stop loss and target, or the order's price", "e", ACCOUNT, &[(Char('e'), NONE)]),
+    keys("Account: reverse the position, or read OANDA's again", "r", ACCOUNT, &[(Char('r'), NONE)]),
+    keys("Account: close every position, or cancel every order", "F", ACCOUNT, &[(Char('F'), NONE)]),
+    keys("Account: chart the one selected, or open an account", "Enter", ACCOUNT, &[(Enter, NONE)]),
+    keys("Account: positions, orders, fills or the statement", "] [", ACCOUNT, &[(Char(']'), NONE)]),
+    keys("Account: the statement's month before, or after", "← →", ACCOUNT, &[(Left, NONE)]),
+    keys("Account: pay cash in, or take it out", "$", ACCOUNT, &[(Char('$'), NONE)]),
+    keys("Account: convert a currency to another", "c", ACCOUNT, &[(Char('c'), NONE)]),
+    keys("Account: save the statement as a CSV in the project", "w", ACCOUNT, &[(Char('w'), NONE)]),
+    keys("Account: the others, OANDA's too", "m", ACCOUNT, &[(Char('m'), NONE)]),
+    keys("Account: open a new one", "n", ACCOUNT, &[(Char('n'), NONE)]),
     keys("Portfolio: the test accounts or the live ones", "m", PORTFOLIO, &[(Char('m'), NONE)]),
     keys("Portfolio: read the accounts again", "r", PORTFOLIO, &[(Char('r'), NONE)]),
     keys("Live: pick one of the project's bots to run", "b", LIVE, &[(Char('b'), NONE)]),
@@ -448,9 +463,6 @@ pub const COMMANDS: &[Command] = &[
     keys("Live: edit the run and start it", "e", LIVE, &[(Char('e'), NONE)]),
     keys("Live: start the run, or follow the one going", "Enter", LIVE, &[(Enter, NONE)]),
     keys("Live: stop the run, which keeps it", "s", LIVE, &[(Char('s'), NONE)]),
-    keys("Account: close or cancel the selected row", "x", ACCOUNT, &[(Char('x'), NONE)]),
-    keys("Account: read it again", "r", ACCOUNT, &[(Char('r'), NONE)]),
-    keys("Account: the practice or the live one", "m", ACCOUNT, &[(Char('m'), NONE)]),
 ];
 
 /// The footer's buttons, each with the command it runs. Those that open a popover get a ▴.

@@ -196,19 +196,27 @@ impl Marks {
             close: look.price,
             ..point(look.at, last.price)
         };
-        if let (Some(was), Some([open, high, low])) = (last.day, look.day) {
-            if was[0] != open && look.at - last.at > 30 * MINUTE {
-                // Another session, all of which is news. It hadn't opened when last looked at, as
-                // far as could be seen then.
-                let shut = (looked - look.delay).clamp(last.at, look.at);
-                let bar = Bar {
-                    open,
-                    high,
-                    low,
-                    ..bar
-                };
-                return Some((shut, bar));
+        let session = match (last.day, look.day) {
+            (Some(was), Some(day)) => {
+                (was[0] != day[0] && look.at - last.at > 30 * MINUTE).then_some(day)
             }
+            // It was shut, and nobody says where it opened: that's as far as it's known the price
+            // now, and not the one it closed at, which no one could trade at any more.
+            _ => (!last.open).then_some([look.price; 3]),
+        };
+        if let Some([open, high, low]) = session {
+            // Another session, all of which is news. It hadn't opened when last looked at, as
+            // far as could be seen then.
+            let shut = (looked - look.delay).clamp(last.at, look.at);
+            let bar = Bar {
+                open,
+                high,
+                low,
+                ..bar
+            };
+            return Some((shut, bar));
+        }
+        if let (Some(was), Some([_, high, low])) = (last.day, look.day) {
             if high > was[1] {
                 bar.high = bar.high.max(high);
             }
@@ -283,6 +291,16 @@ mod tests {
         let (look, now) = share(1440, 95.0, [94.0, 95.5, 93.0]);
         let bar = said(marks.see("AAPL", look, now));
         assert_eq!(bar, Some((1439, [94.0, 95.5, 93.0, 95.0])));
+        // One whose open nobody says isn't at the price it closed at, but at the first seen.
+        let quiet = |look: Look| Look { day: None, ..look };
+        let shut = Look {
+            open: false,
+            ..share(390, 99.0, day).0
+        };
+        marks.see("FUND", quiet(shut), 405 * MINUTE);
+        let (look, now) = share(1440, 95.0, day);
+        let bar = said(marks.see("FUND", quiet(look), now));
+        assert_eq!(bar, Some((390, [95.0; 4])));
         // A session that turns at midnight, as currencies' do, while they trade on.
         let mut see = |at: i64, price: f64, day: [f64; 3]| {
             let (look, now) = share(at, price, day);
