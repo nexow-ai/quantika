@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
-    AccountKind, Dealer, Ledger, Mark, Order, Product, Standing, World, amount_text, price_text,
-    qty_text,
+    AccountKind, Dealer, Kind, Ledger, Mark, Order, Product, Standing, World, amount_text,
+    price_text, qty_text,
 };
-use quantika_core::time::{HOUR, MINUTE, fmt_ts, now};
-use quantika_core::{Money, Price, Side, Ts};
+use quantika_core::time::{HOUR, MINUTE, fmt_date, fmt_ts, now};
+use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_run::account::{Level, Size, Wanted, exit, order_text, signed, waits_for};
 use quantika_run::prices::Market;
 use quantika_run::world::weekday;
@@ -260,8 +260,10 @@ impl Ticket {
             return Cmd::OpenAccount;
         };
         match self.draft(held, world, shared) {
-            Ok(_) => {
-                let words = self.words(held.name());
+            Ok(draft) => {
+                let mut words = self.words(held.name());
+                // Of a future, the month that's shown.
+                words[1] = draft.product.symbol;
                 // Another needs its own quantity, so a second Enter doesn't send it twice.
                 self.fields[SIZE].set("");
                 self.focus = SIZE;
@@ -494,6 +496,16 @@ fn says(draft: &Draft, held: &Held) -> Vec<String> {
             "{} is borrowed, at its central bank's rate, till you convert some to {paid}.",
             amount_text(-has, paid)
         ));
+    }
+    let month = product.expires.map(fmt_date);
+    if let Some(day) = month.filter(|_| product.kind == Kind::Future) {
+        let one = product.value(Qty::from_f64(1.0), mark.look.price);
+        lines.push(format!(
+            "One is worth {}. What it makes is paid every night, till it expires on {day}.",
+            amount_text(one, paid)
+        ));
+    } else if product.expires.is_some() {
+        lines.push("It moves to the next month by itself, at both months' prices.".to_owned());
     }
     let replaces = |stop: bool, new: Option<Price>| {
         new.is_some() && exit(&held.dealer, product.id, stop).is_some()

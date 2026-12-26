@@ -14,7 +14,8 @@ use quantika_core::{Interval, Money, Price, Qty, Side, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::format_price;
 use quantika_run::account::{
-    Moved, entry_text, exit, gain, moves, order_text, percent, signed, today, waits_for,
+    Moved, entry_text, exit, expires_soon, gain, moves, order_text, percent, signed, today,
+    waits_for,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -799,6 +800,9 @@ fn positions_table(held: &Held, world: &World) -> Table {
         let product = world.products.get(&line.product)?;
         let mark = world.marks.0.get(&product.symbol);
         let entry = product.average(held.dealer.book.position(line.product));
+        let soon = expires_soon(product, held.dealer.account.night)
+            .and(product.expires)
+            .map(|day| format!("  ends {}", &fmt_date(day)[5..]));
         let level = |stop| {
             let order = exit(&held.dealer, line.product, stop).and_then(Order::near);
             match order {
@@ -812,6 +816,7 @@ fn positions_table(held: &Held, world: &World) -> Table {
             Cell::from(Line::from(vec![
                 dot(mark.is_some_and(|mark| mark.look.open)),
                 product.title().into(),
+                Span::styled(soon.unwrap_or_default(), Style::new().fg(NOTE)),
                 Span::styled(format!("  {}", product.name), Style::new().fg(MUTED)),
             ])),
             right(qty_signed(line.qty)),

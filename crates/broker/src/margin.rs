@@ -152,8 +152,8 @@ pub fn standing(
 
 /// What the night that starts `day` earns and costs an account, as entries of that midnight: each
 /// balance at the rate of its currency in `rates`, in percent a year; a contract on margin as if
-/// it were borrowed for, and a currency's pair as if one were lent to borrow the other. Futures
-/// have it in their price.
+/// it were borrowed for, and a currency's pair as if one were lent to borrow the other. A future
+/// has it in its price, and pays what that made since the night before.
 ///
 /// ponytail: a year is 365 days for all, where the money markets count 360 for some.
 pub fn night(
@@ -180,12 +180,17 @@ pub fn night(
     }
     for (id, held) in book.positions() {
         let product = (products.get(&id)).ok_or_else(|| format!("no product {id}"))?;
+        let price = marks.price(product)?;
         let earns = match product.kind {
+            Kind::Future => {
+                entries.push(Entry::settle((midnight, &day), product, held, price));
+                continue;
+            }
             Kind::Cfd if !product.on_future() => -nightly(product.pays_in()),
             Kind::Fx => nightly(product.base().unwrap_or("")) - nightly(product.pays_in()),
             _ => continue,
         };
-        let amount = product.value(held.qty, marks.price(product)?) * earns;
+        let amount = product.value(held.qty, price) * earns;
         entries.push(Entry::carry((midnight, &day), product, amount));
     }
     entries.retain(|entry| !entry.postings.is_empty());

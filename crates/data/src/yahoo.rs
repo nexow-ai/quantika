@@ -935,6 +935,47 @@ impl Snapshot {
     }
 }
 
+/// The months a future's contracts are named after, from January.
+const MONTHS: &str = "FGHJKMNQUVXZ";
+
+/// A dated contract's name without its month, and its exchange: `ES` and `CME` of `ESH27.CME`.
+fn dated(symbol: &str) -> Option<(&str, &str)> {
+    let (name, exchange) = symbol.rsplit_once('.')?;
+    let (root, month) = name.split_at_checked(name.len().checked_sub(3)?)?;
+    let month = month.as_bytes();
+    let known = MONTHS.as_bytes().contains(&month[0]) && month[1..].iter().all(u8::is_ascii_digit);
+    let listed = ["CME", "CBT", "CMX", "NYM", "NYB"].contains(&exchange);
+    (known && listed && !root.is_empty()).then_some((root, exchange))
+}
+
+/// The future that `symbol` is, whichever its month: `ES=F` for that and for `ESH27.CME`. None if
+/// it's not a future.
+pub fn front(symbol: &str) -> Option<String> {
+    match symbol.ends_with("=F") {
+        true => Some(symbol.to_owned()),
+        false => dated(symbol).map(|(root, _)| format!("{root}=F")),
+    }
+}
+
+/// Every contract that trades of the future that `contract` is one of, as they are now, the first
+/// to expire first.
+pub fn contracts(contract: &str) -> Result<Vec<Snapshot>, String> {
+    let (root, exchange) = dated(contract).ok_or_else(|| format!("{contract} has no month"))?;
+    let year = time::fmt_date(now())[2..4]
+        .parse::<u32>()
+        .unwrap_or_default();
+    // Nobody trades those further than that.
+    let all: Vec<String> = (year..year + 3)
+        .flat_map(|year| (MONTHS.chars()).map(move |month| format!("{month}{year:02}")))
+        .map(|month| format!("{root}{month}.{exchange}"))
+        .collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let mut found = quote(&all)?;
+    found.retain(|one| one.expires.is_some());
+    found.sort_by_key(|one| one.expires);
+    Ok(found)
+}
+
 /// What's asked of each symbol: Yahoo sends twice as much unasked.
 const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMarketTime,\
     exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
@@ -1197,6 +1238,24 @@ mod tests {
                 name: name.into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_contract_names_its_future() {
+        for (symbol, future) in [
+            ("ESH27.CME", Some("ES=F")),
+            ("6EZ26.CME", Some("6E=F")),
+            ("GC=F", Some("GC=F")),
+            // Shares and funds elsewhere, and what only looks like a month.
+            ("SAP.DE", None),
+            ("ESA27.CME", None),
+            ("H27.CME", None),
+            ("ñH27.CME", Some("ñ=F")),
+            ("éé.CME", None),
+            ("AAPL", None),
+        ] {
+            assert_eq!(front(symbol).as_deref(), future, "{symbol}");
+        }
     }
 
     #[test]

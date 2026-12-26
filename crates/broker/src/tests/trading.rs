@@ -38,6 +38,26 @@ fn sell_all() -> Order {
     Order::new(Side::Sell, None, "you")
 }
 
+/// The way `symbol` is held here: the usual one, but gold as a CFD.
+fn way(symbol: &str) -> Product {
+    let (class, expires) = match symbol {
+        "BTC-USD" => (AssetClass::Crypto, None),
+        "^GSPC" => (AssetClass::Index, None),
+        "GC=F" => (AssetClass::Future, None),
+        "ESZ26.CME" => (AssetClass::Future, Some(at("18T00:00"))),
+        "GCZ26.CMX" => (AssetClass::Future, Some(at("29T00:00"))),
+        "GCG27.CMX" => (AssetClass::Future, Some(at("29T00:00") + 57 * DAY)),
+        _ if symbol.ends_with("=X") => (AssetClass::Fx, None),
+        _ => (AssetClass::Equity, None),
+    };
+    let mut ways = offered(symbol, class, ("USD", 2), symbol).unwrap();
+    let gold = usize::from(symbol.starts_with("GC"));
+    Product {
+        expires,
+        ..ways.remove(gold)
+    }
+}
+
 impl Desk {
     /// An account in euros, at 1.0716 dollars each, on a Wednesday at 15:00.
     fn open(kind: AccountKind, cash: f64) -> Desk {
@@ -78,16 +98,7 @@ impl Desk {
     }
 
     fn send(&mut self, symbol: &str, order: Order) -> Result<Order> {
-        let class = match symbol {
-            "BTC-USD" => AssetClass::Crypto,
-            "GC=F" => AssetClass::Future,
-            "^GSPC" => AssetClass::Index,
-            _ if symbol.ends_with("=X") => AssetClass::Fx,
-            _ => AssetClass::Equity,
-        };
-        let product = offered(symbol, class, ("USD", 2), symbol)
-            .unwrap()
-            .remove(0);
+        let product = way(symbol);
         // Whatever is sent does what trying it first said.
         let known = self.broker.world().products.values();
         let known = known.filter(|one| one.symbol == symbol).map(|one| one.id);
@@ -823,6 +834,146 @@ fn a_dividend_a_split_and_a_night_come_once_and_as_they_were_held() {
     let days = desk.broker.store().days(desk.account).unwrap();
     let days: Vec<_> = days.iter().map(|(day, _)| *day).collect();
     assert_eq!(days, [at("16T00:00"), at("17T00:00")]);
+}
+
+#[test]
+fn a_future_pays_what_it_made_every_night_until_it_expires() {
+    let es = "ESZ26.CME";
+    let mut desk = Desk::margin(100_000.0);
+    desk.see(es, 7_000.0);
+    assert!(desk.refused(es, buy(0.5)).contains("whole contracts"));
+    assert!(desk.refused(es, buy(5.0)).ends_with("you can buy 4"));
+    desk.sent(
+        es,
+        Order {
+            stop_loss: Some(p(6_900.0)),
+            ..buy(2.0)
+        },
+    );
+    // 50 dollars a point: 7.6% of 700,000, and nothing's paid.
+    close(desk.stands().used, money(53_200.0 / 1.0716), 0.01, "margin");
+    assert_eq!(desk.cash("USD"), 0.0);
+    let night = |desk: &mut Desk, time: &str| {
+        desk.now = at(time);
+        desk.broker.advance(&[(desk.now, Event::Night)]).unwrap();
+    };
+    let result = |desk: &Desk| desk.stands().lines[0].result;
+
+    desk.see(es, 7_010.0);
+    let (worth, made) = (desk.stands().equity, result(&desk));
+    night(&mut desk, "17T00:00");
+    assert_eq!(desk.cash("USD"), 1_000.0);
+    // What it made since it was bought still shows, and it's worth the same but for the interest.
+    assert_eq!(result(&desk), made);
+    close(desk.stands().equity, worth + money(5.48), 0.01, "worth");
+    night(&mut desk, "17T00:00");
+    assert_eq!(desk.cash("USD"), 1_000.0, "once");
+
+    // A contract is sold at a loss of 500, and the 500 it was paid go back too.
+    desk.see(es, 6_990.0);
+    desk.sent(es, sell(1.0));
+    assert_eq!(desk.cash("USD"), 0.0);
+    close(result(&desk), money(-500.0 / 1.0716), 0.01, "the other's");
+    let (closed, product) = (desk.stands().closed, desk.stands().lines[0].product);
+    close(closed, money(-500.0 / 1.0716), 0.01, "what's closed");
+
+    // It trades through its last day, and is over with it.
+    night(&mut desk, "18T00:00");
+    desk.see(es, 7_020.0);
+    let waits = desk.sent(
+        es,
+        Order {
+            limit: Some(p(6_000.0)),
+            ..buy(1.0)
+        },
+    );
+    night(&mut desk, "19T00:00");
+    assert_eq!((desk.held(es), desk.stands().used), (0.0, Money::ZERO));
+    assert_eq!(desk.waiting(), []);
+    let waits = desk.order(&waits);
+    let over = (Status::Cancelled, "It expired".to_owned());
+    assert_eq!((waits.status, waits.reason), over);
+    let orders = desk.broker.store().orders(desk.account, true).unwrap();
+    let closing = orders.iter().rev().find(|one| one.who == "broker");
+    assert_eq!(closing.unwrap().reason, "It expired");
+    // 1,000 on the one that was left, and 500 lost on the other.
+    let gained: Money =
+        (desk.dealer().book.of(Ledger::Gain)).fold(Money::ZERO, |sum, (.., amount)| sum - amount);
+    assert_eq!(gained, money(500.0));
+    let owed = desk.dealer().book.of(Ledger::Owed).count();
+    assert_eq!(
+        (owed, desk.dealer().book.position(product).qty),
+        (0, Qty::ZERO)
+    );
+    assert!(desk.refused(es, buy(1.0)).contains("expired on 2026-12-18"));
+}
+
+#[test]
+fn a_cfd_moves_to_the_next_month_without_making_or_losing_anything() {
+    let mut desk = Desk::margin(100_000.0);
+    let (december, february) = ("GCZ26.CMX", "GCG27.CMX");
+    desk.see(december, 3_600.0);
+    desk.sent(
+        december,
+        Order {
+            stop_loss: Some(p(3_500.0)),
+            ..buy(5.0)
+        },
+    );
+    desk.sent(
+        december,
+        Order {
+            limit: Some(p(3_400.0)),
+            ..buy(1.0)
+        },
+    );
+    // A future of the same month stays what it is.
+    let future = Product {
+        id: 0,
+        kind: Kind::Future,
+        ..way(december)
+    };
+    let order = Order::new(Side::Buy, Some(q(1.0)), "you");
+    (desk.broker.place(desk.account, &future, order, desk.now)).unwrap();
+    desk.see(december, 3_650.0);
+
+    let expiring = |desk: &Desk, by: &str| {
+        let all = desk.broker.expiring(at(by));
+        all.iter().map(Product::title).collect::<Vec<_>>()
+    };
+    assert_eq!(expiring(&desk, "28T00:00"), [""; 0]);
+    assert_eq!(expiring(&desk, "30T00:00"), ["GCZ26 CFD"]);
+    let from = desk.broker.expiring(at("30T00:00")).remove(0).id;
+    let before = desk.stands();
+    let mark = desk.broker.world().marks.0[december];
+    let look = Look {
+        price: p(3_680.0),
+        ..mark.look
+    };
+    for _ in 0..2 {
+        desk.broker.roll(from, &way(february), look).unwrap();
+        let after = desk.stands();
+        close(after.equity, before.equity, 0.001, "worth the same");
+        close(after.closed, money(250.0 / 1.0716), 0.001, "made so far");
+        assert_eq!((desk.held(february), desk.held(december)), (5.0, 1.0));
+        let waiting = [
+            (None, Some(3_530.0), None),
+            (Some(1.0), None, Some(3_430.0)),
+        ];
+        assert_eq!(desk.waiting(), waiting, "30 higher, as its price is");
+    }
+    // From there on, it's the new month's price that moves it.
+    desk.see(february, 3_690.0);
+    close(
+        desk.stands().equity,
+        before.equity + money(50.0 / 1.0716),
+        0.001,
+        "10 more",
+    );
+    desk.see(february, 3_520.0);
+    assert_eq!(desk.held(february), 0.0);
+    let held = (desk.dealer().contract(desk.broker.world(), "GC=F")).unwrap();
+    assert_eq!(held.symbol, december, "the one it has something in");
 }
 
 #[test]
