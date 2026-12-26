@@ -184,6 +184,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `signals` | Signals | Crosses, breakouts and spikes |
 | `tape` | Tape | A symbol's live quotes and trades |
 | `book` | Order Book | A symbol's live bids, asks and trades |
+| `liquidity` | Order Surface | Where a symbol's book rested, second by second |
 | `correlation` | Correlation | How the watchlist moves together |
 | `strategies` | Strategies | Quantika's and yours, ready to backtest |
 | `data` | Data | The bars you have, and where more come from |
@@ -247,8 +248,8 @@ surface, `/` asks for another symbol, and `r` asks again.
 by day, over 60, 120 or 250 days (`d`). `Enter` charts the row's symbol and `r` fetches the bars
 again. [Data](./data.md#what-moves-together) says how it's worked out.
 
-**Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid or
-Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
+**Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid,
+Deribit or Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
 and `r` connects again. Panes of one symbol share one connection to its venue, which ends when the
 last of them closes.
 
@@ -258,6 +259,14 @@ wide. Above, the middle, the spread in basis points, and how the bids and asks w
 points of the middle weigh against each other. Binance's spot and futures books and Deribit's show
 their 100 best levels a side, Hyperliquid's 20; other venues send their best bid and ask alone. It takes
 the same keys as the Tape, and shares its connection.
+
+**Order Surface** maps where a symbol's book rested over its last 15 minutes, a column a second:
+each price's size, bids in green and asks in red, the brighter the more rests there, with the
+middle drawn over it. The brightest is the 95th percentile of the sizes, so a wall of orders
+doesn't leave the rest dark. `3` shows it in 3D, where the arrows, a drag and the wheel turn,
+tip and zoom it, and space spins it. No source gives a book's past, so it starts when the feed
+does: with an Order Book or a Tape of the symbol open already, it has their minutes too. It
+takes the Tape's other keys.
 
 **Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what
 traders watch for: the 50-day average crossing the 200-day, the RSI at an extreme, a new 52-week
