@@ -87,7 +87,7 @@ const SECTIONS: [Section; 7] = [
         name: "Trading",
         glyph: "ϟ",
         icon: r#"<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>"#,
-        kinds: &["live", "portfolio", "account", "alerts"],
+        kinds: &["ticket", "account", "live", "portfolio", "alerts"],
     },
     Section {
         name: "Agents",
@@ -854,7 +854,7 @@ mod tests {
             "CRYPTO 1",
             "MACRO 6",
             "RESEARCH 7",
-            "TRADING 4",
+            "TRADING 5",
             "AGENTS 4",
         ] {
             assert!(screen.contains(title), "{title}:\n{screen}");

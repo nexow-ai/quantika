@@ -328,6 +328,7 @@ impl Markets {
                 // Any symbol of Yahoo's works too.
                 Cmd::Chart(self.find.trim().to_uppercase(), None, go)
             }
+            (KeyCode::Char('b'), Some(_)) => Cmd::Order,
             (KeyCode::Char('a'), Some(m)) if m.symbol.contains(':') => Cmd::Say(format!(
                 "The watchlist takes Yahoo's symbols: {} is {}'s",
                 m.label,
@@ -392,6 +393,10 @@ impl View for Markets {
         "markets"
     }
 
+    fn market(&self, _: &Shared) -> Option<String> {
+        Some(self.selected()?.symbol.to_owned())
+    }
+
     fn title(&self, _: &Shared) -> String {
         if !self.find.trim().is_empty() {
             return format!("Markets: {}", self.find.trim());
@@ -409,6 +414,7 @@ impl View for Markets {
         use KeyCode::{Char, Enter, Right};
         &[
             ("↵ Chart", Enter),
+            ("b Buy or sell", Char('b')),
             ("v View", Char('v')),
             ("] Category", Char(']')),
             ("→ Region", Right),

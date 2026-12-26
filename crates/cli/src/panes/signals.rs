@@ -403,6 +403,12 @@ impl View for Signals {
         "signals"
     }
 
+    fn market(&self, _: &Shared) -> Option<String> {
+        let shown = self.shown();
+        let (index, _) = shown.get(self.row)?;
+        Some(self.watch[*index].symbol.clone())
+    }
+
     fn title(&self, _: &Shared) -> String {
         let Some((category, region)) = self.group else {
             return "Signals, the watchlist".into();
@@ -423,6 +429,7 @@ impl View for Signals {
     fn on_key(&mut self, key_event: KeyEvent, shared: &mut Shared) -> Cmd {
         match key_event.code {
             KeyCode::Enter => return self.chart(),
+            KeyCode::Char('b') if self.market(shared).is_some() => return Cmd::Order,
             KeyCode::Char(']') => self.step(1),
             KeyCode::Char('[') => self.step(-1),
             KeyCode::Char('r') => {

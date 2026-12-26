@@ -84,12 +84,14 @@ impl View for Tape {
             (false, None) => &[
                 ("↵ Symbol", Enter),
                 ("p Pause", Char('p')),
+                ("b Buy or sell", Char('b')),
                 ("c Chart", Char('c')),
                 ("r Reconnect", Char('r')),
             ],
             (false, Some(_)) => &[
                 ("↵ Symbol", Enter),
                 ("p Go on", Char('p')),
+                ("b Buy or sell", Char('b')),
                 ("c Chart", Char('c')),
                 ("r Reconnect", Char('r')),
             ],
@@ -108,6 +110,7 @@ impl View for Tape {
             KeyCode::Enter => return Cmd::AskTape,
             _ if self.symbol.is_empty() => {}
             KeyCode::Char('c') => return Cmd::Chart(self.symbol.clone(), None, true),
+            KeyCode::Char('b') => return Cmd::Order,
             KeyCode::Char('p') => {
                 self.paused = match self.paused.take() {
                     Some(_) => None,

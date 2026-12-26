@@ -35,7 +35,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
-use crate::accounts::Seen;
+use crate::accounts::{Answer, Seen};
 use crate::alerts;
 use crate::bots;
 use crate::claude;
@@ -200,6 +200,8 @@ pub enum Event {
     Acted(Env, Result<String, String>),
     /// The accounts of virtual money as they are now.
     Accounts(Box<Seen>),
+    /// A market that a ticket asked for, by the symbol it did with.
+    Quoted(String, Answer),
     /// What the user's keys had done to one came to.
     Traded(Result<String, String>),
     /// What `quantika-cli app` asks, from a terminal, and where to answer.
@@ -1815,6 +1817,10 @@ impl App {
             }
             Event::Accounts(seen) => self.on_accounts(*seen),
             Event::Traded(done) => self.on_traded(done),
+            Event::Quoted(symbol, answer) => {
+                self.shared.accounts.on_quoted(symbol, answer);
+                self.needs_draw = true;
+            }
             Event::Acted(env, result) => {
                 self.message = Some(result.unwrap_or_else(|err| err));
                 self.shared.oanda[env as usize].on_key(KeyCode::Char('r'));
@@ -2858,6 +2864,7 @@ impl App {
                 });
             }
             Cmd::OpenAccount => self.open_account(),
+            Cmd::Order => self.open_ticket(),
             Cmd::Accounts => self.open_popover(Popover::Accounts),
             Cmd::OandaAct(env, act) => {
                 self.modal = Some(match env {
@@ -2955,6 +2962,12 @@ impl App {
         }
         if key.code == KeyCode::F(1) && key.modifiers.is_empty() {
             self.command_menu();
+            return true;
+        }
+        // Kwami has its controls there.
+        let kwami = self.pane().view.key() == "kwami";
+        if key.code == KeyCode::F(2) && key.modifiers.is_empty() && !kwami {
+            self.open_ticket();
             return true;
         }
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('q') {
@@ -6281,6 +6294,32 @@ mod tests {
             assert_eq!(ask(&mut rig, typed)["ok"], true);
             assert_eq!(traded(&mut rig, Some(asks)), control::REFUSED);
         }
+        // Nor does the ticket, which its keys can fill in.
+        let look = |ts| quantika_broker::Look {
+            price: quantika_core::Price::from_f64(344.0),
+            at: ts,
+            open: true,
+            ..Default::default()
+        };
+        let class = quantika_core::AssetClass::Equity;
+        let ways = quantika_broker::offered("AAPL", class, ("USD", 2), "Apple").unwrap();
+        let found = quantika_run::prices::Market {
+            ways,
+            look: look(quantika_core::time::now()),
+            zone: 0,
+            most: None,
+            close: None,
+            session: None,
+        };
+        let looks = vec![("AAPL".to_owned(), found.look)];
+        rig.key(KeyCode::F(2), NONE);
+        assert_eq!(rig.app.pane().view.key(), "ticket");
+        (rig.app).handle(Event::Quoted("AAPL".into(), Ok(Box::new((found, looks)))));
+        assert!(rig.draw().contains("Apple  344.00 USD"), "{}", rig.draw());
+        let typed = json!({"verb": "keys", "text": "10\n", "by": "claude"});
+        assert_eq!(ask(&mut rig, typed)["ok"], true);
+        assert_eq!(traded(&mut rig, Some(asks)), control::REFUSED);
+        rig.show(json!({"pane": "account"}));
         // Nor does the popover let it in.
         ask(
             &mut rig,

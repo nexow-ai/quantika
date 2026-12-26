@@ -155,7 +155,7 @@ const fn layout(name: &'static str, action: Action) -> Command {
     }
 }
 
-use KeyCode::{Char, Down, Enter, F, Left, Right, Up};
+use KeyCode::{Char, Down, Enter, Esc, F, Left, Right, Tab, Up};
 use Place::{Here, Kind, Program};
 
 const ALT_SHIFT: KeyModifiers = ALT.union(SHIFT);
@@ -169,6 +169,7 @@ const RUNS: Place = Kind("runs");
 const SWEEP: Place = Kind("sweep");
 const LIVE: Place = Kind("live");
 const ACCOUNT: Place = Kind("account");
+const TICKET: Place = Kind("ticket");
 const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
 const MARKETS: Place = Kind("markets");
@@ -194,6 +195,7 @@ const STRATEGIES: Place = Kind("strategies");
 #[rustfmt::skip] // A row each, to read as a table.
 pub const COMMANDS: &[Command] = &[
     keys("Show every command", "F1", Here, &[(F(1), NONE)]),
+    keys("Buy or sell the market in this pane", "F2", Here, &[(F(2), NONE)]),
     popover("Project: switch, open, new tab or window", Popover::Project),
     popover("Show the keys for the focused pane", Popover::Keys),
     popover("Runs: backtest, open a run, or go live", Popover::Runs),
@@ -275,6 +277,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open the runs, to sort and compare", "runs"),
     open("Open the live run", "live"),
     open("Open the account: positions, orders and statement", "account"),
+    open("Open an order ticket: buy or sell any market", "ticket"),
     open("Open the portfolio: what the accounts hold", "portfolio"),
     open("Open WhatsApp: your chats, once your phone scans a QR code", "whatsapp"),
     open("Open a browser: any web page or app, signed in between runs", "browser"),
@@ -300,6 +303,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Quit", "Ctrl+Q", Here, &[(Char('q'), CTRL)]),
 
     keys("Program: scroll back (Esc leaves)", "Alt+S", Program, &[(Char('s'), ALT)]),
+    keys("Watchlist: buy or sell the one selected", "b", WATCHLIST, &[(Char('b'), NONE)]),
     keys("Watchlist: chart the selected symbol", "Enter", WATCHLIST, &[(Enter, NONE)]),
     keys("Watchlist: add a symbol", "a", WATCHLIST, &[(Char('a'), NONE)]),
     keys("Watchlist: remove the selected symbol", "d", WATCHLIST, &[(Char('d'), NONE)]),
@@ -316,6 +320,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Data: backtest the selected series", "b", DATA, &[(Char('b'), NONE)]),
     keys("Data: replay the selected series", "p", DATA, &[(Char('p'), NONE)]),
     keys("Data: the venues, or back to the series", "v", DATA, &[(Char('v'), NONE)]),
+    keys("Chart: buy or sell its symbol", "b", CHART, &[(Char('b'), NONE)]),
     keys("Chart: another symbol", "Enter", CHART, &[(Enter, NONE)]),
     keys("Chart: the next timeframe", "]", CHART, &[(Char(']'), NONE)]),
     keys("Chart: the previous timeframe", "[", CHART, &[(Char('['), NONE)]),
@@ -330,6 +335,11 @@ pub const COMMANDS: &[Command] = &[
     keys("Alerts: have one that fired wait again", "r", ALERTS, &[(Char('r'), NONE)]),
     keys("Alerts: chart the selected's symbol", "Enter", ALERTS, &[(Enter, NONE)]),
     keys("Widget: run its program again", "r", WIDGET, &[(Char('r'), NONE)]),
+    keys("Order: send it", "Enter", TICKET, &[(Enter, NONE)]),
+    keys("Order: the next field, or the one before", "Tab ⇧Tab", TICKET, &[(Tab, NONE)]),
+    keys("Order: another choice, such as sell or limit", "← →", TICKET, &[(Right, NONE)]),
+    keys("Order: clear it", "Esc", TICKET, &[(Esc, NONE)]),
+    keys("Account: trade the one selected", "b", ACCOUNT, &[(Char('b'), NONE)]),
     keys("Account: close the position, or cancel the order", "x", ACCOUNT, &[(Char('x'), NONE)]),
     keys("Account: the position's stop loss and target, or the order's price", "e", ACCOUNT, &[(Char('e'), NONE)]),
     keys("Account: reverse the position, or read OANDA's again", "r", ACCOUNT, &[(Char('r'), NONE)]),
@@ -369,10 +379,12 @@ pub const COMMANDS: &[Command] = &[
     keys("WhatsApp: back to the chats, or clear the search", "Esc", WHATSAPP, &[(KeyCode::Esc, NONE)]),
     keys("WhatsApp: back to the chat open", "Tab", WHATSAPP, &[(KeyCode::Tab, NONE)]),
     keys("WhatsApp: sign out, pressed twice", "Ctrl+O", WHATSAPP, &[(Char('o'), CTRL)]),
+    keys("Tape: buy or sell its symbol", "b", TAPE, &[(Char('b'), NONE)]),
     keys("Tape: another symbol", "Enter", TAPE, &[(Enter, NONE)]),
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),
     keys("Tape: connect again", "r", TAPE, &[(Char('r'), NONE)]),
+    keys("Order book: buy or sell its symbol", "b", BOOK, &[(Char('b'), NONE)]),
     keys("Order book: another symbol", "Enter", BOOK, &[(Enter, NONE)]),
     keys("Order book: pause it to read, or go on", "p", BOOK, &[(Char('p'), NONE)]),
     keys("Order book: chart its symbol", "c", BOOK, &[(Char('c'), NONE)]),
@@ -380,6 +392,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
     keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
     keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),
+    keys("Markets: buy or sell the one selected", "b", MARKETS, &[(Char('b'), NONE)]),
     keys("Markets: chart the one selected", "Enter", MARKETS, &[(Enter, NONE)]),
     keys("Markets: a list, a heat map of moves or a map", "v", MARKETS, &[(Char('v'), NONE)]),
     keys("Markets: the next or the previous kind", "] [", MARKETS, &[(Char(']'), NONE)]),
@@ -427,6 +440,7 @@ pub const COMMANDS: &[Command] = &[
     keys("News: open the story selected", "Enter", NEWS, &[(Enter, NONE)]),
     keys("News: the next tab or the previous", "] [", NEWS, &[(Char(']'), NONE)]),
     keys("News: search it", "/", NEWS, &[(Char('/'), NONE)]),
+    keys("Signals: buy or sell the one selected", "b", SIGNALS, &[(Char('b'), NONE)]),
     keys("Signals: chart the market selected", "Enter", SIGNALS, &[(Enter, NONE)]),
     keys("Signals: the next kind or the previous", "] [", SIGNALS, &[(Char(']'), NONE)]),
     keys("Signals: get the bars again", "r", SIGNALS, &[(Char('r'), NONE)]),

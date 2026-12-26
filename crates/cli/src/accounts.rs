@@ -5,10 +5,15 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Sender, SyncSender};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use quantika_broker::{Broker, Day, Dealer, Entry, Order, Standing, World};
+use quantika_broker::{Broker, Day, Dealer, Entry, Look, Order, Standing, World};
 use quantika_core::Ts;
+use quantika_run::prices::{self, Market, PACE};
+
+use crate::app::Event;
 
 pub struct Accounts {
     /// Where they're kept: in a test, its own.
@@ -19,7 +24,26 @@ pub struct Accounts {
     pub seen: Option<Seen>,
     /// Has them looked at again now, once something changed one.
     pub changed: Option<Sender<()>>,
+    /// The markets of the tickets on screen, by the symbols they're asked for with.
+    quotes: HashMap<String, Quoted>,
 }
+
+/// A market as a ticket sees it.
+#[derive(Default)]
+pub struct Quoted {
+    pub found: Option<Market>,
+    /// The price now, and those of the currencies that were asked for with it.
+    pub looks: Vec<(String, Look)>,
+    /// Why it can't be traded, or its price can't be had now.
+    pub why: Option<String>,
+    currencies: Vec<String>,
+    /// When it was last asked for, and whether that's still to be answered.
+    asked: Option<Instant>,
+    pending: bool,
+}
+
+/// How long a market that couldn't be asked about waits for the next try, or a shut one.
+const SLOW: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct Seen {
@@ -42,6 +66,12 @@ pub struct Held {
 
 type Entries = Arc<Vec<(i64, Entry)>>;
 
+/// A market, with the prices to trade it at.
+pub type Asked = (Market, Vec<(String, Look)>);
+
+/// What asking for one came to.
+pub type Answer = Result<Box<Asked>, String>;
+
 impl Held {
     pub fn name(&self) -> &str {
         &self.dealer.account.name
@@ -59,6 +89,45 @@ impl Accounts {
             name: String::new(),
             seen: None,
             changed: None,
+            quotes: HashMap::new(),
+        }
+    }
+
+    pub fn quoted(&self, symbol: &str) -> Option<&Quoted> {
+        self.quotes.get(symbol)
+    }
+
+    /// Asks for the market `symbol` if that's due, with what each of `currencies` is worth.
+    pub fn quote(&mut self, symbol: &str, currencies: Vec<String>, tx: &SyncSender<Event>) {
+        let had = self.quotes.entry(symbol.to_owned()).or_default();
+        let new = !currencies.iter().all(|one| had.currencies.contains(one));
+        let pace = match &had.found {
+            Some(found) if found.look.open && had.why.is_none() => PACE,
+            _ => SLOW,
+        };
+        let fresh = had.asked.is_some_and(|at| at.elapsed() < pace);
+        if had.pending || (fresh && !new) {
+            return;
+        }
+        (had.pending, had.asked, had.currencies) = (true, Some(Instant::now()), currencies);
+        let (known, currencies) = (had.found.clone(), had.currencies.clone());
+        let (symbol, tx) = (symbol.to_owned(), tx.clone());
+        thread::spawn(move || {
+            let currencies: Vec<&str> = currencies.iter().map(String::as_str).collect();
+            let answer = prices::quoted(&symbol, known.as_ref(), &currencies);
+            let _ = tx.send(Event::Quoted(symbol, answer.map(Box::new)));
+        });
+    }
+
+    pub fn on_quoted(&mut self, symbol: String, answer: Answer) {
+        let had = self.quotes.entry(symbol).or_default();
+        had.pending = false;
+        match answer {
+            Ok(found) => {
+                let (found, looks) = *found;
+                (had.found, had.looks, had.why) = (Some(found), looks, None);
+            }
+            Err(why) => had.why = Some(why),
         }
     }
 
@@ -114,7 +183,7 @@ pub fn look(broker: &Broker, missing: &[String], had: &mut HashMap<i64, Entries>
 /// SAP, and has an order that waits for a price and one for its market to open.
 #[cfg(test)]
 pub fn sample(dir: &std::path::Path) -> Seen {
-    use quantika_broker::{AccountKind, Look, offered};
+    use quantika_broker::{AccountKind, offered};
     use quantika_core::time::{DAY, HOUR, now};
     use quantika_core::{AssetClass, Money, Price, Qty, Side};
 

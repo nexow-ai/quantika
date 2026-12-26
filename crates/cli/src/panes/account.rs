@@ -6,7 +6,7 @@ use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
-    self as broker, AccountKind, CLOSE_OUT, Day, Entry, Ledger, Mark, Order, Product, Status, What,
+    self as broker, AccountKind, CLOSE_OUT, Day, Entry, Ledger, Order, Product, Status, What,
     World, amount_text, places, price_text, qty_text, rate_symbol,
 };
 use quantika_core::time::{DAY, civil_from_days, fmt_date, fmt_rfc3339, fmt_ts, now};
@@ -111,6 +111,7 @@ impl Account {
                 self.back = (self.back - 1).max(0);
                 self.list = List::default();
             }
+            KeyCode::Char('b') => return Cmd::Order,
             KeyCode::Char('m') => return Cmd::Accounts,
             KeyCode::Char('n') => return Cmd::OpenAccount,
             KeyCode::Char('$') => return ask_cash(held),
@@ -196,7 +197,7 @@ impl Account {
                 frame,
                 body,
                 match self.tab {
-                    POSITIONS => "Nothing held. In a terminal: quantika-cli buy AAPL 10",
+                    POSITIONS => "Nothing held. b buys something",
                     ORDERS => "No orders yet.",
                     FILLS => "Nothing bought or sold yet.",
                     _ => "Nothing moved this month.",
@@ -210,6 +211,13 @@ impl Account {
 impl View for Account {
     fn key(&self) -> &'static str {
         "account"
+    }
+
+    fn market(&self, shared: &Shared) -> Option<String> {
+        let (held, world) = (shared.accounts.current()).filter(|_| self.env.is_none())?;
+        let rows = self.rows(held);
+        let product = rows[self.list.selected(rows.len())?]?;
+        Some(world.products.get(&product)?.symbol.clone())
     }
 
     fn title(&self, shared: &Shared) -> String {
@@ -356,7 +364,7 @@ fn out_of(qty: Qty) -> Side {
 }
 
 /// `qty` with its sign, as a person reads it.
-fn qty_signed(qty: Qty) -> String {
+pub fn qty_signed(qty: Qty) -> String {
     let short = if qty < Qty::ZERO { "-" } else { "" };
     format!("{short}{}", qty_text(qty))
 }
@@ -599,7 +607,7 @@ fn csv(held: &Held, world: &World) -> String {
 // --- What it shows ---
 
 /// The color of a gain or a loss.
-fn color(amount: f64) -> Style {
+pub fn color(amount: f64) -> Style {
     match amount {
         _ if amount > 0.0 => Style::new().fg(RISE),
         _ if amount < 0.0 => Style::new().fg(FALL),
@@ -753,9 +761,9 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
     parts.into_iter().flat_map(|(_, lines)| lines).collect()
 }
 
-/// A mark's dot: whether its market trades now.
-fn dot(mark: Option<&Mark>) -> Span<'static> {
-    match mark.is_some_and(|mark| mark.look.open) {
+/// The dot of a market that trades now, or doesn't.
+pub fn dot(open: bool) -> Span<'static> {
+    match open {
         true => Span::styled("● ", Style::new().fg(RISE)),
         false => Span::styled("○ ", Style::new().fg(MUTED)),
     }
@@ -802,7 +810,7 @@ fn positions_table(held: &Held, world: &World) -> Table {
         let price = price_text(line.price, product.decimals);
         Some(vec![
             Cell::from(Line::from(vec![
-                dot(mark),
+                dot(mark.is_some_and(|mark| mark.look.open)),
                 product.title().into(),
                 Span::styled(format!("  {}", product.name), Style::new().fg(MUTED)),
             ])),

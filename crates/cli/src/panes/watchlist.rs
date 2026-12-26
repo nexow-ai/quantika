@@ -71,6 +71,7 @@ impl Watchlist {
             (KeyCode::Char('a'), _) => Cmd::AskWatch,
             (KeyCode::Char('d') | KeyCode::Delete, Some(symbol)) => Cmd::Unwatch(symbol),
             (KeyCode::Char('f'), Some(symbol)) => Cmd::Fetch(symbol, Interval::D1),
+            (KeyCode::Char('b'), Some(_)) => Cmd::Order,
             (KeyCode::Char('!'), Some(symbol)) => Cmd::AskAlert(Some(symbol)),
             (KeyCode::Char('r'), _) => Cmd::Refresh,
             (KeyCode::Left | KeyCode::Char('['), _) => Cmd::Timeframe(-1),
@@ -85,10 +86,16 @@ impl View for Watchlist {
         "watchlist"
     }
 
+    fn market(&self, shared: &Shared) -> Option<String> {
+        let at = self.selected(&lines(&shared.quotes))?;
+        Some(shared.quotes[at].symbol.clone())
+    }
+
     fn actions(&self) -> &'static [Action] {
         use KeyCode::{Char, Enter, Left, Right};
         &[
             ("↵ Chart", Enter),
+            ("b Buy or sell", Char('b')),
             ("a Add", Char('a')),
             ("d Remove", Char('d')),
             ("f Fetch", Char('f')),
