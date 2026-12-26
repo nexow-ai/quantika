@@ -2398,8 +2398,9 @@ impl App {
             None => return self.open_new(&saved, go),
         };
         if showing.is_none() {
-            // Another symbol keeps the chart's timeframe and the rest.
+            // Another symbol keeps the chart's timeframe and the rest, its link too.
             let mut now = self.panes[&id].view.saved(&self.shared);
+            now["link"] = json!(self.panes[&id].link);
             if let (Some(now), Some(new)) = (now.as_object_mut(), saved.as_object()) {
                 now.extend(new.clone());
             }
