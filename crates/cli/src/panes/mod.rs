@@ -610,6 +610,8 @@ pub struct Shared {
     pub browser: crate::browser::Browser,
     /// Where the mouse was last, in pixels, where the terminal says: the Quantika window.
     pub pointer: Option<(u32, u32)>,
+    /// Where a crosshair follows the pointer, as last drawn: a move there draws again.
+    pub crosshairs: Vec<ratatui::layout::Rect>,
     /// Where a popup covers the panes, as it was last drawn. A picture sent under it would
     /// cover it in the Quantika window, which marks a picture's every cell as it comes.
     pub covered: ratatui::layout::Rect,
@@ -654,6 +656,7 @@ impl Shared {
             trusted: false,
             browser: crate::browser::Browser::Off,
             pointer: None,
+            crosshairs: Vec::new(),
             covered: ratatui::layout::Rect::default(),
             kwami: std::rc::Weak::new(),
             from_socket: false,

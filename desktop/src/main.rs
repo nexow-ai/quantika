@@ -556,6 +556,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => win.mouse_moved(position, mods),
+            WindowEvent::CursorLeft { .. } => win.mouse_left(mods),
             WindowEvent::MouseWheel { delta, .. } => win.mouse_wheel(delta, mods),
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;

@@ -670,6 +670,9 @@ fn event_loop(
             if let Some(glass) = theme::panels() {
                 execute!(stdout(), Print(glass))?;
             }
+            if let Some(lines) = theme::lines() {
+                execute!(stdout(), Print(lines))?;
+            }
             execute!(stdout(), EndSynchronizedUpdate)?;
             // Again, all of it, when the draw asked.
             app.needs_draw = app.needs_clear;

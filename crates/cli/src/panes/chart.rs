@@ -20,7 +20,7 @@ use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
 use crate::chart::{self, Mark, Plot};
 use crate::media;
-use crate::theme::MUTED;
+use crate::theme::{self, MUTED};
 use crate::ui::{self, TabHits, tab_line};
 
 /// The fewest bars a chart zooms in to.
@@ -307,6 +307,22 @@ impl View for Chart {
         self.size = (bars.len(), columns);
         let shown = &bars[start..start + count];
         let (first, last) = (&shown[0], &shown[count - 1]);
+        // In the Quantika window, a crosshair follows the pointer over the picture, on the bar
+        // under it: drawn by the window, so a move draws the picture no more.
+        let cell = media::cell_size();
+        let cell = (u32::from(cell.0), u32::from(cell.1));
+        let corner = (u32::from(picture.x) * cell.0, u32::from(picture.y) * cell.1);
+        let pixels = (
+            u32::from(picture.width) * cell.0,
+            u32::from(picture.height) * cell.1,
+        );
+        shared.crosshairs.push(picture);
+        let pointer = (shared.pointer)
+            .filter(|_| shared.covered.is_empty())
+            .and_then(|(x, y)| Some((x.checked_sub(corner.0)?, y.checked_sub(corner.1)?)))
+            .filter(|&(x, y)| x < pixels.0 && y < pixels.1);
+        let step = pixels.0 as f32 / count as f32;
+        let hovered = pointer.map(|(x, _)| ((x as f32 / step) as usize).min(count - 1));
         let change = match first.open.0 {
             0 => 0.0,
             _ => (last.close.to_f64() / first.open.to_f64() - 1.0) * 100.0,
@@ -338,11 +354,12 @@ impl View for Chart {
         }
         frame.render_widget(Paragraph::new(Line::from(title)), heading);
 
-        // The bar under the cursor, else the newest.
+        // The bar under the pointer, else under the cursor, else the newest.
         let cursor = window
             .cursor
             .filter(|at| (start..start + count).contains(at));
-        let under = &bars[cursor.unwrap_or(start + count - 1)];
+        let read = hovered.map(|at| start + at).or(cursor);
+        let under = &bars[read.unwrap_or(start + count - 1)];
         let when = |bar: &Bar| match interval < Interval::D1 {
             true => fmt_ts(bar.ts),
             false => fmt_date(bar.ts),
@@ -371,7 +388,7 @@ impl View for Chart {
                 .collect()
         });
         if let (Some(period), Some(value)) = (lowpass, filtered.get(start + count - 1)) {
-            let value = cursor.map_or(*value, |at| filtered[at]);
+            let value = read.map_or(*value, |at| filtered[at]);
             values.push(Span::styled(format!("  LP{period} "), muted));
             values.push(Span::styled(price(value), Style::new().fg(chart::OVERLAY)));
         }
@@ -406,17 +423,50 @@ impl View for Chart {
         // ponytail: draws and sends the whole picture again on each change; keep a picture
         // of the bars and draw only the cursor over it if moving it gets slow.
         let render = |width, height| chart::render(&candles, width, height);
-        let pixels = (self.pictures).picture(frame, picture, (0, drawn), render);
+        (self.pictures).picture(frame, picture, (0, drawn), render);
         self.plot = Some((picture, start, count));
         let last = (last.close.to_f64(), ui::direction_color(change));
         draw_prices(frame, (picture, axis), (range, pixels.1), last, &price);
         for &level in &mine.levels {
             draw_price(frame, (picture, axis), (range, pixels.1), level, &price);
         }
+        // The crosshair, and its price and time on the axes.
+        let crossed = pointer.zip(hovered).map(|((_, y), at)| {
+            let middle = ((at as f32 + 0.5) * step) as u32;
+            theme::line(MUTED, [corner.0 + middle, corner.1, 1, pixels.1]);
+            theme::line(MUTED, [corner.0, corner.1 + y, pixels.0, 1]);
+            let prices = f64::from(chart::prices_height(pixels.1));
+            if f64::from(y) < prices {
+                let (low, high) = range;
+                let value = high - f64::from(y) / prices * (high - low);
+                draw_price(
+                    frame,
+                    (picture, axis),
+                    (range, pixels.1),
+                    (value, MUTED),
+                    &price,
+                );
+            }
+            let text = when(&bars[start + at]);
+            let wide = (text.len() as u16).min(picture.width);
+            let x = (picture.x + (middle / cell.0) as u16).saturating_sub(wide / 2);
+            (x.min(picture.right().saturating_sub(wide)), wide, text)
+        });
+        // The times along the bottom, but where the crosshair's is.
+        let clear = crossed
+            .as_ref()
+            .map_or(0..0, |&(x, wide, _)| x.saturating_sub(1)..x + wide + 1);
         let at = |column: usize| start + column * count / columns.max(1);
-        draw_times(frame, (times.x, times.y, picture.width), |column| {
+        draw_times(frame, (times.x, times.y, picture.width), clear, |column| {
             bars.get(at(column)).map(when)
         });
+        if let Some((x, wide, text)) = crossed {
+            let style = Style::new().fg(Color::Black).bg(MUTED);
+            frame.render_widget(
+                Paragraph::new(text).style(style),
+                Rect::new(x, times.y, wide, 1),
+            );
+        }
     }
 }
 
@@ -462,10 +512,11 @@ pub(super) fn draw_price(
 }
 
 /// What `when` says of the columns along a row, from its x, its y and its width, as far apart as
-/// they are wide.
+/// they are wide, but where one would reach into `clear`.
 pub(super) fn draw_times(
     frame: &mut Frame,
     (x, y, width): (u16, u16, u16),
+    clear: std::ops::Range<u16>,
     when: impl Fn(usize) -> Option<String>,
 ) {
     let mut column = 0;
@@ -474,8 +525,11 @@ pub(super) fn draw_times(
         if column + spacing > width {
             return;
         }
-        let text = Paragraph::new(text).style(Style::new().fg(MUTED));
-        frame.render_widget(text, Rect::new(x + column, y, spacing, 1));
+        let (from, to) = (x + column, x + column + text.len() as u16);
+        if !(from < clear.end && clear.start < to) {
+            let text = Paragraph::new(text).style(Style::new().fg(MUTED));
+            frame.render_widget(text, Rect::new(from, y, spacing, 1));
+        }
         column += spacing;
     }
 }

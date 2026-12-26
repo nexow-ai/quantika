@@ -662,6 +662,9 @@ pub struct App {
     /// Whether the Quantika window says where the mouse is in pixels, as it does when it sets
     /// [`media::PIXEL_MOUSE`] and is asked to.
     pixel_mouse: bool,
+    /// Whether the pointer was over a crosshair's area at its last move, which a move off it
+    /// must take away.
+    crossed: bool,
     /// How many times the Quantika window was asked to do something, to tell each ask from the
     /// last.
     window_asks: u32,
@@ -764,6 +767,7 @@ impl App {
             // Off in tests, so they act the same inside the Quantika window as outside it.
             in_window: !cfg!(test) && std::env::var_os("QUANTIKA_APP").is_some(),
             pixel_mouse: !cfg!(test) && std::env::var_os(media::PIXEL_MOUSE).is_some(),
+            crossed: false,
             window_asks: 0,
             agents_sent: [0; 4],
             window_pane: (std::env::var("QUANTIKA_PANE").ok()).and_then(|pane| pane.parse().ok()),
@@ -4465,6 +4469,13 @@ impl App {
     fn on_mouse(&mut self, mouse: MouseEvent) {
         if mouse.kind == MouseEventKind::Moved {
             self.hover_footer(mouse.column, mouse.row);
+            // A chart's crosshair follows the pointer in the Quantika window, and goes once it's
+            // off.
+            let at = Position::new(mouse.column, mouse.row);
+            let over =
+                self.pixel_mouse && (self.shared.crosshairs.iter()).any(|area| area.contains(at));
+            self.needs_draw |= over || self.crossed;
+            self.crossed = over;
         }
         if self.modal.is_some() {
             return self.on_modal_mouse(mouse);
@@ -4718,6 +4729,7 @@ impl App {
             .max_by_key(|(_, rect)| rect.width)
             .map(|&(id, _)| id);
         let project = self.project_name();
+        self.shared.crosshairs.clear();
         self.shared.covered = match self.modal {
             Some(_) => self.modal_area,
             None => Rect::default(),
@@ -4794,6 +4806,11 @@ impl App {
         let was = std::mem::replace(&mut self.modal_was, now);
         if media::pixels() && !was.is_empty() && was.intersection(now) != was {
             self.needs_clear = true;
+        }
+        // The window draws lines over everything: none crosses a popup, even on the frame it
+        // opens, before the panes know where it is.
+        if self.modal.is_some() {
+            theme::clear_lines();
         }
     }
 
@@ -5275,6 +5292,46 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.home);
         }
+    }
+
+    #[test]
+    fn the_window_s_pixel_mouse_lands_in_cells_and_a_crosshair_draws_where_it_goes() {
+        let mut rig = Rig::new("pixel-mouse");
+        // In pixels, as the Quantika window says once asked: the cell is its pixels' quotient,
+        // and the pixel stays for the panes that follow the pointer.
+        rig.app.pixel_mouse = true;
+        let (width, height) = media::cell_size();
+        let mouse = MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 12 * width + width - 1,
+            row: 3 * height + height - 1,
+            modifiers: KeyModifiers::NONE,
+        };
+        let cells = rig.app.in_cells(mouse);
+        assert_eq!((cells.column, cells.row), (12, 3));
+        let pixel = (u32::from(mouse.column), u32::from(mouse.row));
+        assert_eq!(rig.app.shared.pointer, Some(pixel));
+
+        // Over a crosshair's area each move draws again, and so does the first off it.
+        rig.app.shared.crosshairs = vec![Rect::new(10, 5, 20, 10)];
+        let moved = |rig: &mut Rig, column: u16| {
+            rig.app.needs_draw = false;
+            let (column, row) = (column * width, 8 * height);
+            let mouse = MouseEvent {
+                column,
+                row,
+                ..mouse
+            };
+            rig.app.handle(Event::Input(TermEvent::Mouse(mouse)));
+            rig.app.needs_draw
+        };
+        for (column, draws) in [(15, true), (16, true), (40, true), (41, false)] {
+            assert_eq!(moved(&mut rig, column), draws, "at {column}");
+        }
+        // Elsewhere cells come as cells, and no crosshair follows the mouse.
+        rig.app.pixel_mouse = false;
+        assert_eq!(rig.app.in_cells(mouse), mouse);
+        assert!(!moved(&mut rig, 15));
     }
 
     impl Rig {
