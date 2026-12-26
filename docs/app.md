@@ -361,9 +361,9 @@ A new project starts on the Trade desk: the watchlist, a chart over your account
 **Account** shows an account of virtual money, which trades every market at its real prices, with no
 commission and a broker's accounting. `Enter` opens your first, in a form that's all filled in: a
 name, one of 27 currencies, the cash it starts with, and its kind. A margin account borrows, sells
-short and trades futures, CFDs and currencies; a cash one pays in full, options too. Accounts belong to the
-computer, so every project shows the same ones, and they go on while Quantika is closed: on opening,
-they catch up with all that happened meanwhile.
+short and trades futures, CFDs and currencies; a cash one pays in full, options too. Accounts belong
+to the computer, so every project shows the same ones, and they go on while Quantika is closed: on
+opening, they catch up with all that happened meanwhile.
 
 Its head has what the account is worth, what it made today and in all, what the S&P 500 made over
 the same days with its dividends and in the account's currency, its cash in each currency, and its
@@ -396,9 +396,9 @@ to it, `quantika-cli app keys` included.
 so does `b` in a chart, the watchlist, Markets, Signals, Options, the tape, an order book and
 Account. `Tab` goes from field to field, and `←` and `→`, or a letter, change a choice:
 
-- **Side**, and **As**: a share, a coin, a future of the month that trades most, or a CFD, which needs
-  less margin than a share and doesn't expire as a future does. An option is one by its symbol, or
-  by its name: `AAPL 345C 2027-02-19`.
+- **Side**, and **As**: a share, a coin, a perpetual, a future of the month that trades most, or a
+  CFD, which needs less margin than a share and doesn't expire as a future does. An option is one by
+  its symbol, or by its name: `AAPL 345C 2027-02-19`.
 - **Type**: `market` fills at the price as you send it; `limit` waits for a better price and `stop`
   for a worse one; `stop limit` does one and then the other; `trailing stop` follows the best price
   at the distance you say. All but the first are good until you cancel them, or `today`, or a date.

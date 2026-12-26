@@ -39,6 +39,7 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 | Shares and funds | `share` | 50% |
 | | `cfd` | 20% |
 | Coins, at Yahoo, a crypto exchange or a DEX pool | `coin` | 50% |
+| Perpetuals at Binance, Hyperliquid and Deribit | `perpetual` | what the venue asks: 2% to 33%, and 5% at Binance |
 | Major currencies' pairs | `fx` | 3.33% |
 | Other pairs of the 27 currencies | `fx` | 5% |
 | Major indices | `cfd` | 5% |
@@ -55,7 +56,7 @@ every night. A pair with any other currency than the 27 is paid in full.
 
 Not everything on a chart can be bought. Economic figures, bond yields and indices of volatility such
 as the VIX are worked out, not traded, and India's exchanges forbid trading on their prices even with
-virtual money. Perpetuals and coins' options aren't here yet.
+virtual money. Coins' options aren't here yet.
 
 ## Futures
 
@@ -103,6 +104,24 @@ In the app, `b` on a contract of the Options pane fills in its order.
 - **Nobody is exercised early,** where a real one can be, most often before a dividend.
 - `SPX`, `NDX`, `RUT`, `DJX` and `VIX` contracts trade until the day before theirs, and `SPXW`,
   `NDXP` and `RUTW` until their own.
+
+## Perpetuals
+
+```sh
+quantika-cli buy binance-usdm:BTCUSDT 0.1 --sl 3%
+quantika-cli sell hyperliquid:xyz:TSLA 1000 USDC    # Tesla, at any hour
+quantika-cli buy deribit:ETH-PERPETUAL risk 1% --sl 5%
+```
+
+- **It's a contract that never expires,** on a coin or, at some venues, on a share or a commodity. It
+  costs nothing to open but its margin, and pays what its price changes by once you close it.
+- **Funding** keeps its price near that of what it's on. Every hour, or every eight for most of
+  Binance's, those who hold it pay each other a part of its value: longs pay shorts while it trades
+  higher, and shorts pay longs while it trades lower. The order shows what was last paid, and yours
+  is in the statement at the rates the venue published. It takes the place of interest.
+- **Its price is the venue's mark,** the one it closes positions by, and it's live.
+- **It's paid in the venue's coin,** USDT or USDC, which your account holds at its own price. Deribit
+  pays bitcoin's and ether's in the coin itself: here they count in dollars.
 
 ## Orders
 
@@ -170,6 +189,9 @@ yes is for virtual money only: real money [asks every time](./live.md).
   one. Those that a real exchange settles at the next morning's opening can differ by more.
 - A share's split closes the options on it at their last price. An exchange would change them.
 - Selling options, a jump in volatility isn't in the margin until it's in their prices.
+- Binance's margin on a perpetual is a new account's, 20 to 1, whatever the coin, and venues ask more
+  of large positions, which isn't counted.
+- Coins' futures with a date, as Binance's and Deribit's of March, can't be traded yet.
 - Futures' margins are a part of their value, from one day. Exchanges set an amount for each contract
   and raise it in rough markets.
 - A share that's no longer listed can't be sold. Ending the account, or starting it again, is the way
