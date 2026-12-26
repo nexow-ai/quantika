@@ -4,6 +4,14 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.47.1](https://github.com/nexow-ai/quantika/compare/v0.47.0...v0.47.1) (2026-12-26)
+
+### Bug Fixes
+
+* **data:** find what Binance's options were settled at ([f88d127](https://github.com/nexow-ai/quantika/commit/f88d127ba44cb55601b9a5868fb47a294b0bb60c))
+* **data:** settle what ended while nobody looked for days ([bdaf490](https://github.com/nexow-ai/quantika/commit/bdaf4908c95eb414af44e7cfe456e0e22e2f95d7))
+* **run:** don't ask for the price of an option that's over ([1412d73](https://github.com/nexow-ai/quantika/commit/1412d73095525dc11c6cdeba7bde04b14c39d099))
+
 ## [0.47.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.47.0...v0.47.1-dev.1) (2026-12-26)
 
 ### Bug Fixes
