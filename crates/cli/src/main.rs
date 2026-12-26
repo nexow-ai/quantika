@@ -31,6 +31,7 @@ mod projects;
 mod session;
 mod shell;
 mod skills;
+mod soul;
 mod surface;
 mod term;
 mod theme;

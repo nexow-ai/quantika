@@ -38,6 +38,8 @@ pub struct Settings {
     pub voice: Option<String>,
     /// How it speaks and listens: what's changed of the Voice tab's settings.
     pub speech: Map<String, Value>,
+    /// Who it is and what it thinks with: what's changed of the Soul tab's settings.
+    pub soul: Map<String, Value>,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             looks: Map::new(),
             scene: Map::new(),
             speech: Map::new(),
+            soul: Map::new(),
             voice: None,
         }
     }
@@ -134,6 +137,7 @@ fn read(file: &Path) -> Settings {
     }
     settings.voice = word("voice").map(str::to_owned);
     settings.speech = kept["speech"].as_object().cloned().unwrap_or_default();
+    settings.soul = kept["soul"].as_object().cloned().unwrap_or_default();
     settings
 }
 
@@ -148,7 +152,7 @@ fn write(file: &Path, settings: &Settings) -> Result<(), String> {
     }
     let kept = json!({
         "avatar": settings.avatar, "looks": settings.looks, "scene": settings.scene,
-        "voice": settings.voice, "speech": settings.speech,
+        "voice": settings.voice, "speech": settings.speech, "soul": settings.soul,
     });
     fs::write(file, kept.to_string()).map_err(wrong)
 }
@@ -259,6 +263,10 @@ impl Schema {
                 Tab {
                     title: "Voice".into(),
                     sections: controls::sections(&crate::voice::tab()),
+                },
+                Tab {
+                    title: "Soul".into(),
+                    sections: controls::sections(&crate::soul::tab()),
                 },
             ];
             (id, tabs)
@@ -687,7 +695,7 @@ mod tests {
             blob.iter()
                 .map(|tab| tab.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Avatar", "Audio", "Scene", "Mouse", "Voice"]
+            ["Avatar", "Audio", "Scene", "Mouse", "Voice", "Soul"]
         );
         let titles: Vec<_> = blob[0].sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Look", "Skin"]);

@@ -1,7 +1,8 @@
 //! Kwami: its blob, the conversation, and a line to write to it. A project's Kwami panes share
 //! one Kwami, which ends with the last of them.
 
-use std::path::Path;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,6 +25,7 @@ use crate::face::{self, Face, Schema, Settings};
 use crate::kwami::{self, Said};
 use crate::media;
 use crate::modal::LineInput;
+use crate::soul;
 use crate::surface::Ticker;
 use crate::theme::{self, MUTED, NOTE, RISE};
 use crate::voice::{self, Listed, PERSONAS, Sample, Speech, VOICE, VOICES};
@@ -67,6 +69,8 @@ pub struct Kwami {
     search: String,
     account: Option<Arc<Mutex<Option<Account>>>>,
     sample: Option<Sample>,
+    /// What the controls did, for the footer to say.
+    said: Option<String>,
     blob: Blob,
     /// Where its face is drawn, the last press on it, and a click's act waiting to see whether
     /// another click makes it a double one.
@@ -115,6 +119,7 @@ impl Kwami {
             search: String::new(),
             account: None,
             sample: None,
+            said: None,
             blob: Blob::default(),
             stage: Rect::default(),
             press: None,
@@ -176,8 +181,8 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// The conversation as lines `width` wide: what each says, under their name.
-fn lines(said: &[Said], width: usize) -> Vec<Line<'static>> {
+/// The conversation as lines `width` wide: what each says, under their name, Kwami's its soul's.
+fn lines(said: &[Said], name: &str, width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut last = None;
     for said in said {
@@ -188,10 +193,10 @@ fn lines(said: &[Said], width: usize) -> Vec<Line<'static>> {
             }
             let (name, color) = match you {
                 true => ("You", theme::accent()),
-                false => ("Kwami", PINK),
+                false => (name, PINK),
             };
             lines.push(Line::styled(
-                name,
+                name.to_owned(),
                 Style::new().fg(color).add_modifier(Modifier::BOLD),
             ));
             last = Some(you);
@@ -275,6 +280,7 @@ impl Kwami {
                 .filter(|(key, _)| key.ends_with("Linked")),
         );
         values.extend(Speech::of(&self.settings.speech).values().clone());
+        values.extend(soul::of(&self.settings.soul));
         values.insert("voice".into(), json!(self.voice()));
         if let Some(voice) = self.voices(true).into_iter().find(|v| v.id == self.voice()) {
             values.insert("voiceLabel".into(), json!(voice.name));
@@ -320,6 +326,12 @@ impl Kwami {
                             self.settings.voice = value.as_str().map(str::to_owned);
                             self.keep();
                         }
+                        "soul" => self.become_soul(value.as_str().unwrap_or("kwami")),
+                        "importSoul" => self.import_soul(value.as_str().unwrap_or_default()),
+                        own if soul::is_soul(own) => {
+                            self.settings.soul.insert(key.clone(), value);
+                            self.keep();
+                        }
                         speech if voice::is_speech(speech) => {
                             // A character starts with its own voice, and lists its own.
                             let persona = (PERSONAS.iter()).find(|(id, ..)| value == *id);
@@ -348,6 +360,13 @@ impl Kwami {
                 self.settings.reset();
                 self.shown();
             }
+            Asked::Do(what) if what == "resetSoul" => self.become_soul("kwami"),
+            Asked::Do(what) if what == "exportSoul" => {
+                self.said = Some(match export_soul(&self.settings.soul) {
+                    Ok(file) => format!("Kwami's soul is in {}", file.display()),
+                    Err(why) => format!("Couldn't export the soul: {why}"),
+                });
+            }
             Asked::Do(reset) if reset == "resetScene" => {
                 self.settings.scene.clear();
                 self.shown();
@@ -356,6 +375,51 @@ impl Kwami {
             Asked::Close => self.controls = None,
             Asked::Do(_) | Asked::Nothing => {}
         }
+    }
+
+    /// Takes preset `id`'s soul, keeping the brain it thinks with.
+    fn become_soul(&mut self, id: &str) {
+        let Some(soul) = soul::preset(id) else {
+            return;
+        };
+        let brain = ["brain", "effortSpoken", "effortTyped"];
+        self.settings
+            .soul
+            .retain(|key, _| brain.contains(&key.as_str()));
+        let name = soul["name"].as_str().unwrap_or("Kwami").to_owned();
+        self.settings.soul.extend(soul);
+        self.keep();
+        self.said = Some(format!(
+            "Kwami's soul is {name}'s now, from its next answer."
+        ));
+    }
+
+    /// Takes the soul in file `path`, keeping the brain it thinks with.
+    fn import_soul(&mut self, path: &str) {
+        let path = path.trim();
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME")
+                .map_or(PathBuf::from(path), |home| Path::new(&home).join(rest)),
+            None => PathBuf::from(path),
+        };
+        let read = std::fs::read_to_string(&path).map_err(|err| err.to_string());
+        let soul = read.and_then(|text| {
+            let file: Value =
+                serde_json::from_str(&text).map_err(|_| "it isn't JSON".to_owned())?;
+            soul::imported(&file)
+        });
+        self.said = Some(match soul {
+            Ok(soul) => {
+                let brain = ["brain", "effortSpoken", "effortTyped"];
+                self.settings
+                    .soul
+                    .retain(|key, _| brain.contains(&key.as_str()));
+                self.settings.soul.extend(soul);
+                self.keep();
+                format!("Kwami's soul comes from {} now.", path.display())
+            }
+            Err(why) => format!("Couldn't import {}: {why}", path.display()),
+        });
     }
 
     /// Opens a listed setting's list at what it's set to: the voices asking ElevenLabs for the
@@ -472,7 +536,8 @@ impl Kwami {
         };
         match key {
             // Heard with Space, never as the cursor passes.
-            "voice" => {}
+            // Heard with Space, never as the cursor passes; a soul is heard in its answers.
+            "voice" | "soul" => {}
             "template" => face.show(json!({
                 "avatar": self.settings.avatar, "template": value, "edits": {},
                 "scene": self.settings.scene,
@@ -585,6 +650,7 @@ impl Kwami {
                     "image" => "Pictures",
                     "video" => "Videos",
                     "hdri" => "HDRIs",
+                    "soul" => "Souls",
                     _ => "Choices",
                 };
                 lines.push(Line::styled(title, Style::new().fg(PINK).bold()));
@@ -740,6 +806,10 @@ impl Kwami {
                             choice.label
                         )
                     }
+                    "soul" => {
+                        self.become_soul(&choice.value);
+                        return Cmd::Say(self.said.take().unwrap_or_default());
+                    }
                     // Already tried on, which keeps it.
                     _ => format!("{} now.", choice.label),
                 };
@@ -757,6 +827,38 @@ impl Kwami {
         self.picking = Some(Picking::Choice(to));
         Cmd::None
     }
+}
+
+/// Writes `kept`'s soul, without the brain, to a file of its own in Kwami's folder, and says where.
+fn export_soul(kept: &Map<String, Value>) -> Result<PathBuf, String> {
+    let mut soul = soul::of(kept);
+    soul.retain(|key, _| !matches!(key.as_str(), "brain" | "effortSpoken" | "effortTyped"));
+    let name = soul.get("name").and_then(Value::as_str).unwrap_or_default();
+    let name: String = (name.chars())
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let name = name.trim_matches('-');
+    let dir = crate::session::config_path()
+        .with_file_name("kwami")
+        .join("souls");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|err| err.to_string())?;
+    let file = dir.join(format!(
+        "{}.soul.json",
+        if name.is_empty() { "soul" } else { name }
+    ));
+    let text = serde_json::to_string_pretty(&soul).map_err(|err| err.to_string())?;
+    std::fs::write(&file, text).map_err(|err| err.to_string())?;
+    Ok(file)
 }
 
 /// `room` of `lines`, with line `at` in sight.
@@ -954,7 +1056,9 @@ impl View for Kwami {
             }
             // The newest just over where it's written.
             (None, false) => {
-                let mut lines = lines(&said, width);
+                let soul = soul::of(&self.settings.soul);
+                let name = soul["name"].as_str().filter(|name| !name.trim().is_empty());
+                let mut lines = lines(&said, name.unwrap_or("Kwami"), width);
                 if waiting {
                     lines.push(Line::styled("  …", Style::new().fg(MUTED)));
                 }
@@ -1025,7 +1129,7 @@ impl View for Kwami {
                 _ => Asked::Nothing,
             };
             self.asked(asked);
-            return Cmd::None;
+            return self.said.take().map_or(Cmd::None, Cmd::Say);
         }
         match key.code {
             KeyCode::F(2) => {
