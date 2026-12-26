@@ -704,7 +704,9 @@ pub fn format_price(price: f64, decimals: usize) -> String {
         }
         grouped.push(digit);
     }
-    let sign = if price < 0.0 { "-" } else { "" };
+    // What's nothing at these decimals isn't below it.
+    let nothing = text.bytes().all(|byte| matches!(byte, b'0' | b'.'));
+    let sign = if price < 0.0 && !nothing { "-" } else { "" };
     match fraction {
         "" => format!("{sign}{grouped}"),
         _ => format!("{sign}{grouped}.{fraction}"),
@@ -1566,6 +1568,7 @@ mod tests {
         assert_eq!(format_price(1234567.8, 2), "1,234,567.80");
         assert_eq!(format_price(999.0, 0), "999");
         assert_eq!(format_price(-1234.5, 1), "-1,234.5");
+        assert_eq!(format_price(-0.004, 2), "0.00");
     }
 
     fn chart(adjclose: Value) -> Value {
