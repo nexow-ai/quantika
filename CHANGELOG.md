@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.45.0](https://github.com/nexow-ai/quantika/compare/v0.44.0...v0.45.0) (2026-12-26)
+
+### Features
+
+* **cli:** keys for Kwami's other voices: Cartesia, Deepgram, OpenAI and Gemini ([ac1dc17](https://github.com/nexow-ai/quantika/commit/ac1dc176a961d8e576145e0123364ad2c310a33a))
+* **kwami:** it speaks with Cartesia, Deepgram, OpenAI or Gemini, and hears with Deepgram ([a0ca618](https://github.com/nexow-ai/quantika/commit/a0ca61875d47e4345e58c4733f11f3f90de2936d))
+
+### Chores
+
+* merge main into dev ([9ce3720](https://github.com/nexow-ai/quantika/commit/9ce372060dd9891e37101faa0254728d13480dc4))
+
 ## [0.45.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.44.0...v0.45.0-dev.1) (2026-12-26)
 
 ### Features
