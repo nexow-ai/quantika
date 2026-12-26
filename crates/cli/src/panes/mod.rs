@@ -5,6 +5,7 @@
 mod account;
 mod alerts;
 mod bars;
+mod book;
 mod browser;
 mod calendar;
 mod chart;
@@ -12,6 +13,7 @@ mod correlation;
 mod country;
 mod data;
 mod economy;
+mod feed;
 mod globe;
 mod job;
 mod kwami;
@@ -33,6 +35,7 @@ mod surface;
 mod sweep;
 mod system;
 mod tape;
+mod ticket;
 mod watchlist;
 mod whatsapp;
 mod widget;
@@ -57,13 +60,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
 use serde_json::{Value, json};
 
+use crate::accounts::Accounts;
 use crate::app::Event;
+use crate::modal::Trades;
 use crate::oanda::{self, Act};
 use crate::term::{self, Terminals};
 use crate::theme::{self, MUTED};
 use crate::ui::{self, Column, TabHits, action_row};
 use crate::usage::Usage;
 
+pub use account::{Account, ask_cash};
 pub use bars::TIMEFRAMES;
 pub use chart::Chart;
 pub use live::LiveRun;
@@ -190,6 +196,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(Tape::open(saved))),
     },
     Kind {
+        key: "book",
+        name: "Order Book",
+        about: "A symbol's live bids, asks and trades",
+        icon: r#"<path d="M3 4h7M3 7.500h11M3 11h16"/><path d="M3 14h17M3 17.500h12M3 21h6"/>"#,
+        glyph: "▤",
+        open: |_, saved| Ok(Box::new(Tape::book(saved))),
+    },
+    Kind {
         key: "correlation",
         name: "Correlation",
         about: "How the watchlist moves together",
@@ -272,10 +286,18 @@ pub const KINDS: &[Kind] = &[
     Kind {
         key: "account",
         name: "Account",
-        about: "An OANDA account's positions and orders",
+        about: "Your positions, orders and statement",
         icon: r#"<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M15 14.5h3"/>"#,
         glyph: "$",
-        open: |_, saved| Ok(Box::new(account::Account::open(saved))),
+        open: |_, saved| Ok(Box::new(Account::open(saved))),
+    },
+    Kind {
+        key: "ticket",
+        name: "Order",
+        about: "Buy or sell any market, with a stop and a target",
+        icon: r#"<path d="M4 3h12l4 4v14H4z"/><path d="M8 9h5M8 13h8M8 17h4"/><path d="M17 14.500v5M14.500 17h5"/>"#,
+        glyph: "±",
+        open: |_, saved| Ok(Box::new(ticket::Ticket::open(saved))),
     },
     Kind {
         key: "portfolio",
@@ -418,6 +440,12 @@ pub trait View: Any {
         self.saved(shared)
     }
 
+    /// The market selected in it, which `b` and F2 trade.
+    fn market(&self, shared: &Shared) -> Option<String> {
+        let symbol = self.saved(shared)["symbol"].as_str()?.to_owned();
+        Some(symbol).filter(|symbol| !symbol.is_empty())
+    }
+
     /// Lets go of what only it uses. Returns what reopens it.
     fn close(&mut self, shared: &mut Shared) -> Value {
         self.saved(shared)
@@ -428,6 +456,9 @@ pub trait View: Any {
         true
     }
 }
+
+/// A command and its arguments: `buy`, `AAPL`, `25`.
+pub type Words = Vec<String>;
 
 /// What a key or click in a pane asks of the app.
 pub enum Cmd {
@@ -488,6 +519,17 @@ pub enum Cmd {
     Account(Env),
     /// Close or cancel something on an OANDA account, once asked.
     OandaAct(Env, Act),
+    /// Run these commands on the accounts of virtual money, then say this, if anything, or else
+    /// what the last of them said.
+    Trade(String, Vec<Words>),
+    /// The same, for what they answer to this question: typed, over this, or with none a yes.
+    AskTrade(String, Option<String>, Trades),
+    /// Open an account, by its form.
+    OpenAccount,
+    /// Pick another account, or do something to the one the app shows.
+    Accounts,
+    /// Fill in an order for the pane's market.
+    Order,
     /// Run this in the pane.
     Run(term::Kind),
     /// The actions that didn't fit their row.
@@ -534,6 +576,8 @@ pub struct Shared {
     pub live: LiveRun,
     /// The OANDA accounts, practice's and live's.
     pub oanda: [oanda::View; 2],
+    /// The accounts of virtual money.
+    pub accounts: Accounts,
     pub terms: Terminals,
     /// What the data home holds, and what the machine and Quantika use.
     pub stats: Vec<String>,
@@ -549,12 +593,20 @@ pub struct Shared {
     pub covered: ratatui::layout::Rect,
     /// The project's Kwami, while a pane shows it.
     pub kwami: std::rc::Weak<crate::kwami::Kwami>,
+    /// Whether what's done now was asked through the socket, not by the user's own keys.
+    pub from_socket: bool,
+    /// Each symbol's live feed, while a pane has it.
+    feeds: HashMap<String, std::sync::Weak<feed::Feed>>,
 }
 
 impl Shared {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> Shared {
         Shared {
             terms: Terminals::new(root.clone(), tx.clone()),
+            accounts: Accounts::new(match cfg!(test) {
+                true => root.join("accounts"),
+                false => quantika_run::prices::folder(),
+            }),
             root,
             config: crate::session::config_path(),
             quantika: match cfg!(test) {
@@ -582,6 +634,8 @@ impl Shared {
             pointer: None,
             covered: ratatui::layout::Rect::default(),
             kwami: std::rc::Weak::new(),
+            from_socket: false,
+            feeds: HashMap::new(),
         }
     }
 
@@ -628,7 +682,8 @@ fn blank(shared: &Shared, mut saved: Value) -> Value {
     let spec = || newest.map_or(SAMPLE.to_owned(), |run| run.spec.clone());
     match saved["pane"].as_str().unwrap_or_default() {
         "chart" if none(&saved, "symbol") => saved["symbol"] = json!("^GSPC"),
-        "tape" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
+        "ticket" if none(&saved, "symbol") => saved["symbol"] = json!("AAPL"),
+        "tape" | "book" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
         "backtest" if none(&saved, "run") => saved["run"] = json!(newest.map(|run| run.id)),
         "replay" if none(&saved, "run") && none(&saved, "symbol") => {
             saved["run"] = json!(newest.map(|run| run.id));

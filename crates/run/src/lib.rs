@@ -2,11 +2,13 @@
 //! Quantika's or a project's own. `quantika-cli` runs them, and so does the program a project's
 //! strategies are built into: see [`project`].
 
+pub mod account;
 pub mod commands;
 pub mod country;
 pub mod library;
 pub mod listings;
 pub mod live;
+pub mod prices;
 pub mod project;
 pub mod tape;
 pub mod world;

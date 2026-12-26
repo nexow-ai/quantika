@@ -410,9 +410,9 @@ const TOUCHES: &[(&str, &str, &[&str])] = &[
 ];
 
 /// The countries that pay in euros.
-const EURO: [&str; 20] = [
-    "AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT", "LT", "LU", "LV", "MT",
-    "NL", "PT", "SI", "SK",
+const EURO: [&str; 21] = [
+    "AT", "BE", "BG", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT", "LT", "LU", "LV",
+    "MT", "NL", "PT", "SI", "SK",
 ];
 
 /// What `event` touches, and why: by its place, its country, and the country's own index and

@@ -4,10 +4,12 @@
 use std::fs;
 use std::path::Path;
 
+use quantika_broker::Ledger;
 use quantika_data::yahoo::format_price;
 use quantika_exec::portfolio::{self, Holding, Holdings, VENUES};
 use serde_json::{Value, json};
 
+use crate::accounts::{Held, Seen};
 use crate::keys;
 
 pub const USAGE: &str = "portfolio [--live] [--json]
@@ -126,6 +128,40 @@ pub fn parse(text: &str) -> Result<Read, String> {
         })
         .collect();
     Ok(read)
+}
+
+/// What the accounts of virtual money hold, each as if it were a venue's.
+pub fn owned(seen: &Seen) -> Read {
+    let account = |held: &Held| {
+        let own = held.currency();
+        let cash = held.dealer.book.of(Ledger::Cash);
+        let cash = cash
+            .filter(|(_, _, amount)| !amount.is_zero())
+            .map(|(_, currency, amount)| Holding {
+                name: "Cash".to_owned(),
+                qty: amount.to_f64(),
+                value: Some(amount.to_f64()),
+                gain: None,
+                currency: currency.to_owned(),
+            });
+        let positions = held.stands.lines.iter().filter_map(|line| {
+            let product = seen.world.products.get(&line.product)?;
+            Some(Holding {
+                name: product.title(),
+                qty: line.qty.to_f64(),
+                value: Some(line.value.to_f64()),
+                gain: Some(line.result.to_f64()),
+                currency: own.to_owned(),
+            })
+        });
+        let holdings = Holdings {
+            rows: cash.chain(positions).collect(),
+            totals: vec![(own.to_owned(), held.stands.equity.to_f64())],
+            note: None,
+        };
+        (format!("{}, virtual money", held.name()), Ok(holdings))
+    };
+    seen.held.iter().map(account).collect()
 }
 
 /// What all the accounts read are worth, by currency, in the order they come.

@@ -13,7 +13,7 @@ use rusqlite::{
     Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
 };
 
-use crate::{Book, CURRENCIES, Entry, Look, Mark, Marks, Order, Posting, Product, Result};
+use crate::{Book, Entry, Look, Mark, Marks, Order, Posting, Product, Result};
 
 named! {
     /// What an account may do.
@@ -36,6 +36,8 @@ pub struct Account {
     pub opened: Ts,
     /// The last midnight that its interest was posted for.
     pub night: Ts,
+    /// Whether its owner let commands and agents trade it.
+    pub agents: bool,
     /// When it was closed for good, by its owner or with nothing left in it.
     pub ended: Option<Ts>,
 }
@@ -59,6 +61,7 @@ CREATE TABLE accounts (
     kind TEXT NOT NULL,
     opened_at INTEGER NOT NULL,
     night INTEGER NOT NULL,
+    agents INTEGER NOT NULL DEFAULT 0,
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX accounts_open ON accounts (name COLLATE NOCASE) WHERE ended_at IS NULL;
@@ -68,6 +71,7 @@ CREATE TABLE products (
     kind TEXT NOT NULL,
     currency TEXT NOT NULL,
     margin INTEGER NOT NULL,
+    decimals INTEGER NOT NULL,
     name TEXT NOT NULL,
     UNIQUE (symbol, kind)
 );
@@ -155,11 +159,14 @@ impl Store {
         store.write(|store| {
             let conn = &store.conn;
             let made: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            if made == 0 {
-                conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", 1)?;
+            match made {
+                0 => {
+                    conn.execute_batch(SCHEMA)?;
+                    Ok(conn.pragma_update(None, "user_version", 1)?)
+                }
+                1 => Ok(()),
+                _ => Err("A newer Quantika keeps these accounts: update this one".into()),
             }
-            Ok(())
         })?;
         Ok(store)
     }
@@ -184,6 +191,16 @@ impl Store {
         act(self)
     }
 
+    /// Why no account called `name` can be opened in `currency` with `cash`, if none can.
+    pub fn can_open(&self, name: &str, currency: &str, cash: Money) -> Result<()> {
+        crate::can_open(name, currency, cash)?;
+        let name = name.trim();
+        match self.account(name)? {
+            Some(_) => Err(format!("there's an account called {name} already").into()),
+            None => Ok(()),
+        }
+    }
+
     /// Opens an account called `name` with `cash` in it.
     pub fn open_account(
         &self,
@@ -194,19 +211,8 @@ impl Store {
         now: Ts,
     ) -> Result<Account> {
         let name = name.trim();
-        if name.is_empty() {
-            return Err("an account needs a name".into());
-        }
-        if !CURRENCIES.contains(&currency) {
-            return Err(format!("no accounts in {currency}: {}", CURRENCIES.join(", ")).into());
-        }
-        if cash <= Money::ZERO {
-            return Err("an account opens with some money in it".into());
-        }
         self.write(|store| {
-            if store.account(name)?.is_some() {
-                return Err(format!("there's an account called {name} already").into());
-            }
+            store.can_open(name, currency, cash)?;
             let night = now.div_euclid(DAY) * DAY;
             let random = RandomState::new().build_hasher().finish();
             let number = format!("QK-{:04}-{:04}", random % 10_000, random / 10_000 % 10_000);
@@ -223,6 +229,7 @@ impl Store {
                 kind,
                 opened: now,
                 night,
+                agents: false,
                 ended: None,
             };
             let deposit = Entry::deposit(now, currency, cash);
@@ -244,8 +251,8 @@ impl Store {
 
     fn accounts_where(&self, filter: &str, given: &str) -> Result<Vec<Account>> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT id, number, name, currency, kind, opened_at, night, ended_at, ?1 FROM accounts
-             WHERE {filter}"
+            "SELECT id, number, name, currency, kind, opened_at, night, agents, ended_at, ?1
+             FROM accounts WHERE {filter}"
         ))?;
         let rows = statement.query_map([given], |row| {
             Ok(Account {
@@ -256,10 +263,18 @@ impl Store {
                 kind: row.get(4)?,
                 opened: row.get(5)?,
                 night: row.get(6)?,
-                ended: row.get(7)?,
+                agents: row.get(7)?,
+                ended: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Lets commands and agents trade `account`, or no longer.
+    pub(crate) fn let_agents(&self, account: i64, may: bool) -> Result<()> {
+        let sql = "UPDATE accounts SET agents = ?2 WHERE id = ?1";
+        self.conn.execute(sql, params![account, may])?;
+        Ok(())
     }
 
     /// Ends `account` for good: it can be read, and that's all.
@@ -274,15 +289,16 @@ impl Store {
     /// Notes `product`, or what's new of the one with its symbol and kind. Returns its id.
     pub fn put_product(&self, product: &Product) -> Result<i64> {
         Ok(self.conn.query_row(
-            "INSERT INTO products (symbol, kind, currency, margin, name)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT (symbol, kind) DO UPDATE SET margin = ?4, name = ?5
+            "INSERT INTO products (symbol, kind, currency, margin, decimals, name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (symbol, kind) DO UPDATE SET margin = ?4, decimals = ?5, name = ?6
              RETURNING id",
             params![
                 product.symbol,
                 product.kind,
                 product.currency,
                 product.margin,
+                product.decimals as i64,
                 product.name
             ],
             |row| row.get(0),
@@ -291,8 +307,9 @@ impl Store {
 
     /// Every product an account ever held or ordered, by its id.
     pub fn products(&self) -> Result<HashMap<i64, Product>> {
-        let mut statement = (self.conn)
-            .prepare_cached("SELECT id, symbol, kind, currency, margin, name FROM products")?;
+        let mut statement = (self.conn).prepare_cached(
+            "SELECT id, symbol, kind, currency, margin, decimals, name FROM products",
+        )?;
         let rows = statement.query_map([], |row| {
             Ok(Product {
                 id: row.get(0)?,
@@ -300,7 +317,8 @@ impl Store {
                 kind: row.get(2)?,
                 currency: row.get(3)?,
                 margin: row.get(4)?,
-                name: row.get(5)?,
+                decimals: row.get::<_, i64>(5)? as usize,
+                name: row.get(6)?,
             })
         })?;
         (rows.map(|product| product.map(|product| (product.id, product))))

@@ -13,6 +13,8 @@
 
 use std::error::Error;
 
+use quantika_core::Money;
+
 /// An enum whose variants the database and the commands know by name.
 macro_rules! named {
     ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $variant:ident = $text:literal,)+ }) => {
@@ -57,24 +59,51 @@ mod prices;
 mod product;
 mod store;
 
-pub use book::{Book, Entry, Ledger, Position, Posting, What, places};
+pub use book::{Book, Entry, Ledger, Position, Posting, What};
+pub use book::{amount_text, places, price_text, qty_text};
 pub use broker::Broker;
 pub use dealer::{Dealer, Event, World};
 pub use margin::{CLOSE_OUT, Line, Standing, Worst, night, standing};
 pub use orders::{Order, Status};
-pub use prices::{Look, Mark, Marks, rate_symbol};
+pub use prices::{Look, Mark, Marks, is_dollar_coin, rate_symbol};
 pub use product::{Kind, Product, offered};
 pub use store::{Account, AccountKind, Day, Store};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-/// The currencies an account can be in: those whose central bank's rate is known, the most
-/// traded first.
-pub const CURRENCIES: [&str; 28] = [
-    "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY", "HKD", "SGD", "SEK", "NOK",
-    "DKK", "PLN", "CZK", "HUF", "RON", "TRY", "ILS", "ZAR", "MXN", "BRL", "CLP", "INR", "KRW",
-    "THB", "IDR",
+/// The currencies an account can be in: those whose central bank sets a rate, as Singapore's
+/// doesn't, the most traded first. Their first two letters are the country's.
+pub const CURRENCIES: [&str; 27] = [
+    "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY", "HKD", "SEK", "NOK", "DKK",
+    "PLN", "CZK", "HUF", "RON", "TRY", "ILS", "ZAR", "MXN", "BRL", "CLP", "INR", "KRW", "THB",
+    "IDR",
 ];
+
+/// Why no account can be called `name`, or opened in `currency` with `cash`, if none can.
+pub fn can_open(name: &str, currency: &str, cash: Money) -> Result<()> {
+    if name.trim().is_empty() {
+        return Err("an account needs a name".into());
+    }
+    if !CURRENCIES.contains(&currency) {
+        return Err(format!("no accounts in {currency}: {}", CURRENCIES.join(", ")).into());
+    }
+    if cash <= Money::ZERO || cash >= Money::from_f64(dealer::MOST) {
+        return Err("an account opens with some money in it".into());
+    }
+    Ok(())
+}
+
+/// What an account in `currency` opens with unless it's told: a round figure of it, worth from
+/// 25,000 to 300,000 dollars.
+pub fn opening_cash(currency: &str) -> Money {
+    Money::from_f64(match currency {
+        "IDR" => 1e9,
+        "KRW" | "CLP" => 1e8,
+        "JPY" | "HUF" | "INR" | "TRY" | "THB" => 1e7,
+        "CNY" | "HKD" | "SEK" | "NOK" | "DKK" | "CZK" | "ZAR" | "MXN" => 1e6,
+        _ => 1e5,
+    })
+}
 
 #[cfg(test)]
 mod tests;

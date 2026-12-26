@@ -1,8 +1,12 @@
 //! What an account can hold, and what of it a margin account puts up.
 
+use quantika_core::num::SCALE;
 use quantika_core::{AssetClass, Money, Price, Qty, notional};
 use quantika_data::library::{self, Category};
 use quantika_data::yahoo;
+
+use crate::prices::is_dollar_coin;
+use crate::{CURRENCIES, Position};
 
 named! {
     /// The way a market is held.
@@ -37,6 +41,8 @@ pub struct Product {
     pub currency: String,
     /// The part of its value a margin account puts up, in millionths.
     pub margin: i64,
+    /// Those its prices are shown with.
+    pub decimals: usize,
     pub name: String,
 }
 
@@ -56,6 +62,24 @@ impl Product {
         Money(notional(price, qty, 1).0 / i128::from(self.per()))
     }
 
+    /// What a person calls it: `AAPL`, `AAPL CFD`, `USDJPY`, or `SOLC / SOL` for a pool.
+    pub fn title(&self) -> String {
+        match self.kind {
+            Kind::Cfd if self.is_share() => format!("{} CFD", self.symbol),
+            Kind::Fx => format!("{}{}", self.base().unwrap_or_default(), self.currency),
+            Kind::Coin if self.symbol.starts_with("dex:") => self.name.clone(),
+            _ => self.symbol.clone(),
+        }
+    }
+
+    /// What one of those `held` cost on average, as it's quoted.
+    pub fn average(&self, held: Position) -> Price {
+        match held.qty.0 {
+            0 => Price::ZERO,
+            qty => Price((held.cost.0 * i128::from(self.per()) * i128::from(SCALE) / qty) as i64),
+        }
+    }
+
     /// The first currency of a pair, the one that's bought: `EUR` of `EURUSD=X`, and `USD` of
     /// `JPY=X`, Yahoo's name for USDJPY.
     pub fn base(&self) -> Option<&str> {
@@ -67,6 +91,23 @@ impl Product {
             6 => &pair[..3],
             _ => "USD",
         })
+    }
+
+    /// `qty` of it as it's traded, and no more: whole ones, or ten-thousandths of a coin and of
+    /// less than one.
+    pub fn round(&self, qty: f64) -> Qty {
+        let whole = qty >= 1.0 && self.kind != Kind::Coin;
+        Qty::from_f64(if whole {
+            qty.floor()
+        } else {
+            (qty * 1e4).floor() / 1e4
+        })
+    }
+
+    /// Whether it's a share or a fund, or a contract on one: they pay dividends and are split.
+    pub fn is_share(&self) -> bool {
+        let share = !self.symbol.starts_with('^') && !self.on_future();
+        share && matches!(self.kind, Kind::Share | Kind::Cfd)
     }
 
     /// Whether its price is a future's, which has the interest to its expiry in it already.
@@ -98,18 +139,18 @@ pub(crate) fn fx_margin(one: &str, other: &str) -> i64 {
     let has = |list: &[&str], currency: &str| list.contains(&currency);
     match (one, other) {
         _ if has(&MAJORS, one) && has(&MAJORS, other) => THIRTIETH,
-        _ if [one, other].iter().all(|c| has(&crate::CURRENCIES, c)) => 50_000,
+        _ if [one, other].iter().all(|c| has(&CURRENCIES, c)) => 50_000,
         // With no official rate to lend it at, borrowing it would be free.
         _ => 1_000_000,
     }
 }
 
 /// The ways an account can hold the market `symbol`, which is of `class` and quoted in
-/// `currency`: the first is the usual one. An error says why there's none.
+/// `currency` with so many `decimals`: the first is the usual one. An error says why there's none.
 pub fn offered(
     symbol: &str,
     class: AssetClass,
-    currency: &str,
+    (currency, decimals): (&str, usize),
     name: &str,
 ) -> Result<Vec<Product>, String> {
     let region = library::find(symbol).map_or("", |market| market.region);
@@ -136,7 +177,14 @@ pub fn offered(
         AssetClass::Equity | AssetClass::Etf => {
             vec![(Kind::Share, 500_000), (Kind::Cfd, 200_000)]
         }
-        AssetClass::Crypto => vec![(Kind::Coin, 500_000)],
+        AssetClass::Crypto if CURRENCIES.contains(&currency) || is_dollar_coin(currency) => {
+            vec![(Kind::Coin, 500_000)]
+        }
+        AssetClass::Crypto => {
+            return Err(format!(
+                "{symbol} is paid in {currency}, which an account can't hold"
+            ));
+        }
         AssetClass::Fx => match symbol.strip_suffix("=X") {
             Some(pair) if pair.len() == 6 && pair.is_ascii() => {
                 vec![(Kind::Fx, fx_margin(&pair[..3], &pair[3..]))]
@@ -179,6 +227,7 @@ pub fn offered(
         kind,
         currency: currency.to_owned(),
         margin,
+        decimals,
         name: name.to_owned(),
     };
     Ok(ways.into_iter().map(product).collect())
@@ -191,7 +240,7 @@ mod tests {
     #[test]
     fn a_market_is_offered_as_a_broker_would_or_refused_with_the_reason() {
         let ways = |symbol: &str, class| -> Result<Vec<(Kind, i64)>, String> {
-            let offered = offered(symbol, class, "USD", "")?;
+            let offered = offered(symbol, class, ("USD", 2), "")?;
             Ok(offered.iter().map(|one| (one.kind, one.margin)).collect())
         };
         use AssetClass::{Crypto, Equity, Etf, Future, Fx, Index, Other};
@@ -232,7 +281,7 @@ mod tests {
     #[test]
     fn a_pair_says_what_it_buys_and_pence_are_paid_in_pounds() {
         let one = |symbol: &str, class, currency: &str| {
-            offered(symbol, class, currency, "").unwrap().remove(0)
+            offered(symbol, class, (currency, 2), "").unwrap().remove(0)
         };
         let [euro, yen, shell] = [
             one("EURGBP=X", AssetClass::Fx, "GBP"),

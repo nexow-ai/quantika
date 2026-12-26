@@ -85,8 +85,33 @@ impl Desk {
             _ if symbol.ends_with("=X") => AssetClass::Fx,
             _ => AssetClass::Equity,
         };
-        let product = offered(symbol, class, "USD", symbol).unwrap().remove(0);
-        self.broker.place(self.account, &product, order, self.now)
+        let product = offered(symbol, class, ("USD", 2), symbol)
+            .unwrap()
+            .remove(0);
+        // Whatever is sent does what trying it first said.
+        let known = self.broker.world().products.values();
+        let known = known.filter(|one| one.symbol == symbol).map(|one| one.id);
+        let trial = Order {
+            placed: self.now,
+            ..order.clone()
+        };
+        let mut found = product.clone();
+        found.id = known.max().unwrap_or(0);
+        let mut open = self.broker.dealers();
+        let dealer = open.find(|dealer| dealer.account.id == self.account);
+        let tried = dealer.map(|dealer| dealer.tried(self.broker.world(), &found, &trial));
+        drop(open);
+        let sent = self.broker.place(self.account, &product, order, self.now);
+        match (tried, &sent) {
+            (Some(Ok((_, tried))), Ok(sent)) if sent.status == Status::Filled => {
+                let stands = |one: Standing| (one.equity, one.used, one.reserved, one.within);
+                assert_eq!(stands(tried), stands(self.stands()));
+            }
+            (Some(Err(tried)), Err(sent)) => assert_eq!(tried.to_string(), sent.to_string()),
+            (Some(tried), sent) => assert_eq!(tried.is_ok(), sent.is_ok()),
+            (None, _) => {} // It ended.
+        }
+        sent
     }
 
     fn sent(&mut self, symbol: &str, order: Order) -> Order {
@@ -919,4 +944,80 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
             assert_eq!(dealer.book, kept, "the journal says it all");
         }
     }
+}
+
+#[test]
+fn what_an_account_holds_says_what_to_watch_and_what_it_may_not_hold() {
+    let mut desk = Desk::margin(100_000.0);
+    assert_eq!(desk.broker.watched(), ["EUR=X"]);
+    desk.see("AAPL", 100.0);
+    desk.sent("AAPL", buy(10.0));
+    desk.see("BTC-USD", 45_000.0);
+    let dip = Order {
+        limit: Some(p(40_000.0)),
+        ..buy(0.1)
+    };
+    desk.sent("BTC-USD", dip);
+    // Currencies first, and the dollar is what the others are worth in.
+    assert_eq!(desk.broker.watched(), ["EUR=X", "AAPL", "BTC-USD"]);
+
+    // A market nobody has is seen afresh: no fall from a price of long ago is held in doubt.
+    desk.see("MSFT", 100.0);
+    desk.see("MSFT", 50.0);
+    let marks = &desk.broker.world().marks.0;
+    assert_eq!(
+        (marks["MSFT"].look.price, marks["MSFT"].doubt),
+        (p(50.0), None)
+    );
+    desk.see("AAPL", 50.0);
+    let marks = &desk.broker.world().marks.0;
+    assert_eq!(
+        (marks["AAPL"].look.price, marks["AAPL"].doubt),
+        (p(100.0), Some(p(50.0)))
+    );
+
+    // Opened on the 16th, it's owed the nights since.
+    assert_eq!(desk.broker.nights(at("17T23:59")), [at("17T00:00")]);
+    assert_eq!(desk.broker.nights(at("18T00:00")).len(), 2);
+
+    assert!(!desk.dealer().account.agents);
+    desk.broker.let_agents(desk.account, true).unwrap();
+    let kept = desk.broker.store().accounts().unwrap();
+    assert!(desk.dealer().account.agents && kept[0].agents);
+
+    let store = desk.broker.store();
+    let can = |name, currency, cash| {
+        store
+            .can_open(name, currency, money(cash))
+            .map_err(|e| e.to_string())
+    };
+    assert!(can("Second", "CHF", 50_000.0).is_ok());
+    assert_eq!(
+        can(" main ", "EUR", 1.0).unwrap_err(),
+        "there's an account called main already"
+    );
+    assert!(
+        can("Second", "BTC", 1.0)
+            .unwrap_err()
+            .starts_with("no accounts in BTC")
+    );
+    assert!(
+        can("Second", "SGD", 1.0).is_err(),
+        "it has no official rate"
+    );
+    assert!(can("", "EUR", 1.0).is_err() && can("Second", "EUR", 0.0).is_err());
+
+    let to_bitcoin = desk
+        .broker
+        .convert(desk.account, ("EUR", "BTC"), money(100.0), desk.now);
+    assert_eq!(
+        to_bitcoin.unwrap_err().to_string(),
+        "An account can't hold BTC"
+    );
+    let paid = offered("ETH-BTC", AssetClass::Crypto, ("BTC", 8), "Ether");
+    assert_eq!(
+        paid.unwrap_err(),
+        "ETH-BTC is paid in BTC, which an account can't hold"
+    );
+    assert!(offered("SOL-USDT", AssetClass::Crypto, ("USDT", 4), "Sol").is_ok());
 }

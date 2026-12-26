@@ -1,0 +1,343 @@
+//! Accounts of virtual money end to end: the real `quantika-cli`, with folders of its own and a
+//! stand-in for `curl` that answers as Yahoo does. Accounts are opened through `quantika-broker`
+//! where they need a past, so nothing here needs the network, nor waits for time to go by.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use quantika_broker::{AccountKind, Broker, Look, Order, offered};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now};
+use quantika_core::{AssetClass, Money, Price, Qty, Side, Ts};
+use serde_json::{Value, json};
+
+/// Answers as Yahoo does from the files next to it, and is offline to any other site.
+const CURL: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+for url; do :; done
+echo "$url" >> "$here/asked"
+case "$url" in
+  https://fc.yahoo.com/) printf '.yahoo.com\tTRUE\t/\tTRUE\t0\tA3\td=test\n' ;;
+  *v1/test/getcrumb) echo crumb ;;
+  *v7/finance/quote*) cat "$here/quote.json" ;;
+  *v8/finance/chart/*) name=${url#*chart/}; cat "$here/chart-${name%%\?*}.json" ;;
+  *) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+esac
+"#;
+
+/// A test's own machine, removed when it ends.
+struct Desk(PathBuf);
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Desk {
+    fn new(name: &str) -> Desk {
+        let dir =
+            std::env::temp_dir().join(format!("quantika-trade-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for folder in ["bin", "home", "share/quantika/bis"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let curl = dir.join("bin/curl");
+        fs::write(&curl, CURL).unwrap();
+        fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+        let desk = Desk(dir);
+        // What the central banks set, as the BIS's file of it, fresh enough not to be asked for.
+        let rates = "FREQ,Frequency,REF_AREA,Reference area,Series,2026-10,2026-11\n\
+                     M,Monthly,US,United States,M:US,4.50,4.25\n\
+                     M,Monthly,XM,Euro area,M:XM,2.00,2.00\n";
+        fs::write(desk.0.join("share/quantika/bis/WS_CBPOL.csv"), rates).unwrap();
+        desk
+    }
+
+    fn accounts(&self) -> PathBuf {
+        self.0.join("share/quantika/accounts")
+    }
+
+    /// Apple's quote, at `price` at `at`, live and trading.
+    fn quotes(&self, price: f64, at: Ts) {
+        let quote = json!({"symbol": "AAPL", "currency": "USD", "regularMarketPrice": price,
+            "regularMarketTime": at / SECOND, "marketState": "REGULAR", "exchangeDataDelayedBy": 0,
+            "quoteType": "EQUITY", "priceHint": 2, "longName": "Apple Inc.",
+            "gmtOffSetMilliseconds": -18_000_000});
+        let json = json!({"quoteResponse": {"result": [quote], "error": null}});
+        fs::write(self.0.join("bin/quote.json"), json.to_string()).unwrap();
+    }
+
+    fn env(&self) -> [(&'static str, String); 6] {
+        let path = |name: &str| self.0.join(name).display().to_string();
+        [
+            ("PATH", format!("{}:/usr/bin:/bin", path("bin"))),
+            ("HOME", path("home")),
+            ("XDG_DATA_HOME", path("share")),
+            ("XDG_RUNTIME_DIR", path("home")),
+            ("LANG", "C.UTF-8".into()),
+            // As an agent could say of itself: it isn't believed.
+            ("QUANTIKA_WHO", "you".into()),
+        ]
+    }
+
+    /// `quantika-cli` with `args`, with no terminal to ask anything on.
+    fn cli(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_quantika-cli"));
+        command
+            .args(args)
+            .env_clear()
+            .envs(self.env())
+            .stdin(Stdio::null());
+        // SAFETY: setsid is safe to call between fork and exec.
+        unsafe {
+            command.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        let out = command.output().unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+        match out.status.success() {
+            true => Ok(text(&out.stdout)),
+            false => Err(text(&out.stderr)),
+        }
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let mut args = args.to_vec();
+        args.push("--json");
+        serde_json::from_str(&self.cli(&args).unwrap()).unwrap()
+    }
+
+    /// `quantika-cli` with `args` in a terminal of its own, where `typed` answers its question:
+    /// what it showed, and whether it succeeded.
+    fn typed(&self, args: &[&str], typed: &str) -> (String, bool) {
+        let size = PtySize {
+            rows: 40,
+            cols: 160,
+            ..PtySize::default()
+        };
+        let pty = native_pty_system().openpty(size).unwrap();
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_quantika-cli"));
+        command.args(args);
+        command.env_clear();
+        for (name, value) in self.env() {
+            command.env(name, value);
+        }
+        let mut child = pty.slave.spawn_command(command).unwrap();
+        drop(pty.slave);
+        let mut input = pty.master.take_writer().unwrap();
+        let mut output = BufReader::new(pty.master.try_clone_reader().unwrap());
+        let mut shown = String::new();
+        let mut asked = false;
+        let mut byte = Vec::new();
+        // A byte at a time: the question ends without a new line.
+        while matches!(output.read_until(b' ', &mut byte), Ok(1..)) {
+            shown += &String::from_utf8_lossy(&byte);
+            byte.clear();
+            if !asked && shown.contains("Type yes to") && shown.ends_with(": ") {
+                asked = true;
+                input.write_all(format!("{typed}\n").as_bytes()).unwrap();
+            }
+        }
+        let status = child.wait().unwrap();
+        assert!(asked, "never asked: {shown}");
+        (shown, status.success())
+    }
+
+    /// Opens an account in dollars at `at`, which commands may trade.
+    fn opened(&self, at: Ts) -> (Broker, i64) {
+        let mut broker = Broker::open(&self.accounts()).unwrap();
+        let cash = Money::from_f64(100_000.0);
+        let account = broker.open_account("Main", "USD", AccountKind::Margin, cash, at);
+        let account = account.unwrap().id;
+        broker.let_agents(account, true).unwrap();
+        (broker, account)
+    }
+}
+
+#[test]
+fn an_account_opens_once_yes_is_typed_and_never_without() {
+    let desk = Desk::new("open");
+    let open = ["account", "open", "Main", "--currency", "usd"];
+    let refused = desk.cli(&open).unwrap_err();
+    assert!(
+        refused.contains("there's no one to type yes to open Main"),
+        "{refused}"
+    );
+    let (shown, opened) = desk.typed(&open, "no");
+    assert!(!opened && shown.contains("yes wasn't typed"), "{shown}");
+    assert_eq!(desk.json(&["account", "list"]), json!([]));
+
+    let (shown, opened) = desk.typed(&open, "yes");
+    assert!(opened && shown.contains("100,000.00 USD"), "{shown}");
+    let account = desk.json(&["account"]);
+    assert_eq!(
+        (&account["account"], &account["agents"]),
+        (&json!("Main"), &json!(true))
+    );
+    assert_eq!(account["value"], json!(100_000.0));
+    let twice = desk.cli(&open).unwrap_err();
+    assert_eq!(
+        twice,
+        "quantika-cli: there's an account called Main already"
+    );
+}
+
+#[test]
+fn a_share_is_bought_and_sold_at_its_price_and_only_while_commands_may() {
+    let desk = Desk::new("trade");
+    desk.opened(now());
+    desk.quotes(200.0, now() - 30 * SECOND);
+    let bought = desk.json(&["buy", "AAPL", "5%", "--sl", "5%", "--tp", "2R"]);
+    assert_eq!(
+        (&bought[0]["status"], &bought[0]["qty"]),
+        (&json!("filled"), &json!(25.0))
+    );
+    assert_eq!(
+        (&bought[0]["price"], &bought[0]["who"]),
+        (&json!(200.0), &json!("command"))
+    );
+    let account = desk.json(&["account"]);
+    assert_eq!(account["cash"], json!({"USD": 95_000.0}));
+    let held = &account["positions"][0];
+    assert_eq!(
+        (&held["stop_loss"], &held["take_profit"]),
+        (&json!(190.0), &json!(220.0))
+    );
+    assert_eq!(
+        (&held["qty"], &held["margin"]),
+        (&json!(25.0), &json!(2_500.0))
+    );
+
+    let too_many = desk.cli(&["buy", "AAPL", "1000"]).unwrap_err();
+    assert!(too_many.contains("you can buy 975"), "{too_many}");
+
+    desk.quotes(210.0, now());
+    let not_held = desk.cli(&["close", "aapl", "--as", "cfd"]).unwrap_err();
+    assert!(not_held.contains("there's no AAPL to close"), "{not_held}");
+    let sold = desk.cli(&["close", "aapl", "--as", "share"]).unwrap();
+    assert_eq!(
+        sold,
+        "Sold 25 AAPL at 210.00, 5,250.00 USD: made 250.00 USD"
+    );
+    let account = desk.json(&["account"]);
+    assert_eq!(
+        (&account["value"], &account["orders"]),
+        (&json!(100_250.0), &json!([]))
+    );
+    let orders = desk.json(&["orders", "--all"]);
+    let statuses = orders
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|order| order["status"].as_str());
+    assert_eq!(
+        statuses.collect::<Option<Vec<_>>>().unwrap(),
+        ["filled", "cancelled", "cancelled", "filled"]
+    );
+    assert_eq!(orders[3]["made"], json!(250.0));
+
+    desk.cli(&["account", "agents", "off"]).unwrap();
+    let refused = desk.cli(&["buy", "AAPL", "1"]).unwrap_err();
+    let asks = "no one to type yes to let commands and agents trade Main";
+    assert!(refused.contains(asks), "{refused}");
+    let (shown, bought) = desk.typed(&["buy", "AAPL", "1"], "yes");
+    assert!(
+        bought && shown.contains("Bought 1 AAPL at 210.00"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_account_left_alone_catches_up_on_all_that_happened_to_it() {
+    let desk = Desk::new("alone");
+    // From ten in the morning two days ago: its shares, and what they did, come before midnight.
+    let midnight = now().div_euclid(DAY) * DAY - 2 * DAY;
+    let start = midnight + 10 * HOUR;
+    let (mut broker, account) = desk.opened(start);
+    let look = Look {
+        price: Price::from_f64(200.0),
+        at: start,
+        delay: 0,
+        open: true,
+        day: None,
+    };
+    broker.look(&[("AAPL".into(), look)], start).unwrap();
+    let ways = offered("AAPL", AssetClass::Equity, ("USD", 2), "Apple Inc.");
+    let order = Order {
+        stop_loss: Some(Price::from_f64(190.0)),
+        ..Order::new(Side::Buy, Some(Qty::from_f64(10.0)), "you")
+    };
+    broker
+        .place(account, &ways.unwrap()[0], order, start)
+        .unwrap();
+    drop(broker);
+
+    // A dividend, and half an hour later a fall through the stop loss.
+    let at = |minutes: i64| (start + minutes * MINUTE) / SECOND;
+    let bars = [
+        (10, 200.0, 201.0, 199.0, 200.5),
+        (60, 199.0, 199.0, 185.0, 186.0),
+    ];
+    let column =
+        |pick: fn(&(i64, f64, f64, f64, f64)) -> f64| bars.iter().map(pick).collect::<Vec<_>>();
+    let closes = column(|bar| bar.4);
+    let chart = json!({"chart": {"error": null, "result": [{
+        "meta": {"currency": "USD", "instrumentType": "EQUITY", "priceHint": 2, "longName": "Apple Inc."},
+        "timestamp": bars.iter().map(|bar| at(bar.0)).collect::<Vec<_>>(),
+        "events": {"dividends": {"1": {"amount": 0.5, "date": at(30)}}},
+        "indicators": {
+            "quote": [{"open": column(|bar| bar.1), "high": column(|bar| bar.2),
+                "low": column(|bar| bar.3), "close": closes, "volume": [1000, 1000]}],
+            "adjclose": [{"adjclose": closes}],
+        },
+    }]}});
+    fs::write(desk.0.join("bin/chart-AAPL.json"), chart.to_string()).unwrap();
+
+    let account = desk.json(&["account"]);
+    assert_eq!(
+        (&account["positions"], &account["orders"]),
+        (&json!([]), &json!([]))
+    );
+    // 5 of dividend and 100 lost, then a night's 4.25% on 99,905.00, and the next's on more.
+    let nights = if now() - (midnight + 2 * DAY) > 20 * MINUTE {
+        2
+    } else {
+        1
+    };
+    let value = [99_905.0, 99_916.63, 99_928.26][nights];
+    assert_eq!(account["value"], json!(value), "{account}");
+    let statement = desk.json(&["account", "statement"]);
+    let entries = statement.as_array().unwrap();
+    let texts: Vec<_> = entries
+        .iter()
+        .map(|entry| entry["text"].as_str().unwrap())
+        .collect();
+    let story = [
+        "Paid in",
+        "Bought 10 AAPL at 200.00",
+        "Dividend of AAPL",
+        "Sold 10 AAPL at 190.00",
+    ];
+    assert_eq!(texts[..4], story);
+    assert_eq!(texts[4..], vec!["Interest on USD"; nights]);
+    assert_eq!(
+        (&entries[2]["cash"], &entries[3]["made"]),
+        (&json!({"USD": 5.0}), &json!(-100.0))
+    );
+
+    // Asked again, nothing happens twice.
+    assert_eq!(desk.json(&["account"])["value"], json!(value));
+    assert_eq!(desk.json(&["account", "statement"]), statement);
+    let asked = fs::read_to_string(desk.0.join("bin/asked")).unwrap();
+    assert!(
+        asked.contains("/chart/AAPL?") && asked.contains("interval=1m"),
+        "{asked}"
+    );
+}

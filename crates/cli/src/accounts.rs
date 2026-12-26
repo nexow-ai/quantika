@@ -1,0 +1,501 @@
+//! The accounts of virtual money as they were last looked at, for the panes and the footer. A
+//! thread keeps them up with their markets and sends what it sees: nothing that draws reads their
+//! file, or waits for it.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, SyncSender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use quantika_broker::{
+    Broker, Day, Dealer, Entry, Line, Look, Order, Standing, Status, What, World,
+};
+use quantika_core::{Price, Qty, Ts};
+use quantika_data::yahoo;
+use quantika_run::account;
+use quantika_run::prices::{self, Market, PACE};
+use ratatui::style::Color;
+
+use crate::app::Event;
+use crate::theme;
+
+pub struct Accounts {
+    /// Where they're kept: in a test, its own.
+    pub dir: PathBuf,
+    /// The one the app shows, by its name. With none called that, it's the first.
+    pub name: String,
+    /// None until they're first looked at.
+    pub seen: Option<Seen>,
+    /// Has them looked at again now, once something changed one.
+    pub changed: Option<Sender<()>>,
+    /// The markets of the tickets on screen, by the symbols they're asked for with.
+    quotes: HashMap<String, Quoted>,
+    /// Held by the one Quantika that shows the desktop's notices, of those open.
+    herald: Option<File>,
+}
+
+/// A market as a ticket sees it.
+#[derive(Default)]
+pub struct Quoted {
+    pub found: Option<Market>,
+    /// The price now, and those of the currencies that were asked for with it.
+    pub looks: Vec<(String, Look)>,
+    /// Why it can't be traded, or its price can't be had now.
+    pub why: Option<String>,
+    currencies: Vec<String>,
+    /// When it was last asked for, and whether that's still to be answered.
+    asked: Option<Instant>,
+    pending: bool,
+}
+
+/// What an account has in a market, for the market's chart.
+#[derive(Default)]
+pub struct OnChart {
+    /// The prices of its positions and of the orders that wait.
+    pub levels: Vec<(f64, Color)>,
+    /// When it bought or sold, at what price, and whether it bought.
+    pub fills: Vec<(Ts, f64, bool)>,
+    /// Its positions, by what else than the market itself they're called, as a CFD on it.
+    pub held: Vec<(String, Line)>,
+}
+
+/// How long a market that couldn't be asked about waits for the next try, or a shut one.
+const SLOW: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct Seen {
+    pub world: World,
+    /// Those that are open, the oldest first.
+    pub held: Vec<Held>,
+    /// Why anything isn't up to date.
+    pub missing: Vec<String>,
+    /// Those that lost all they had since the last look, and are over.
+    pub lost: Vec<String>,
+}
+
+/// An account, and all there is to show of it.
+pub struct Held {
+    pub dealer: Dealer,
+    pub stands: Standing,
+    pub days: Vec<(Ts, Day)>,
+    /// Every order it ever had, the oldest first.
+    pub orders: Vec<Order>,
+    pub entries: Entries,
+}
+
+type Entries = Arc<Vec<(i64, Entry)>>;
+
+/// A market, with the prices to trade it at.
+pub type Asked = (Market, Vec<(String, Look)>);
+
+/// What asking for one came to.
+pub type Answer = Result<Box<Asked>, String>;
+
+impl Held {
+    pub fn name(&self) -> &str {
+        &self.dealer.account.name
+    }
+
+    pub fn currency(&self) -> &str {
+        &self.dealer.account.currency
+    }
+}
+
+impl Accounts {
+    pub fn new(dir: PathBuf) -> Accounts {
+        Accounts {
+            dir,
+            name: String::new(),
+            seen: None,
+            changed: None,
+            quotes: HashMap::new(),
+            herald: None,
+        }
+    }
+
+    /// Whether this Quantika is the one that shows the desktop's notices: two that are open would
+    /// each show the same.
+    pub fn heralds(&mut self) -> bool {
+        if self.herald.is_none() {
+            let lock = File::create(self.dir.join("notices.lock")).ok();
+            self.herald = lock.filter(|lock| lock.try_lock().is_ok());
+        }
+        self.herald.is_some()
+    }
+
+    pub fn quoted(&self, symbol: &str) -> Option<&Quoted> {
+        self.quotes.get(symbol)
+    }
+
+    /// Asks for the market `symbol` if that's due, with what each of `currencies` is worth.
+    pub fn quote(&mut self, symbol: &str, currencies: Vec<String>, tx: &SyncSender<Event>) {
+        let had = self.quotes.entry(symbol.to_owned()).or_default();
+        let new = !currencies.iter().all(|one| had.currencies.contains(one));
+        let pace = match &had.found {
+            Some(found) if found.look.open && had.why.is_none() => PACE,
+            _ => SLOW,
+        };
+        let fresh = had.asked.is_some_and(|at| at.elapsed() < pace);
+        if had.pending || (fresh && !new) {
+            return;
+        }
+        (had.pending, had.asked, had.currencies) = (true, Some(Instant::now()), currencies);
+        let (known, currencies) = (had.found.clone(), had.currencies.clone());
+        let (symbol, tx) = (symbol.to_owned(), tx.clone());
+        thread::spawn(move || {
+            let currencies: Vec<&str> = currencies.iter().map(String::as_str).collect();
+            let answer = prices::quoted(&symbol, known.as_ref(), &currencies);
+            let _ = tx.send(Event::Quoted(symbol, answer.map(Box::new)));
+        });
+    }
+
+    pub fn on_quoted(&mut self, symbol: String, answer: Answer) {
+        let had = self.quotes.entry(symbol).or_default();
+        had.pending = false;
+        match answer {
+            Ok(found) => {
+                let (found, looks) = *found;
+                (had.found, had.looks, had.why) = (Some(found), looks, None);
+            }
+            Err(why) => had.why = Some(why),
+        }
+    }
+
+    /// The one the app shows, if there's any, and the markets it's in.
+    pub fn current(&self) -> Option<(&Held, &World)> {
+        let Seen { world, held, .. } = self.seen.as_ref()?;
+        let named = held.iter().find(|one| one.name() == self.name);
+        Some((named.or(held.first())?, world))
+    }
+
+    /// What the account the app shows has in the market `symbol`, for its chart. Prices are in
+    /// the market's main currency, as a chart's are: pounds, where the market quotes pence.
+    pub fn on_chart(&self, symbol: &str) -> OnChart {
+        let mut on = OnChart::default();
+        let Some((held, world)) = self.current() else {
+            return on;
+        };
+        for product in world.products.values().filter(|one| one.symbol == symbol) {
+            let per = yahoo::unit(&product.currency).1 as f64;
+            let price = |price: Price| price.to_f64() / per;
+            for order in held
+                .dealer
+                .orders
+                .iter()
+                .filter(|one| one.product == product.id)
+            {
+                let color = match (order.qty.is_none(), order.is_stop()) {
+                    (false, _) => theme::NOTE,
+                    (true, true) => theme::FALL,
+                    (true, false) => theme::RISE,
+                };
+                on.levels
+                    .extend(order.near().map(|near| (price(near), color)));
+            }
+            for (_, entry) in held
+                .entries
+                .iter()
+                .filter(|(_, one)| one.product == Some(product.id))
+            {
+                if let (What::Fill, Some(at)) = (entry.what, entry.price) {
+                    let buy = entry.postings.iter().any(|one| one.qty > Qty::ZERO);
+                    on.fills.push((entry.ts, price(at), buy));
+                }
+            }
+            if let Some(line) = held
+                .stands
+                .lines
+                .iter()
+                .find(|one| one.product == product.id)
+            {
+                let entry = product.average(held.dealer.book.position(product.id));
+                on.levels.push((price(entry), theme::accent()));
+                let title = product.title();
+                let what = if title == symbol { "held" } else { &title };
+                on.held.push((what.to_owned(), *line));
+            }
+        }
+        on
+    }
+
+    /// Whether there are some that nobody looked at yet.
+    pub fn is_reading(&self) -> bool {
+        self.seen.is_none() && self.dir.join("accounts.db").exists()
+    }
+}
+
+/// How `broker`'s accounts are now, with why anything is `missing`. `had` is what it read of their
+/// entries before, as only the new ones are read again.
+pub fn look(broker: &Broker, missing: &[String], had: &mut HashMap<i64, Entries>) -> Seen {
+    let mut seen = Seen {
+        world: broker.world().clone(),
+        held: Vec::new(),
+        missing: missing.to_vec(),
+        lost: Vec::new(),
+    };
+    let store = broker.store();
+    let open: HashSet<i64> = broker.dealers().map(|one| one.account.id).collect();
+    if had.keys().any(|id| !open.contains(id)) {
+        for account in store.accounts().unwrap_or_default() {
+            let Some(had) = had.remove(&account.id).filter(|_| account.ended.is_some()) else {
+                continue;
+            };
+            let last = had.last().map_or(0, |(id, _)| *id);
+            let new = store.entries(account.id, last).unwrap_or_default();
+            if new.iter().any(|(_, entry)| entry.what == What::WriteOff) {
+                seen.lost.push(account.name);
+            }
+        }
+        had.retain(|id, _| open.contains(id));
+    }
+    for dealer in broker.dealers() {
+        let id = dealer.account.id;
+        let entries = had.entry(id).or_default();
+        let mut held = || -> quantika_broker::Result<Held> {
+            let last = entries.last().map_or(0, |(id, _)| *id);
+            let new = store.entries(id, last)?;
+            if !new.is_empty() {
+                Arc::make_mut(entries).extend(new);
+            }
+            Ok(Held {
+                stands: dealer.standing(broker.world())?,
+                days: store.days(id)?,
+                orders: store.orders(id, true)?,
+                entries: entries.clone(),
+                dealer: dealer.clone(),
+            })
+        };
+        match held() {
+            Ok(held) => seen.held.push(held),
+            Err(why) => seen.missing.push(format!("{}: {why}", dealer.account.name)),
+        }
+    }
+    seen
+}
+
+/// What happened between two looks at the accounts that the user may not know of: an order that
+/// waited filled or was given up, one that others sent filled, the margin ran out, or all of it is
+/// lost.
+pub fn news(had: &Seen, seen: &Seen) -> Vec<String> {
+    let mut said = Vec::new();
+    for held in &seen.held {
+        let id = held.dealer.account.id;
+        let Some(before) = had.held.iter().find(|one| one.dealer.account.id == id) else {
+            continue;
+        };
+        let name = match seen.held.len() {
+            1 => String::new(),
+            _ => format!("{}: ", held.name()),
+        };
+        for order in &held.orders {
+            let new = match before.orders.binary_search_by_key(&order.id, |one| one.id) {
+                Ok(at) => before.orders[at].status == Status::Working,
+                // What the user sends says itself what it came to.
+                Err(_) => order.who != "you",
+            };
+            let over = matches!(
+                order.status,
+                Status::Filled | Status::Rejected | Status::Expired
+            );
+            if !new || !over {
+                continue;
+            }
+            let mut fills = held.entries.iter().rev().map(|(_, entry)| entry);
+            let fill = fills.find(|entry| entry.order == Some(order.id));
+            let line = account::order_line(order, fill, &seen.world);
+            let line = match (order.qty.is_none() && order.waits(), order.is_stop()) {
+                (false, _) => line,
+                (true, stop) => {
+                    let what = if stop { "Stop loss" } else { "Take profit" };
+                    line.replacen(&format!("Order {}", order.id), what, 1)
+                }
+            };
+            said.push(name.clone() + &line);
+        }
+        let out = |one: &Held| one.stands.used > one.stands.equity;
+        if out(held) && !out(before) {
+            said.push(format!(
+                "{} is out of margin: its orders may only close, and at 200% it's closed out",
+                held.name()
+            ));
+        }
+    }
+    let lost = seen.lost.iter();
+    said.extend(lost.map(|name| format!("{name} lost all it had, and is over")));
+    said
+}
+
+/// Main, an account in euros kept in `dir`, for tests: opened 40 days ago, it holds 25 shares of
+/// Apple with a stop loss and a take profit, is short 3 of the S&P 500 at a loss, made some on
+/// SAP, and has an order that waits for a price and one for its market to open.
+#[cfg(test)]
+pub fn sample(dir: &std::path::Path) -> Seen {
+    use quantika_broker::{AccountKind, offered};
+    use quantika_core::time::{DAY, HOUR, now};
+    use quantika_core::{AssetClass, Money, Price, Qty, Side};
+
+    let _ = std::fs::remove_dir_all(dir);
+    let mut broker = Broker::open(dir).unwrap();
+    let (opened, money) = (now() - 40 * DAY, Money::from_f64(100_000.0));
+    let main = broker.open_account("Main", "EUR", AccountKind::Margin, money, opened);
+    let main = main.unwrap().id;
+    let shut = now() - HOUR;
+    let see = |broker: &mut Broker, ts: Ts, prices: [(&str, f64); 4]| {
+        let looks = prices.map(|(symbol, price)| {
+            let look = Look {
+                price: Price::from_f64(price),
+                // The index was open when it was traded, and shut an hour ago.
+                at: if symbol == "^GSPC" { ts.min(shut) } else { ts },
+                delay: 0,
+                open: symbol != "^GSPC" || ts < shut,
+                day: None,
+            };
+            (symbol.to_owned(), look)
+        });
+        broker.look(&looks, ts).unwrap();
+    };
+    let trade = |broker: &mut Broker, ts: Ts, symbol: &str, way: usize, order: Order| {
+        let class = match symbol {
+            "^GSPC" => AssetClass::Index,
+            _ => AssetClass::Equity,
+        };
+        let currency = if symbol == "SAP.DE" { "EUR" } else { "USD" };
+        let ways = offered(symbol, class, (currency, 2), symbol).unwrap();
+        broker.place(main, &ways[way], order, ts).unwrap();
+    };
+    let order = |side, qty, who| Order::new(side, Some(Qty::from_f64(qty)), who);
+    let price = |price| Some(Price::from_f64(price));
+    let first = [
+        ("EUR=X", 0.9),
+        ("AAPL", 340.0),
+        ("SAP.DE", 180.0),
+        ("^GSPC", 7400.0),
+    ];
+    see(&mut broker, opened + HOUR, first);
+    let mut open = first;
+    let ts = opened + HOUR;
+    let apple = Order {
+        stop_loss: price(320.0),
+        take_profit: price(380.0),
+        ..order(Side::Buy, 25.0, "you")
+    };
+    trade(&mut broker, ts, "AAPL", 0, apple);
+    trade(&mut broker, ts, "SAP.DE", 0, order(Side::Buy, 50.0, "you"));
+    trade(
+        &mut broker,
+        ts,
+        "^GSPC",
+        0,
+        order(Side::Sell, 3.0, "claude"),
+    );
+    open[1].1 = 344.0;
+    open[2].1 = 190.0;
+    open[3].1 = 7450.0;
+    let ts = shut;
+    see(&mut broker, ts, open);
+    trade(&mut broker, ts, "SAP.DE", 0, order(Side::Sell, 50.0, "you"));
+    let waits = Order {
+        limit: price(330.0),
+        ..order(Side::Buy, 10.0, "you")
+    };
+    trade(&mut broker, ts, "AAPL", 0, waits);
+    trade(&mut broker, ts, "^GSPC", 0, order(Side::Buy, 1.0, "claude"));
+    see(&mut broker, now(), open);
+    look(&broker, &[], &mut HashMap::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use quantika_broker::{AccountKind, offered};
+    use quantika_core::time::{SECOND, now};
+    use quantika_core::{AssetClass, Money, Side};
+
+    use super::*;
+
+    #[test]
+    fn what_happened_since_the_last_look_is_told_once() {
+        let dir = std::env::temp_dir().join(format!("quantika-news-{}", std::process::id()));
+        sample(&dir);
+        let mut broker = Broker::open(&dir).unwrap();
+        let mut entries = HashMap::new();
+        let mut had = look(&broker, &[], &mut entries);
+        let mut told = |broker: &Broker| {
+            let seen = look(broker, &[], &mut entries);
+            let said = news(&had, &seen);
+            had = seen;
+            said
+        };
+        assert!(told(&broker).is_empty());
+        let mut ts = now();
+        let mut see = |broker: &mut Broker, symbol: &str, price: f64| {
+            ts += SECOND;
+            let look = Look {
+                price: Price::from_f64(price),
+                at: ts,
+                open: true,
+                ..Look::default()
+            };
+            broker.look(&[(symbol.to_owned(), look)], ts).unwrap();
+            ts
+        };
+
+        // Apple falls through the order at 330 and the stop loss at 320.
+        see(&mut broker, "AAPL", 319.0);
+        let said = told(&broker);
+        assert_eq!(said.len(), 2, "{said:?}");
+        let says = |text: &str| said.iter().any(|one| one.contains(text));
+        assert!(
+            says("Stop loss: Sold ") && says(" AAPL at 320.00"),
+            "{said:?}"
+        );
+        assert!(says(": Bought 10 AAPL at 330.00"), "{said:?}");
+        assert!(told(&broker).is_empty(), "once");
+
+        // The user knows what they sent, and not what an agent did.
+        let small = (AccountKind::Margin, Money::from_f64(1_000.0));
+        let ts = see(&mut broker, "EURUSD=X", 1.1);
+        let small = broker.open_account("Small", "USD", small.0, small.1, ts);
+        let small = small.unwrap().id;
+        assert!(told(&broker).is_empty());
+        let ways = offered("EURUSD=X", AssetClass::Fx, ("USD", 5), "EUR/USD").unwrap();
+        let buy = |broker: &mut Broker, qty: f64, who: &str| {
+            let order = Order::new(Side::Buy, Some(Qty::from_f64(qty)), who);
+            broker.place(small, &ways[0], order, ts).unwrap();
+        };
+        buy(&mut broker, 5_000.0, "you");
+        assert!(told(&broker).is_empty());
+        buy(&mut broker, 15_000.0, "claude");
+        let said = told(&broker);
+        assert!(
+            said[0].starts_with("Small: Order ") && said[0].contains("Bought 15,000"),
+            "{said:?}"
+        );
+
+        // Out of margin, then with nothing left.
+        see(&mut broker, "EURUSD=X", 1.075);
+        let said = told(&broker);
+        assert!(
+            said.len() == 1 && said[0].starts_with("Small is out of margin"),
+            "{said:?}"
+        );
+        see(&mut broker, "EURUSD=X", 1.03);
+        let said = told(&broker);
+        assert_eq!(said, ["Small lost all it had, and is over"]);
+        assert!(told(&broker).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_quantika_of_those_open_shows_the_desktop_s_notices() {
+        let dir = std::env::temp_dir().join(format!("quantika-herald-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut one, mut other) = (Accounts::new(dir.clone()), Accounts::new(dir.clone()));
+        assert!(one.heralds() && one.heralds() && !other.heralds());
+        drop(one);
+        assert!(other.heralds(), "the next takes over");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

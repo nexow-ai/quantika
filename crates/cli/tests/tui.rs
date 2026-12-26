@@ -467,21 +467,17 @@ impl Tui {
 }
 
 #[test]
-fn a_folder_never_opened_shows_the_overview_desk() {
-    let desk = Desk::new("overview");
+fn a_folder_never_opened_shows_the_trade_desk() {
+    let desk = Desk::new("trade-desk");
     fs::remove_dir_all(desk.0.join("config/quantika/sessions")).unwrap();
     let tui = desk.open();
-    for title in [
-        "Watchlist",
-        "^GSPC 1d",
-        "News, World",
-        "World indices",
-        "5 Movers",
-    ] {
+    for title in ["Watchlist", "AAPL 1d", "3 ① Account", "4 ① Order: AAPL"] {
         tui.sees(title);
     }
     tui.sees("SP500").sees("6,912.40");
-    tui.send(&alt('d')).sees("Dashboards: Overview is shown");
+    // With no account yet, both of its panes say how to open one, and it's two Enters away.
+    tui.sees("No account yet").sees("Enter opens an account");
+    tui.send(&alt('d')).sees("Dashboards: Trade is shown");
 }
 
 #[test]

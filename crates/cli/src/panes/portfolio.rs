@@ -16,7 +16,7 @@ use super::job::Wait;
 use super::{Action, Cmd, Shared, View};
 use quantika_exec::portfolio::Holding;
 
-use crate::portfolio::{Read, amount, parse, totals};
+use crate::portfolio::{Read, amount, owned, parse, totals};
 use crate::theme::{FALL, MUTED, RISE};
 
 /// How long what it read is shown before it's read again.
@@ -105,7 +105,12 @@ impl View for Portfolio {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, shared: &mut Shared) {
-        let Some((read, at)) = &self.read else {
+        // Accounts of virtual money are as good as test ones, and there with no venue connected.
+        let own = match (&shared.accounts.seen, self.live) {
+            (Some(seen), false) => owned(seen),
+            _ => Read::new(),
+        };
+        if self.read.is_none() && own.is_empty() {
             let what = if self.live {
                 "the live accounts"
             } else {
@@ -114,11 +119,17 @@ impl View for Portfolio {
             return self
                 .wait
                 .draw(frame, area, ("portfolio", what), &shared.root);
-        };
+        }
         let muted = Style::new().fg(MUTED);
         let bold = Style::new().add_modifier(Modifier::BOLD);
-        let ago = at.elapsed().as_secs();
-        let mut lines = vec![Line::styled(format!("Read {ago} s ago, read only"), muted)];
+        let ago = match (&self.read, self.wait.said()) {
+            (Some((_, at)), _) => format!("Read {} s ago, read only", at.elapsed().as_secs()),
+            (None, Some(why)) => why.to_owned(),
+            (None, None) => "Reading the venues' test accounts…".to_owned(),
+        };
+        let mut lines = vec![Line::styled(ago, muted)];
+        let venues = self.read.iter().flat_map(|(read, _)| read.iter().cloned());
+        let read = &own.into_iter().chain(venues).collect::<Read>();
         // Each column as wide as what it holds, so rows fit a narrow pane; a gain only where
         // a venue has one.
         let all = || {

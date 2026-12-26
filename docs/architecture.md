@@ -24,7 +24,7 @@
 | `quantika-engine` | `Engine`, `Replay`, the simulated venue, the portfolio, risk limits and the metrics |
 | `quantika-exec` | The connectors that send orders out: Binance, Hyperliquid, Alpaca, OANDA and IBKR order entry, implementing the engine's `Venue`; and reading what an account holds, for the Portfolio |
 | `quantika-strategies` | The strategies that ship and their registry ([Strategies](./strategies.md)) |
-| `quantika-run` | The commands, the live daemon ([Live trading](./live.md)), and building a project's own strategies into a program that runs the same commands with them |
+| `quantika-run` | The commands, the accounts' commands and the loop that keeps their prices, the live daemon ([Live trading](./live.md)), and building a project's own strategies into a program that runs the same commands with them |
 | `quantika-cli` | The terminal app — panes split as the user likes and filled from a grid: charts, lists, runs, the live run, the portfolio, widgets, and shells and coding agents each in a pty, with the layout kept in the project — its socket for the agents in its terminals (`quantika-cli app`), the keys and connections, and the command line. A command that needs one of the project's strategies becomes the project's program |
 | `quantika` (desktop) | The app's own window: `quantika-cli` in a pty per project tab, drawn with OpenGL. It links none of the crates above |
 

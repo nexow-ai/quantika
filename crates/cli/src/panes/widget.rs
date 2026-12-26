@@ -1027,6 +1027,7 @@ impl Drawing<'_, '_> {
             cursor: None,
             range: chart::range(bars),
             marks: &[],
+            levels: &[],
             room: bars.len(),
         };
         let key = (0, self.key.clone());

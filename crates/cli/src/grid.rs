@@ -52,6 +52,7 @@ const SECTIONS: [Section; 7] = [
             "surface",
             "options",
             "tape",
+            "book",
             "correlation",
             "signals",
         ],
@@ -86,7 +87,7 @@ const SECTIONS: [Section; 7] = [
         name: "Trading",
         glyph: "ϟ",
         icon: r#"<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>"#,
-        kinds: &["live", "portfolio", "account", "alerts"],
+        kinds: &["ticket", "account", "live", "portfolio", "alerts"],
     },
     Section {
         name: "Agents",
@@ -760,7 +761,8 @@ mod tests {
         press(&mut grid, KeyCode::Up);
         press(&mut grid, KeyCode::Up);
         assert_eq!(grid.selected, 1, "the first row has none above");
-        // Markets' nine cards fill three rows, and Crypto's one starts a row of its own.
+        // Markets' ten cards fill three rows and one of their own, and Crypto's one starts
+        // another.
         press(&mut grid, KeyCode::Down);
         press(&mut grid, KeyCode::Down);
         assert_eq!(grid.selected, 7);
@@ -768,9 +770,11 @@ mod tests {
         let name = |grid: &Grid| grid.items[grid.shown[grid.selected]].name().to_owned();
         assert_eq!(
             name(&grid),
-            "Movers",
+            "World indices",
             "onto the shorter row, as near as it has"
         );
+        press(&mut grid, KeyCode::Down);
+        assert_eq!(name(&grid), "Movers");
         press(&mut grid, KeyCode::Down);
         assert_eq!(name(&grid), "Economy");
         press(&mut grid, KeyCode::End);
@@ -846,11 +850,11 @@ mod tests {
         let mut grid = Grid::new(1, true, Vec::new());
         let screen = drawn(&mut grid, 200, 60);
         for title in [
-            "MARKETS 9",
+            "MARKETS 10",
             "CRYPTO 1",
             "MACRO 6",
             "RESEARCH 7",
-            "TRADING 4",
+            "TRADING 5",
             "AGENTS 4",
         ] {
             assert!(screen.contains(title), "{title}:\n{screen}");

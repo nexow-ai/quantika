@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-use quantika_core::time::{DAY, HOUR};
+use quantika_core::time::{DAY, HOUR, SECOND};
 use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
@@ -95,6 +95,11 @@ impl Rig {
         }
         let fired = shared.catalog.add_alert("SPY", Some(true), 90.0).unwrap();
         shared.catalog.fire_alert(fired, 91.0).unwrap();
+        let accounts = shared.accounts.dir.clone();
+        shared.accounts.seen = Some(crate::accounts::sample(&accounts));
+        shared
+            .accounts
+            .on_quoted("AAPL".into(), Ok(Box::new(apple())));
         shared.oanda = Default::default();
         for env in &mut shared.oanda {
             assert!(env.due());
@@ -193,6 +198,27 @@ fn bars(count: i64, interval: Interval) -> Vec<Bar> {
         .collect()
 }
 
+/// Apple as a ticket sees it: 344 dollars, 340 the day before, and open for another two hours.
+fn apple() -> crate::accounts::Asked {
+    use quantika_broker::{Look, offered};
+    let look = Look {
+        price: Price::from_f64(344.0),
+        at: now(),
+        open: true,
+        ..Look::default()
+    };
+    let class = quantika_core::AssetClass::Equity;
+    let found = quantika_run::prices::Market {
+        ways: offered("AAPL", class, ("USD", 2), "Apple Inc.").unwrap(),
+        look,
+        zone: -5 * HOUR,
+        most: None,
+        close: Some(Price::from_f64(340.0)),
+        session: Some((now() - 4 * HOUR, now() + 2 * HOUR + 30 * SECOND)),
+    };
+    (found, vec![("AAPL".into(), look)])
+}
+
 /// Every state of every kind of pane worth trying: afresh, and showing something.
 fn states() -> Vec<Value> {
     let mut states: Vec<Value> = KINDS.iter().map(|kind| json!({"pane": kind.key})).collect();
@@ -208,6 +234,10 @@ fn states() -> Vec<Value> {
         json!({"pane": "correlation", "days": 250}),
         json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
+        json!({"pane": "account", "tab": "orders"}),
+        json!({"pane": "account", "tab": "fills"}),
+        json!({"pane": "account", "tab": "statement"}),
+        json!({"pane": "ticket", "symbol": "AAPL", "size": "risk 1%", "sl": "3%", "tp": "2R"}),
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
         json!({"pane": "portfolio", "live": true}),
@@ -345,9 +375,11 @@ fn every_action_a_pane_names_does_something() {
             let told = !matches!(cmd, Cmd::None);
             // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do. A replay
             // opened with nothing named starts at the newest run's first bar, before which
-            // there's none to go back to. Kwami, asked nothing, has nothing to send or stop.
+            // there's none to go back to. Kwami, asked nothing, has nothing to send or stop, and a
+            // blank ticket nothing to clear.
             let quiet = (state["venues"] == true && code == KeyCode::Enter)
                 || (state == json!({"pane": "replay"}) && code == KeyCode::Left)
+                || (state == json!({"pane": "ticket"}) && code == KeyCode::Esc)
                 || state == json!({"pane": "kwami"});
             let after = rig.draw(&mut pane, 160, 40);
             if !(told || before != after || quiet) {
@@ -1439,6 +1471,122 @@ fn a_tape_follows_a_symbol_pauses_and_ends_with_its_pane() {
     pane.close(&mut rig.shared);
     drop(pane);
     until("over", || !runs(&rig, "started"));
+}
+
+#[test]
+fn tapes_of_one_symbol_share_its_feed_until_the_last_closes() {
+    let mut rig = Rig::new("tape-shared");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let line = json!({"quote": {"bid": "1", "bid_qty": "1", "ask": "2", "ask_qty": "1"}});
+    // A second line once there's a file.
+    let script = format!(
+        "#!/bin/sh\necho x >> tries\necho $$ > started\necho '{line}'\n\
+         while [ ! -e go ]; do sleep 0.02; done\necho '{line}'\nexec sleep 60\n"
+    );
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let tape = json!({"pane": "tape", "symbol": "binance:BTCUSDT"});
+    let (mut one, mut two) = (rig.open(tape.clone()), rig.open(tape.clone()));
+    for pane in [&mut one, &mut two] {
+        pane.view.tend(&mut rig.shared);
+        until("told", || {
+            rig.rows(pane, 60, 6).join("\n").contains("bid 1")
+        });
+    }
+    let tries = |rig: &Rig| fs::read_to_string(rig.root.join("tries")).unwrap().len() / 2;
+    assert_eq!(tries(&rig), 1, "one feed for both");
+    // Each redraws once for what it hasn't seen, whoever looked first.
+    until("both looked", || {
+        !one.view.tend(&mut rig.shared) && !two.view.tend(&mut rig.shared)
+    });
+    fs::write(rig.root.join("go"), "").unwrap();
+    until("one has news", || one.view.tend(&mut rig.shared));
+    assert!(two.view.tend(&mut rig.shared), "and so has the other");
+    one.close(&mut rig.shared);
+    drop(one);
+    let mut three = rig.open(tape);
+    three.view.tend(&mut rig.shared);
+    assert_eq!(tries(&rig), 1, "the third joins the one still running");
+    assert!(runs(&rig, "started"));
+    drop((two, three));
+    until("over", || !runs(&rig, "started"));
+}
+
+#[test]
+fn an_order_book_shows_asks_over_bids_beside_the_trades_or_the_quote_alone() {
+    let mut rig = Rig::new("book");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let book = json!({
+        "book": {"ts": 0, "bids": [["100.0", "1.0"], ["99.9", "2.0"]],
+            "asks": [["100.1", "1.5"], ["100.2", "2.5"]]},
+        "trades": [{"ts": 1_766_325_606_000_000_000_i64, "price": "100.1", "qty": "0.5",
+            "side": "buy"}],
+        "count": 1, "bought": 0.5, "sold": 0.0,
+    });
+    // The recent trades come after, and go behind the one heard live.
+    let history = json!({"history": {"step": 1, "bars": [], "trades": [
+        {"ts": 1_766_325_600_000_000_000_i64, "price": "99.9", "qty": "7", "side": "sell"}]}});
+    let quote = json!({"quote": {"bid": "500.1", "bid_qty": "3", "ask": "500.2", "ask_qty": "4"}});
+    let script = format!(
+        "#!/bin/sh\ncase \"$2\" in\n alpaca:*) echo '{quote}' ;;\n \
+         *) echo '{book}'; echo '{history}' ;;\nesac\nexec sleep 60\n"
+    );
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "book", "symbol": "binance:BTCUSDT"}));
+    assert_eq!(pane.title(&rig.shared), "binance:BTCUSDT book");
+    let screen = |rig: &mut Rig, pane: &mut Pane, width: u16| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, width, 16).join("\n")
+    };
+    until("both lines", || {
+        screen(&mut rig, &mut pane, 100).contains("7.0")
+    });
+    let shown = screen(&mut rig, &mut pane, 100);
+    // Within 10 bp of the middle, 1 bid against 1.5 asked.
+    for part in [
+        "mid 100.05",
+        "spread 0.1 (",
+        "±10 bp  bids ▲ 40%",
+        "60% ▼ asks",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    let ladder: Vec<Vec<&str>> = (shown.lines())
+        .filter(|row| row.contains('▆'))
+        .map(|row| row.split_whitespace().take(3).collect())
+        .collect();
+    let rows = [
+        ["100.2", "2.5", "4.0"],
+        ["100.1", "1.5", "1.5"],
+        ["100.0", "1.0", "1.0"],
+        ["99.9", "2.0", "3.0"],
+    ];
+    assert_eq!(ladder, rows.map(Vec::from), "{shown}");
+    let trades: Vec<String> = (shown.lines())
+        .filter_map(|row| row.split(['▲', '▼']).nth(1))
+        .filter(|row| row.contains("14:00:"))
+        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert!(trades[0].contains("100.1 0.5 14:00:06"), "{shown}");
+    assert!(trades[1].contains("99.9 7.0 14:00:00"), "{shown}");
+    // Narrow, the book alone.
+    assert!(!screen(&mut rig, &mut pane, 50).contains("14:00:"));
+    for (width, height) in [(1, 1), (18, 4), (30, 6), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+
+    let mut quoted = rig.open(json!({"pane": "book", "symbol": "alpaca:SPY"}));
+    until("quoted", || {
+        screen(&mut rig, &mut quoted, 100).contains("no book from its venue")
+    });
+    let shown = screen(&mut rig, &mut quoted, 100);
+    assert!(shown.contains("mid 500.15"), "{shown}");
+    let ladder: Vec<&str> = (shown.lines())
+        .filter(|row| row.contains('▆'))
+        .filter_map(|row| row.split_whitespace().next())
+        .collect();
+    assert_eq!(ladder, ["500.2", "500.1"], "{shown}");
 }
 
 #[test]
@@ -2559,7 +2707,7 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         pane.view.tend(&mut rig.shared);
         rig.rows(pane, 120, 30).join("\n")
     };
-    until("read", || screen(&mut rig, &mut pane).contains("Totals"));
+    until("read", || screen(&mut rig, &mut pane).contains("BTCUSDT"));
     let shown = screen(&mut rig, &mut pane);
     for part in [
         "binance",
@@ -2571,7 +2719,7 @@ fn the_portfolio_shows_each_venue_s_holdings_and_totals_and_reads_the_live_ones_
         "USD-M futures: 401: Invalid API-key",
         "no test keys: quantika-cli keys set NAME --venue oanda",
         "Nothing held",
-        "Totals  1,020.50 USDT",
+        "Totals  100,455.00 EUR   1,020.50 USDT",
     ] {
         assert!(shown.contains(part), "no {part:?}:\n{shown}");
     }
@@ -2726,4 +2874,387 @@ fn the_projects_pane_lists_them_and_copies_renames_and_archives_one() {
         "opened, it's back"
     );
     fs::remove_dir_all(config.parent().unwrap()).unwrap();
+}
+
+/// The commands that a yes, or `typed`, to what the key `code` asks comes to, as lines.
+fn trades(rig: &mut Rig, pane: &mut Pane, code: char, typed: &str) -> Result<Vec<String>, String> {
+    let lines = |all: Vec<Words>| all.iter().map(|words| words.join(" ")).collect();
+    match rig.press(pane, KeyCode::Char(code)) {
+        Cmd::Trade(_, all) => Ok(lines(all)),
+        Cmd::AskTrade(_, _, trades) => trades(typed).map(lines),
+        _ => Err("it asks nothing".into()),
+    }
+}
+
+#[test]
+fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
+    let mut rig = Rig::new("account");
+    let mut pane = rig.open(json!({"pane": "account"}));
+    let number = {
+        let (held, _) = rig.shared.accounts.current().unwrap();
+        held.dealer.account.number.clone()
+    };
+    assert_eq!(pane.title(&rig.shared), "Account: Main");
+    // The S&P 500 made a tenth since the day before it opened, and so did the dollar in euros.
+    for (symbol, was) in [("^SP500TR", 15_000.0), ("EUR=X", 0.9)] {
+        let day = |ago: i64, close: f64| Bar {
+            ts: now() - ago * DAY,
+            close: Price::from_f64(close),
+            ..bars(1, Interval::D1)[0]
+        };
+        let bars = vec![day(41, was), day(40, 1.0), day(0, was * 1.1)];
+        let key = (symbol.to_owned(), Interval::D1);
+        rig.shared.bars.on_bars(key, Ok((bars, 2)));
+    }
+    let screen = rig.rows(&mut pane, 150, 30).join("\n");
+    // 100,000, 500 made on SAP, 90 on Apple's and 135 lost on the S&P 500, at 0.9 a dollar.
+    for text in [
+        "Value 100,455.00 EUR",
+        "In all ▲ 455.00 +0.46%",
+        "only you may trade it",
+        "Positions 2",
+        "Orders 4",
+        "S&P 500, same days ▲ +21.00%",
+        "● AAPL",
+        "○ ^GSPC",
+        "320.00",
+        "380.00",
+        "-135.00",
+    ] {
+        assert!(screen.contains(text), "{text} in\n{screen}");
+    }
+
+    // The first position: Apple's shares.
+    let account = format!("--account {number}");
+    let keys = |rig: &mut Rig, pane: &mut Pane, code, typed| trades(rig, pane, code, typed);
+    let close = keys(&mut rig, &mut pane, 'x', "").unwrap();
+    assert_eq!(close, [format!("close AAPL --as share {account}")]);
+    let reverse = keys(&mut rig, &mut pane, 'r', "").unwrap();
+    assert_eq!(reverse, [format!("sell AAPL 50 --as share {account}")]);
+    let all = keys(&mut rig, &mut pane, 'F', "").unwrap();
+    assert_eq!(all, [format!("close --all {account}")]);
+    // Its stop loss moves, and its target goes: what's as it was isn't sent again.
+    let exits = keys(&mut rig, &mut pane, 'e', "3% 380").unwrap();
+    assert_eq!(
+        exits,
+        [format!("sell AAPL all --stop 3% --as share {account}")]
+    );
+    let exits = keys(&mut rig, &mut pane, 'e', "320 -").unwrap();
+    assert!(
+        exits.len() == 1 && exits[0].starts_with("orders cancel "),
+        "{exits:?}"
+    );
+    assert!(keys(&mut rig, &mut pane, 'e', "").is_err());
+    // The short one gets out with a buy.
+    rig.press(&mut pane, KeyCode::Down);
+    let reverse = keys(&mut rig, &mut pane, 'r', "").unwrap();
+    assert_eq!(reverse, [format!("buy ^GSPC 6 --as cfd {account}")]);
+    let cash = keys(&mut rig, &mut pane, '$', "-250").unwrap();
+    assert_eq!(cash, [format!("account withdraw 250 {account}")]);
+
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let screen = rig.rows(&mut pane, 150, 30).join("\n");
+    assert!(screen.contains("buy 10 AAPL at 330.00 or less"), "{screen}");
+    assert!(screen.contains("4.07% away"), "{screen}");
+    let waits = screen.lines().find(|line| line.contains("buy 1 ^GSPC"));
+    assert!(
+        waits.unwrap().contains("Fills when its market opens"),
+        "{screen}"
+    );
+    // The newest first: that one, and then the one with a price.
+    rig.press(&mut pane, KeyCode::Down);
+    let new = keys(&mut rig, &mut pane, 'e', "331.5").unwrap();
+    assert!(new[0].ends_with("--limit 331.5"), "{new:?}");
+    let cancel = keys(&mut rig, &mut pane, 'x', "").unwrap();
+    assert!(cancel[0].starts_with("orders cancel "), "{cancel:?}");
+
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let screen = rig.rows(&mut pane, 150, 30).join("\n");
+    assert!(screen.contains("Sold 50 SAP.DE at 190.00"), "{screen}");
+    assert!(screen.contains("+500.00 EUR"), "{screen}");
+
+    // The statement, a month at a time: that it opened in ends where the next begins.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    for _ in 0..12 {
+        rig.press(&mut pane, KeyCode::Left);
+    }
+    let screen = rig.rows(&mut pane, 150, 30).join("\n");
+    assert!(
+        screen.contains("began with 0.00, paid in 100,000.00"),
+        "{screen}"
+    );
+    assert!(screen.contains("+100,000.00 EUR"), "{screen}");
+    rig.press(&mut pane, KeyCode::Char('w'));
+    let csv = fs::read_to_string(rig.root.join(format!("statement-{number}.csv"))).unwrap();
+    assert_eq!(csv.lines().count(), 1 + 5, "{csv}");
+    assert!(
+        csv.lines().last().unwrap().ends_with("EUR,9500,100500"),
+        "{csv}"
+    );
+}
+
+#[test]
+fn with_no_account_the_pane_opens_one() {
+    let mut rig = Rig::new("no-account");
+    rig.shared.accounts.seen = None;
+    let mut pane = rig.open(json!({"pane": "account"}));
+    // There's a file: they're being read.
+    let screen = rig.rows(&mut pane, 100, 10).join("\n");
+    assert!(screen.contains("Reading your accounts"), "{screen}");
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::None));
+    fs::remove_dir_all(&rig.shared.accounts.dir).unwrap();
+    let screen = rig.rows(&mut pane, 100, 10).join("\n");
+    assert!(
+        screen.contains("No account yet. Enter opens one"),
+        "{screen}"
+    );
+    assert_eq!(pane.view.actions()[0].0, "Enter Open an account");
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Enter),
+        Cmd::OpenAccount
+    ));
+}
+
+/// Types `text` in `pane`'s field, then goes to the next.
+fn typed(rig: &mut Rig, pane: &mut Pane, text: &str) {
+    for c in text.chars() {
+        rig.press(pane, KeyCode::Char(c));
+    }
+    rig.press(pane, KeyCode::Tab);
+}
+
+#[test]
+fn a_ticket_says_what_its_order_would_do_and_sends_that() {
+    let mut rig = Rig::new("ticket");
+    let mut pane = rig.open(json!({"pane": "ticket", "symbol": "AAPL"}));
+    assert_eq!(pane.title(&rig.shared), "Order: AAPL, Main");
+    let shows = |rig: &mut Rig, pane: &mut Pane, texts: &[&str]| {
+        for (width, height) in [(110, 34), (60, 40)] {
+            let screen = rig.rows(pane, width, height).join("\n");
+            for text in texts {
+                assert!(screen.contains(text), "{text} in\n{screen}");
+            }
+        }
+    };
+    let head = [
+        "AAPL  Apple Inc.  344.00 USD +1.18%",
+        "Quantity",
+        "Stop loss",
+    ];
+    shows(&mut rig, &mut pane, &head);
+    // It starts at how many.
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::Say(why) if why.contains("How many"))
+    );
+    typed(&mut rig, &mut pane, "risk 1%");
+    shows(&mut rig, &mut pane, &["risk goes with a stop loss"]);
+    typed(&mut rig, &mut pane, "334");
+    typed(&mut rig, &mut pane, "2R");
+    // A hundredth of 100,455 euros is 1,116.17 dollars, 10 a share: 111, with 25 held already.
+    shows(
+        &mut rig,
+        &mut pane,
+        &[
+            "111 = 38,184.00 USD = 34,365.60 EUR",
+            "334.00, loses 1,224.00 EUR, 1.2% of the account",
+            "364.00, makes 2,448.00 EUR",
+            "-38,184.00",
+            "+17,182.80",
+            "Enter  Buy 111 AAPL",
+            "Fills at once",
+            "46,684.00 USD is borrowed",
+            "take the place of the position's",
+        ],
+    );
+
+    // In a narrow pane, what it was and what it is.
+    let rows = rig.rows(&mut pane, 42, 48);
+    let used = rows.iter().find(|row| row.contains("Margin used"));
+    let words: Vec<&str> = used.unwrap().split_whitespace().collect();
+    assert_eq!(words[3..], ["4,877.25", "22,060.05"], "{rows:#?}");
+
+    // The other fields come before, as the last goes on to the first.
+    typed(&mut rig, &mut pane, "");
+    let words = |cmd: Cmd| match cmd {
+        Cmd::Trade(_, all) if all.len() == 1 => all[0].join(" "),
+        Cmd::Say(why) => why,
+        _ => "nothing".to_owned(),
+    };
+    for (key, times) in [(KeyCode::Tab, 2), (KeyCode::Char('l'), 1)] {
+        for _ in 0..times {
+            rig.press(&mut pane, key);
+        }
+    }
+    // A limit order's price starts at the one now.
+    shows(
+        &mut rig,
+        &mut pane,
+        &["344", "0.00% over the price", "Good until"],
+    );
+    rig.press(&mut pane, KeyCode::Tab);
+    typed(&mut rig, &mut pane, "340");
+    shows(
+        &mut rig,
+        &mut pane,
+        &["340.00, 1.16% under the price", "1.16% away"],
+    );
+    let sent = words(rig.press(&mut pane, KeyCode::Enter));
+    assert_eq!(
+        sent,
+        "buy AAPL risk 1% --as share --limit 340 --sl 334 --tp 2R --account Main"
+    );
+    // A second Enter doesn't send it again.
+    let again = words(rig.press(&mut pane, KeyCode::Enter));
+    assert!(again.contains("How many"), "{again}");
+
+    // More than there's margin for is said before it's sent, and where it is.
+    typed(&mut rig, &mut pane, "5000");
+    shows(&mut rig, &mut pane, &["of margin and", "you can buy"]);
+    rig.press(&mut pane, KeyCode::Esc);
+    let state = pane.saved(&rig.shared);
+    assert_eq!(state["symbol"], "AAPL");
+    assert!(state["size"].is_null(), "{state}");
+
+    // What goes with any market stays for another one, and a price doesn't.
+    typed(&mut rig, &mut pane, "risk 1%");
+    typed(&mut rig, &mut pane, "334");
+    typed(&mut rig, &mut pane, "2R");
+    typed(&mut rig, &mut pane, "SAP.DE");
+    let state = pane.saved(&rig.shared);
+    let kept = [&state["symbol"], &state["size"], &state["sl"], &state["tp"]];
+    assert_eq!(
+        kept,
+        ["SAP.DE".into(), "risk 1%".into(), Value::Null, "2R".into()].each_ref()
+    );
+    shows(&mut rig, &mut pane, &["Looking for SAP.DE"]);
+    (rig.shared.accounts).on_quoted("SAP.DE".into(), Err("Yahoo is down".into()));
+    shows(&mut rig, &mut pane, &["Yahoo is down"]);
+
+    // An agent can fill one in.
+    let filled = json!({"pane": "ticket", "symbol": "AAPL", "side": "sell", "as": "cfd",
+        "size": "5", "type": "trailing stop", "trail": "2%", "until": "today"});
+    let mut pane = rig.open(filled);
+    shows(
+        &mut rig,
+        &mut pane,
+        &["AAPL CFD", "6.88 behind its best price", "Sell 5 AAPL CFD"],
+    );
+    let sent = words(rig.press(&mut pane, KeyCode::Enter));
+    assert_eq!(
+        sent,
+        "sell AAPL 5 --as cfd --trail 2% --until today --account Main"
+    );
+}
+
+#[test]
+fn b_trades_the_market_selected_in_a_pane() {
+    let mut rig = Rig::new("buy");
+    for (state, market) in [
+        (json!({"pane": "chart", "symbol": "SPY"}), "SPY"),
+        (json!({"pane": "watchlist"}), "SPY"),
+        (json!({"pane": "account"}), "AAPL"),
+        (
+            json!({"pane": "tape", "symbol": "binance:BTCUSDT"}),
+            "binance:BTCUSDT",
+        ),
+        (
+            json!({"pane": "book", "symbol": "binance:BTCUSDT"}),
+            "binance:BTCUSDT",
+        ),
+        (
+            json!({"pane": "markets", "category": "indices", "region": "US"}),
+            "^GSPC",
+        ),
+    ] {
+        let mut pane = rig.open(state.clone());
+        rig.draw(&mut pane, 120, 40);
+        assert!(
+            matches!(rig.press(&mut pane, KeyCode::Char('b')), Cmd::Order),
+            "{state}"
+        );
+        assert_eq!(
+            pane.view.market(&rig.shared).as_deref(),
+            Some(market),
+            "{state}"
+        );
+        pane.close(&mut rig.shared);
+    }
+    let econ = rig.open(json!({"pane": "economy"}));
+    assert_eq!(econ.view.market(&rig.shared), None);
+}
+
+#[test]
+fn a_chart_shows_what_the_account_has_in_its_market() {
+    let rig = Rig::new("levels");
+    let accounts = &rig.shared.accounts;
+    // Bought 25 at 340 with a stop loss at 320, a target at 380 and more wanted at 330.
+    let on = accounts.on_chart("AAPL");
+    let mut prices: Vec<f64> = on.levels.iter().map(|(price, _)| *price).collect();
+    prices.sort_by(f64::total_cmp);
+    assert_eq!(prices, [320.0, 330.0, 340.0, 380.0]);
+    let [(what, line)] = &on.held[..] else {
+        panic!("{} held", on.held.len());
+    };
+    assert_eq!((what.as_str(), line.qty.to_f64()), ("held", 25.0));
+    assert!(matches!(on.fills[..], [(_, 340.0, true)]), "{:?}", on.fills);
+    // One that's closed leaves its two fills.
+    let sold = accounts.on_chart("SAP.DE");
+    assert!(sold.levels.is_empty() && sold.held.is_empty());
+    assert!(matches!(
+        sold.fills[..],
+        [(_, 180.0, true), (_, 190.0, false)]
+    ));
+    assert!(accounts.on_chart("SPY").levels.is_empty());
+}
+
+#[test]
+fn a_chart_draws_the_account_s_prices_in_its_unit() {
+    let mut rig = Rig::new("lines");
+    let mut series = bars(300, Interval::D1);
+    for bar in &mut series {
+        let price = |to: f64| Price::from_f64(to);
+        (bar.open, bar.high, bar.low, bar.close) =
+            (price(338.0), price(350.0), price(325.0), price(344.0));
+    }
+    let key = ("AAPL".to_owned(), Interval::D1);
+    rig.shared.bars.on_bars(key, Ok((series, 2)));
+    let mut pane = rig.open(json!({"pane": "chart", "symbol": "AAPL", "timeframe": "1d"}));
+    let rows = rig.rows(&mut pane, 100, 40);
+    let screen = rows.join("\n");
+    assert!(screen.contains("25 held +90.00 EUR"), "{screen}");
+    // 380 is further than half of what's shown again: it doesn't flatten the chart.
+    let ends = |text: &str| rows.iter().any(|row| row.trim_end().ends_with(text));
+    for (price, drawn) in [
+        ("320.00", true),
+        ("330.00", true),
+        ("340.00", true),
+        ("380.00", false),
+    ] {
+        assert_eq!(ends(price), drawn, "{price} in\n{screen}");
+    }
+}
+
+#[test]
+fn the_portfolio_lists_accounts_of_virtual_money_with_the_venues() {
+    let mut rig = Rig::new("owned");
+    let read = crate::portfolio::owned(rig.shared.accounts.seen.as_ref().unwrap());
+    // What the account is worth, and its rows add up to that: at 0.9 a dollar, its S&P 500 by
+    // what it made.
+    let totals = crate::portfolio::totals(&read);
+    assert_eq!(totals, [("EUR".to_owned(), 100_455.0)]);
+    let mut pane = rig.open(json!({"pane": "portfolio"}));
+    let screen = rig.rows(&mut pane, 80, 30).join("\n");
+    for text in [
+        "Main, virtual money",
+        "Cash",
+        "AAPL",
+        "^GSPC",
+        "EUR",
+        "Totals  100,455.00",
+    ] {
+        assert!(screen.contains(text), "{text} in\n{screen}");
+    }
+    let mut live = rig.open(json!({"pane": "portfolio", "live": true}));
+    let screen = rig.rows(&mut live, 80, 30).join("\n");
+    assert!(!screen.contains("virtual money"), "{screen}");
 }

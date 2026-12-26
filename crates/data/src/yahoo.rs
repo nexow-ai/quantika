@@ -310,15 +310,15 @@ pub fn unit(quoted: &str) -> (&str, i64) {
 }
 
 /// `symbol`'s bars as [`history`]'s, but at the prices they traded at then, in what its market
-/// quotes, pence or cents: with the dividends and splits since `from`, which they aren't
-/// adjusted for.
+/// quotes, pence or cents: with the dividends and splits they aren't adjusted for, since `from`
+/// and, as one can be told of late, the week before it.
 pub fn traded(
     symbol: &str,
     interval: Interval,
     from: Ts,
     to: Ts,
 ) -> Result<(History, Vec<(Ts, Action)>), String> {
-    let actions = actions(symbol, from)?;
+    let actions = actions(symbol, from - 7 * DAY)?;
     let mut history = chart(symbol, interval, from, to, false)?;
     unsplit(&mut history.bars, &actions);
     Ok((history, actions))
@@ -334,6 +334,24 @@ pub fn actions(symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
         now() / SECOND
     );
     parse_actions(&get(&url)?, symbol, from)
+}
+
+/// When the regular session of `symbol`'s market began and ends: today's, or while there's none
+/// the last.
+pub fn hours(symbol: &str) -> Result<(Ts, Ts), String> {
+    let url = format!(
+        "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=1d&interval=1d",
+        escape(symbol)
+    );
+    parse_hours(&get(&url)?, symbol)
+}
+
+fn parse_hours(json: &Value, symbol: &str) -> Result<(Ts, Ts), String> {
+    let session = &charted(json, symbol)?["meta"]["currentTradingPeriod"]["regular"];
+    let at = |key: &str| session[key].as_i64().map(|ts| ts * SECOND);
+    (at("start").zip(at("end")))
+        .filter(|(start, end)| start < end)
+        .ok_or_else(|| format!("{symbol}: Yahoo doesn't say when it trades"))
 }
 
 fn parse_actions(json: &Value, symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
@@ -907,13 +925,22 @@ pub struct Snapshot {
     /// `EQUITY`, `ETF`, `INDEX`, `CURRENCY`, `FUTURE`, `CRYPTOCURRENCY`…
     pub kind: String,
     pub exchange: String,
+    /// How far ahead of UTC its exchange's clock is.
+    pub zone: Ts,
+}
+
+impl Snapshot {
+    pub fn class(&self) -> AssetClass {
+        asset_class(&self.kind)
+    }
 }
 
 /// What's asked of each symbol: Yahoo sends twice as much unasked.
 const FIELDS: &str = "longName,shortName,currency,regularMarketPrice,regularMarketTime,\
     exchangeDataDelayedBy,marketState,regularMarketChangePercent,priceHint,regularMarketOpen,\
     regularMarketDayHigh,regularMarketDayLow,regularMarketVolume,marketCap,fiftyTwoWeekLow,\
-    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName,underlyingSymbol,expireDate";
+    fiftyTwoWeekHigh,trailingPE,quoteType,fullExchangeName,underlyingSymbol,expireDate,\
+    gmtOffSetMilliseconds";
 
 /// What Yahoo has now of each of `symbols` it knows, in their order.
 pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
@@ -977,6 +1004,7 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
                 expires: row["expireDate"].as_i64().map(|at| at * SECOND),
                 kind: text(row, "quoteType"),
                 exchange: text(row, "fullExchangeName"),
+                zone: row["gmtOffSetMilliseconds"].as_i64().unwrap_or(0) * SECOND / 1000,
             })
         })
         .collect()
@@ -1348,6 +1376,10 @@ mod tests {
             { "symbol": "NOPE", "response": meta(1.0, 1.0, 2) },
         ]}});
         let watch = defaults();
+        let one = json!({ "chart": { "result": [{ "meta": {
+            "currentTradingPeriod": { "regular": { "start": 100, "end": 200 } },
+        }}]}});
+        assert_eq!(parse_hours(&one, "SPY"), Ok((100 * SECOND, 200 * SECOND)));
         let quotes = parse_spark(&json, &watch, 150, D1);
         let got: Vec<_> = (quotes.iter())
             .map(|q| (q.label.as_str(), q.price_text(), q.change_text(), q.open))

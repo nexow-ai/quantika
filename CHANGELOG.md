@@ -4,6 +4,129 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.10](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.9...v0.44.0-dev.10) (2026-12-26)
+
+### Features
+
+* **cli:** a Trade desk, which new projects start on ([46d6cd7](https://github.com/nexow-ai/quantika/commit/46d6cd7cd22310bf03c584aaeecb21072ad5ccc9))
+* **cli:** draw an account's positions, orders and fills on charts ([7be62ed](https://github.com/nexow-ai/quantika/commit/7be62edbbe696aa3d63ed541c84f6b55f824827b))
+* **cli:** list the accounts of virtual money in the Portfolio ([10f9ec0](https://github.com/nexow-ai/quantika/commit/10f9ec06ad7aca3b3d2ae45d76545fbd875e2b35))
+* **cli:** tell when an order fills, and what happened while the app was closed ([b14f6a8](https://github.com/nexow-ai/quantika/commit/b14f6a8de9730c27e0cc0831c76cb335a98048df))
+* **kwami:** Hey Kwami wakes it, and talking over it stops it ([1c64a3a](https://github.com/nexow-ai/quantika/commit/1c64a3abc906cc9b38b80b4616a6bbca40149dc8))
+
+### Bug Fixes
+
+* **cli:** a pane keeps its link when another market opens in it ([92008ba](https://github.com/nexow-ai/quantika/commit/92008ba2662c06b605707511a86515044718b857))
+* **cli:** fit the order ticket's figures in a narrow pane ([de2d9f9](https://github.com/nexow-ai/quantika/commit/de2d9f9cd297aad608f648ae4b58d81dbe6c20f8))
+* **kwami:** a face's Chrome folder is taken away once its Quantika ends ([7f65d08](https://github.com/nexow-ai/quantika/commit/7f65d080c69e6f882246fb44b5ae10bdb201b66a))
+
+### Code Refactoring
+
+* **cli:** what the socket asked is known to the panes ([0a98a38](https://github.com/nexow-ai/quantika/commit/0a98a38556833027f8b491d122ce575633f14e03))
+
+### Documentation
+
+* how trading with virtual money works ([0e9a5c0](https://github.com/nexow-ai/quantika/commit/0e9a5c07a792e416fbd2bfdace10a538b7448dd0))
+
+## [0.44.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.8...v0.44.0-dev.9) (2026-12-26)
+
+### Features
+
+* **kwami:** several Kwamis saved by name, each its look, voice and soul ([4861050](https://github.com/nexow-ai/quantika/commit/48610508ae04200b87d5b52af1f98d842a23ed20))
+
+## [0.44.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.7...v0.44.0-dev.8) (2026-12-26)
+
+### Features
+
+* **broker:** try an order on an account before it's placed ([b1b3927](https://github.com/nexow-ai/quantika/commit/b1b3927931ac315e4731e2ed6459ad2f5a44761d))
+* **cli:** an order ticket, opened with b or F2 ([4851ad3](https://github.com/nexow-ai/quantika/commit/4851ad386683fdcf9f203f68fd34ee2bef8f8918))
+* **kwami:** a Soul tab: 26 souls, emotions, charter, brain and soul files ([6caf366](https://github.com/nexow-ai/quantika/commit/6caf366923e64ce19d1e2b1648340df36032e43f))
+* **run:** say when a market closes, or is expected to open ([7f934fc](https://github.com/nexow-ai/quantika/commit/7f934fc2a0f29efc3f6b55918862fcbbfef82ede))
+
+### Code Refactoring
+
+* **cli:** let a form's field be typed in and drawn on its own ([6753c95](https://github.com/nexow-ai/quantika/commit/6753c95c3edcfa8e8742df96589c9a2673763774))
+* **run:** build an order from its words apart from sending it ([57db7be](https://github.com/nexow-ai/quantika/commit/57db7be401a4c69b4bc850992b237b50da51931d))
+
+### Documentation
+
+* buying and selling from the order ticket ([28ba3a5](https://github.com/nexow-ai/quantika/commit/28ba3a5cfd2e5629de820485ab61f1bbfdb93853))
+
+## [0.44.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.6...v0.44.0-dev.7) (2026-12-26)
+
+### Features
+
+* **cli:** a listed choice the schema doesn't name shows its owner's name for it ([bc8a8c6](https://github.com/nexow-ai/quantika/commit/bc8a8c6b207aa6fa556d79ef4d576e1dad745fee))
+* **kwami:** a Voice tab: every voice of the three apps and the account's, tuning and conversation ([db7d130](https://github.com/nexow-ai/quantika/commit/db7d130a9b31af18a2bb952e1d9f5cee4aa057eb))
+
+## [0.44.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.5...v0.44.0-dev.6) (2026-12-26)
+
+### Features
+
+* **cli:** the Account pane for accounts of virtual money ([b9a78f6](https://github.com/nexow-ai/quantika/commit/b9a78f6dcb092244a3dfa44491d33f7c00cd4878))
+* **kwami:** a Mouse tab: clicks, drag, touch ripples and pointer follow ([f80f9b5](https://github.com/nexow-ai/quantika/commit/f80f9b5b22c272ed8989fb8904f2b09500aa4140))
+* **run:** close a position by how it's held ([b71d6e0](https://github.com/nexow-ai/quantika/commit/b71d6e0eb696fafd2b5bec7af167fbef9fc4e5b8))
+
+### Bug Fixes
+
+* **broker:** fill an order on a shut market at the next session's price ([59dd2f3](https://github.com/nexow-ai/quantika/commit/59dd2f3af0b5350ff573d5a19f6237629c8f6899))
+
+### Documentation
+
+* the Account pane, the footer's account and how agents get to trade it ([a7eca07](https://github.com/nexow-ai/quantika/commit/a7eca078e5999bb41326d47a429a960ee03843a0))
+
+## [0.44.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.4...v0.44.0-dev.5) (2026-12-26)
+
+### Features
+
+* **cli:** listed choices and actions in the settings panel ([421e4de](https://github.com/nexow-ai/quantika/commit/421e4de6acbd8fd73974504cfc2449dc7aaaf24f))
+* **kwami:** a Scene tab: pictures, videos, HDRIs, overlays and stars ([7c375d3](https://github.com/nexow-ai/quantika/commit/7c375d3147dc3b5669b9a12b85f7be0e1d3fb48d))
+
+## [0.44.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.3...v0.44.0-dev.4) (2026-12-26)
+
+### Features
+
+* **cli:** the Order Book pane ([a799624](https://github.com/nexow-ai/quantika/commit/a799624f6de49c47626baf346da36b11b72d26f0))
+
+### Bug Fixes
+
+* **data:** keep Hyperliquid's book whole between its streamed books ([bc55f22](https://github.com/nexow-ai/quantika/commit/bc55f22daab61892d16558b193f57d533c2aa43e))
+
+## [0.44.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.2...v0.44.0-dev.3) (2026-12-26)
+
+### Features
+
+* **broker:** what an account has to watch, and whether agents may trade it ([01789b8](https://github.com/nexow-ai/quantika/commit/01789b8722bd46a3be99e9c39d02de159b92077b))
+* **cli:** commands and agents trade an account once its user says yes ([be37336](https://github.com/nexow-ai/quantika/commit/be37336e0cde1876433abb8844d10583d2b6a981))
+* **data:** prices of many pairs and pools at once, and an exchange's clock ([1c3beeb](https://github.com/nexow-ai/quantika/commit/1c3beebe614f5ad182da26e2589f6c7e126c3ffa))
+* **run:** trade every market with virtual money, from the command line ([962b4bf](https://github.com/nexow-ai/quantika/commit/962b4bf97bedc88ad4b4cb8b89b1896b52ac0e0e))
+
+### Bug Fixes
+
+* **broker:** a dividend told of late leaves an old day's value as it was ([2c118fe](https://github.com/nexow-ai/quantika/commit/2c118fed666f11c014b0a55436459312f7e1e6dc))
+* **data:** Bulgaria pays in euros ([8ca4c65](https://github.com/nexow-ai/quantika/commit/8ca4c656e5ff7a6488d182fd38c3ca7494cf17f9))
+
+### Documentation
+
+* accounts of virtual money, their commands and who may trade them ([dac32ba](https://github.com/nexow-ai/quantika/commit/dac32ba7e213c3a2fc7c7d72d3d0634b5b4459a8))
+
+## [0.44.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.1...v0.44.0-dev.2) (2026-12-26)
+
+### Features
+
+* **cli:** a panel of settings in tabs, drawn from a schema ([0b43650](https://github.com/nexow-ai/quantika/commit/0b43650c67d45d77966701f0c77190c23747eeda))
+* **kwami:** every setting of all six avatars on F2, with 80 templates ([5295081](https://github.com/nexow-ai/quantika/commit/52950813437135ea5e895fd768779001bae73783))
+
+## [0.44.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.43.0...v0.44.0-dev.1) (2026-12-26)
+
+### Features
+
+* **cli:** one live feed per symbol, shared by every pane ([91fac77](https://github.com/nexow-ai/quantika/commit/91fac77f22faaa95af0aa276120dde5d7317f8d3))
+
+### Chores
+
+* merge main into dev ([da44ad7](https://github.com/nexow-ai/quantika/commit/da44ad7009786fcf07387d197d4f037b72c3d9d5))
+
 ## [0.43.0](https://github.com/nexow-ai/quantika/compare/v0.42.0...v0.43.0) (2026-12-26)
 
 ### Features

@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 quantika-core.workspace = true
+quantika-broker.workspace = true
 quantika-data.workspace = true
 quantika-engine.workspace = true
 quantika-exec.workspace = true

@@ -132,6 +132,7 @@ These are the app's own keys, as `F1` lists them.
 | `Ctrl+Shift+→`, `←`, `↑`, `↓` | Resizes the focused pane that way |
 | `Alt+O` | Opens another folder: the welcome |
 | `F1` | Every command, to filter by typing and run with `Enter` |
+| `F2` | An order for the market in the focused pane: see [Trading](#trading). In Kwami, its controls |
 | `Ctrl+Q` | Quits |
 
 With the mouse, a click focuses a pane, dragging the border between two resizes them, dragging a
@@ -182,6 +183,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `country` | Country | A country's warnings, markets, odds and news |
 | `signals` | Signals | Crosses, breakouts and spikes |
 | `tape` | Tape | A symbol's live quotes and trades |
+| `book` | Order Book | A symbol's live bids, asks and trades |
 | `correlation` | Correlation | How the watchlist moves together |
 | `strategies` | Strategies | Quantika's and yours, ready to backtest |
 | `data` | Data | The bars you have, and where more come from |
@@ -192,7 +194,8 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `runs` | Runs | Every backtest, to sort and compare |
 | `live` | Live | The live run: its account, orders and log |
 | `alerts` | Alerts | Be told when a price gets where you say |
-| `account` | Account | An OANDA account's positions and orders |
+| `ticket` | Order | Buy or sell any market, with a stop and a target |
+| `account` | Account | An account's positions, orders, fills and statement: of virtual money, or OANDA's |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `browser` | Browser | Any web page or app, signed in between runs |
@@ -210,7 +213,10 @@ in its row of actions, and in the Keys popover for the focused pane.
 **Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
 `Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
 `1h`, `4h`, `1d`, `1wk`), `c` switches between candles and a line, `l` draws a low-pass filter
-over it, `+` and `-` zoom, `!` sets an alert at a price, and `r` fetches it again.
+over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
+again. It shows what your account of virtual money has there: what it holds and what that made, with
+lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
+`▲` and `▼` where it bought and sold.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
@@ -243,7 +249,15 @@ again. [Data](./data.md#what-moves-together) says how it's worked out.
 
 **Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid or
 Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
-and `r` connects again.
+and `r` connects again. Panes of one symbol share one connection to its venue, which ends when the
+last of them closes.
+
+**Order Book** shows a symbol's asks over its bids, the best of each next to the other, with each
+level's size, the sizes up to it and a bar of them, and its trades beside them when the pane is
+wide. Above, the middle, the spread in basis points, and how the bids and asks within 10 basis
+points of the middle weigh against each other. Binance's spot and futures books show their 100
+best levels a side, Hyperliquid's 20; other venues send their best bid and ask alone. It takes
+the same keys as the Tape, and shares its connection.
 
 **Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what
 traders watch for: the 50-day average crossing the 200-day, the RSI at an extreme, a new 52-week
@@ -341,13 +355,74 @@ Simulator or Mainnet; `s` stops it, which keeps it in the catalog; `w` keeps it 
 project's and `b` picks a bot to run next. A Mainnet run waits for you to type `yes`. See
 [Live trading](./live.md#the-daemon-and-the-app).
 
-**Account** shows an OANDA account: its balance, positions, trades and pending orders. `m` switches
-between the practice and the live account, `r` reads it again, and `x` closes the position or trade
-selected, or cancels the order, once you confirm. See [OANDA](./live.md#oanda).
+A new project starts on the Trade desk: the watchlist, a chart over your account, and an order.
+`Alt+D` adds it to a project you have.
 
-**Portfolio** shows what the accounts the project connects hold, venue by venue: balances,
-positions and totals per currency, none converted, read only, again every 30 seconds while it
-shows. `m` switches between the test accounts and the live ones, and `r` reads them again.
+**Account** shows an account of virtual money, which trades every market at its real prices, with no
+commission and a broker's accounting. `Enter` opens your first, in a form that's all filled in: a
+name, one of 27 currencies, the cash it starts with, and its kind. A margin account borrows, sells
+short and trades CFDs and currencies; a cash one pays in full. Accounts belong to the computer, so
+every project shows the same ones, and they go on while Quantika is closed: on opening, they catch
+up with all that happened meanwhile.
+
+Its head has what the account is worth, what it made today and in all, what the S&P 500 made over
+the same days with its dividends and in the account's currency, its cash in each currency, and its
+margin. At 100% of margin only orders that close pass, and at 200% positions are closed for you.
+Under it are four tabs, which `[` and `]` or a click switch:
+
+- **Positions**, each with its average price, its price now, its stop loss and target, and its
+  result. `●` is a market that trades now, `○` one that's shut, and `~` a price that comes late.
+  `x` closes the selected one, `r` reverses it, and `F` closes them all, each once you confirm. `e`
+  sets its stop loss and target: `95 110`, `5% 10%`, or `-` for none.
+- **Orders**, those that wait first, each with what it waits for or why it's no longer there. `x`
+  cancels one, `e` changes its price, and `F` cancels them all.
+- **Fills**, what was bought and sold, and what each closed made.
+- **Statement**, every movement of cash a month at a time, `←` and `→` for another: what it began
+  with, what was paid in, what it made and what it was worth as it ended.
+
+`Enter` charts the selected row's market, `$` pays cash in or takes it out, `c` converts a currency
+to another at the rate now, `w` saves the whole statement as a CSV in the project, and `n` opens
+another account. Prices are in each market's own unit, as London's pence, and money is in the
+account's currency or says its own. Times are in UTC.
+
+`m` lists your accounts to pick another, with OANDA's when they're connected: their balance,
+positions, trades and pending orders, where `x` closes or cancels the selected one once you confirm
+and `r` reads them again. See [OANDA](./live.md#oanda). The same list, which the footer's account
+opens too, pays cash in, starts an account again, ends it, and says whether commands and agents may
+trade it. Your own keys always may. Theirs need your yes, once for each account, however they get
+to it, `quantika-cli app keys` included.
+
+**Order** is where you buy and sell. `F2` opens it from any pane, for the market selected there, and
+so does `b` in a chart, the watchlist, Markets, Signals, the tape, an order book and Account. `Tab`
+goes from field to field, and `←` and `→`, or a letter, change a choice:
+
+- **Side**, and **As**: a share, a coin, or a CFD, which needs less margin.
+- **Type**: `market` fills at the price as you send it; `limit` waits for a better price and `stop`
+  for a worse one; `stop limit` does one and then the other; `trailing stop` follows the best price
+  at the distance you say. All but the first are good until you cancel them, or `today`, or a date.
+- **Quantity**: `25`, `5000 EUR`, `10%` of the account, `risk 1%`, which buys as much as loses 1% of
+  it at the stop loss, or `all` that's held.
+- **Stop loss** and **Take profit**: a price, `3%` away, or for the target `2R`, twice what the stop
+  loss risks. There's one of each for the whole position, so new ones take the old ones' place.
+
+As you type, it says how much that is in the market's currency and in yours, what the stop loss
+loses and the target makes, and your cash, margin and what's available now and after the order.
+What stops an order shows under its field before you send it. `Enter` sends it, with no second
+question, and clears the quantity, so that another `Enter` doesn't send it twice.
+
+An order on a market that's open and live fills at once. Where prices come late, 15 minutes in most
+exchanges, it fills once the feed gets to the moment you sent it, at that moment's price. Where
+it's shut, it waits for the first price of the next session. The ticket says which. `Esc` clears it.
+
+When an order that waited fills, or is refused or given up, the footer says so for 30 seconds, and
+so does a desktop notice where `notify-send` is installed. So it does for what an agent trades, and
+when the account runs out of margin. What happened while Quantika was closed is told as it opens.
+[Trading with virtual money](./trading.md) has how the accounts work.
+
+**Portfolio** shows what your accounts of virtual money hold, and then those the project connects,
+venue by venue: balances, positions and totals per currency, none converted, read only, again every
+30 seconds while it shows. `m` switches between the test accounts and the live ones, and `r` reads
+them again.
 
 **Alerts** lists the price alerts that wait, how far their prices are, and those that fired: see
 [Alerts and notices](#alerts-and-notices).
@@ -373,8 +448,11 @@ without it: install `bubblewrap` and `socat`. There the keys' folder is empty to
 nothing but the project, Quantika's data and cargo's crates can be written, and the sockets that
 would run a command outside it, Docker's and systemd's, aren't there; its own file tools are
 refused the keys too. Fetching, backtests, its own strategies, live feeds and paper runs work in
-it; a run that needs a key, such as `live --testnet`, doesn't, so you start that one. It isn't a
-wall against what the app runs: a project's strategies and widgets' programs run outside it.
+it; a run that needs a key, such as `live --testnet`, doesn't, so you start that one. Nor can
+anything in it write the accounts of virtual money: `buy`, `sell` and the other commands that
+trade hand their request to the app, which writes it once the account lets commands trade. It
+isn't a wall against what the app runs: a project's strategies and widgets' programs run outside
+it.
 
 **Widget** shows one of the project's [widgets](./widgets.md), and **System** what the machine and
 Quantika use: CPU, memory, GPU, disk and network, then Quantika's own share, its project tabs and
@@ -474,6 +552,9 @@ After them, the footer shows the watchlist's quotes. On its right are the projec
 how far it is ahead of and behind its upstream, whether it's clean or how many files changed, the
 live run while one runs, what's working in the background, and the version: a click on them
 opens the Project popover, or for the live run and the work in the background the Runs popover.
+Before them, your account of virtual money: what it's worth, what it made today and how much of it
+its margin takes, or less where there's less room. A click on it lists your accounts, or opens one
+if you have none.
 
 The quotes are the watchlist's: each symbol's price and its change over the watchlist's timeframe,
 green or red. Those of closed markets are gray, and all of them are when they're over three

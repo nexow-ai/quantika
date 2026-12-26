@@ -160,8 +160,9 @@ A pane shows one of these:
 | Runs | Every backtest, to sort and compare |
 | Live | The live run: its account, orders and log, and the project's bots |
 | Alerts | Prices to be told of, on screen and as a desktop notice |
-| Account | An OANDA account's positions and orders |
-| Portfolio | What the accounts the project connects hold, venue by venue, read only |
+| Order | Buy or sell any market with virtual money: market, limit, stop and trailing orders, sized in units, money or risk, with a stop loss and a target. It says what the order does to your cash and margin before you send it. `F2` opens it from any pane |
+| Account | An account of virtual money that trades every market: its value beside the S&P 500's, margin, positions, orders, fills and statement, with keys to close, reverse, protect and convert. An OANDA account's positions and orders too |
+| Portfolio | What your accounts of virtual money hold, and those the project connects, venue by venue, read only |
 | WhatsApp | Your WhatsApp chats, read and written here once your phone links Quantika by the QR code it shows: search them, start one with a number, see read receipts and reactions, see photos, stickers and video stills in the chat, play voice messages, open documents, send a file by its path or by dropping it on the window, and get a desktop notice for new messages; Ctrl+O twice signs out. It needs Node.js 20 or newer, and speaks WhatsApp Web's protocol through [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial library; the link and the chats stay in `~/.config/quantika/whatsapp`, which only you open |
 | Browser | Any web page or app, drawn by the Chrome, Chromium, Brave or Edge you have, with the mouse and keys: still signed in, on the same page, when the project opens again. Each project keeps its own sign-ins, outside its folder. `F9` opens the page in a Chrome window for what needs one, such as a Google sign-in. It needs the Quantika window or a terminal that draws pictures |
 | Terminal, Claude Code, Other agent | A shell, or a coding agent: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid, each in its own pty. Each shows what its agent is doing: ● working, ? waiting on you, ✓ done, ✗ failed. Quantika never sees your agents' credentials |
@@ -273,6 +274,9 @@ Department's and Kalshi's. See
 | `walk NAME --symbols A,B [options] param=… --train 3y --test 1y [--by sharpe]` | Walk-forward: picks the best parameters over each training span, runs them over the span after it, and joins those into one out-of-sample result |
 | `mc NAME --symbols A,B [options] [--paths 10000] [--seed 1] [--json]` | Monte Carlo: backtests and keeps the run, then redraws its trades at random into many paths and shows how return and drawdown spread |
 | `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md). `live BOT` runs one of the project's bots |
+| `account [NAME] [--json]`, `account open NAME [--currency EUR] [--cash 100000] [--kind margin\|cash]` | Accounts of virtual money that trade every market with no commission: value, cash in each currency, margin, positions and orders. `account list\|statement\|deposit\|withdraw\|convert\|reset\|end\|agents` do the rest |
+| `buy\|sell SYMBOL HOW-MANY [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY] [--as share\|cfd]` | Trades a share, fund, index, currency, commodity or coin in an account, at the price now or at a limit or stop: `25`, `5000 EUR`, `10%` or `risk 1%`, with a stop loss and take profit such as `--sl 3% --tp 2R` |
+| `orders [--all] [cancel ID \| change ID …]`, `close SYMBOL\|--all [--as cfd]` | An account's orders, cancelled or changed while they wait; closing a position or all of them |
 | `portfolio [--live] [--json]` | What the accounts the project connects hold, read only: balances, positions and totals per currency |
 | `keys [set NAME --venue VENUE \| remove NAME]` | The venues' keys, kept outside every project; a project's `quantika.json` names those it uses |
 | `app VERB …` | Drives the Quantika app it runs in, from one of its terminal panes: what an agent uses |
@@ -334,6 +338,7 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 | [Architecture](./docs/architecture.md) | The crates, the one engine loop, events, the simulated venue, risk, metrics |
 | [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, the symbols, the library of markets, options, figures, curves, the calendar and news, what `fetch` does per source |
 | [Strategies](./docs/strategies.md) | Writing one, registering it, its indicators, testing it, tuning it with sweeps, walk-forward and Monte Carlo |
+| [Trading with virtual money](./docs/trading.md) | The accounts that trade every market: margin, how orders fill, interest, dividends, close-outs, and who may trade |
 | [Live trading](./docs/live.md) | Testnet, paper and mainnet; keys and a project's connections; bots; OANDA practice and live accounts and the `oanda` command; replaying a run's ticks; the live daemon and its socket |
 | [Roadmap](./docs/roadmap.md) | From virtual accounts that trade every market to one margin account over real ones: the stages, the licences, best execution, agents' limits |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Branches, Conventional Commits, the test lanes, CI, releases |

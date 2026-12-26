@@ -31,7 +31,7 @@ pub const WORLD_USAGE: &str = "world [war|reports|disasters|straits|warnings|odd
          an exposure, never a forecast. Odds chart as odds:TICKER.";
 
 /// The words of `args` that aren't the options in `named`, and those options' values.
-fn options<'a, const N: usize>(
+pub(crate) fn options<'a, const N: usize>(
     args: &'a [String],
     named: [&str; N],
     command: &str,
@@ -344,7 +344,7 @@ fn world_text(asked: &[(Layer, Result<Vec<geo::Event>, String>)], all: bool, now
 }
 
 /// The day of the week `ts` is in, by its name's first three letters.
-pub(crate) fn weekday(ts: Ts) -> &'static str {
+pub fn weekday(ts: Ts) -> &'static str {
     // 1970-01-01 was a Thursday.
     ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][ts.div_euclid(DAY).rem_euclid(7) as usize]
 }

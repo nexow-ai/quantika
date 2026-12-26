@@ -3,13 +3,14 @@ resolver = "3"
 members = ["crates/*", "desktop"]
 
 [workspace.package]
-version = "0.43.0"
+version = "0.44.0-dev.10"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
 
 [workspace.dependencies]
 quantika-agents = { path = "crates/agents" }
+quantika-broker = { path = "crates/broker" }
 quantika-core = { path = "crates/core" }
 quantika-data = { path = "crates/data" }
 quantika-engine = { path = "crates/engine" }

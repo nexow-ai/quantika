@@ -59,9 +59,24 @@ fn help_names_every_command() {
         "live NAME",
         "tape SYMBOL",
         "library [CATEGORY]",
+        "account [NAME]",
+        "buy|sell SYMBOL",
+        "orders [--all]",
+        "close SYMBOL",
     ] {
         assert!(text.contains(command), "--help lacks {command}:\n{text}");
     }
+}
+
+#[test]
+fn a_command_that_trades_says_how_it_s_used() {
+    let text = stdout(&cli(&home("trade-help"), &["buy", "--help"]));
+    assert!(
+        text.starts_with("usage: quantika-cli buy|sell SYMBOL HOW-MANY"),
+        "{text}"
+    );
+    let text = stdout(&cli(&home("trade-help"), &["account", "-h"]));
+    assert!(text.contains("open NAME [--currency EUR]"), "{text}");
 }
 
 #[test]

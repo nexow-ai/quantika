@@ -32,6 +32,7 @@ fn candles_rise_and_fall_where_their_prices_are() {
         overlay: &[],
         cursor: None,
         marks: &[],
+        levels: &[],
         room: 0,
         range: (10.0, 20.0),
     };
@@ -92,6 +93,7 @@ fn an_indicator_s_line_is_drawn_at_its_values() {
         overlay: &[12.0, 12.0],
         cursor: None,
         marks: &[],
+        levels: &[],
         room: 0,
         range: (10.0, 20.0),
     };
@@ -131,6 +133,7 @@ fn bars_still_to_come_leave_their_room_empty_and_fills_are_marked_on_theirs() {
         cursor: None,
         range: (10.0, 20.0),
         marks: &[buy],
+        levels: &[],
         room: 4,
     };
     let image = render(&plot, 200, 100).unwrap();
@@ -147,4 +150,21 @@ fn bars_still_to_come_leave_their_room_empty_and_fills_are_marked_on_theirs() {
         theme::pixel(Color::White),
         "the ▲ under 15"
     );
+}
+
+#[test]
+fn a_chart_reaches_the_prices_that_are_near_it() {
+    use ratatui::style::Color;
+    let reach = |levels: &[f64]| {
+        let levels: Vec<_> = levels.iter().map(|&price| (price, Color::Red)).collect();
+        super::reach((100.0, 200.0), &levels)
+    };
+    assert_eq!(reach(&[]), (100.0, 200.0));
+    assert_eq!(
+        reach(&[150.0, 20.0, 260.0]),
+        (100.0, 200.0),
+        "inside, or far"
+    );
+    let (low, high) = reach(&[60.0]);
+    assert!(low < 60.0 && low > 50.0 && high == 200.0, "{low} {high}");
 }

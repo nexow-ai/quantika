@@ -379,7 +379,7 @@ fn typed(frame: &mut Frame, area: Rect, input: &LineInput, placeholder: &str, ty
 }
 
 /// `text` in lines at most `width` wide, broken between words where it can be.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
