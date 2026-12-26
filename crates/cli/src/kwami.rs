@@ -26,7 +26,6 @@ use crate::control;
 use crate::session;
 use crate::voice::{self, Ears, Setup, Speaker, Speech};
 
-const MODEL: &str = "claude-opus-5-6";
 const URL: &str = "https://api.anthropic.com/v1/messages";
 const BETAS: &str = "server-side-fallback-2026-07-01,thinking-binding-controls-2026-08-01,\
                      compact-2026-01-12,thinking-display-updates-2026-08-18,\
@@ -380,7 +379,8 @@ async fn turn(
         false => "The user typed this.",
     };
     let note = note(&state, &now, how);
-    ask(messages, &note, text, if spoken { "low" } else { "medium" });
+    let (_, effort) = crate::soul::brain(&crate::face::settings().soul, spoken);
+    ask(messages, &note, text, &effort);
     let _ = save(&ctx.kept, messages);
     for _ in 0..STEPS {
         let reply = match stream(ctx, messages, speaker).await {
@@ -467,8 +467,10 @@ fn ask(messages: &mut Vec<Value>, note: &str, text: &str, effort_now: &str) {
     }
 }
 
-/// The request with the conversation so far.
+/// The request with the conversation so far, from the soul and brain chosen.
 fn body(messages: &[Value]) -> Value {
+    let soul = crate::face::settings().soul;
+    let (model, _) = crate::soul::brain(&soul, false);
     let quantika = json!({
         "name": "quantika",
         "description": "Runs quantika-cli in the user's project with these words, as its help in \
@@ -487,10 +489,10 @@ fn body(messages: &[Value]) -> Value {
                    so that you can go on from it. Do not call any tools while writing this \
                    summary; respond with text only.";
     json!({
-        "model": MODEL,
+        "model": model,
         "max_tokens": 16000,
         "stream": true,
-        "system": [{"type": "text", "text": prompt(), "cache_control": {"type": "ephemeral"}}],
+        "system": [{"type": "text", "text": prompt(&soul), "cache_control": {"type": "ephemeral"}}],
         "cache_control": {"type": "ephemeral"},
         "thinking": {
             "type": "adaptive",
@@ -509,13 +511,15 @@ fn body(messages: &[Value]) -> Value {
     })
 }
 
-/// The system prompt: Kwami's, then what agents in a project are told, then quantika-cli's help.
-fn prompt() -> String {
+/// The system prompt: Kwami's, then what agents in a project are told, then quantika-cli's help,
+/// then the soul the user chose, which never loosens what comes before it.
+fn prompt(soul: &serde_json::Map<String, Value>) -> String {
     let source = quantika_run::project::source().display().to_string();
     let agents = include_str!("agents.md").replace("{SOURCE}", &source);
     format!(
-        "{PROMPT}\n\n<agents_guide>\n{agents}</agents_guide>\n\n<help>\n{}\n</help>",
-        crate::help()
+        "{PROMPT}\n\n<agents_guide>\n{agents}</agents_guide>\n\n<help>\n{}\n</help>{}",
+        crate::help(),
+        crate::soul::text(soul)
     )
 }
 
