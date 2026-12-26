@@ -1,9 +1,10 @@
 //! The broker's side of an account: what its orders do as prices move, what its positions earn
 //! and cost, and what's closed for it once its margin runs out.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-use quantika_core::time::{HOUR, MINUTE, fmt_date};
+use quantika_core::num::SCALE;
+use quantika_core::time::{DAY, HOUR, MINUTE, fmt_date};
 use quantika_core::{Bar, Money, Price, Qty, Side, Ts};
 use quantika_data::yahoo::Action;
 
@@ -88,6 +89,15 @@ fn exchange(
 }
 
 impl Dealer {
+    /// The contract that it has something in already of the future `market`, as `ES=F` is: that's
+    /// the one meant, rather than the most traded.
+    pub fn contract<'a>(&self, world: &'a World, market: &str) -> Option<&'a Product> {
+        let held = self.book.positions().map(|(id, _)| id);
+        let ordered = self.orders.iter().map(|order| order.product);
+        let mut products = held.chain(ordered).filter_map(|id| world.products.get(&id));
+        products.find(|one| one.symbol != market && one.market() == market)
+    }
+
     pub(crate) fn new(account: Account) -> Dealer {
         Dealer {
             account,
@@ -201,10 +211,10 @@ impl Dealer {
             if !product.kind.owned() {
                 return Err(format!(
                     "A cash account owns what it buys, and nobody owns {}: that takes a margin one",
-                    if product.kind == Kind::Fx {
-                        "a pair"
-                    } else {
-                        "a CFD"
+                    match product.kind {
+                        Kind::Fx => "a pair",
+                        Kind::Future => "a future",
+                        _ => "a CFD",
                     }
                 )
                 .into());
@@ -261,8 +271,14 @@ impl Dealer {
             return Err("That time is over".into());
         }
 
+        if product.kind == Kind::Future && qty.0 % i128::from(SCALE) != 0 {
+            return Err("A future is traded in whole contracts".into());
+        }
         if order.reduce {
             return Ok(());
+        }
+        if let Some(day) = product.expires.filter(|_| product.is_over(order.placed)) {
+            return Err(format!("{} expired on {}", product.title(), fmt_date(day)).into());
         }
         let value = product.value(qty, near).abs().to_f64();
         let currency = product.pays_in();
@@ -706,22 +722,7 @@ impl Dealer {
             match now.worst(trades) {
                 None => break now,
                 Some(Worst::Position(id)) => {
-                    let price = world.marks.price(world.product(id)?)?;
-                    let side = match self.book.position(id).qty > Qty::ZERO {
-                        true => Side::Sell,
-                        false => Side::Buy,
-                    };
-                    let order = Order {
-                        account: self.account.id,
-                        product: id,
-                        reduce: true,
-                        placed: ts,
-                        reason: "Its margin ran out".to_owned(),
-                        ..Order::new(side, None, "broker")
-                    };
-                    let id = self.keep(store, order)?;
-                    let order = self.orders.iter().find(|order| order.id == id).cloned();
-                    self.fill(store, world, &order.ok_or("the order is gone")?, price, ts)?;
+                    self.close(store, world, id, "Its margin ran out", ts)?;
                 }
                 Some(Worst::Currencies) => {
                     let owed = now.within.iter().find(|(_, has)| *has < Money::ZERO);
@@ -757,6 +758,90 @@ impl Dealer {
             self.post(store, &Entry::write_off(ts, &own, short))?;
         }
         self.end(store, ts)
+    }
+
+    /// Closes what's held of the product `id` at its last price, as the broker does by itself.
+    fn close(
+        &mut self,
+        store: &Store,
+        world: &mut World,
+        id: i64,
+        why: &str,
+        ts: Ts,
+    ) -> Result<()> {
+        let price = world.marks.price(world.product(id)?)?;
+        let side = match self.book.position(id).qty > Qty::ZERO {
+            true => Side::Sell,
+            false => Side::Buy,
+        };
+        let mut order = Order {
+            account: self.account.id,
+            product: id,
+            reduce: true,
+            placed: ts,
+            reason: why.to_owned(),
+            ..Order::new(side, None, "broker")
+        };
+        order.id = self.keep(store, order.clone())?;
+        self.fill(store, world, &order, price, ts)?;
+        Ok(())
+    }
+
+    /// Closes what's held of what expired by `midnight`, and gives up what's ordered of it. A CFD
+    /// has moved to the next contract by then, unless none came.
+    fn expire(&mut self, store: &Store, world: &mut World, midnight: Ts) -> Result<()> {
+        let held = self.book.positions().map(|(id, _)| id);
+        let ordered = self.orders.iter().map(|order| order.product);
+        let over: BTreeSet<i64> = (held.chain(ordered))
+            .filter(|id| {
+                world.products.get(id).is_some_and(|one| {
+                    let days = if one.kind == Kind::Cfd { 5 * DAY } else { 0 };
+                    one.is_over(midnight - days)
+                })
+            })
+            .collect();
+        for id in over {
+            if !self.book.position(id).qty.is_zero() {
+                self.close(store, world, id, "It expired", midnight)?;
+            }
+            self.cancel_all(store, |order| order.product == id, "It expired", midnight)?;
+        }
+        Ok(())
+    }
+
+    /// Moves what it has in the contract `from`, and its orders for it, to the contract `to`, each
+    /// at its own price at `ts`: nothing is made or lost by it.
+    pub(crate) fn roll(
+        &mut self,
+        store: &Store,
+        (from, was): (&Product, Price),
+        (to, is): (&Product, Price),
+        ts: Ts,
+    ) -> Result<()> {
+        let qty = self.book.position(from.id).qty;
+        if !qty.is_zero() {
+            for (product, qty, price) in [(from, -qty, was), (to, qty, is)] {
+                let key = format!("roll:{}:{}:{}:{ts}", from.id, to.id, product.id);
+                let held = self.book.position(product.id);
+                let entry = Entry {
+                    what: What::Roll,
+                    ..Entry::fill((ts, key), product, held, qty, price)
+                };
+                self.post(store, &entry)?;
+            }
+        }
+        let on = |order: &Order| order.product == from.id;
+        let (moved, rest): (Vec<_>, Vec<_>) = self.orders.drain(..).partition(on);
+        self.orders = rest;
+        for mut order in moved {
+            order.product = to.id;
+            order.shift(is - was);
+            match order.qty.is_none() && order.waits() {
+                true => self.exit(store, order)?,
+                false => self.keep(store, order)?,
+            };
+        }
+        Ok(())
     }
 
     /// Ends the account for good. What it still holds stays as it is, on its last statement.
@@ -823,8 +908,9 @@ impl Dealer {
         Ok(())
     }
 
-    /// Pays and charges the interest of the night that ended at `midnight`, once.
-    pub(crate) fn night(&mut self, store: &Store, world: &World, midnight: Ts) -> Result<()> {
+    /// Pays and charges the interest of the night that ended at `midnight`, and what futures made
+    /// by then, once. What expired that day is over.
+    pub(crate) fn night(&mut self, store: &Store, world: &mut World, midnight: Ts) -> Result<()> {
         if midnight <= self.account.night {
             return Ok(());
         }
@@ -840,6 +926,7 @@ impl Dealer {
         for entry in margin::night(midnight, &self.book, products, marks, rates)? {
             self.post(store, &entry)?;
         }
+        self.expire(store, world, midnight)?;
         self.account.night = midnight;
         store.save_night(self.account.id, midnight)
     }

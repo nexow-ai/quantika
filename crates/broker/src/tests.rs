@@ -42,10 +42,12 @@ fn product(id: i64, symbol: &str, kind: Kind, currency: &str, margin: i64) -> Pr
         margin,
         decimals: 2,
         name: symbol.into(),
+        size: 1_000_000,
+        expires: None,
     }
 }
 
-/// Shares in dollars and pence, a coin, two CFDs and two pairs, with their prices.
+/// Shares in dollars and pence, a coin, two CFDs, two pairs and a future, with their prices.
 fn world() -> (HashMap<i64, Product>, Marks) {
     let all = [
         (product(1, "AAPL", Kind::Share, "USD", 500_000), 345.67),
@@ -57,6 +59,13 @@ fn world() -> (HashMap<i64, Product>, Marks) {
         (product(7, "EURJPY=X", Kind::Fx, "JPY", 33_333), 172.8),
         (product(8, "EURUSD=X", Kind::Fx, "USD", 33_333), 1.0716),
         (product(9, "AAPL", Kind::Cfd, "USD", 200_000), 345.67),
+        (
+            Product {
+                size: 5_000_000,
+                ..product(10, "MESH27.CME", Kind::Future, "USD", 76_000)
+            },
+            7494.25,
+        ),
     ];
     let mut marks = Marks::default();
     for (one, price) in &all {
@@ -107,7 +116,7 @@ fn whatever_happens_every_entry_balances_and_the_results_add_up_to_what_it_is_wo
         };
         post(&mut book, Entry::deposit(0, "EUR", money(100_000.0)));
         for step in 1..300_i64 {
-            let id = 1 + random.below(9) as i64;
+            let id = 1 + random.below(10) as i64;
             let one = &products[&id];
             let before = stands(&book, &products, &marks).equity;
             match random.below(10) {
@@ -473,8 +482,16 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
         None,
         "it's there already"
     );
+    // A file from before contracts had a size and a day to expire is brought up to date.
+    let old = rusqlite::Connection::open(dir.join("accounts.db")).unwrap();
+    old.execute_batch(
+        "ALTER TABLE products DROP COLUMN size; ALTER TABLE products DROP COLUMN expires;
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
     // Another window reads the same.
     let other = Store::open(&dir).unwrap();
+    assert_eq!(other.products().unwrap()[&id], shell);
     assert_eq!(other.book(account.id).unwrap(), book);
     assert_eq!(other.account("MAIN").unwrap().as_ref(), Some(&account));
     assert_eq!(

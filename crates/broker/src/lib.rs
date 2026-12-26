@@ -53,6 +53,7 @@ macro_rules! named {
 mod book;
 mod broker;
 mod dealer;
+mod futures;
 mod margin;
 mod orders;
 mod prices;

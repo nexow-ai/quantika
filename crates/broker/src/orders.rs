@@ -122,6 +122,18 @@ impl Order {
         }
     }
 
+    /// Its prices `by` higher, for a contract that's worth that much more than the one it was for.
+    pub(crate) fn shift(&mut self, by: Price) {
+        for price in [
+            &mut self.limit,
+            &mut self.stop,
+            &mut self.stop_loss,
+            &mut self.take_profit,
+        ] {
+            *price = price.map(|price| Price(price.0 + by.0));
+        }
+    }
+
     /// The price `bar` fills it at, if it does. A trailing stop is moved, and one with a limit is
     /// that limit once it's reached.
     pub(crate) fn reach(&mut self, bar: &Bar) -> Option<Price> {

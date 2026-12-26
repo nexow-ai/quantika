@@ -28,6 +28,8 @@ const AGAIN: Ts = 30 * SECOND;
 const UNSEEN: Ts = 3 * MINUTE;
 /// The latest that prices come, which a night's interest waits for.
 const LATE: Ts = 20 * MINUTE;
+/// How long before a contract expires the next one takes its place.
+const ROLL: Ts = 5 * DAY;
 
 /// Where the accounts are kept, for the whole computer: the same ones in every project.
 pub fn folder() -> PathBuf {
@@ -118,6 +120,52 @@ pub fn known_as(given: &str) -> String {
     }
 }
 
+/// The month of `contract`'s future that trades the most, of those that expire after `by`.
+fn next(contract: &str, by: Ts) -> Result<Snapshot, String> {
+    let months = yahoo::contracts(contract)?.into_iter().rev();
+    let volume = |one: &Snapshot| one.volume.unwrap_or(0.0);
+    (months.filter(|one| one.expires.is_some_and(|day| day > by)))
+        .max_by(|one, other| volume(one).total_cmp(&volume(other)))
+        .ok_or_else(|| format!("no month of it is traded after {contract}"))
+}
+
+/// The month that `GC=F`, as `future` is, stands for now.
+fn named(future: &Snapshot) -> Result<Snapshot, String> {
+    let unknown = || format!("Yahoo doesn't say which month {} is", future.symbol);
+    let month = future.underlying.as_deref().ok_or_else(unknown)?;
+    yahoo::quote(&[month])?.pop().ok_or_else(unknown)
+}
+
+/// The contract to trade where `future` is asked for: the month that's named, or else the one
+/// that its chart is of, if that trades for a while still, or the most traded one after it.
+fn contract(future: Snapshot) -> Result<Snapshot, String> {
+    if !future.symbol.ends_with("=F") {
+        return Ok(future);
+    }
+    let named = named(&future)?;
+    let by = now() + ROLL;
+    // It can name one month while its price is still another's.
+    let same = named.price == future.price && named.expires.is_some_and(|day| day > by);
+    match same {
+        true => Ok(named),
+        false => Ok(next(&named.symbol, by).unwrap_or(named)),
+    }
+}
+
+/// What the ways to hold what Yahoo `found` are.
+fn ways(found: &Snapshot, class: AssetClass) -> Result<Vec<Product>, String> {
+    let decimals = match class {
+        AssetClass::Fx => pips(found.price),
+        _ => found.decimals,
+    };
+    let quoted = (found.currency.as_str(), decimals);
+    let mut ways = offered(&found.symbol, class, quoted, &found.name)?;
+    for way in &mut ways {
+        way.expires = found.expires.filter(|_| way.on_future());
+    }
+    Ok(ways)
+}
+
 /// The market `given` names, as it is now, or why it can't be traded.
 pub fn market(given: &str) -> Result<Market, String> {
     let given = known_as(given);
@@ -135,19 +183,17 @@ pub fn market(given: &str) -> Result<Market, String> {
     match (venue, Binance::from_venue(venue), symbol.split_once(':')) {
         (yahoo::VENUE, ..) => {
             let found = yahoo::quote(&[symbol])?.pop();
-            let found = found.ok_or_else(|| format!("Yahoo has no quote of {symbol}"))?;
+            let mut found = found.ok_or_else(|| format!("Yahoo has no quote of {symbol}"))?;
+            if found.class() == AssetClass::Future {
+                found = contract(found)?;
+            }
             let class = match found.kind.as_str() {
                 // Priced once a day, for whoever ordered before.
                 "MUTUALFUND" => AssetClass::Other,
                 _ => found.class(),
             };
-            let decimals = match class {
-                AssetClass::Fx => pips(found.price),
-                _ => found.decimals,
-            };
-            let quoted = (found.currency.as_str(), decimals);
             Ok(Market {
-                ways: offered(&found.symbol, class, quoted, &found.name)?,
+                ways: ways(&found, class)?,
                 look: look(&found),
                 zone: found.zone,
                 most: None,
@@ -290,16 +336,30 @@ fn looks(symbols: &[String]) -> Vec<Result<(String, Look), String>> {
     symbols.iter().map(found).collect()
 }
 
-/// What the market `symbol` did since `mark`, of what's known by `to`: the shortest bars that are
-/// kept from that long ago, and if it's a share its dividends and splits.
-fn past(symbol: &str, mark: &Mark, share: bool, to: Ts) -> Result<Vec<(Ts, Event)>, String> {
-    let from = mark.look.at;
-    let interval = match (to - from) / DAY {
+/// The shortest bars that are kept of a market from `ago`.
+fn shortest(ago: Ts) -> Interval {
+    match ago / DAY {
         ..=28 => Interval::M1,
         29..=58 => Interval::M5,
         59..=728 => Interval::H1,
         _ => Interval::D1,
-    };
+    }
+}
+
+/// What the market `symbol` was at by `at`, if it traded in the days before.
+fn price_then(symbol: &str, at: Ts) -> Result<Option<Price>, String> {
+    let from = at - 5 * DAY;
+    let interval = shortest(now() - from);
+    let bars = history(symbol, interval, from, at)?.bars;
+    let by = |bar: &&Bar| bar.ts + interval.nanos() <= at;
+    Ok(bars.iter().rev().find(by).map(|bar| bar.close))
+}
+
+/// What the market `symbol` did since `mark`, of what's known by `to`: the shortest bars that are
+/// kept from that long ago, and if it's a share its dividends and splits.
+fn past(symbol: &str, mark: &Mark, share: bool, to: Ts) -> Result<Vec<(Ts, Event)>, String> {
+    let from = mark.look.at;
+    let interval = shortest(to - from);
     let span = interval.nanos();
     // The bar it was in the middle of too.
     let from = from - span;
@@ -391,6 +451,7 @@ impl Desk {
     pub fn refresh(&mut self, also: &[String]) -> Result<Vec<String>, String> {
         self.broker.read().map_err(text)?;
         let mut said = Vec::new();
+        self.roll(&mut said)?;
         let behind = self.catch_up(&mut said)?;
 
         let start = now();
@@ -428,6 +489,55 @@ impl Desk {
         self.open_sessions(&mut seen, &mut said)?;
         self.broker.look(&seen, now()).map_err(text)?;
         Ok(said)
+    }
+
+    /// Moves the CFDs on contracts that are about to expire to the next month's: at what both were
+    /// at the last time that the old one was looked at, however long ago that is.
+    fn roll(&mut self, said: &mut Vec<String>) -> Result<(), String> {
+        let now = now();
+        for old in self.broker.expiring(now + ROLL) {
+            let (Some(mark), key) = (self.mark(&old.symbol), format!("roll:{}", old.id)) else {
+                continue;
+            };
+            if self.waits(&key, now) {
+                continue;
+            }
+            let moved = || -> Result<(Product, Look), String> {
+                // One from before contracts had months is on whichever `GC=F` stood for.
+                let to = match old.expires {
+                    Some(day) => next(&old.symbol, day.max(now + ROLL))?,
+                    None => {
+                        let future = yahoo::quote(&[&old.symbol])?.pop();
+                        contract(future.ok_or("Yahoo has no quote of it")?)?
+                    }
+                };
+                let mut ways = ways(&to, AssetClass::Future)?.into_iter();
+                let cfd = ways.find(|way| way.kind == old.kind);
+                let then = |symbol: &str| price_then(symbol, mark.look.at);
+                let price = match (then(&old.symbol).unwrap_or(None), then(&to.symbol)?) {
+                    // As far apart as their bars: a quote after hours can be the settlement's,
+                    // and the last bar the last trade's.
+                    (Some(was), Some(is)) => Price(mark.look.price.0 + is.0 - was.0),
+                    (_, Some(is)) => is,
+                    _ => Price::from_f64(to.price),
+                };
+                let look = Look {
+                    price,
+                    at: mark.look.at,
+                    ..look(&to)
+                };
+                Ok((cfd.ok_or("there's no CFD on it")?, look))
+            };
+            match moved() {
+                Ok((to, look)) => self.broker.roll(old.id, &to, look).map_err(text)?,
+                Err(why) => {
+                    // It has days for it.
+                    self.again.insert(key, now + HOUR);
+                    said.push(format!("{}: {why}", old.title()));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn is_share(&self, symbol: &str) -> bool {

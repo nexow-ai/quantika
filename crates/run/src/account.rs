@@ -30,20 +30,21 @@ pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
     reset NAME | end NAME       ends it, its statement kept; reset opens another like it
     agents on|off [NAME]        lets commands and agents trade it, or no longer: the user types
                                 a yes in Quantika, once for each account";
-pub const ORDER_USAGE: &str = "buy|sell SYMBOL HOW-MANY [--as share|cfd|coin|fx] [--limit P]
-         [--stop P] [--trail P] [--sl P] [--tp P] [--until today|cancelled|YYYY-MM-DD]
+pub const ORDER_USAGE: &str = "buy|sell SYMBOL HOW-MANY [--as share|future|cfd|coin|fx]
+         [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until today|cancelled|YYYY-MM-DD]
          [--account NAME] [--json]
-         Trades a share, a fund, an index, a currency, a commodity or a coin, with virtual money:
-         at the price now, or at P or better (--limit), or once it's at P (--stop) or P behind
-         its best (--trail). --sl and --tp are the position's stop loss and take profit. HOW-MANY
-         is 25, 5000 EUR, 10% of the account, risk 1% of it at the stop loss, or all that's held.
-         P is a price, 3% away, or for --tp 2R: twice what the stop loss risks.";
+         Trades a share, a fund, an index, a future, a currency, a commodity or a coin, with
+         virtual money: at the price now, or at P or better (--limit), or once it's at P (--stop)
+         or P behind its best (--trail). --sl and --tp are the position's stop loss and take
+         profit. HOW-MANY is 25, 5000 EUR, 10% of the account, risk 1% of it at the stop loss, or
+         all that's held. P is a price, 3% away, or for --tp 2R: twice what the stop loss risks.
+         A future trades in whole contracts: ES=F is the month that trades most, or the one held.";
 pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
          The orders that wait, and with --all those that don't any more.
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
 pub const CLOSE_USAGE: &str =
-    "close SYMBOL|--all [--as share|cfd|coin|fx] [--account NAME] [--json]
+    "close SYMBOL|--all [--as share|future|cfd|coin|fx] [--account NAME] [--json]
          Closes a position, or every one.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
@@ -490,7 +491,10 @@ impl Client<'_> {
     fn order(&mut self, side: Side, words: &[String]) -> Result<String, String> {
         let wanted = Wanted::parse(side, words, self.all)?;
         let account = self.entitled(wanted.account.as_deref())?;
-        let found = market(&wanted.symbol)?;
+        let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
+        // The month that's held is the one meant.
+        let held = dealer.contract(world, &known_as(&wanted.symbol));
+        let found = market(held.map_or(&wanted.symbol, |held| &held.symbol))?;
         // What it's paid in is looked at too: the account may have none of it yet.
         let product = &found.ways[0];
         let mut also = rates_of(&[product.pays_in(), wanted.size.currency().unwrap_or("USD")]);
@@ -672,7 +676,8 @@ impl Client<'_> {
             .filter(|(one, _)| way.is_none_or(|way| one.kind == way))
             .filter(|(one, _)| {
                 let named = |symbol: &String| {
-                    one.symbol == *symbol || one.title().eq_ignore_ascii_case(symbol)
+                    let known = [&one.symbol, &one.market()].contains(&symbol);
+                    known || one.title().eq_ignore_ascii_case(symbol)
                 };
                 symbol.as_ref().is_none_or(named)
             })
@@ -849,7 +854,7 @@ fn number(text: &str) -> Result<f64, String> {
 
 /// How a market is held, by its name: `cfd`.
 fn way_of(name: &str) -> Result<Kind, String> {
-    Kind::parse(name).ok_or_else(|| format!("no --as {name}: share, cfd…"))
+    Kind::parse(name).ok_or_else(|| format!("no --as {name}: share, future, cfd…"))
 }
 
 fn over_zero(text: &str) -> Result<f64, String> {
@@ -921,7 +926,7 @@ impl Size {
             }
         };
         let paid = marks.convert(amount, currency, product.pays_in());
-        let each = each.to_f64().abs() / product.per() as f64;
+        let each = product.value(Qty::from_f64(1.0), each).to_f64().abs();
         let qty = product.round(paid.map_err(text)?.to_f64() / each);
         match qty > Qty::ZERO {
             true => Ok(Some(qty)),
@@ -1185,6 +1190,8 @@ pub fn entry_text(entry: &Entry, products: &HashMap<i64, Product>) -> String {
             .map(|one| (one.currency.as_str(), one.amount))
     };
     let qty: Qty = (entry.postings.iter()).fold(Qty::ZERO, |sum, one| sum + one.qty);
+    let decimals = product.map_or(2, |one| one.decimals);
+    let price = price_text(entry.price.unwrap_or_default(), decimals);
     let cash = moved(Ledger::Cash).map(|(_, amount)| amount).next();
     let owed = cash.is_some_and(|amount| amount < Money::ZERO);
     match entry.what {
@@ -1199,10 +1206,13 @@ pub fn entry_text(entry: &Entry, products: &HashMap<i64, Product>) -> String {
         }
         What::Fill => {
             let verb = if qty > Qty::ZERO { "Bought" } else { "Sold" };
-            let decimals = product.map_or(2, |one| one.decimals);
-            let price = price_text(entry.price.unwrap_or_default(), decimals);
             format!("{verb} {} {title} at {price}", qty_text(qty))
         }
+        What::Roll => {
+            let sign = if qty > Qty::ZERO { "+" } else { "-" };
+            format!("Rolled: {sign}{} {title} at {price}", qty_text(qty))
+        }
+        What::Settlement => format!("Settled {title} at {price}"),
         What::Dividend if owed => format!("Dividend owed on {title}, sold short"),
         What::Dividend => format!("Dividend of {title}"),
         What::Split => {
@@ -1256,6 +1266,18 @@ pub fn percent(line: &quantika_broker::Line) -> f64 {
         true => line.result.to_f64() / cost * 100.0,
         false => 0.0,
     }
+}
+
+/// How long before a future expires its holder is told.
+const SOON: Ts = 5 * DAY;
+
+/// What there is to know of `product` if it's a future that expires within days of `day`.
+pub fn expires_soon(product: &Product, day: Ts) -> Option<String> {
+    let at = product.expires.filter(|_| product.kind == Kind::Future)?;
+    (at - day <= SOON).then(|| {
+        let (title, at) = (product.title(), fmt_date(at));
+        format!("{title} expires on {at}: it's settled at its last price then")
+    })
 }
 
 fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
@@ -1329,6 +1351,7 @@ fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Valu
                 "value": line.value.to_f64(), "result": line.result.to_f64(),
                 "result_percent": percent(line), "margin": line.margin.to_f64(),
                 "stop_loss": exit(line.product, true), "take_profit": exit(line.product, false),
+                "expires": product.expires.map(fmt_date),
             }))
         })
         .collect()
@@ -1432,6 +1455,16 @@ mod tests {
         // In pence, 100 to a pound.
         let shell = product("SHEL.L", AssetClass::Equity, "GBp");
         let equity = (Money::from_f64(100_000.0), "EUR");
+        // One is worth 50 times the index, and there's no part of one.
+        let future = Product {
+            size: 50_000_000,
+            kind: Kind::Future,
+            ..apple.clone()
+        };
+        let count =
+            |given: &str| size(given).count(&future, p(7494.25), Some(p(7484.25)), equity, &marks);
+        assert_eq!(count("risk 1%"), Ok(Some(Qty::from_f64(2.0))));
+        assert!(count("10%").is_err());
         let qty = size("1000 GBP").count(&shell, p(2741.5), None, equity, &marks);
         assert_eq!(qty, Ok(Some(Qty::from_f64(36.0))));
     }
