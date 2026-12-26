@@ -310,8 +310,8 @@ impl Kwami {
         }
     }
 
-    /// Does what the controls ask.
-    fn asked(&mut self, asked: Asked) {
+    /// Does what the controls ask: through the socket, never opening the microphone.
+    fn asked(&mut self, asked: Asked, from_socket: bool) {
         let Some(face) = &self.face else {
             return;
         };
@@ -344,6 +344,14 @@ impl Kwami {
                             });
                         }
                         "importSoul" => self.import_soul(value.as_str().unwrap_or_default()),
+                        "wake" if from_socket => {
+                            self.said = Some("Only the user's own keys turn on Hey Kwami".into());
+                        }
+                        "wake" => {
+                            self.settings.speech.insert(key.clone(), value);
+                            self.keep();
+                            self.brain.wake();
+                        }
                         own if soul::is_soul(own) => {
                             self.settings.soul.insert(key.clone(), value);
                             self.keep();
@@ -845,7 +853,14 @@ impl Kwami {
                         return Cmd::Say(self.said.take().unwrap_or_default());
                     }
                     "wear" => match face::saved_as(&choice.value) {
-                        Some(saved) => {
+                        Some(mut saved) => {
+                            // Whether "Hey Kwami" keeps the microphone open is the user's own say.
+                            let wake = self.settings.speech.get("wake").cloned();
+                            saved.speech.remove("wake");
+                            saved
+                                .speech
+                                .extend(wake.map(|wake| ("wake".to_owned(), wake)));
+                            self.brain.wake();
                             self.settings = saved;
                             self.shown();
                             format!("Kwami is {} now: its look, voice and soul.", choice.label)
@@ -1036,6 +1051,7 @@ impl View for Kwami {
         }
         let (doing, color) = match mood {
             _ if talk.listening => ("Listening · Alt+K stops", RISE),
+            _ if talk.waking && mood == Mood::Idle && !talk.busy => ("Hey Kwami, or Alt+K", RISE),
             Mood::Speaking => ("Speaking · Alt+K cuts in", PINK),
             Mood::Thinking => ("Thinking…", theme::accent()),
             _ if talk.busy => ("Working…", theme::accent()),
@@ -1156,7 +1172,7 @@ impl View for Kwami {
         }
     }
 
-    fn on_key(&mut self, key: KeyEvent, _: &mut Shared) -> Cmd {
+    fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(picking) = self.picking
             && !matches!(key.code, KeyCode::F(2) | KeyCode::F(3))
@@ -1182,7 +1198,7 @@ impl View for Kwami {
                 _ if key.code == KeyCode::Esc => Asked::Close,
                 _ => Asked::Nothing,
             };
-            self.asked(asked);
+            self.asked(asked, shared.from_socket);
             return self.said.take().map_or(Cmd::None, Cmd::Say);
         }
         match key.code {

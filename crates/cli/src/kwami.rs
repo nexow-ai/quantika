@@ -121,6 +121,10 @@ pub struct Talk {
     pub busy: bool,
     /// Whether the microphone is open to it.
     pub listening: bool,
+    /// Whether the microphone is open for "Hey Kwami", which starts a conversation.
+    pub waking: bool,
+    /// What its voice says, or said last: its own words, when the microphone hears them back.
+    pub spoken: String,
 }
 
 enum Ask {
@@ -132,6 +136,8 @@ enum Ask {
     Forget,
     /// Alt+K: listen, stop listening, or stop answering to listen again.
     Voice,
+    /// The wake word turned on or off.
+    Wake,
 }
 
 /// A project's Kwami: the worker, which ends with it.
@@ -201,6 +207,12 @@ impl Kwami {
         let _ = self.asks.send(Ask::Voice);
     }
 
+    /// Opens or closes the microphone for "Hey Kwami", as the Voice tab now says. Only the
+    /// user's own key does this: no request through the socket.
+    pub fn wake(&self) {
+        let _ = self.asks.send(Ask::Wake);
+    }
+
     pub fn talk(&self) -> MutexGuard<'_, Talk> {
         lock(&self.talk)
     }
@@ -242,22 +254,85 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
     runtime.block_on(async {
         // While it talks: where its voice goes, and the microphone.
         let mut voice: Option<(Setup, Ears)> = None;
+        // While it doesn't: the microphone, if "Hey Kwami" wakes it, and why it couldn't open.
+        let mut wake: Option<Ears> = None;
+        let mut unwoken = false;
         let mut next: Option<Ask> = None;
         loop {
-            let got = match (next.take(), voice.as_mut()) {
-                (Some(ask), _) => Some(Ok(ask)),
-                (None, None) => asked.recv().await.map(Ok),
-                (None, Some((_, ears))) => tokio::select! {
+            let speech = Speech::of(&crate::face::settings().speech);
+            if voice.is_some() || !speech.wakes() {
+                wake = None;
+            } else if wake.is_none() && !unwoken && next.is_none() {
+                match waiting(&ctx).await {
+                    Ok(ears) => wake = Some(ears),
+                    Err(why) => {
+                        unwoken = true;
+                        ctx.show(|talk| {
+                            talk.note = Some(format!("\"Hey Kwami\" can't wake it: {why}"))
+                        });
+                    }
+                }
+            }
+            ctx.show(|talk| talk.waking = wake.is_some());
+            let got = match (next.take(), voice.as_mut(), wake.as_mut()) {
+                (Some(ask), ..) => Some(Ok(ask)),
+                (None, Some((_, ears)), _) => tokio::select! {
                     ask = asked.recv() => ask.map(Ok),
-                    heard = ears.next() => Some(Err(heard)),
+                    heard = ears.next() => Some(Err(Ok(heard))),
                 },
+                (None, None, Some(ears)) => tokio::select! {
+                    ask = asked.recv() => ask.map(Ok),
+                    heard = ears.next() => Some(Err(Err(heard))),
+                },
+                (None, None, None) => asked.recv().await.map(Ok),
             };
             let ask = match got {
                 None => return,
                 Some(Ok(ask)) => ask,
-                Some(Err(Ok(Some(text)))) => Ask::Say { text, spoken: true },
+                // What the wake word's ears heard: "Hey Kwami", and what came after it.
+                Some(Err(Err(heard))) => {
+                    let soul = crate::soul::of(&crate::face::settings().soul);
+                    let name = soul["name"].as_str().unwrap_or("Kwami");
+                    let rest = match heard {
+                        Ok(Some(said)) => voice::woken(&said, name),
+                        Ok(None) => None,
+                        Err(why) => {
+                            unwoken = true;
+                            ctx.show(|talk| {
+                                talk.note = Some(format!("\"Hey Kwami\" stopped: {why}"))
+                            });
+                            None
+                        }
+                    };
+                    let Some(rest) = rest else {
+                        if unwoken {
+                            wake = None;
+                        }
+                        continue;
+                    };
+                    // Woken: the conversation's own ears take over.
+                    wake = None;
+                    match listen(&ctx).await {
+                        Ok(opened) => voice = Some(opened),
+                        Err(why) => ctx.show(|talk| talk.note = Some(why)),
+                    }
+                    if rest.trim().is_empty() {
+                        continue;
+                    }
+                    Ask::Say {
+                        text: rest.trim().to_owned(),
+                        spoken: true,
+                    }
+                }
+                // Its own voice heard back, once it's done speaking over open ears.
+                Some(Err(Ok(Ok(Some(text)))))
+                    if speech.barges() && voice::echo(&text, &lock(&ctx.talk).spoken) =>
+                {
+                    continue;
+                }
+                Some(Err(Ok(Ok(Some(text))))) => Ask::Say { text, spoken: true },
                 // Long enough with nothing said, or the voice failed.
-                Some(Err(heard)) => {
+                Some(Err(Ok(heard))) => {
                     voice = None;
                     let note = heard.err();
                     ctx.show(|talk| {
@@ -269,6 +344,7 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
             };
             match ask {
                 Ask::Stop => {}
+                Ask::Wake => (wake, unwoken) = (None, false),
                 Ask::Forget => {
                     messages.clear();
                     let saved = save(&ctx.kept, &messages).err();
@@ -288,9 +364,14 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
                     // The voice and how it speaks as last set, though it was talking already.
                     let kept = crate::face::settings();
                     let speech = Speech::of(&kept.speech);
+                    let barges = speech.barges() && speech.aloud(spoken);
                     if let Some((setup, ears)) = voice.as_mut() {
-                        // It never hears itself.
-                        ears.mute(true);
+                        // It never hears itself: muted, or overheard to be talked over.
+                        if barges {
+                            ears.overhear();
+                        } else {
+                            ears.mute(true);
+                        }
                         ctx.show(|talk| talk.listening = false);
                         if speech.aloud(spoken) {
                             setup.speech = speech;
@@ -314,6 +395,13 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
                         }
                     };
                     let mut cut = false;
+                    let talked_over = async {
+                        match voice.as_mut() {
+                            Some((_, ears)) if barges => ears.talked_over(&ctx.talk).await,
+                            _ => std::future::pending().await,
+                        }
+                    };
+                    let mut over = false;
                     tokio::select! {
                         () = answer => {}
                         ask = asked.recv() => match ask {
@@ -321,12 +409,20 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
                             Some(ask) => next = Some(ask),
                             None => return,
                         },
+                        // Talked over: what they said is the next question, once said.
+                        said = talked_over => {
+                            over = true;
+                            next = said.map(|text| Ask::Say { text, spoken: true });
+                        }
                     }
                     drop(speaker); // Cut off, it goes quiet at once.
                     if let Some((setup, ears)) = voice.as_mut() {
                         ears.mute(false);
                         if cut {
                             voice::ring(setup);
+                        }
+                        if over {
+                            ctx.show(|talk| talk.mood = Mood::Listening);
                         }
                     }
                     ctx.show(|talk| {
@@ -339,6 +435,12 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
             }
         }
     });
+}
+
+/// Opens the microphone for "Hey Kwami" only, without a chime: overheard, the blob left alone.
+async fn waiting(ctx: &Ctx) -> Result<Ears, String> {
+    let setup = Setup::find()?;
+    Ok(Ears::open(&setup, ctx.talk.clone()).await?.waiting())
 }
 
 /// Opens the microphone, with a chime, or says why it can't.

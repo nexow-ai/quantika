@@ -5065,14 +5065,23 @@ impl App {
     fn notice(&self) -> Option<Line<'static>> {
         let mut says: Vec<Span> = Vec::new();
         // Wherever its pane is, even out of sight.
-        if self
+        if let Some(open) = self
             .shared
             .kwami
             .upgrade()
-            .is_some_and(|kwami| kwami.talk().listening)
+            .map(|kwami| {
+                let talk = kwami.talk();
+                (talk.listening, talk.waking)
+            })
+            .filter(|&(listening, waking)| listening || waking)
         {
             let listening = Style::new().fg(Color::Black).bg(theme::accent());
-            says.push(Span::styled(" ● Kwami is listening ", listening));
+            let says_it = if open.0 {
+                " ● Kwami is listening "
+            } else {
+                " ● Kwami waits for Hey Kwami "
+            };
+            says.push(Span::styled(says_it, listening));
         }
         if !self.alarms.is_empty() {
             let texts: Vec<&str> = self.alarms.iter().map(|(_, text)| text.as_str()).collect();
