@@ -21,6 +21,7 @@ use crossterm::event::{
 use quantika_broker::amount_text;
 use quantika_core::time::{fmt_date, fmt_ts, parse_date};
 use quantika_core::{Bar, Interval, Ts};
+use quantika_data::library;
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
@@ -494,6 +495,12 @@ fn run_in(item: &str) -> Option<i64> {
 /// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, and
 /// `binance:btcusdt` is binance:BTCUSDT.
 fn symbol_text(text: &str) -> String {
+    // Not all capitals: hyperliquid:kPEPE.
+    let known =
+        (library::all().iter()).find(|market| market.symbol.eq_ignore_ascii_case(text.trim()));
+    if let Some(market) = known {
+        return market.symbol.to_owned();
+    }
     match text.trim().split_once(':') {
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
         None => text.trim().to_uppercase(),
@@ -6844,6 +6851,7 @@ mod tests {
     fn typed_symbols_and_popover_rows_read_right() {
         assert_eq!(symbol_text(" spy "), "SPY");
         assert_eq!(symbol_text("Binance:btcusdt"), "binance:BTCUSDT");
+        assert_eq!(symbol_text("hyperliquid:kpepe"), "hyperliquid:kPEPE");
         assert_eq!(run_in("#12   sma_cross  +1.00%"), Some(12));
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);
