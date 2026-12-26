@@ -327,7 +327,7 @@ pub fn defaults() -> Map<String, Value> {
         "similarity": 0.75, "style": 0.0, "boost": true, "aloud": "spoken", "language": "",
         "pause": PAUSE, "quiet": 20.0, "threshold": 0.4, "wake": false, "barge": true,
         "engine": "elevenlabs", "hearing": "elevenlabs", "deepgramVoice": "thalia",
-        "openaiVoice": "marin", "geminiVoice": "Kore", "cartesiaVoice": "",
+        "openaiVoice": "marin", "geminiVoice": "Kore", "cartesiaVoice": "79a125e8-cd45-4c13-8a67-188112f4dd22",
     });
     defaults.as_object().cloned().unwrap_or_default()
 }
