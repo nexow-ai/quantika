@@ -17,7 +17,7 @@ use quantika_data::{geo, yahoo};
 use serde_json::{Value, json};
 
 use crate::json_or_text;
-use crate::prices::{Desk, known_as, market};
+use crate::prices::{Desk, Market, known_as, market};
 use crate::world::{options, weekday};
 
 pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
@@ -488,51 +488,12 @@ impl Client<'_> {
     }
 
     fn order(&mut self, side: Side, words: &[String]) -> Result<String, String> {
-        let named = [
-            "--as",
-            "--limit",
-            "--stop",
-            "--trail",
-            "--sl",
-            "--tp",
-            "--until",
-            "--account",
-        ];
-        let (words, [way, limit, stop, trail, stop_loss, take_profit, until, name]) =
-            options(words, named, side.name())?;
-        let mut size = words.iter().skip(1).copied().collect::<Vec<_>>().join(" ");
-        if self.all {
-            size = "all".to_owned();
-        }
-        let (Some(symbol), false) = (words.first(), size.is_empty()) else {
-            return Err(format!("usage: quantika-cli {ORDER_USAGE}"));
-        };
-        let size = Size::parse(&size)?;
-        let terms = Terms {
-            limit: Level::given(limit)?,
-            stop: Level::given(stop)?,
-            trail: Level::given(trail)?,
-            stop_loss: Level::given(stop_loss)?,
-            take_profit: Level::given(take_profit)?,
-        };
-        let way = way.map(way_of).transpose()?;
-
-        let account = self.entitled(name)?;
-        let found = market(symbol)?;
-        let cash = self.dealer(account)?.account.kind == AccountKind::Cash;
-        let product = match way {
-            Some(way) => found.ways.iter().find(|one| one.kind == way),
-            None => (found.ways.iter())
-                .find(|one| !cash || one.kind.owned())
-                .or(found.ways.first()),
-        };
-        let product = product.ok_or_else(|| {
-            let ways: Vec<&str> = found.ways.iter().map(|one| one.kind.name()).collect();
-            format!("{symbol} is held as {}", ways.join(" or "))
-        })?;
-
+        let wanted = Wanted::parse(side, words, self.all)?;
+        let account = self.entitled(wanted.account.as_deref())?;
+        let found = market(&wanted.symbol)?;
         // What it's paid in is looked at too: the account may have none of it yet.
-        let mut also = rates_of(&[product.pays_in(), size.currency().unwrap_or("USD")]);
+        let product = &found.ways[0];
+        let mut also = rates_of(&[product.pays_in(), wanted.size.currency().unwrap_or("USD")]);
         also.push(product.symbol.clone());
         let began = now();
         let missing = self.desk.refresh(&also)?;
@@ -547,29 +508,7 @@ impl Client<'_> {
             }
         }
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
-        let last = world.marks.price(product).map_err(text)?;
-        let mut order = terms.order(Order::new(side, None, self.who), last, product.decimals)?;
-        let near = order.near().unwrap_or(last);
-        let equity = dealer.standing(world).map_err(text)?.equity;
-        let equity = (equity, dealer.account.currency.as_str());
-        order.qty = size.count(product, near, order.stop_loss, equity, &world.marks)?;
-        order.until = match until {
-            Some(until) => days_end(until, found.zone, &found.look, now())?,
-            None => None,
-        };
-        if let (Some(most), Some(qty)) = (found.most, order.signed()) {
-            // As a pool's coin is in dollars, so is what's in it.
-            let id = (world.products.values())
-                .find(|one| one.symbol == product.symbol && one.kind == product.kind)
-                .map_or(0, |one| one.id);
-            let held = dealer.book.position(id).qty;
-            let more = (held + qty).abs() > held.abs();
-            if more && product.value(held + qty, near).abs() > Money::from_f64(most) {
-                let most = amount_text(Money::from_f64(most), "USD");
-                return Err(format!("Its pool has {most} of it: nobody can hold more"));
-            }
-        }
-        let product = product.clone();
+        let (product, order) = wanted.draft(&found, dealer, world, self.who)?;
         let placed = (self.broker().place(account, &product, order, now())).map_err(text)?;
         self.said(&[placed])
     }
@@ -756,6 +695,118 @@ impl Client<'_> {
     }
 }
 
+/// What the words after `buy` or `sell` ask for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    pub side: Side,
+    pub symbol: String,
+    pub size: Size,
+    /// How it's to be held, if not in the usual way.
+    pub way: Option<Kind>,
+    pub terms: Terms,
+    /// The day it's given up after.
+    pub until: Option<String>,
+    pub account: Option<String>,
+}
+
+impl Wanted {
+    /// Reads `words`: with `all`, they said `--all`.
+    pub fn parse(side: Side, words: &[String], all: bool) -> Result<Wanted, String> {
+        let named = [
+            "--as",
+            "--limit",
+            "--stop",
+            "--trail",
+            "--sl",
+            "--tp",
+            "--until",
+            "--account",
+        ];
+        let (
+            words,
+            [
+                way,
+                limit,
+                stop,
+                trail,
+                stop_loss,
+                take_profit,
+                until,
+                account,
+            ],
+        ) = options(words, named, side.name())?;
+        let mut size = words.iter().skip(1).copied().collect::<Vec<_>>().join(" ");
+        if all {
+            size = "all".to_owned();
+        }
+        let (Some(symbol), false) = (words.first(), size.is_empty()) else {
+            return Err(format!("usage: quantika-cli {ORDER_USAGE}"));
+        };
+        Ok(Wanted {
+            side,
+            symbol: (*symbol).to_owned(),
+            size: Size::parse(&size)?,
+            way: way.map(way_of).transpose()?,
+            terms: Terms {
+                limit: Level::given(limit)?,
+                stop: Level::given(stop)?,
+                trail: Level::given(trail)?,
+                stop_loss: Level::given(stop_loss)?,
+                take_profit: Level::given(take_profit)?,
+            },
+            until: until.map(str::to_owned),
+            account: account.map(str::to_owned),
+        })
+    }
+
+    /// The order that is for `dealer`'s account in the market `found`, at the prices in `world`,
+    /// sent by `who`, and what it's for.
+    pub fn draft(
+        &self,
+        found: &Market,
+        dealer: &Dealer,
+        world: &World,
+        who: &str,
+    ) -> Result<(Product, Order), String> {
+        let cash = dealer.account.kind == AccountKind::Cash;
+        let product = match self.way {
+            Some(way) => found.ways.iter().find(|one| one.kind == way),
+            None => (found.ways.iter())
+                .find(|one| !cash || one.kind.owned())
+                .or(found.ways.first()),
+        };
+        let mut product = (product.cloned()).ok_or_else(|| {
+            let ways: Vec<&str> = found.ways.iter().map(|one| one.kind.name()).collect();
+            format!("{} is held as {}", self.symbol, ways.join(" or "))
+        })?;
+        product.id = (world.products.values())
+            .find(|one| one.symbol == product.symbol && one.kind == product.kind)
+            .map_or(0, |one| one.id);
+
+        let last = world.marks.price(&product).map_err(text)?;
+        let order = Order::new(self.side, None, who);
+        let mut order = self.terms.order(order, last, product.decimals)?;
+        order.placed = now();
+        let near = order.near().unwrap_or(last);
+        let equity = dealer.standing(world).map_err(text)?.equity;
+        let equity = (equity, dealer.account.currency.as_str());
+        order.qty = (self.size).count(&product, near, order.stop_loss, equity, &world.marks)?;
+        if let Some(until) = &self.until {
+            order.until = days_end(until, found.zone, &found.look, order.placed)?;
+        }
+        if let (Some(most), Some(qty)) = (found.most, order.signed()) {
+            // As a pool's coin is in dollars, so is what's in it.
+            let held = dealer.book.position(product.id).qty;
+            let more = (held + qty).abs() > held.abs();
+            if more && product.value(held + qty, near).abs() > Money::from_f64(most) {
+                let most = amount_text(Money::from_f64(most), "USD");
+                return Err(format!("Its pool has {most} of it: nobody can hold more"));
+            }
+        }
+        Ok((product, order))
+    }
+}
+
 /// The account that the words after `account open` ask for: its name, its currency, the cash it
 /// opens with and its kind.
 pub fn opening(words: &[String]) -> Result<(String, String, Money, AccountKind), String> {
@@ -779,7 +830,7 @@ pub fn opening(words: &[String]) -> Result<(String, String, Money, AccountKind),
 }
 
 /// The symbols that say what `currencies` are worth.
-fn rates_of(currencies: &[&str]) -> Vec<String> {
+pub(crate) fn rates_of(currencies: &[&str]) -> Vec<String> {
     let mut symbols: Vec<String> = (currencies.iter())
         .filter(|currency| **currency != "USD")
         .map(|currency| rate_symbol(currency).0)
@@ -865,7 +916,7 @@ impl Size {
             Size::Worth(amount, currency) => (Money::from_f64(*amount), currency.as_str(), price),
             Size::Part(percent) => (part(percent), own, price),
             Size::Risk(percent) => {
-                let stop = stop.ok_or("risk what? It's lost at a stop loss: --sl")?;
+                let stop = stop.ok_or("risk goes with a stop loss, where it's lost: --sl")?;
                 (part(percent), own, price - stop)
             }
         };
