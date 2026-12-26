@@ -88,7 +88,30 @@ impl Desk {
         let product = offered(symbol, class, ("USD", 2), symbol)
             .unwrap()
             .remove(0);
-        self.broker.place(self.account, &product, order, self.now)
+        // Whatever is sent does what trying it first said.
+        let known = self.broker.world().products.values();
+        let known = known.filter(|one| one.symbol == symbol).map(|one| one.id);
+        let trial = Order {
+            placed: self.now,
+            ..order.clone()
+        };
+        let mut found = product.clone();
+        found.id = known.max().unwrap_or(0);
+        let mut open = self.broker.dealers();
+        let dealer = open.find(|dealer| dealer.account.id == self.account);
+        let tried = dealer.map(|dealer| dealer.tried(self.broker.world(), &found, &trial));
+        drop(open);
+        let sent = self.broker.place(self.account, &product, order, self.now);
+        match (tried, &sent) {
+            (Some(Ok((_, tried))), Ok(sent)) if sent.status == Status::Filled => {
+                let stands = |one: Standing| (one.equity, one.used, one.reserved, one.within);
+                assert_eq!(stands(tried), stands(self.stands()));
+            }
+            (Some(Err(tried)), Err(sent)) => assert_eq!(tried.to_string(), sent.to_string()),
+            (Some(tried), sent) => assert_eq!(tried.is_ok(), sent.is_ok()),
+            (None, _) => {} // It ended.
+        }
+        sent
     }
 
     fn sent(&mut self, symbol: &str, order: Order) -> Order {
