@@ -38,6 +38,11 @@ impl Mark {
         self.look.open && self.look.delay == 0 && fresh && self.doubt.is_none()
     }
 
+    /// Whether `price` is too far from its last to believe the first time it's seen.
+    pub fn far(&self, price: Price) -> bool {
+        far(self.look.price, price)
+    }
+
     /// Whether it was trading around `ts`.
     ///
     /// ponytail: within the hour, as history can come in bars of one.
@@ -46,17 +51,26 @@ impl Mark {
     }
 }
 
+fn far(from: Price, to: Price) -> bool {
+    (to.0 - from.0).abs() > from.0.abs() / 5
+}
+
 /// Every market's, by its symbol. A currency is one as well: `EUR=X`, how many euros a dollar
 /// buys.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks(pub HashMap<String, Mark>);
 
+/// Whether `currency` is a coin worth a dollar, which accounts can hold as they do a currency.
+pub fn is_dollar_coin(currency: &str) -> bool {
+    matches!(currency, "USDT" | "USDC")
+}
+
 /// The market that says what a dollar is in `currency`, and whether it's the other way round, as
 /// a dollar's coins are quoted.
 pub fn rate_symbol(currency: &str) -> (String, bool) {
-    match currency {
-        "USDT" | "USDC" => (format!("{currency}-USD"), true),
-        _ => (format!("{currency}=X"), false),
+    match is_dollar_coin(currency) {
+        true => (format!("{currency}-USD"), true),
+        false => (format!("{currency}=X"), false),
     }
 }
 
@@ -169,7 +183,7 @@ impl Marks {
             mark.look.day = last.day.or(look.day);
             return None;
         }
-        let far = |from: Price| (look.price.0 - from.0).abs() > from.0.abs() / 5;
+        let far = |from| far(from, look.price);
         if far(last.price) && mark.doubt.is_none_or(far) {
             mark.doubt = Some(look.price);
             return None;

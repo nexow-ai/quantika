@@ -1,13 +1,17 @@
 //! The accounts together, over the file they're kept in: what people, agents and the markets do
 //! to them. Each act is one transaction, so any number of windows and commands can share them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::iter;
 use std::path::Path;
 
+use quantika_core::time::DAY;
 use quantika_core::{Money, Ts};
 use quantika_data::yahoo::Action;
 
-use crate::{Account, AccountKind, Dealer, Event, Look, Order, Product, Result, Store, World};
+use crate::{
+    Account, AccountKind, Dealer, Event, Look, Order, Product, Result, Store, World, rate_symbol,
+};
 
 pub struct Broker {
     store: Store,
@@ -34,6 +38,29 @@ fn refresh(store: &Store, dealers: &mut Dealers, world: &mut World) -> Result<()
     }
     (world.products, world.marks) = (store.products()?, store.marks()?);
     Ok(())
+}
+
+/// The markets that move the accounts: first those that say what their currencies are worth, as
+/// the others are worth what they say, then those held or with orders that wait.
+fn watched(dealers: &Dealers, world: &World) -> Vec<String> {
+    let (mut currencies, mut markets) = (BTreeSet::new(), BTreeSet::new());
+    for dealer in dealers.values() {
+        currencies.insert(dealer.account.currency.as_str());
+        currencies.extend(dealer.book.currencies());
+        let held = dealer.book.positions().map(|(product, _)| product);
+        let ordered = dealer.orders.iter().map(|order| order.product);
+        for product in held.chain(ordered).filter_map(|id| world.products.get(&id)) {
+            currencies.insert(product.pays_in());
+            markets.insert(product.symbol.clone());
+        }
+    }
+    currencies.remove("USD");
+    let mut all: Vec<String> = (currencies.into_iter())
+        .map(|currency| rate_symbol(currency).0)
+        .collect();
+    markets.retain(|symbol| !all.contains(symbol));
+    all.extend(markets);
+    all
 }
 
 impl Broker {
@@ -74,6 +101,20 @@ impl Broker {
     /// What's kept: every account's entries, orders and days.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// The markets whose prices move the accounts, in the order they're to be looked at.
+    pub fn watched(&self) -> Vec<String> {
+        watched(&self.dealers, &self.world)
+    }
+
+    /// The midnights by `now` that some account hasn't had the interest of.
+    pub fn nights(&self, now: Ts) -> Vec<Ts> {
+        let last = self.dealers().map(|dealer| dealer.account.night).min();
+        iter::successors(last, |night| Some(night + DAY))
+            .skip(1)
+            .take_while(|night| *night <= now)
+            .collect()
     }
 
     /// Sets each central bank's rate, in percent a year, by its currency. No night is paid without.
@@ -118,6 +159,14 @@ impl Broker {
         let account = (self.store).open_account(name, currency, kind, cash, now)?;
         self.read()?;
         Ok(account)
+    }
+
+    /// Lets commands and agents trade `account`, or no longer.
+    pub fn let_agents(&mut self, account: i64, may: bool) -> Result<()> {
+        self.act(|store, dealers, _| {
+            dealer(dealers, account)?.account.agents = may;
+            store.let_agents(account, may)
+        })
     }
 
     /// Ends `account` for good: it can be read, and that's all.
@@ -177,7 +226,12 @@ impl Broker {
     /// as the others are worth what they say.
     pub fn look(&mut self, looks: &[(String, Look)], now: Ts) -> Result<()> {
         self.act(|store, dealers, world| {
+            let watched = watched(dealers, world);
             for (symbol, look) in looks {
+                // The last look at one that nobody has can be from long ago: this is its first.
+                if !watched.contains(symbol) {
+                    world.marks.0.remove(symbol);
+                }
                 let news = world.marks.see(symbol, *look, now);
                 if let Some(mark) = world.marks.0.get(symbol) {
                     store.save_mark(symbol, mark)?;
