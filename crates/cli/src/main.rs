@@ -9,6 +9,7 @@ mod browser;
 mod chart;
 mod claude;
 mod control;
+mod controls;
 mod examples;
 mod face;
 mod form;
