@@ -1,7 +1,7 @@
 //! Deribit: its perpetuals and futures, its options, and its volatility indices, DVOL, by REST.
 //! Prices only, with no key: orders don't go there.
 
-use quantika_core::time::{DAY, now};
+use quantika_core::time::{DAY, fmt_date, now};
 use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use serde_json::Value;
 
@@ -330,9 +330,34 @@ pub fn option(symbol: &str) -> Result<Option<Listed>, String> {
 }
 
 /// What the coin of the option `symbol` was at as it expired, once Deribit says so.
+///
+/// By the coin's prices of each day, as the option itself is forgotten two days later.
 pub fn delivered(symbol: &str) -> Result<Option<f64>, String> {
-    let now = get(&format!("ticker?instrument_name={symbol}"))?;
-    Ok(now["delivery_price"].as_f64())
+    let ended = |date| Some((symbol.split('-').next()?, parse_date(date)?));
+    let (root, end) = (symbol.split('-').nth(1).and_then(ended))
+        .ok_or_else(|| format!("Deribit has no option {symbol}"))?;
+    // There's one a day, the newest first: some around it, should a day lack.
+    let first = ((now() - end) / DAY - 10).max(0);
+    let days = get(&format!(
+        "get_delivery_prices?index_name={}&offset={first}&count=20",
+        index(root)
+    ))?;
+    Ok(delivery(&days["data"], end))
+}
+
+/// The index that options on `root` are settled by: `btc_usd` for `BTC`.
+fn index(root: &str) -> String {
+    let root = root.to_lowercase();
+    match root.contains('_') {
+        true => root,
+        false => root + "_usd",
+    }
+}
+
+fn delivery(days: &Value, end: Ts) -> Option<f64> {
+    let day = fmt_date(end);
+    let row = rows(days).iter().find(|row| row["date"] == day.as_str())?;
+    row["delivery_price"].as_f64()
 }
 
 /// The options on `base`, `BTC`, `ETH`, or one settled in USDC, like `SOL_USDC`: of `expiry`, or of
@@ -427,6 +452,19 @@ mod tests {
         assert_eq!(bars[1].high, Price::from_f64(48_000.0));
         assert_eq!(bars[0].volume, Qty::from_f64(43_516.76641147));
         assert!(parse_chart(&json!({"status": "no_data", "ticks": []})).is_empty());
+    }
+
+    #[test]
+    fn an_option_ends_at_its_coin_s_price_of_the_day() {
+        let days = json!([{"date": "2026-12-26", "delivery_price": 49050.65},
+            {"date": "2026-12-25", "delivery_price": 49697.15}]);
+        let end = |text| parse_date(text).unwrap();
+        assert_eq!(delivery(&days, end("25DEC26")), Some(49_697.15));
+        assert_eq!(delivery(&days, end("27DEC26")), None);
+        assert_eq!(
+            (index("BTC"), index("SOL_USDC")),
+            ("btc_usd".into(), "sol_usdc".into())
+        );
     }
 
     #[test]
