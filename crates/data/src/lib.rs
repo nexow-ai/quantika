@@ -18,6 +18,7 @@ pub mod news;
 pub mod oanda;
 pub mod odds;
 pub mod options;
+pub mod perps;
 pub mod store;
 pub mod ticks;
 pub mod tiles;

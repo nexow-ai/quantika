@@ -40,6 +40,36 @@ fn sell_all() -> Order {
 
 /// The way `symbol` is held here: the usual one, but gold as a CFD.
 fn way(symbol: &str) -> Product {
+    if symbol.starts_with("binance-usdm:") {
+        let found = quantika_data::perps::Perpetual {
+            name: "BTC perpetual".into(),
+            currency: "USDT".into(),
+            leverage: 20.0,
+            price: 50_000.0,
+            funding: 0.0001,
+            every: 8.0,
+        };
+        return perpetual(symbol, &found).unwrap();
+    }
+    if symbol.starts_with("odds:") {
+        let found = quantika_data::odds::Question {
+            symbol: symbol.into(),
+            title: "Rejoin?".into(),
+            price: 40.0,
+            open: true,
+            pays: None,
+        };
+        return outcome(symbol, &found);
+    }
+    if symbol.starts_with("deribit:") {
+        let found = quantika_data::options::Listed {
+            underlying: "deribit:BTC-PERPETUAL".into(),
+            currency: "USD".into(),
+            size: 1.0,
+            price: 1_000.0,
+        };
+        return coin_option(symbol, &found).unwrap();
+    }
     if let Some(terms) = quantika_data::options::Terms::of(symbol) {
         let on = if terms.root == "AAPL" { "AAPL" } else { "^SPX" };
         return option(symbol, on, "USD").unwrap();
@@ -910,6 +940,119 @@ fn a_future_pays_what_it_made_every_night_until_it_expires() {
         (0, Qty::ZERO)
     );
     assert!(desk.refused(es, buy(1.0)).contains("expired on 2026-12-18"));
+}
+
+#[test]
+fn a_perpetual_s_longs_pay_its_shorts_what_they_had_then() {
+    let coin = "binance-usdm:BTCUSDT";
+    let funded = |time: &str, rate| (at(time), Event::Funding(coin.to_owned(), rate));
+    for (order, sign) in [(buy(0.5), 1.0), (sell(0.5), -1.0)] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see("USDT-USD", 1.0);
+        desk.see(coin, 50_000.0);
+        desk.sent(coin, order);
+        let now = desk.stands();
+        close(now.used, money(25_000.0 / 20.0 / 1.0716), 0.01, "20 times");
+        assert_eq!(desk.cash("USDT"), 0.0, "it costs nothing");
+        // It's not for who bought it afterwards, and each time is paid once.
+        let events = [
+            funded("16T08:00", 0.01),
+            funded("16T16:00", 0.0001),
+            funded("17T00:00", -0.0002),
+        ];
+        for _ in 0..2 {
+            desk.now = at("17T00:00");
+            desk.broker.advance(&events).unwrap();
+            assert_eq!(desk.cash("USDT"), sign * (-2.5 + 5.0));
+        }
+        desk.broker
+            .advance(&[(at("17T00:00"), Event::Night)])
+            .unwrap();
+        // Its night's interest is in its funding, but for what that paid.
+        assert_eq!(desk.cash("USDT"), sign * 2.5);
+        // Too much of it isn't lent for.
+        assert!(desk.refused(coin, buy(5.0)).contains("you can buy"));
+    }
+}
+
+#[test]
+fn an_answer_pays_a_dollar_or_nothing_and_no_more_is_risked() {
+    let question = "odds:KXEUUK-25-34";
+    let decided = |pays| {
+        let event = Event::End(question.to_owned(), p(pays));
+        (at("17T12:00"), event)
+    };
+    // A thousand at 40 cents: 400 dollars for, or 600 against, and what each ends with.
+    for (order, ties, pays, made) in [
+        (buy(1_000.0), 400.0, 100.0, 600.0),
+        (buy(1_000.0), 400.0, 0.0, -400.0),
+        (sell(1_000.0), 600.0, 100.0, -600.0),
+        (sell(1_000.0), 600.0, 0.0, 400.0),
+    ] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see(question, 40.0);
+        desk.sent(question, order.clone());
+        close(desk.stands().used, money(ties / 1.0716), 0.02, "at risk");
+        let rest = desk.sent(
+            question,
+            Order {
+                limit: Some(p(30.0)),
+                ..buy(10.0)
+            },
+        );
+        let before = desk.cash("USD");
+        desk.now = at("17T12:00");
+        for _ in 0..2 {
+            desk.broker.advance(&[decided(pays)]).unwrap();
+        }
+        let paid = desk.cash("USD") - before;
+        assert_eq!(
+            (desk.held(question), paid),
+            (0.0, order.side.sign() as f64 * 10.0 * pays)
+        );
+        close(desk.stands().closed, money(made / 1.0716), 0.01, "made");
+        assert_eq!(desk.order(&rest).reason, "It was decided");
+    }
+    // Nobody bets more than they have, and a cash account only for an answer.
+    let mut desk = Desk::open(AccountKind::Cash, 1_000.0);
+    desk.see(question, 40.0);
+    assert!(
+        desk.refused(question, buy(5_000.0))
+            .contains("you can buy 2,67")
+    );
+    assert!(
+        desk.refused(question, sell(1.0))
+            .contains("only sells what it has")
+    );
+}
+
+#[test]
+fn an_option_on_a_coin_ends_at_eight_at_its_venue_s_price() {
+    let (call, coin) = ("deribit:BTC-17DEC26-50000-C", "deribit:BTC-PERPETUAL");
+    let mut desk = Desk::margin(100_000.0);
+    desk.see(coin, 50_000.0);
+    desk.see(call, 1_000.0);
+    desk.sent(call, sell(0.5));
+    let used = desk.stands().used.to_f64() * 1.0716;
+    assert!(
+        (4_000.0..5_100.0).contains(&used),
+        "10,000 a coin, less its price: {used}"
+    );
+    desk.now = at("17T07:59");
+    desk.see(call, 1_200.0);
+    // Its venue takes a while to say, and midnight doesn't end it.
+    desk.now = at("17T08:01");
+    assert!(desk.refused(call, buy(0.5)).contains("expired"));
+    let events = [
+        (at("17T00:00"), Event::Night),
+        (at("18T00:00"), Event::Night),
+    ];
+    desk.broker.advance(&events).unwrap();
+    assert_eq!(desk.held(call), -0.5);
+    let before = desk.cash("USD");
+    let end = Event::End(call.to_owned(), p(1_500.0));
+    desk.broker.advance(&[(at("17T08:00"), end)]).unwrap();
+    assert_eq!((desk.held(call), desk.cash("USD") - before), (0.0, -750.0));
 }
 
 #[test]

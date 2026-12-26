@@ -39,12 +39,15 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 | Shares and funds | `share` | 50% |
 | | `cfd` | 20% |
 | Coins, at Yahoo, a crypto exchange or a DEX pool | `coin` | 50% |
+| Perpetuals at Binance, Hyperliquid and Deribit | `perpetual` | what the venue asks: 2% to 33%, and 5% at Binance |
 | Major currencies' pairs | `fx` | 3.33% |
 | Other pairs of the 27 currencies | `fx` | 5% |
 | Major indices | `cfd` | 5% |
 | Other indices | `cfd` | 10% |
 | Futures: indices, commodities, bonds, currencies, coins | `future` | what its exchange asks: 1.6% on the euro, 6.7% on gold, 7.6% on the S&P 500, 22% on bitcoin |
 | US shares', funds' and indices' options | `option` | bought, their price; sold, [what they could lose](#options) |
+| Coins' options at Deribit and Binance | `option` | the same |
+| Kalshi's and Polymarket's questions | `outcome` | [what can be lost](#questions) |
 | Gold | `cfd` | 5% |
 | Other commodities | `cfd` | 10% |
 | Government bonds' futures | `cfd` | 3.33% |
@@ -55,7 +58,7 @@ every night. A pair with any other currency than the 27 is paid in full.
 
 Not everything on a chart can be bought. Economic figures, bond yields and indices of volatility such
 as the VIX are worked out, not traded, and India's exchanges forbid trading on their prices even with
-virtual money. Perpetuals and coins' options aren't here yet.
+virtual money.
 
 ## Futures
 
@@ -101,8 +104,45 @@ In the app, `b` on a contract of the Options pane fills in its order.
   sold it, you're the other side. One on an index is paid in cash, and so is a cash account's. The
   rest end worth nothing.
 - **Nobody is exercised early,** where a real one can be, most often before a dividend.
+- **On coins,** `deribit:BTC-26MAR27-50000-C` or `binance-options:BTC-270326-50000-C`, they trade at any
+  hour at their venue's mark and in parts of one. They end at 08:00 UTC and are paid at the price the
+  venue settles them at, a few minutes later. Deribit's on bitcoin and ether count in dollars here,
+  as its perpetuals do.
 - `SPX`, `NDX`, `RUT`, `DJX` and `VIX` contracts trade until the day before theirs, and `SPXW`,
   `NDXP` and `RUTW` until their own.
+
+## Perpetuals
+
+```sh
+quantika-cli buy binance-usdm:BTCUSDT 0.1 --sl 3%
+quantika-cli sell hyperliquid:xyz:TSLA 1000 USDC    # Tesla, at any hour
+quantika-cli buy deribit:ETH-PERPETUAL risk 1% --sl 5%
+```
+
+- **It's a contract that never expires,** on a coin or, at some venues, on a share or a commodity. It
+  costs nothing to open but its margin, and pays what its price changes by once you close it.
+- **Funding** keeps its price near that of what it's on. Every hour, or every eight for most of
+  Binance's, those who hold it pay each other a part of its value: longs pay shorts while it trades
+  higher, and shorts pay longs while it trades lower. The order shows what was last paid, and yours
+  is in the statement at the rates the venue published. It takes the place of interest.
+- **Its price is the venue's mark,** the one it closes positions by, and it's live.
+- **It's paid in the venue's coin,** USDT or USDC, which your account holds at its own price. Deribit
+  pays bitcoin's and ether's in the coin itself: here they count in dollars.
+
+## Questions
+
+```sh
+quantika-cli buy odds:KXFED-27DEC-T4.00 100      # that it happens
+quantika-cli sell odds:KXFED-27DEC-T4.00 100     # that it doesn't
+```
+
+- **Each contract pays a dollar if its answer is right,** and nothing if it isn't. Its price is its
+  chance in percent, so one at 40 costs 40 cents.
+- **Selling without having it bets against it:** at 40 it ties up the other 60 cents and makes 40 if
+  the answer is wrong. Nobody loses more than that, either way.
+- **Its price is the middle of its bid and ask,** or its last trade while nobody is on one side.
+- **It's paid once the venue calls it final,** which can take from minutes to days after what it asks
+  happens. Orders on it are cancelled then.
 
 ## Orders
 
@@ -164,12 +204,16 @@ yes is for virtual money only: real money [asks every time](./live.md).
 - CFDs on indices get no dividends, as no free source has them. Those on shares do.
 - A future that expired while Quantika was closed settles at the last price it saw of it, as Yahoo
   drops those that are over.
-- Nobody keeps what options did, so their stops and limits only work while Quantika is open. Until
-  the next price, one is valued by what it's on, at the volatility it had.
+- Nobody keeps what options did, nor gives what questions did everywhere, so their stops and limits
+  only work while Quantika is open. Until its next price, an option is valued by what it's on, at the
+  volatility it had.
 - Options settle at the last price of what they're on as their last day ends, not at an official
   one. Those that a real exchange settles at the next morning's opening can differ by more.
 - A share's split closes the options on it at their last price. An exchange would change them.
 - Selling options, a jump in volatility isn't in the margin until it's in their prices.
+- Binance's margin on a perpetual is a new account's, 20 to 1, whatever the coin, and venues ask more
+  of large positions, which isn't counted.
+- Coins' futures with a date, as Binance's and Deribit's of March, can't be traded yet.
 - Futures' margins are a part of their value, from one day. Exchanges set an amount for each contract
   and raise it in rough markets.
 - A share that's no longer listed can't be sold. Ending the account, or starting it again, is the way

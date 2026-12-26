@@ -6375,6 +6375,7 @@ mod tests {
             most: None,
             close: None,
             session: None,
+            funding: None,
         };
         let looks = vec![("AAPL".to_owned(), found.look)];
         rig.key(KeyCode::F(2), NONE);

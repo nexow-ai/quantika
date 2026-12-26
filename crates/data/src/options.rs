@@ -6,6 +6,8 @@ use std::f64::consts::{PI, SQRT_2};
 use quantika_core::Ts;
 use quantika_core::time::{DAY, HOUR, YEAR, days_from_civil, fmt_date, parse_date};
 
+use crate::{binance_options, deribit};
+
 /// How an option's value moves, per unit of the underlying.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Greeks {
@@ -93,7 +95,20 @@ pub fn implied(
     Some((low + high) / 2.0)
 }
 
-/// What the symbol of an option at a US exchange says, as `AAPL270219C00345000` does.
+/// An option on a coin as its venue lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    /// The perpetual that moves as it does, by its symbol: `deribit:BTC-PERPETUAL`.
+    pub underlying: String,
+    pub currency: String,
+    /// How many of the coin one is on.
+    pub size: f64,
+    /// What it's marked at, for one coin.
+    pub price: f64,
+}
+
+/// What the symbol of an option at a US exchange says, as `AAPL270219C00345000` does, or of one on
+/// a coin: `deribit:BTC-26MAR27-50000-C`, `binance-options:BTC-270326-50000-C`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Terms<'a> {
     /// What it's on, but for indices, which can have several: `SPXW`'s are on ^SPX.
@@ -106,6 +121,23 @@ pub struct Terms<'a> {
 
 impl Terms<'_> {
     pub fn of(symbol: &str) -> Option<Terms<'_>> {
+        if let Some((venue, name)) = symbol.split_once(':') {
+            let [root, date, strike, kind] = name.split('-').collect::<Vec<_>>()[..] else {
+                return None;
+            };
+            let ends = match venue {
+                deribit::VENUE => deribit::parse_date(date)?,
+                binance_options::VENUE => binance_options::parse_date(date)?,
+                _ => return None,
+            };
+            return Some(Terms {
+                root,
+                day: ends - ends.rem_euclid(DAY),
+                call: kind == "C",
+                // A point in one of Deribit's is a d: 2d5.
+                strike: strike.replace('d', ".").parse().ok()?,
+            });
+        }
         let (root, rest) = symbol.split_at_checked(symbol.len().checked_sub(15)?)?;
         let number = |from: usize, to: usize| {
             let digits = rest.get(from..to)?;
@@ -324,8 +356,26 @@ mod tests {
             Terms::named("aapl 345c 2027-02-19").as_deref(),
             Some("AAPL270219C00345000")
         );
+        for (symbol, root, strike) in [
+            ("deribit:BTC-26MAR27-50000-C", "BTC", 50_000.0),
+            ("deribit:XRP_USDC-26MAR27-2d5-C", "XRP_USDC", 2.5),
+            ("binance-options:ETH-270326-5500-C", "ETH", 5_500.0),
+        ] {
+            let day = parse_date("2027-03-26").unwrap();
+            let call = true;
+            let terms = Terms {
+                root,
+                day,
+                call,
+                strike,
+            };
+            assert_eq!(Terms::of(symbol), Some(terms));
+        }
         for not in [
             "AAPL",
+            "deribit:BTC-PERPETUAL",
+            "deribit:BTC-26MAR27",
+            "binance-usdm:BTCUSDT_270326",
             "ESH27.CME",
             "270219C00345000",
             "AAPL271319C00345000",

@@ -31,7 +31,8 @@ pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
     reset NAME | end NAME       ends it, its statement kept; reset opens another like it
     agents on|off [NAME]        lets commands and agents trade it, or no longer: the user types
                                 a yes in Quantika, once for each account";
-pub const ORDER_USAGE: &str = "buy|sell SYMBOL HOW-MANY [--as share|option|future|cfd|coin|fx]
+pub const ORDER_USAGE: &str =
+    "buy|sell SYMBOL HOW-MANY [--as share|option|future|perpetual|cfd|coin|fx]
          [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until today|cancelled|YYYY-MM-DD]
          [--account NAME] [--json]
          Trades a share, a fund, an index, a future, a currency, a commodity or a coin, with
@@ -47,7 +48,7 @@ pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
 pub const CLOSE_USAGE: &str =
-    "close SYMBOL|--all [--as share|option|future|cfd|coin|fx] [--account NAME] [--json]
+    "close SYMBOL|--all [--as share|option|future|perpetual|cfd|coin|fx] [--account NAME] [--json]
          Closes a position, or every one.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
@@ -1252,6 +1253,8 @@ pub fn entry_text(entry: &Entry, products: &HashMap<i64, Product>) -> String {
                 false => format!("Interest on {on}"),
             }
         }
+        What::Funding if owed => format!("Funding paid on {title}"),
+        What::Funding => format!("Funding from {title}"),
         What::WriteOff => "Written off by the broker".to_owned(),
     }
 }
@@ -1314,6 +1317,9 @@ pub fn expires_soon(account: &Account, product: &Product, qty: Qty) -> Option<St
 /// What becomes of `qty` of the option `product`, below zero for those sold, once it expires.
 pub fn at_expiry(account: &Account, product: &Product, qty: Qty) -> String {
     let on = product.underlying.as_deref().unwrap_or_default();
+    if product.on_coin() {
+        return "it's paid what it's worth at its venue's price at 08:00 UTC".to_owned();
+    }
     match product.terms() {
         Some(terms) if !on.starts_with('^') && account.kind == AccountKind::Margin => {
             let way = if terms.call { "over" } else { "under" };
