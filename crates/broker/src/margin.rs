@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use quantika_core::time::{HOUR, YEAR, fmt_date};
+use quantika_core::num::SCALE;
+use quantika_core::time::{YEAR, fmt_date};
 use quantika_core::{Money, Price, Qty, Ts};
 use quantika_data::options::{self, Terms};
 
@@ -104,9 +105,7 @@ impl<'a> Leg<'a> {
     /// `units` of what the option `product` is on, which was at `on` as it was at `price`.
     fn of(product: &'a Product, units: f64, price: Price, on: Look) -> Option<Leg<'a>> {
         let terms = product.terms()?;
-        // New York's close, in winter.
-        let ends = product.last_day()? + 21 * HOUR;
-        let years = ((ends - on.at) as f64 / YEAR as f64).max(1e-9);
+        let years = ((product.ends()? - on.at) as f64 / YEAR as f64).max(1e-9);
         let (spot, price) = (on.price.to_f64(), price.to_f64());
         let vol = options::implied(terms.call, spot, terms.strike, years, 0.0, price);
         Some(Leg {
@@ -245,13 +244,18 @@ pub fn standing(
         let ours = |amount: Money| marks.convert(amount, paid, currency);
         let worth = ours(value)?;
         let part = if whole { 1_000_000 } else { product.margin };
+        // Who bets against an answer loses the rest of the dollar it pays.
+        let risked = match product.kind == Kind::Outcome && held.qty < Qty::ZERO {
+            true => ours(product.value(held.qty, Price(100 * SCALE - price.0)))?,
+            false => worth,
+        };
         now.lines.push(Line {
             product: id,
             qty: held.qty,
             price,
             value: worth,
             result: ours(value - held.cost)?,
-            margin: worth.abs() * (part as f64 / 1e6),
+            margin: risked.abs() * (part as f64 / 1e6),
         });
     }
     hedge(&mut now.lines, products, marks, currency)?;

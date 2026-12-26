@@ -39,6 +39,9 @@ pub enum Event {
     Action(String, Action),
     /// What the longs of a perpetual pay its shorts, a part of its value.
     Funding(String, f64),
+    /// A contract is over, and one is worth this: an option on a coin that expired, or an answer
+    /// to a question that's decided.
+    End(String, Price),
     /// Midnight, UTC, when interest is paid.
     Night,
 }
@@ -143,11 +146,13 @@ impl Dealer {
         Ok(now)
     }
 
-    /// Whether what `product` ties up is counted together with the options on the same thing.
+    /// Whether what `product` ties up is counted together with the options on the same thing, or
+    /// isn't a part of what it's worth.
     fn is_hedged(&self, world: &World, product: &Product) -> bool {
         let on = |id: i64| world.products.get(&id)?.underlying.as_deref();
         let mut held = self.book.positions();
-        product.kind == Kind::Option || held.any(|(id, _)| on(id) == Some(&product.symbol))
+        let own = matches!(product.kind, Kind::Option | Kind::Outcome);
+        own || held.any(|(id, _)| on(id) == Some(&product.symbol))
     }
 
     /// How much more `qty` of `product` would tie up at `price`, in the account's currency.
@@ -819,7 +824,8 @@ impl Dealer {
     }
 
     /// Closes what's held of what expired by `midnight`, and gives up what's ordered of it. A CFD
-    /// has moved to the next contract by then, unless none came.
+    /// has moved to the next contract by then, unless none came, and an option on a coin ends when
+    /// its venue says at what.
     fn expire(&mut self, store: &Store, world: &mut World, midnight: Ts) -> Result<()> {
         let held = self.book.positions().map(|(id, _)| id);
         let ordered = self.orders.iter().map(|order| order.product);
@@ -827,7 +833,7 @@ impl Dealer {
             .filter(|id| {
                 world.products.get(id).is_some_and(|one| {
                     let days = if one.kind == Kind::Cfd { 5 * DAY } else { 0 };
-                    one.is_over(midnight - days)
+                    !one.on_coin() && one.is_over(midnight - days)
                 })
             })
             .collect();
@@ -862,19 +868,13 @@ impl Dealer {
             .price;
         let worth = Price::from_f64(terms.intrinsic(spot.to_f64()));
         let delivers = worth >= Price::from_f64(0.01) && !on.starts_with('^') && !self.is_cash();
-        let paid = if delivers { Price::ZERO } else { worth };
         let held = self.book.position(id);
-        let entry = Entry {
-            what: What::Expiry,
-            ..Entry::fill(
-                (ts, format!("expiry:{id}")),
-                &product,
-                held,
-                -held.qty,
-                paid,
-            )
-        };
-        self.post(store, &entry)?;
+        self.pay(
+            store,
+            &product,
+            if delivers { Price::ZERO } else { worth },
+            ts,
+        )?;
         if !delivers {
             return Ok(());
         }
@@ -908,6 +908,40 @@ impl Dealer {
         if self.book.position(share.id).qty.0.signum() != had.qty.0.signum() {
             let closes = |one: &Order| one.reduce && one.product == share.id;
             self.cancel_all(store, closes, "Its position was closed", ts)?;
+        }
+        Ok(())
+    }
+
+    /// Closes what it has of `product`, which is over and pays `price`.
+    fn pay(&mut self, store: &Store, product: &Product, price: Price, ts: Ts) -> Result<()> {
+        let (id, held) = (product.id, self.book.position(product.id));
+        let key = (ts, format!("expiry:{id}"));
+        let entry = Entry {
+            what: What::Expiry,
+            ..Entry::fill(key, product, held, -held.qty, price)
+        };
+        self.post(store, &entry)?;
+        Ok(())
+    }
+
+    /// Ends what it has and has ordered of the contract `symbol`, which is over and pays `price`.
+    pub(crate) fn pay_off(
+        &mut self,
+        store: &Store,
+        world: &World,
+        symbol: &str,
+        price: Price,
+        ts: Ts,
+    ) -> Result<()> {
+        for product in world.products.values().filter(|one| one.symbol == symbol) {
+            if !self.book.position(product.id).qty.is_zero() {
+                self.pay(store, product, price, ts)?;
+            }
+            let why = match product.kind {
+                Kind::Outcome => "It was decided",
+                _ => "It expired",
+            };
+            self.cancel_all(store, |order| order.product == product.id, why, ts)?;
         }
         Ok(())
     }

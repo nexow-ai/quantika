@@ -1,10 +1,11 @@
 //! What an account can hold, and what of it a margin account puts up.
 
 use quantika_core::num::SCALE;
-use quantika_core::time::DAY;
+use quantika_core::time::{DAY, HOUR};
 use quantika_core::{AssetClass, Money, Price, Qty, Ts, notional};
 use quantika_data::library::{self, Category};
-use quantika_data::options::Terms;
+use quantika_data::odds::Question;
+use quantika_data::options::{Listed, Terms};
 use quantika_data::perps::Perpetual;
 use quantika_data::yahoo;
 
@@ -32,13 +33,19 @@ named! {
         /// An exchange's contract on a coin that never expires: those who hold it pay each other
         /// what keeps it near its coin.
         Perpetual = "perpetual",
+        /// A question's answer, which pays a dollar if it's right and nothing if it isn't: owned,
+        /// or bet against.
+        Outcome = "outcome",
     }
 }
 
 impl Kind {
     /// Whether it's paid for in full and belongs to whoever holds it, as a contract doesn't.
     pub fn owned(self) -> bool {
-        matches!(self, Kind::Share | Kind::Coin | Kind::Option)
+        matches!(
+            self,
+            Kind::Share | Kind::Coin | Kind::Option | Kind::Outcome
+        )
     }
 }
 
@@ -90,7 +97,10 @@ impl Product {
     pub fn title(&self) -> String {
         let month = || self.symbol.split('.').next().unwrap_or_default();
         match self.kind {
-            Kind::Option => (self.terms()).map_or(self.symbol.clone(), |terms| terms.title()),
+            Kind::Option => match self.symbol.split_once(':') {
+                Some((_, name)) => name.to_owned(),
+                None => (self.terms()).map_or(self.symbol.clone(), |terms| terms.title()),
+            },
             Kind::Future => month().to_owned(),
             Kind::Cfd if self.on_future() => format!("{} CFD", month()),
             Kind::Cfd if self.is_share() => format!("{} CFD", self.symbol),
@@ -149,7 +159,12 @@ impl Product {
 
     /// Whether it's an exchange's contract, which there's no part of.
     pub fn is_whole(&self) -> bool {
-        matches!(self.kind, Kind::Future | Kind::Option)
+        self.kind == Kind::Future || self.kind == Kind::Option && !self.on_coin()
+    }
+
+    /// Whether it's an option on a coin, that its venue marks at every hour and settles.
+    pub fn on_coin(&self) -> bool {
+        self.kind == Kind::Option && self.symbol.contains(':')
     }
 
     /// What an option is.
@@ -166,9 +181,19 @@ impl Product {
             .map(|day| if morning { day - DAY } else { day })
     }
 
+    /// When an option ends: those on coins at 8:00 UTC, and the others as New York's exchanges
+    /// close, in winter.
+    pub fn ends(&self) -> Option<Ts> {
+        let hour = if self.on_coin() { 8 } else { 21 };
+        self.last_day().map(|day| day + hour * HOUR)
+    }
+
     /// Whether it's over by `ts`.
     pub fn is_over(&self, ts: Ts) -> bool {
-        self.last_day().is_some_and(|day| day + DAY <= ts)
+        match self.on_coin() {
+            true => self.ends().is_some_and(|end| end <= ts),
+            false => self.last_day().is_some_and(|day| day + DAY <= ts),
+        }
     }
 
     /// The market it's in, as charts and lists know it: `ES=F` for a contract of any month.
@@ -225,6 +250,47 @@ pub fn perpetual(symbol: &str, found: &Perpetual) -> Result<Product, String> {
     })
 }
 
+/// The option `symbol` on a coin, as its venue has `found` it.
+pub fn coin_option(symbol: &str, found: &Listed) -> Result<Product, String> {
+    let terms = Terms::of(symbol).ok_or_else(|| format!("{symbol} isn't an option"))?;
+    if !is_dollar_coin(&found.currency) && found.currency != "USD" {
+        return Err(cant_pay(symbol, &found.currency));
+    }
+    let kind = if terms.call { "call" } else { "put" };
+    Ok(Product {
+        id: 0,
+        symbol: symbol.to_owned(),
+        kind: Kind::Option,
+        currency: found.currency.clone(),
+        margin: 1_000_000,
+        decimals: quantika_data::decimals(found.price),
+        name: format!(
+            "{} {kind}",
+            terms.root.split('_').next().unwrap_or_default()
+        ),
+        size: (found.size * 1e6) as i64,
+        expires: Some(terms.day),
+        underlying: Some(found.underlying.clone()),
+    })
+}
+
+/// The first answer of the question `found`, by its `symbol`.
+pub fn outcome(symbol: &str, found: &Question) -> Product {
+    Product {
+        id: 0,
+        symbol: symbol.to_owned(),
+        kind: Kind::Outcome,
+        currency: "USD".to_owned(),
+        margin: 1_000_000,
+        decimals: 2,
+        name: found.title.clone(),
+        // Its price is in cents of the dollar it can pay.
+        size: 10_000,
+        expires: None,
+        underlying: None,
+    }
+}
+
 fn cant_pay(symbol: &str, currency: &str) -> String {
     format!("{symbol} is paid in {currency}, which an account can't hold")
 }
@@ -274,7 +340,7 @@ pub fn offered(
              virtual money"
         ));
     }
-    if ["econ:", "curve:", "odds:"]
+    if ["econ:", "curve:"]
         .iter()
         .any(|venue| symbol.starts_with(venue))
     {

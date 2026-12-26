@@ -370,6 +370,11 @@ impl Broker {
                             dealer.fund(store, world, symbol, *ts, *rate)?;
                         }
                     }
+                    Event::End(symbol, price) => {
+                        for dealer in dealers.values_mut() {
+                            dealer.pay_off(store, world, symbol, *price, *ts)?;
+                        }
+                    }
                     Event::Night => {
                         for dealer in dealers.values_mut() {
                             dealer.night(store, world, *ts)?;

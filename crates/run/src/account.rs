@@ -1317,6 +1317,9 @@ pub fn expires_soon(account: &Account, product: &Product, qty: Qty) -> Option<St
 /// What becomes of `qty` of the option `product`, below zero for those sold, once it expires.
 pub fn at_expiry(account: &Account, product: &Product, qty: Qty) -> String {
     let on = product.underlying.as_deref().unwrap_or_default();
+    if product.on_coin() {
+        return "it's paid what it's worth at its venue's price at 08:00 UTC".to_owned();
+    }
     match product.terms() {
         Some(terms) if !on.starts_with('^') && account.kind == AccountKind::Margin => {
             let way = if terms.call { "over" } else { "under" };
