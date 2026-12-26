@@ -3,8 +3,9 @@
 //! IMF's World Economic Outlook. Its symbols are a country's code and what: `econ:US.CPI`.
 
 use std::collections::BTreeMap;
-use std::thread;
+use std::path::PathBuf;
 use std::time::Duration;
+use std::{fs, thread};
 
 use quantika_core::time::{DAY, now};
 use quantika_core::{AssetClass, Instrument, InstrumentId, Interval, Price, Qty, Ts};
@@ -202,9 +203,17 @@ fn ours(code: &str) -> Option<&'static str> {
     }
 }
 
+/// How long a bulk file of the BIS's is as good as new.
+const KEPT: Duration = Duration::from_secs(12 * 3600);
+
+/// Where the BIS's bulk file of `flow` is kept.
+fn bulk_path(flow: &str) -> PathBuf {
+    crate::shared_home().join("bis").join(format!("{flow}.csv"))
+}
+
 /// The BIS's bulk file of `flow`, a row a series, as it was within 12 hours.
 fn bulk(flow: &str) -> Result<String, String> {
-    let path = crate::shared_home().join("bis").join(format!("{flow}.csv"));
+    let path = bulk_path(flow);
     let url = format!("https://data.bis.org/static/bulk/{flow}_csv_col.zip");
     let fetch = || {
         let zip = crate::download(&url)?.ok_or_else(|| format!("the BIS has no {flow}"))?;
@@ -214,7 +223,7 @@ fn bulk(flow: &str) -> Result<String, String> {
         true => Ok(()),
         false => Err(format!("the BIS's {flow} isn't its table of series")),
     };
-    crate::cached(&path, Duration::from_secs(12 * 3600), fetch, readable)
+    crate::cached(&path, KEPT, fetch, readable)
 }
 
 /// The observations in a bulk file's `table` of the series `key` names, as the BIS's API takes
@@ -283,10 +292,14 @@ fn fetch(
             let url = format!(
                 "https://stats.bis.org/api/v2/data/dataflow/BIS/{flow}/1.0/{key}?format=csv{last}"
             );
-            match crate::text(&[&url], "the BIS") {
-                Ok(text) => Ok(ours(observations(&csv(&text, ','), "REF_AREA"))),
-                // Its API answers 503 for days at a time: its bulk files have the same series.
-                Err(_) => Ok(ours(series(&csv(&bulk(flow)?, ','), &key, count))),
+            // Its API answers 503 for days at a time, after seconds of trying: its bulk files have
+            // the same series, and one that's here answers at once.
+            let age = fs::metadata(bulk_path(flow)).and_then(|file| file.modified());
+            let here = age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < KEPT));
+            let asked = (!here).then(|| crate::text(&[&url], "the BIS").ok());
+            match asked.flatten() {
+                Some(text) => Ok(ours(observations(&csv(&text, ','), "REF_AREA"))),
+                None => Ok(ours(series(&csv(&bulk(flow)?, ','), &key, count))),
             }
         }
         Source::Oecd(flow, key, euro) => {
