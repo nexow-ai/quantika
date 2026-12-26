@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.49.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.49.0-dev.1...v0.49.0-dev.2) (2026-12-26)
+
+### Features
+
+* **cli:** the TRADE SURFACE ([89e8504](https://github.com/nexow-ai/quantika/commit/89e85040bd3f0163d7856d302160afa61ebdc920))
+
+### Documentation
+
+* the Trade Surface pane ([55e52e6](https://github.com/nexow-ai/quantika/commit/55e52e6f267a0610adf27a034f79b6f5ccf87c4d))
+
 ## [0.49.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.48.0...v0.49.0-dev.1) (2026-12-26)
 
 ### Features
