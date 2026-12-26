@@ -29,6 +29,8 @@ pub struct Plot<'a> {
     pub cursor: Option<usize>,
     pub range: (f64, f64),
     pub marks: &'a [Mark],
+    /// Prices with a dashed line all across, each in its color.
+    pub levels: &'a [(f64, Color)],
     pub room: usize,
 }
 
@@ -41,6 +43,20 @@ pub fn range(bars: &[Bar]) -> (f64, f64) {
         highs.fold(f64::NEG_INFINITY, f64::max),
     );
     padded(low, high)
+}
+
+/// `range`, or as much more as shows those of `levels` that are no further from it than half of
+/// what it spans.
+pub fn reach((low, high): (f64, f64), levels: &[(f64, Color)]) -> (f64, f64) {
+    let far = (high - low) / 2.0;
+    let near = |price: &f64| (low - far..=high + far).contains(price);
+    let prices = || levels.iter().map(|(price, _)| *price).filter(near);
+    let (least, most) = (prices().fold(low, f64::min), prices().fold(high, f64::max));
+    let room = (most - least) * 0.03;
+    (
+        if least < low { least - room } else { low },
+        if most > high { most + room } else { high },
+    )
 }
 
 /// `low` to `high`, with a little room over and under.
@@ -282,6 +298,12 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
             triangle(&mut pixmap, at, size, mark.buy, Color::White);
         }
 
+        for &(price, color) in plot.levels {
+            let at = y(price);
+            if (0.0..=prices).contains(&at) {
+                line(&mut pixmap, (0.0, at), (w, at), color, 220, true);
+            }
+        }
         let last_y = y(last.close.to_f64());
         line(&mut pixmap, (0.0, last_y), (w, last_y), MUTED, 170, true);
         if let Some(cursor) = plot.cursor.filter(|&cursor| cursor < bars.len()) {

@@ -106,6 +106,11 @@ impl<T: Send + 'static> Wait<T> {
         self.said = Some(("Stopped.".into(), false));
     }
 
+    /// Why there's no answer, once it failed or was stopped.
+    pub fn said(&self) -> Option<&str> {
+        self.said.as_ref().map(|(why, _)| why.as_str())
+    }
+
     /// The answer, once.
     pub fn poll(&mut self) -> Option<T> {
         let answer = self.job.as_ref()?.poll()?;

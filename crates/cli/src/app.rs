@@ -2398,8 +2398,9 @@ impl App {
             None => return self.open_new(&saved, go),
         };
         if showing.is_none() {
-            // Another symbol keeps the chart's timeframe and the rest.
+            // Another symbol keeps the chart's timeframe and the rest, its link too.
             let mut now = self.panes[&id].view.saved(&self.shared);
+            now["link"] = json!(self.panes[&id].link);
             if let (Some(now), Some(new)) = (now.as_object_mut(), saved.as_object()) {
                 now.extend(new.clone());
             }
@@ -5850,6 +5851,64 @@ mod tests {
         rig.app.alarms[0].0 -= ALARM;
         rig.app.expire_message();
         assert!(!footer(&mut rig).contains("NFLX"));
+    }
+
+    #[test]
+    fn the_trade_desk_charts_and_orders_what_s_picked() {
+        let mut rig = Rig::new("trade-desk");
+        rig.app.show_dashboard("Trade", false).unwrap();
+        let sample = accounts::sample(&rig.app.shared.accounts.dir);
+        rig.app.handle(Event::Accounts(Box::new(sample)));
+        rig.draw();
+        let kinds = ["watchlist", "chart", "account", "ticket"];
+        assert_eq!(rig.kinds(), kinds);
+        let titles = |rig: &Rig| {
+            let titles = rig.titles();
+            (titles[1].clone(), titles[3].clone())
+        };
+        // The account's second position, then a buy of the first.
+        rig.show(json!({"pane": "account"}));
+        for (code, symbol) in [(KeyCode::Down, "^GSPC"), (KeyCode::Up, "AAPL")] {
+            rig.key(code, NONE);
+            rig.key(KeyCode::Enter, NONE);
+            let (chart, ticket) = titles(&rig);
+            assert!(
+                chart.contains(symbol) && ticket.contains(symbol),
+                "{chart}, {ticket}"
+            );
+        }
+        rig.key(KeyCode::Down, NONE);
+        rig.key(KeyCode::Char('b'), NONE);
+        assert_eq!(rig.app.pane().view.key(), "ticket");
+        assert!(titles(&rig).1.contains("^GSPC"));
+        assert_eq!(rig.app.pane().link, Some(1), "it stays on its link");
+        assert_eq!(rig.kinds(), kinds);
+    }
+
+    #[test]
+    fn a_fill_while_quantika_was_closed_is_told_as_it_opens() {
+        let mut rig = Rig::new("away");
+        let dir = rig.app.shared.accounts.dir.clone();
+        let mut had = accounts::sample(&dir);
+        had.missing = vec![quantika_run::prices::CATCHING.to_owned()];
+        rig.app.handle(Event::Accounts(Box::new(had)));
+        assert!(rig.app.alarms.is_empty());
+        let mut broker = quantika_broker::Broker::open(&dir).unwrap();
+        let ts = quantika_core::time::now();
+        let look = quantika_broker::Look {
+            price: quantika_core::Price::from_f64(319.0),
+            at: ts,
+            open: true,
+            ..Default::default()
+        };
+        broker.look(&[("AAPL".to_owned(), look)], ts).unwrap();
+        let seen = accounts::look(&broker, &[], &mut Default::default());
+        rig.app.handle(Event::Accounts(Box::new(seen)));
+        let said = &rig.app.alarms[0].1;
+        assert!(said.starts_with("While you were away: "), "{said}");
+        assert!(said.contains("Stop loss: Sold "), "{said}");
+        assert!(rig.app.to_terminal.ends_with('\x07'));
+        assert!(rig.draw().contains("While you were away"));
     }
 
     #[test]

@@ -536,6 +536,7 @@ impl View for Replay {
             cursor: None,
             range,
             marks: &marks,
+            levels: &[],
             room,
         };
         let key = format!("replay {:?} {} {}", self.what, self.nth, self.at);

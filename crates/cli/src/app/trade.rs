@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{self, SyncSender};
 use std::thread;
+use std::time::Instant;
 
 use quantika_broker::amount_text;
 use quantika_core::time::now;
@@ -18,12 +19,15 @@ use serde_json::{Value, json};
 
 use super::{App, Event};
 use crate::accounts::{self, Held, Seen};
+use crate::alerts;
 use crate::control;
 use crate::form::Form;
 use crate::modal::Modal;
 use crate::panes::{Account, Cmd, Pane, Words, ask_cash};
 use crate::theme;
 
+/// How much of what happened to the accounts a notice says.
+const TOLD: usize = 3;
 /// The Accounts popover's rows, after the accounts.
 const OPEN: &str = "Open an account…";
 const SHOW: &str = "Show it: positions, orders and statement";
@@ -72,8 +76,25 @@ impl App {
     }
 
     pub(super) fn on_accounts(&mut self, seen: Seen) {
-        self.shared.accounts.seen = Some(seen);
         self.needs_draw = true;
+        let had = self.shared.accounts.seen.take();
+        let news = (had.as_ref()).map_or(Vec::new(), |had| accounts::news(had, &seen));
+        self.shared.accounts.seen = Some(seen);
+        if news.is_empty() {
+            return;
+        }
+        let mut text = news[..news.len().min(TOLD)].join(" · ");
+        if news.len() > TOLD {
+            text += &format!(" · and {} more, in Account", news.len() - TOLD);
+        }
+        if had.is_some_and(|had| had.missing == [prices::CATCHING]) {
+            text = format!("While you were away: {text}");
+        }
+        if self.shared.accounts.heralds() {
+            alerts::notify_as("Quantika", &text);
+        }
+        self.to_terminal.push('\x07');
+        self.alarms.push((Instant::now(), text));
     }
 
     /// Runs the command on the accounts that `request` is, and answers with what it says. It runs

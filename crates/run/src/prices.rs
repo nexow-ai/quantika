@@ -517,6 +517,9 @@ impl Desk {
     }
 }
 
+/// What's missing of accounts that [`tend`] shows as they were left.
+pub const CATCHING: &str = "catching up with the markets";
+
 /// Keeps the accounts in `dir` up with their markets, from when the first is opened, and shows
 /// `tell` how they are, with why anything is missing, for as long as it says to go on. It looks
 /// again as soon as `changed` says that one of them did.
@@ -526,7 +529,7 @@ pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[
         if desk.is_none() && dir.join("accounts.db").exists() {
             desk = Desk::open(dir).ok();
             // As they were left, while all that happened since is asked for.
-            let catching = ["catching up with the markets".to_owned()];
+            let catching = [CATCHING.to_owned()];
             if desk
                 .as_ref()
                 .is_some_and(|desk| !tell(&desk.broker, &catching))

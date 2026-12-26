@@ -3,9 +3,10 @@
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::num::compact;
 use quantika_core::time::{fmt_date, fmt_ts};
-use quantika_core::{Bar, Interval, resample};
+use quantika_core::{Bar, Interval, Ts, resample};
 use quantika_data::yahoo::format_price;
 use quantika_engine::indicators::LowPass;
+use quantika_run::account::signed;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
@@ -13,10 +14,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
+use super::account::{color, qty_signed};
 use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
-use crate::chart::{self, Plot};
+use crate::chart::{self, Mark, Plot};
 use crate::media;
 use crate::theme::MUTED;
 use crate::ui::{self, TabHits, tab_line};
@@ -327,6 +329,13 @@ impl View for Chart {
             (true, false) => "",
         };
         title.push(Span::styled(source, muted));
+        let mine = shared.accounts.on_chart(symbol);
+        let own = (shared.accounts.current()).map_or("", |(held, _)| held.currency());
+        for (what, line) in &mine.held {
+            let made = line.result.to_f64();
+            title.push(Span::raw(format!(" · {} {what} ", qty_signed(line.qty))));
+            title.push(Span::styled(signed(line.result, own), color(made)));
+        }
         frame.render_widget(Paragraph::new(Line::from(title)), heading);
 
         // The bar under the cursor, else the newest.
@@ -369,16 +378,29 @@ impl View for Chart {
         frame.render_widget(Paragraph::new(Line::from(values)), info);
 
         // The picture, drawn again only when what it shows changed.
-        let range = chart::range(shown);
-        let drawn =
-            format!("chart {key:?} {candles} {lowpass:?} {last:?} {start} {count} {cursor:?}");
+        let range = chart::reach(chart::range(shown), &mine.levels);
+        let after = bars.get(start + count).map_or(Ts::MAX, |bar| bar.ts);
+        let marks: Vec<Mark> = (mine.fills.iter())
+            .filter(|(ts, ..)| (first.ts..after).contains(ts))
+            .map(|&(ts, y, buy)| Mark {
+                x: (shown.partition_point(|bar| bar.ts <= ts) - 1) as f64,
+                y,
+                buy,
+            })
+            .collect();
+        let drawn = format!(
+            "chart {key:?} {candles} {lowpass:?} {last:?} {start} {count} {cursor:?} {:?} {}",
+            mine.levels,
+            marks.len()
+        );
         let candles = Plot {
             bars: shown,
             candles,
             overlay: filtered.get(start..start + count).unwrap_or_default(),
             cursor: cursor.map(|at| at - start),
             range,
-            marks: &[],
+            marks: &marks,
+            levels: &mine.levels,
             room: 0,
         };
         // ponytail: draws and sends the whole picture again on each change; keep a picture
@@ -388,6 +410,9 @@ impl View for Chart {
         self.plot = Some((picture, start, count));
         let last = (last.close.to_f64(), ui::direction_color(change));
         draw_prices(frame, (picture, axis), (range, pixels.1), last, &price);
+        for &level in &mine.levels {
+            draw_price(frame, (picture, axis), (range, pixels.1), level, &price);
+        }
         let at = |column: usize| start + column * count / columns.max(1);
         draw_times(frame, (times.x, times.y, picture.width), |column| {
             bars.get(at(column)).map(when)
@@ -401,23 +426,38 @@ pub(super) fn draw_prices(
     frame: &mut Frame,
     (picture, axis): (Rect, u16),
     ((low, high), pixels): ((f64, f64), u32),
-    (last, color): (f64, Color),
+    last: (f64, Color),
     price: &dyn Fn(f64) -> String,
 ) {
-    let (_, cell) = media::cell_size();
-    let tall = f64::from(chart::prices_height(pixels)) / f64::from(cell.max(1));
-    let label =
-        |value: f64, style: Style| Paragraph::new(price(value)).style(style).right_aligned();
-    let x = picture.right();
+    let tall = rows(pixels);
     for row in (0..tall as u16).step_by(usize::from((tall as u16 / 5).max(2))) {
         let value = high - (f64::from(row) + 0.5) / tall * (high - low);
-        let label = label(value, Style::new().fg(MUTED));
-        frame.render_widget(label, Rect::new(x, picture.y + row, axis, 1));
+        let label = Paragraph::new(price(value)).style(Style::new().fg(MUTED));
+        let at = Rect::new(picture.right(), picture.y + row, axis, 1);
+        frame.render_widget(label.right_aligned(), at);
     }
-    let row = ((high - last) / (high - low) * tall) as u16;
-    if row < picture.height {
-        let label = label(last, Style::new().fg(Color::Black).bg(color));
-        frame.render_widget(label, Rect::new(x, picture.y + row, axis, 1));
+    draw_price(frame, (picture, axis), ((low, high), pixels), last, price);
+}
+
+/// How many rows tall the prices are in a picture `pixels` tall.
+fn rows(pixels: u32) -> f64 {
+    let (_, cell) = media::cell_size();
+    f64::from(chart::prices_height(pixels)) / f64::from(cell.max(1))
+}
+
+/// The price `value` on its row of what [`draw_prices`] draws, in black on its color.
+fn draw_price(
+    frame: &mut Frame,
+    (picture, axis): (Rect, u16),
+    ((low, high), pixels): ((f64, f64), u32),
+    (value, color): (f64, Color),
+    price: &dyn Fn(f64) -> String,
+) {
+    let row = ((high - value) / (high - low) * rows(pixels)) as u16;
+    if row < picture.height && (low..=high).contains(&value) {
+        let label = Paragraph::new(price(value)).style(Style::new().fg(Color::Black).bg(color));
+        let at = Rect::new(picture.right(), picture.y + row, axis, 1);
+        frame.render_widget(label.right_aligned(), at);
     }
 }
 

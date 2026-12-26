@@ -1,0 +1,121 @@
+# Trading with virtual money
+
+Quantika's own accounts trade every market with virtual money, at real prices and with no
+commission, and keep a broker's books: cash in each currency, margin, interest, dividends, splits,
+stop losses and close-outs, on a statement that adds up to the cent. They need no key, and nothing
+in them is real money. For orders at a real venue, see [Live trading](./live.md).
+
+## Start
+
+In the app, `Alt+D` adds the Trade desk to a project, and a new one starts with it: the watchlist, a
+chart over your account, and an order. `Enter` in the Account pane opens an account, in a form
+that's all filled in, so your first position is two `Enter`s and an order away. In a terminal:
+
+```sh
+quantika-cli account open Main --currency EUR --cash 100000
+quantika-cli buy AAPL risk 1% --sl 3% --tp 2R
+quantika-cli account
+```
+
+The [panes](./app.md#trading) say what their keys do. This page is about how the accounts work.
+
+## Accounts
+
+- **Currency:** any of 27. The account's value, margin and results are in it.
+- **Kind:** a margin account borrows, sells short, and trades CFDs and currencies. A cash account
+  pays in full for shares, funds and coins, and converts what it needs to on its own.
+- **A balance in each currency:** buying Apple with euros leaves a margin account owing dollars, as at
+  a broker. `c` in the Account pane converts, at the rate now.
+- **Everywhere the same:** accounts belong to the computer, not to a project. Every window and command
+  shows the same ones, kept in `accounts/accounts.db` in
+  [Quantika's data folder](./data.md).
+- **Nothing is wiped:** starting an account again ends it, its statement kept, and opens another like
+  it.
+
+## What trades
+
+| Market | As | Margin |
+|---|---|---|
+| Shares and funds | `share` | 50% |
+| | `cfd` | 20% |
+| Coins, at Yahoo, a crypto exchange or a DEX pool | `coin` | 50% |
+| Major currencies' pairs | `fx` | 3.33% |
+| Other pairs of the 27 currencies | `fx` | 5% |
+| Major indices | `cfd` | 5% |
+| Other indices | `cfd` | 10% |
+| Gold | `cfd` | 5% |
+| Other commodities | `cfd` | 10% |
+| Government bonds' futures | `cfd` | 3.33% |
+
+CFDs' and currencies' are what the EU lets retail brokers offer. A share is yours; a CFD pays the
+difference in its price, so it ties up less and pays interest every night. A pair with any other
+currency than the 27 is paid in full.
+
+Not everything on a chart can be bought. Economic figures, bond yields and indices of volatility such
+as the VIX are worked out, not traded, and India's exchanges forbid trading on their prices even with
+virtual money. Futures as such, options and perpetuals aren't here yet: a commodity trades as a CFD
+on its front contract.
+
+## Orders
+
+| Type | Fills |
+|---|---|
+| Market | At the price as you send it |
+| Limit | At its price or better |
+| Stop | At the market's price, once it reaches the stop |
+| Stop limit | At the limit or better, once it reaches the stop |
+| Trailing stop | As a stop, which follows the best price since you sent it |
+
+- **There's one price for each market:** no spread, no slippage, and any size fills whole.
+- **Where prices come late,** 15 minutes at most exchanges, an order fills once the feed gets to the
+  moment you sent it, at that moment's price. Nobody buys at a price they know is old.
+- **Where a market is shut,** an order waits for the first price of its next session. If the market
+  opens past your stop or limit, it fills at that opening price.
+- **The stop loss and the take profit** belong to the position. There's one of each, for all of it, and
+  when one fills the other is cancelled.
+- **Quantity** can be units (`25`), money (`5000 EUR`), a part of the account (`10%`), or what you'd
+  lose at the stop loss (`risk 1%`).
+
+Quantika looks at the prices every five seconds while it's open. Closed, it misses nothing: on
+opening, it goes through each market's bars since, minute by minute for the last four weeks, and
+says what filled while you were away.
+
+## Margin
+
+What an account can lose is what it's worth: its cash, what it owns and its contracts' results.
+Each position ties up a part of that, its margin, and so does each currency you owe. Orders that
+wait to open something reserve theirs.
+
+- At **100%** of the account's value in margin, only orders that close pass.
+- At **200%**, the position that has lost the most is closed, then the next, until it's under that.
+  One whose market is shut is closed as it opens.
+- An account never owes anyone. If a gap takes it under zero, the broker bears the rest and the
+  account is over.
+
+## Interest, dividends and splits
+
+- **Interest** comes at 00:00 UTC, weekends included, at each currency's official central bank
+  rate, with no markup. Cash earns it and what you owe pays it. A CFD pays it on its whole value, or
+  earns it if it's short, and a currency pair earns one currency's and pays the other's. A CFD on a
+  future has it in its price.
+- **Dividends** come whole on the day the share goes without, with no tax taken. A short position
+  owes them.
+- **Splits** change how many shares you have and your orders' prices, and not what they're worth.
+
+## Who may trade
+
+Your own keys in Quantika's panes always do. Anything else needs your yes, typed once for each
+account: a command, Claude or another agent, Kwami, a widget's program. You can take it back in the
+footer's account list or with `quantika-cli account agents off`, and each order says who sent it. The
+yes is for virtual money only: real money [asks every time](./live.md).
+
+## Limits
+
+- An order on a late feed takes as long as the feed to fill, though at the right price.
+- When a shut market opens is a guess from its last session. It doesn't know holidays.
+- CFDs on indices get no dividends, as no free source has them. Those on shares do.
+- A CFD on a commodity follows the front contract, and the day that changes it books the
+  difference between the two as a result.
+- A share that's no longer listed can't be sold. Ending the account, or starting it again, is the way
+  out.
+- With one price for any size, thinly traded shares are easier to trade here than they are.
