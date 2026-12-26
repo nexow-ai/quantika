@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.46.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.46.0-dev.3...v0.46.0-dev.4) (2026-12-26)
+
+### Features
+
+* **broker:** the price at which each position's margin runs out ([390faec](https://github.com/nexow-ai/quantika/commit/390faecb432fb3c8536b1dd5b7b04e6172f50b9a))
+* **cli:** the close-out price of each position, and closing all on a market ([09532d0](https://github.com/nexow-ai/quantika/commit/09532d00e25fced88d5e1daac687981b304ac873))
+
+### Documentation
+
+* when a margin runs out, and what closes together ([7960c0b](https://github.com/nexow-ai/quantika/commit/7960c0bbbd8a8f73ce85e82a3928cd221db67ab0))
+
 ## [0.46.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.46.0-dev.2...v0.46.0-dev.3) (2026-12-26)
 
 ### Features
