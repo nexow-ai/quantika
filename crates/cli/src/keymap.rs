@@ -50,6 +50,8 @@ pub enum Popover {
     Actions,
     /// The right-click menu of a pane's title.
     Pane,
+    /// The right-click menu inside a pane: its market, its keys, then its title's menu.
+    Menu,
     /// The right-click menu of a project's tab, on the Quantika window's tab row.
     ProjectTab,
     /// What the data home holds, and what the machine and Quantika use.
@@ -62,7 +64,7 @@ impl Popover {
         use Popover::*;
         matches!(
             self,
-            Project | Keys | Agent | Layout | Actions | Pane | ProjectTab
+            Project | Keys | Agent | Layout | Actions | Pane | Menu | ProjectTab
         )
     }
 }

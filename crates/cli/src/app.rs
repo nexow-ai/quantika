@@ -110,8 +110,19 @@ const PANE_MENU: [(&str, &str); 9] = [
     ("Reopen the pane closed last", "Reopen the pane closed last"),
     ("Close", "Close the focused pane"),
 ];
+/// F2's command, which a pane's menu offers for its market.
+const TRADE_HERE: &str = "Buy or sell the market in this pane";
 /// The most markets a symbol prompt lists.
 const MARKET_ROWS: usize = 100;
+
+/// What a right-click menu's row does.
+enum Act {
+    Command(&'static Command),
+    /// Presses one of the pane's own keys.
+    Key(KeyCode),
+    /// Something done to the market the pane shows, or finding another.
+    Run(Cmd),
+}
 
 /// A project tab's, on the Quantika window's tab row.
 const PROJECT_TAB_MENU: [(&str, &str); 5] = [
@@ -1139,7 +1150,7 @@ impl App {
                     self.menu(kind).into_iter().map(|(row, _)| row).collect(),
                 )
             }
-            Popover::Pane => (
+            Popover::Pane | Popover::Menu => (
                 self.pane().title(&self.shared),
                 self.menu(kind).into_iter().map(|(row, _)| row).collect(),
             ),
@@ -3939,12 +3950,22 @@ impl App {
         if finds_markets(then) {
             choice = choice.split("  ").next().unwrap_or_default().to_owned();
         }
-        // A right-click menu's rows are shorter than the commands they run.
+        // A right-click menu's rows are shorter than the commands they run, or press the pane's
+        // keys, or do something to its market.
         if let Then::Popover(kind) = then
-            && let Some((_, command)) =
-                (self.menu(*kind).into_iter()).find(|(row, _)| *row == choice)
+            && let Some((_, act)) = (self.menu(*kind).into_iter()).find(|(row, _)| *row == choice)
         {
-            choice = command.item();
+            match act {
+                Act::Command(command) => choice = command.item(),
+                Act::Key(code) => {
+                    self.close_menu();
+                    return self.key_in_pane(code.into());
+                }
+                Act::Run(cmd) => {
+                    self.close_menu();
+                    return self.run(cmd);
+                }
+            }
         }
         if matches!(then, Then::Popover(_))
             && !(keymap::COMMANDS.iter()).any(|command| command.item() == choice)
@@ -4618,6 +4639,11 @@ impl App {
                 self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
                 return self.open_popover(Popover::Pane);
             }
+            // Anywhere else in it, its menu: but a page in the browser has right-clicks of its own.
+            if button == MouseButton::Right && self.pane().view.key() != "browser" {
+                self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
+                return self.open_popover(Popover::Menu);
+            }
             if on_title && button == MouseButton::Left && self.clicks.double(id) {
                 return self.ask_pane_name(id);
             }
@@ -5001,16 +5027,68 @@ impl App {
     }
 
     /// A right-click menu's rows, each with the command it runs. Empty for other popovers.
-    fn menu(&self, kind: Popover) -> Vec<(String, &'static Command)> {
+    fn menu(&self, kind: Popover) -> Vec<(String, Act)> {
         let rows = match kind {
             Popover::Pane => &PANE_MENU[..],
             Popover::ProjectTab => &PROJECT_TAB_MENU[..],
+            Popover::Menu => return self.inside_menu(),
             _ => return Vec::new(),
         };
         (rows.iter())
             .filter_map(|&(label, name)| Some((label, keymap::named(name)?)))
-            .map(|(label, command)| (keymap::row(label, command.keys), command))
+            .map(|(label, command)| (keymap::row(label, command.keys), Act::Command(command)))
             .collect()
+    }
+
+    /// The right-click menu inside the focused pane: what's done with the market it shows, finding
+    /// another, its own keys, and then the rows of its title's menu.
+    fn inside_menu(&self) -> Vec<(String, Act)> {
+        let pane = self.pane();
+        let mut rows = Vec::new();
+        if let Some(symbol) = pane.view.market(&self.shared) {
+            if pane.view.key() != "chart" {
+                let chart = Cmd::Chart(symbol.clone(), None, true);
+                rows.push((format!("Chart {symbol}"), Act::Run(chart)));
+            }
+            // A country's figures are only charted.
+            if !symbol.starts_with("econ:") {
+                if quantika_run::tape::check(&symbol).is_ok() {
+                    let book = Cmd::Show(json!({"pane": "book", "symbol": symbol}));
+                    rows.push((format!("Order book of {symbol}"), Act::Run(book)));
+                }
+                let alert = Cmd::AskAlert(Some(symbol.clone()));
+                rows.push((format!("Alert on {symbol}…"), Act::Run(alert)));
+                if !symbol.contains(':') {
+                    let watch = Cmd::Watch(watch_of(symbol.clone()));
+                    rows.push((format!("Watch {symbol}"), Act::Run(watch)));
+                }
+                // F2's, where the pane hasn't `b` for it.
+                let own =
+                    (pane.view.actions().iter()).any(|(title, _)| title.ends_with("Buy or sell"));
+                if !own && let Some(command) = keymap::named(TRADE_HERE) {
+                    let row = keymap::row(&format!("Buy or sell {symbol}…"), command.keys);
+                    rows.push((row, Act::Command(command)));
+                }
+            }
+        }
+        let find = match pane.is::<Tape>().is_some() {
+            true => Cmd::AskTape,
+            false => Cmd::AskChart,
+        };
+        rows.push(("Find a market…".to_owned(), Act::Run(find)));
+        for (title, code) in pane.view.actions() {
+            let (key, label) = title.split_once(' ').unwrap_or((title, ""));
+            rows.push((keymap::row(label, key), Act::Key(*code)));
+        }
+        rows.extend(self.menu(Popover::Pane));
+        rows
+    }
+
+    /// Closes a menu whose row was chosen, keeping where it was for what that row opens.
+    fn close_menu(&mut self) {
+        if let Some(Modal::Pick { anchor, .. }) = self.modal.take() {
+            self.anchor = self.anchor.or(anchor);
+        }
     }
 
     /// Sizes what the data home holds in the background, for the Stats popover.
@@ -5915,6 +5993,53 @@ mod tests {
             "SPY 1d",
             "an empty name gives it back its own"
         );
+    }
+
+    #[test]
+    fn a_right_click_inside_a_pane_opens_its_menu_of_its_market_and_keys() {
+        use MouseButton::Right;
+        let mut rig = Rig::new("inside");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "watchlist"}));
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let at = rig.app.area_of(rig.app.focus);
+        rig.app.go_to(0);
+        let menu = |rig: &mut Rig| {
+            rig.mouse(MouseEventKind::Down(Right), at.x + 3, at.y + 5);
+            let Some(Modal::Pick {
+                items,
+                title,
+                then: Then::Popover(Popover::Menu),
+                ..
+            }) = &rig.app.modal
+            else {
+                panic!("the pane's menu opens");
+            };
+            assert_eq!(title, "SPY 1d", "the pane clicked's");
+            (items.iter())
+                .map(|item| item.split("  ").next().unwrap().to_owned())
+                .collect::<Vec<String>>()
+        };
+        let rows = menu(&mut rig);
+        // Charted already, Yahoo's SPY has no book here, and its own keys buy or sell it.
+        assert_eq!(rows[..3], ["Alert on SPY…", "Watch SPY", "Find a market…"]);
+        assert_eq!(rows[3..5], ["Buy or sell", "Shorter"], "then its own keys");
+        let title = &rows[rows.len() - PANE_MENU.len()..];
+        assert_eq!(title, PANE_MENU.map(|(label, _)| label), "then its title's");
+
+        rig.key(KeyCode::Down, NONE);
+        rig.key(KeyCode::Enter, NONE);
+        let watched = rig.app.shared.catalog.watchlist().unwrap();
+        assert!(
+            watched.iter().any(|watch| watch.symbol == "SPY"),
+            "{watched:?}"
+        );
+        // A key of its own, pressed in it: a shorter timeframe.
+        menu(&mut rig);
+        (0..4).for_each(|_| rig.key(KeyCode::Down, NONE));
+        rig.key(KeyCode::Enter, NONE);
+        assert!(rig.app.modal.is_none());
+        assert_eq!(rig.titles(), ["Watchlist", "SPY 4h"]);
     }
 
     #[test]
