@@ -336,6 +336,24 @@ pub fn actions(symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
     parse_actions(&get(&url)?, symbol, from)
 }
 
+/// When the regular session of `symbol`'s market began and ends: today's, or while there's none
+/// the last.
+pub fn hours(symbol: &str) -> Result<(Ts, Ts), String> {
+    let url = format!(
+        "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=1d&interval=1d",
+        escape(symbol)
+    );
+    parse_hours(&get(&url)?, symbol)
+}
+
+fn parse_hours(json: &Value, symbol: &str) -> Result<(Ts, Ts), String> {
+    let session = &charted(json, symbol)?["meta"]["currentTradingPeriod"]["regular"];
+    let at = |key: &str| session[key].as_i64().map(|ts| ts * SECOND);
+    (at("start").zip(at("end")))
+        .filter(|(start, end)| start < end)
+        .ok_or_else(|| format!("{symbol}: Yahoo doesn't say when it trades"))
+}
+
 fn parse_actions(json: &Value, symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
     let events = &charted(json, symbol)?["events"];
     let of = |kind: &str| {
@@ -1358,6 +1376,10 @@ mod tests {
             { "symbol": "NOPE", "response": meta(1.0, 1.0, 2) },
         ]}});
         let watch = defaults();
+        let one = json!({ "chart": { "result": [{ "meta": {
+            "currentTradingPeriod": { "regular": { "start": 100, "end": 200 } },
+        }}]}});
+        assert_eq!(parse_hours(&one, "SPY"), Ok((100 * SECOND, 200 * SECOND)));
         let quotes = parse_spark(&json, &watch, 150, D1);
         let got: Vec<_> = (quotes.iter())
             .map(|q| (q.label.as_str(), q.price_text(), q.change_text(), q.open))
