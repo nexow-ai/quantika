@@ -43,6 +43,9 @@ pub struct Heard {
     pub quote: Option<[f64; 4]>,
     /// The newest first.
     pub trades: VecDeque<Trade>,
+    /// The book's best levels, price and size, the best first: empty from venues that send none.
+    pub bids: Vec<(f64, f64)>,
+    pub asks: Vec<(f64, f64)>,
     /// Those of the last minute.
     pub flows: VecDeque<Flow>,
     /// The most decimals a price and a size have had, for all to line up.
@@ -79,25 +82,41 @@ impl Heard {
             ])
         };
         let quote = whole();
-        for trade in said["trades"].as_array().into_iter().flatten() {
-            let (Some(ts), Some(price), Some(qty)) = (
-                trade["ts"].as_i64(),
-                read(&trade["price"], &mut self.decimals.0),
-                read(&trade["qty"], &mut self.decimals.1),
-            ) else {
-                continue;
-            };
-            let side = match trade["side"].as_str() {
-                Some("buy") => Some(Side::Buy),
-                Some("sell") => Some(Side::Sell),
-                _ => None,
-            };
-            self.trades.push_front(Trade {
-                ts,
-                price,
-                qty,
-                side,
-            });
+        let mut trade = |trade: &Value| {
+            Some(Trade {
+                ts: trade["ts"].as_i64()?,
+                price: read(&trade["price"], &mut self.decimals.0)?,
+                qty: read(&trade["qty"], &mut self.decimals.1)?,
+                side: match trade["side"].as_str() {
+                    Some("buy") => Some(Side::Buy),
+                    Some("sell") => Some(Side::Sell),
+                    _ => None,
+                },
+            })
+        };
+        let [live, past]: [Vec<Trade>; 2] = [&said, &said["history"]].map(|said| {
+            (said["trades"].as_array().into_iter().flatten())
+                .filter_map(&mut trade)
+                .collect()
+        });
+        let mut levels = |key: &str| -> Option<Vec<(f64, f64)>> {
+            (said["book"][key].as_array()?.iter())
+                .map(|level| {
+                    Some((
+                        read(&level[0], &mut self.decimals.0)?,
+                        read(&level[1], &mut self.decimals.1)?,
+                    ))
+                })
+                .collect()
+        };
+        if let (Some(bids), Some(asks)) = (levels("bids"), levels("asks")) {
+            (self.bids, self.asks) = (bids, asks);
+        }
+        // The recent trades go behind those heard live already, the oldest last.
+        let oldest = self.trades.back().map_or(Ts::MAX, |trade| trade.ts);
+        (self.trades).extend(past.into_iter().rev().filter(|trade| trade.ts < oldest));
+        for trade in live {
+            self.trades.push_front(trade);
         }
         self.trades.truncate(KEPT);
         if let Some(count) = said["count"].as_u64() {

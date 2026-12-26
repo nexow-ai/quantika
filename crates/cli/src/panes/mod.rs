@@ -5,6 +5,7 @@
 mod account;
 mod alerts;
 mod bars;
+mod book;
 mod browser;
 mod calendar;
 mod chart;
@@ -189,6 +190,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 6h9M3 12h13M3 18h7"/><path d="M18 9V3.5M15.8 5.7L18 3.5l2.2 2.2M18 15v5.5M15.8 18.3l2.2 2.2 2.2-2.2"/>"#,
         glyph: "⇅",
         open: |_, saved| Ok(Box::new(Tape::open(saved))),
+    },
+    Kind {
+        key: "book",
+        name: "Order Book",
+        about: "A symbol's live bids, asks and trades",
+        icon: r#"<path d="M3 4h7M3 7.500h11M3 11h16"/><path d="M3 14h17M3 17.500h12M3 21h6"/>"#,
+        glyph: "▤",
+        open: |_, saved| Ok(Box::new(Tape::book(saved))),
     },
     Kind {
         key: "correlation",
@@ -638,7 +647,7 @@ fn blank(shared: &Shared, mut saved: Value) -> Value {
     let spec = || newest.map_or(SAMPLE.to_owned(), |run| run.spec.clone());
     match saved["pane"].as_str().unwrap_or_default() {
         "chart" if none(&saved, "symbol") => saved["symbol"] = json!("^GSPC"),
-        "tape" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
+        "tape" | "book" if none(&saved, "symbol") => saved["symbol"] = json!("binance:BTCUSDT"),
         "backtest" if none(&saved, "run") => saved["run"] = json!(newest.map(|run| run.id)),
         "replay" if none(&saved, "run") && none(&saved, "symbol") => {
             saved["run"] = json!(newest.map(|run| run.id));
