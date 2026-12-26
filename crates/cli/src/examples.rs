@@ -67,7 +67,25 @@ fn tool(name: &str, values: &[&str]) -> Value {
 pub type Desk = (&'static str, fn() -> Value);
 
 /// The gallery's dashboards, each of what Quantika has: Alt+D adds one to a project.
-pub const DESKS: [Desk; 11] = [
+pub const DESKS: [Desk; 12] = [
+    // On one link: what's picked in the watchlist or the account is what's charted and ordered.
+    ("Trade", || {
+        let linked = |kind, state| {
+            let mut pane = pane(kind, state);
+            pane["link"] = 1.into();
+            pane
+        };
+        let daily = json!({"symbol": "AAPL", "timeframe": "1d", "candles": true});
+        across(
+            0.24,
+            linked("watchlist", json!({})),
+            across(
+                0.56,
+                down(0.6, linked("chart", daily), linked("account", json!({}))),
+                linked("ticket", json!({"symbol": "AAPL"})),
+            ),
+        )
+    }),
     ("Overview", || {
         across(
             0.28,
