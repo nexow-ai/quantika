@@ -30,6 +30,7 @@ use quantika_core::{
 };
 use serde_json::Value;
 
+use crate::book::Book;
 use crate::ticks::Recorder;
 use crate::{History, caught_up, note, quoted};
 
@@ -733,13 +734,14 @@ fn parse_candles(json: &Value) -> Result<Vec<(Bar, bool)>, String> {
 /// What a line of the price stream says.
 #[derive(Debug, PartialEq)]
 enum Said {
-    /// A quote of symbol `k`, and whether it can be traded now.
-    Quote(usize, Event, bool),
+    /// A quote of symbol `k`, whether it can be traded now, and its price tiers as a book.
+    Quote(usize, Event, bool, Book),
     Error(String),
 }
 
 /// The quote a price stream line has, if it is one of `symbols`', or its error. Heartbeats
-/// say nothing.
+/// say nothing. Its tiers, each a price and how much OANDA offers there, make a thin book: there
+/// are a few a side, and nobody's orders rest in them.
 fn parse_price(line: &str, symbols: &[(String, InstrumentId)]) -> Option<Said> {
     let json: Value = serde_json::from_str(line).ok()?;
     if let Some(message) = json["errorMessage"].as_str() {
@@ -761,7 +763,16 @@ fn parse_price(line: &str, symbols: &[(String, InstrumentId)]) -> Option<Said> {
         .as_bool()
         .unwrap_or(json["status"] == "tradeable");
     let id = symbols[k].1;
-    Some(Said::Quote(k, Event::Quote { id, quote }, tradeable))
+    let tiers = |side: &Value| -> Vec<(Price, Qty)> {
+        (side.as_array().into_iter().flatten())
+            .filter_map(|tier| {
+                let qty = number(&tier["liquidity"])?;
+                Some((price(&tier["price"])?, Qty::from_f64(qty)))
+            })
+            .collect()
+    };
+    let book = Book::of(quote.ts, &tiers(&json["bids"]), &tiers(&json["asks"]));
+    Some(Said::Quote(k, Event::Quote { id, quote }, tradeable, book))
 }
 
 /// The live feed's connections. Dropping it ends them.
@@ -784,13 +795,15 @@ impl Drop for Feed {
 /// each OANDA instrument with the engine's id for it, and `next` gives each the open time of
 /// the first bar it wants. OANDA streams no bars: they are asked for 2 seconds after each
 /// closes, again while one is late and the market open. With a `record` home, the quotes are
-/// also kept there as ticks, under `oanda`: practice's prices are live's.
+/// also kept there as ticks, under `oanda`: practice's prices are live's. With `books`, each
+/// price's tiers go there too, as a whole book each time.
 pub fn feed(
     client: Client,
     symbols: Vec<(String, InstrumentId)>,
     next: Vec<Ts>,
     interval: Interval,
     events: Sender<Event>,
+    books: Option<Sender<Book>>,
     record: Option<PathBuf>,
 ) -> Feed {
     let feed = Feed {
@@ -804,6 +817,7 @@ pub fn feed(
         client: client.clone(),
         symbols: symbols.clone(),
         events: events.clone(),
+        books,
         tradeable: Arc::clone(&tradeable),
         stream,
         stopped: Arc::clone(&stopped),
@@ -832,6 +846,7 @@ struct Prices {
     client: Client,
     symbols: Vec<(String, InstrumentId)>,
     events: Sender<Event>,
+    books: Option<Sender<Book>>,
     tradeable: Arc<Vec<AtomicBool>>,
     stream: Arc<Mutex<Option<Child>>>,
     stopped: Arc<AtomicBool>,
@@ -884,10 +899,13 @@ impl Prices {
             let Ok(line) = line else { break };
             let received = now();
             match parse_price(&line, &self.symbols) {
-                Some(Said::Quote(k, event, tradeable)) => {
+                Some(Said::Quote(k, event, tradeable, book)) => {
                     self.tradeable[k].store(tradeable, Ordering::Relaxed);
                     if self.events.send(event).is_err() {
                         return false;
+                    }
+                    if let Some(books) = &self.books {
+                        drop(books.send(book));
                     }
                     if let Some(recorder) = recorder {
                         recorder.borrow_mut().record(&event, received);
@@ -1084,7 +1102,8 @@ mod tests {
     fn prices_become_quotes_and_heartbeats_nothing() {
         let symbols = [("EUR_USD".to_owned(), InstrumentId(4))];
         let line = r#"{"type":"PRICE","time":"1700000000.250000000","bids":[{"price":"1.08500","liquidity":1000000}],"asks":[{"price":"1.08510","liquidity":500000}],"closeoutBid":"1.08498","closeoutAsk":"1.08512","status":"tradeable","tradeable":false,"instrument":"EUR_USD"}"#;
-        let Some(Said::Quote(0, Event::Quote { id, quote }, false)) = parse_price(line, &symbols)
+        let Some(Said::Quote(0, Event::Quote { id, quote }, false, _)) =
+            parse_price(line, &symbols)
         else {
             panic!("not a quote")
         };
@@ -1095,6 +1114,21 @@ mod tests {
                 1_700_000_000 * SECOND + 250_000_000,
                 Qty::from_f64(500_000.0)
             )
+        );
+        // Its tiers, the best first, make the book.
+        let line = r#"{"type":"PRICE","time":"1700000000.5","bids":[{"price":"1.08500","liquidity":1000000},{"price":"1.08498","liquidity":"2000000"},{"price":"1.08495","liquidity":5000000}],"asks":[{"price":"1.08510","liquidity":1000000},{"price":"1.08513","liquidity":2000000}],"tradeable":true,"instrument":"EUR_USD"}"#;
+        let Some(Said::Quote(.., book)) = parse_price(line, &symbols) else {
+            panic!("not a quote")
+        };
+        let book = book.json(10);
+        assert_eq!(book["ts"], 1_700_000_000 * SECOND + 500_000_000);
+        assert_eq!(
+            (book["bids"].as_array().unwrap().len(), &book["bids"][2][0]),
+            (3, &json!("1.08495"))
+        );
+        assert_eq!(
+            (&book["asks"][0][0], &book["asks"][1][1]),
+            (&json!("1.0851"), &json!("2000000"))
         );
         let heartbeat = r#"{"type":"HEARTBEAT","time":"1700000005.000000000"}"#;
         assert_eq!(parse_price(heartbeat, &symbols), None);

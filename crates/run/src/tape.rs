@@ -23,8 +23,8 @@ pub const USAGE: &str = "tape SYMBOL [--json]
          keys. oanda:EUR_USD has quotes only. Whether each was a buy or a sell is the venue's
          word, but for Alpaca's, which are guessed from the quotes. --json prints quotes too, ten
          times a second at most, and for Binance, Hyperliquid and Deribit the order book's 100
-         best levels a side as it changes, after a first line of the recent bars, with how much
-         was bought, and trades.";
+         best levels a side as it changes, for OANDA its few price tiers, after a first line of
+         the recent bars, with how much was bought, and trades.";
 
 /// How long trades gather before they're printed, each time on a tenth of a second of the clock,
 /// for the app to draw what several tapes say at once.
@@ -217,7 +217,7 @@ fn start(
         None => {
             let client = oanda::Client::data()?;
             oanda::instrument(&client, name)?;
-            let feed = oanda::feed(client, symbols, next, interval, events, None);
+            let feed = oanda::feed(client, symbols, next, interval, events, books, None);
             return Ok(Some(feed));
         }
     }
