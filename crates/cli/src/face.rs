@@ -40,6 +40,8 @@ pub struct Settings {
     pub speech: Map<String, Value>,
     /// Who it is and what it thinks with: what's changed of the Soul tab's settings.
     pub soul: Map<String, Value>,
+    /// The saved Kwami it was last saved as or put on, if any.
+    pub name: String,
 }
 
 impl Default for Settings {
@@ -50,6 +52,7 @@ impl Default for Settings {
             scene: Map::new(),
             speech: Map::new(),
             soul: Map::new(),
+            name: String::new(),
             voice: None,
         }
     }
@@ -117,6 +120,58 @@ pub fn keep(settings: &Settings) -> Result<(), String> {
     write(&settings_file(), settings)
 }
 
+/// Where the Kwamis saved by name are: each whole, look, voice and soul, in a file of its own.
+fn saved_folder() -> PathBuf {
+    settings_file().with_file_name("kwamis")
+}
+
+/// A saved Kwami's file, its name made safe for one.
+fn saved_file(name: &str) -> Option<PathBuf> {
+    let name: String = (name.trim().chars())
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(40)
+        .collect();
+    let name = name.trim_matches(['.', ' ']);
+    (!name.is_empty()).then(|| saved_folder().join(format!("{name}.json")))
+}
+
+/// The saved Kwamis' names, in order.
+pub fn saved() -> Vec<String> {
+    let mut names: Vec<String> = (fs::read_dir(saved_folder()).into_iter().flatten().flatten())
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.strip_suffix(".json").map(str::to_owned)
+        })
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
+
+/// Saves `settings` as Kwami `name`, saying its name as saved.
+pub fn save_as(name: &str, settings: &Settings) -> Result<String, String> {
+    let file = saved_file(name).ok_or("a saved Kwami needs a name")?;
+    let mut settings = settings.clone();
+    settings.name = (file.file_stem().and_then(|stem| stem.to_str()))
+        .unwrap_or(name)
+        .to_owned();
+    write(&file, &settings)?;
+    Ok(settings.name)
+}
+
+/// Saved Kwami `name`, if there is one.
+pub fn saved_as(name: &str) -> Option<Settings> {
+    let file = saved_file(name).filter(|file| file.is_file())?;
+    let mut settings = read(&file);
+    settings.name = name.to_owned();
+    Some(settings)
+}
+
+/// Forgets saved Kwami `name`.
+pub fn forget(name: &str) -> Result<(), String> {
+    let file = saved_file(name).ok_or("no such Kwami")?;
+    fs::remove_file(&file).map_err(|err| format!("{}: {err}", file.display()))
+}
+
 fn read(file: &Path) -> Settings {
     let text = fs::read_to_string(file).unwrap_or_default();
     let kept: Value = serde_json::from_str(&text).unwrap_or_default();
@@ -138,6 +193,7 @@ fn read(file: &Path) -> Settings {
     settings.voice = word("voice").map(str::to_owned);
     settings.speech = kept["speech"].as_object().cloned().unwrap_or_default();
     settings.soul = kept["soul"].as_object().cloned().unwrap_or_default();
+    settings.name = word("name").unwrap_or_default().to_owned();
     settings
 }
 
@@ -153,6 +209,7 @@ fn write(file: &Path, settings: &Settings) -> Result<(), String> {
     let kept = json!({
         "avatar": settings.avatar, "looks": settings.looks, "scene": settings.scene,
         "voice": settings.voice, "speech": settings.speech, "soul": settings.soul,
+        "name": settings.name,
     });
     fs::write(file, kept.to_string()).map_err(wrong)
 }
@@ -267,6 +324,16 @@ impl Schema {
                 Tab {
                     title: "Soul".into(),
                     sections: controls::sections(&crate::soul::tab()),
+                },
+                Tab {
+                    title: "Kwamis".into(),
+                    sections: controls::sections(&json!([{"title": "Saved Kwamis", "fields": [
+                        {"key": "wear", "label": "Put one on", "kind": "choice", "listed": true,
+                         "options": [], "random": false},
+                        {"key": "saveAs", "label": "Save this one as", "kind": "text", "max": 40},
+                        {"key": "forget", "label": "Forget one", "kind": "choice", "listed": true,
+                         "options": [], "random": false},
+                    ]}])),
                 },
             ];
             (id, tabs)
@@ -668,6 +735,29 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_kwami_s_name_never_leaves_its_folder() {
+        let file = |name: &str| {
+            saved_file(name).map(|file| {
+                let folder = file.parent().and_then(Path::file_name).unwrap().to_owned();
+                (
+                    folder.into_string().unwrap(),
+                    file.file_name().unwrap().to_owned().into_string().unwrap(),
+                )
+            })
+        };
+        assert_eq!(
+            file("My Kwami!"),
+            Some(("kwamis".into(), "My Kwami.json".into()))
+        );
+        assert_eq!(
+            file("../../.ssh/id"),
+            Some(("kwamis".into(), "sshid.json".into()))
+        );
+        assert_eq!(file(" .. "), None);
+        assert_eq!(file(""), None);
+    }
+
+    #[test]
     fn the_page_s_schema_gives_each_avatar_its_tabs_and_carries_its_script_whole() {
         let schema = json!({
             "avatars": [
@@ -695,7 +785,9 @@ mod tests {
             blob.iter()
                 .map(|tab| tab.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Avatar", "Audio", "Scene", "Mouse", "Voice", "Soul"]
+            [
+                "Avatar", "Audio", "Scene", "Mouse", "Voice", "Soul", "Kwamis"
+            ]
         );
         let titles: Vec<_> = blob[0].sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Look", "Skin"]);

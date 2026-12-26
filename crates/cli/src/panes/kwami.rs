@@ -281,6 +281,11 @@ impl Kwami {
         );
         values.extend(Speech::of(&self.settings.speech).values().clone());
         values.extend(soul::of(&self.settings.soul));
+        let name = &self.settings.name;
+        let worn = if name.is_empty() { "None yet" } else { name };
+        values.insert("wear".into(), json!(name));
+        values.insert("wearLabel".into(), json!(worn));
+        values.insert("forgetLabel".into(), json!("Choose one"));
         values.insert("voice".into(), json!(self.voice()));
         if let Some(voice) = self.voices(true).into_iter().find(|v| v.id == self.voice()) {
             values.insert("voiceLabel".into(), json!(voice.name));
@@ -327,6 +332,17 @@ impl Kwami {
                             self.keep();
                         }
                         "soul" => self.become_soul(value.as_str().unwrap_or("kwami")),
+                        "saveAs" => {
+                            let name = value.as_str().unwrap_or_default();
+                            self.said = Some(match face::save_as(name, &self.settings) {
+                                Ok(name) => {
+                                    self.settings.name = name.clone();
+                                    self.keep();
+                                    format!("Saved this Kwami as {name}.")
+                                }
+                                Err(why) => format!("Couldn't save it: {why}"),
+                            });
+                        }
                         "importSoul" => self.import_soul(value.as_str().unwrap_or_default()),
                         own if soul::is_soul(own) => {
                             self.settings.soul.insert(key.clone(), value);
@@ -511,6 +527,16 @@ impl Kwami {
 
     /// A listed setting's choices, and what it's called.
     fn choices(&self, key: &str) -> Vec<Choice> {
+        if matches!(key, "wear" | "forget") {
+            let names = face::saved().into_iter();
+            return names
+                .map(|name| Choice {
+                    value: name.clone(),
+                    label: name,
+                    colors: Vec::new(),
+                })
+                .collect();
+        }
         if key == "voice" {
             let voices = self.voices(false).into_iter();
             return voices
@@ -537,7 +563,13 @@ impl Kwami {
         match key {
             // Heard with Space, never as the cursor passes.
             // Heard with Space, never as the cursor passes; a soul is heard in its answers.
-            "voice" | "soul" => {}
+            "voice" | "soul" | "forget" => {}
+            // A saved Kwami's look, tried on; the one worn back as it was.
+            "wear" => {
+                if let Some(saved) = face::saved_as(value) {
+                    face.show(saved.look());
+                }
+            }
             "template" => face.show(json!({
                 "avatar": self.settings.avatar, "template": value, "edits": {},
                 "scene": self.settings.scene,
@@ -651,6 +683,8 @@ impl Kwami {
                     "video" => "Videos",
                     "hdri" => "HDRIs",
                     "soul" => "Souls",
+                    "wear" => "Saved Kwamis",
+                    "forget" => "Forget which?",
                     _ => "Choices",
                 };
                 lines.push(Line::styled(title, Style::new().fg(PINK).bold()));
@@ -783,7 +817,7 @@ impl Kwami {
                 self.picking = None;
                 // Back to what it was.
                 match setting.as_str() {
-                    "template" => self.shown(),
+                    "template" | "wear" => self.shown(),
                     _ => self.try_on(&setting, &was),
                 }
                 return Cmd::None;
@@ -809,6 +843,26 @@ impl Kwami {
                     "soul" => {
                         self.become_soul(&choice.value);
                         return Cmd::Say(self.said.take().unwrap_or_default());
+                    }
+                    "wear" => match face::saved_as(&choice.value) {
+                        Some(saved) => {
+                            self.settings = saved;
+                            self.shown();
+                            format!("Kwami is {} now: its look, voice and soul.", choice.label)
+                        }
+                        None => format!("There's no {} any more.", choice.label),
+                    },
+                    "forget" => {
+                        let said = match face::forget(&choice.value) {
+                            Ok(()) if choice.value == self.settings.name => {
+                                self.settings.name.clear();
+                                self.keep();
+                                format!("Forgot {}.", choice.label)
+                            }
+                            Ok(()) => format!("Forgot {}.", choice.label),
+                            Err(why) => format!("Couldn't forget it: {why}"),
+                        };
+                        return Cmd::Say(said);
                     }
                     // Already tried on, which keeps it.
                     _ => format!("{} now.", choice.label),
