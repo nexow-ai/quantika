@@ -16,6 +16,7 @@ use quantika_broker::{
 use quantika_core::{Price, Qty, Ts};
 use quantika_data::yahoo;
 use quantika_run::account;
+use quantika_run::performance::{Record, closed};
 use quantika_run::prices::{self, Market, PACE};
 use ratatui::style::Color;
 
@@ -74,6 +75,15 @@ pub struct Seen {
     pub missing: Vec<String>,
     /// Those that lost all they had since the last look, and are over.
     pub lost: Vec<String>,
+    /// Those that are over, the last to end first.
+    pub past: Arc<Vec<Record>>,
+}
+
+/// What was read of the accounts at the last look, to read only what's new at the next.
+#[derive(Default)]
+pub struct Read {
+    entries: HashMap<i64, Entries>,
+    past: Arc<Vec<Record>>,
 }
 
 /// An account, and all there is to show of it.
@@ -97,6 +107,19 @@ pub type Asked = (Market, Vec<(String, Look)>);
 pub type Answer = Result<Box<Asked>, String>;
 
 impl Held {
+    /// What it did since it was opened, and until now.
+    pub fn record(&self) -> Record {
+        let mut days = self.days.clone();
+        if let Some((_, last)) = days.last_mut() {
+            (last.equity, last.paid_in) = (self.stands.equity, self.stands.paid_in);
+        }
+        Record {
+            account: self.dealer.account.clone(),
+            days,
+            closed: closed(self.entries.iter().map(|(_, entry)| entry)),
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.dealer.account.name
     }
@@ -241,12 +264,13 @@ impl Accounts {
 
 /// How `broker`'s accounts are now, with why anything is `missing`. `had` is what it read of their
 /// entries before, as only the new ones are read again.
-pub fn look(broker: &Broker, missing: &[String], had: &mut HashMap<i64, Entries>) -> Seen {
+pub fn look(broker: &Broker, missing: &[String], read: &mut Read) -> Seen {
+    let had = &mut read.entries;
     let mut seen = Seen {
         world: broker.world().clone(),
         held: Vec::new(),
         missing: missing.to_vec(),
-        lost: Vec::new(),
+        ..Seen::default()
     };
     let store = broker.store();
     let open: HashSet<i64> = broker.dealers().map(|one| one.account.id).collect();
@@ -263,6 +287,14 @@ pub fn look(broker: &Broker, missing: &[String], had: &mut HashMap<i64, Entries>
         }
         had.retain(|id, _| open.contains(id));
     }
+    let over = store.accounts().unwrap_or_default().into_iter();
+    let over: Vec<_> = over.filter(|one| one.ended.is_some()).collect();
+    if over.len() != read.past.len() {
+        // One that can't be read is tried again at the next look.
+        let past = over.into_iter().map(|one| Record::of(store, one));
+        read.past = Arc::new(past.filter_map(Result::ok).collect());
+    }
+    seen.past = read.past.clone();
     for dealer in broker.dealers() {
         let id = dealer.account.id;
         let entries = had.entry(id).or_default();
@@ -438,7 +470,7 @@ pub fn sample(dir: &std::path::Path) -> Seen {
     trade(&mut broker, ts, "AAPL", 0, waits);
     trade(&mut broker, ts, "^GSPC", 0, order(Side::Buy, 1.0, "claude"));
     see(&mut broker, now(), open);
-    look(&broker, &[], &mut HashMap::new())
+    look(&broker, &[], &mut Read::default())
 }
 
 #[cfg(test)]
@@ -454,7 +486,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quantika-news-{}", std::process::id()));
         sample(&dir);
         let mut broker = Broker::open(&dir).unwrap();
-        let mut entries = HashMap::new();
+        let mut entries = Read::default();
         let mut had = look(&broker, &[], &mut entries);
         let mut told = |broker: &Broker| {
             let seen = look(broker, &[], &mut entries);

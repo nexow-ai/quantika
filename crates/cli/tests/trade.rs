@@ -248,6 +248,15 @@ fn a_share_is_bought_and_sold_at_its_price_and_only_while_commands_may() {
     );
     assert_eq!(orders[3]["made"], json!(250.0));
 
+    let did = desk.json(&["account", "performance"]);
+    assert_eq!(
+        (&did["closed"], &did["won"], &did["months"][0]["made"]),
+        (&json!(1), &json!(1), &json!(250.0))
+    );
+    let made = did["return"].as_f64().unwrap();
+    assert!((made - 0.25).abs() < 1e-9, "{did}");
+    assert_eq!(desk.json(&["account", "records"])[0]["account"], "Main");
+
     desk.cli(&["account", "agents", "off"]).unwrap();
     let refused = desk.cli(&["buy", "AAPL", "1"]).unwrap_err();
     let asks = "no one to type yes to let commands and agents trade Main";

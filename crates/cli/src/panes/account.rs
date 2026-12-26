@@ -1,6 +1,7 @@
 //! An account of virtual money: what it's worth, its positions, orders, fills and statement, to
 //! close, protect or cancel. Or an OANDA one's positions, trades and orders.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::thread;
 
@@ -14,9 +15,10 @@ use quantika_core::{Interval, Money, Price, Qty, Side, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::format_price;
 use quantika_run::account::{
-    Moved, entry_text, exit, expires_soon, gain, moves, order_text, percent, signed, today,
-    waits_for,
+    Moved, ahead_text, entry_text, exit, expires_soon, gain, moves, order_text, part, percent,
+    signed, today, waits_for,
 };
+use quantika_run::performance::{INDEX, Performance, Record, level, performance};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -24,21 +26,30 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph};
 use serde_json::{Value, json};
 
-use super::{Action, Cmd, List, Shared, View, Words, bars, hint, muted, right};
+use super::pictures::{Lines, Pictures};
+use super::{Action, Cmd, List, Shared, View, Words, hint, muted, right};
 use crate::accounts::Held;
 use crate::app::Event;
+use crate::chart::{Fill, Series};
 use crate::oanda;
 use crate::theme::{FALL, MUTED, NOTE, RISE};
 use crate::ui::{Column, TabHits, pack, tab_line};
 
-const TABS: [&str; 4] = ["positions", "orders", "fills", "statement"];
+const TABS: [&str; 6] = [
+    "positions",
+    "orders",
+    "fills",
+    "statement",
+    "performance",
+    "records",
+];
 const POSITIONS: usize = 0;
 const ORDERS: usize = 1;
 const FILLS: usize = 2;
 const STATEMENT: usize = 3;
+const PERFORMANCE: usize = 4;
+const RECORDS: usize = 5;
 
-/// The S&P 500 with its dividends, which an account is measured against.
-const INDEX: &str = "^SP500TR";
 /// How wide the margin's bar is.
 const BAR: usize = 24;
 
@@ -51,6 +62,7 @@ pub struct Account {
     list: List,
     /// How many months back the statement is.
     back: i64,
+    pictures: Pictures,
     /// Whether there was none to show, when it was last drawn.
     none: bool,
 }
@@ -70,13 +82,15 @@ impl Account {
     }
 
     /// The products of the rows of the tab shown, by their ids: none for one of no market.
-    fn rows(&self, held: &Held) -> Vec<Option<i64>> {
+    fn rows(&self, held: &Held, shared: &Shared) -> Vec<Option<i64>> {
         match self.tab {
             POSITIONS => (held.stands.lines.iter())
                 .map(|line| Some(line.product))
                 .collect(),
             ORDERS => orders(held).iter().map(|one| Some(one.product)).collect(),
             FILLS => fills(held).iter().map(|entry| entry.product).collect(),
+            PERFORMANCE => vec![None; did(&held.record(), shared).months.len()],
+            RECORDS => vec![None; records(shared).len()],
             _ => (month(held, self.back).iter())
                 .map(|(entry, ..)| entry.product)
                 .collect(),
@@ -93,7 +107,7 @@ impl Account {
                 _ => Cmd::None,
             };
         };
-        let rows = self.rows(held);
+        let rows = self.rows(held, shared);
         if self.list.on_key(key.code, rows.len()) {
             return Cmd::None;
         }
@@ -157,6 +171,8 @@ impl Account {
             format!("Orders {waiting}"),
             format!("Fills {}", fills(held).len()),
             "Statement".to_owned(),
+            "Performance".to_owned(),
+            "Records".to_owned(),
         ];
         let missing = (shared.accounts.seen.as_ref()).map_or(&[][..], |seen| &seen.missing);
         let foot = u16::from(!missing.is_empty() && area.height > 6);
@@ -191,6 +207,27 @@ impl Account {
             POSITIONS => positions_table(held, world),
             ORDERS => orders_table(held, world),
             FILLS => fills_table(held, world),
+            PERFORMANCE => {
+                let record = held.record();
+                let did = did(&record, shared);
+                let line = Rect {
+                    height: body.height.min(1),
+                    ..body
+                };
+                frame.render_widget(Paragraph::new(did_line(&record, &did)), line);
+                (body.y, body.height) = (body.y + line.height, body.height - line.height);
+                // The lines over the table, where there's room for both.
+                if body.height >= 12 {
+                    let plot = Rect {
+                        height: (body.height / 2).min(14),
+                        ..body
+                    };
+                    self.pictures.lines(frame, plot, grown(&record, &did));
+                    (body.y, body.height) = (body.y + plot.height, body.height - plot.height);
+                }
+                months_table(held.currency(), &did)
+            }
+            RECORDS => records_table(&records(shared)),
             _ => month_table(held, world, self.back),
         };
         if rows.is_empty() {
@@ -201,6 +238,7 @@ impl Account {
                     POSITIONS => "Nothing held. b buys something",
                     ORDERS => "No orders yet.",
                     FILLS => "Nothing bought or sold yet.",
+                    PERFORMANCE => "Its first day isn't written down yet.",
                     _ => "Nothing moved this month.",
                 },
             );
@@ -216,7 +254,7 @@ impl View for Account {
 
     fn market(&self, shared: &Shared) -> Option<String> {
         let (held, world) = (shared.accounts.current()).filter(|_| self.env.is_none())?;
-        let rows = self.rows(held);
+        let rows = self.rows(held, shared);
         let product = rows[self.list.selected(rows.len())?]?;
         Some(world.products.get(&product)?.symbol.clone())
     }
@@ -266,10 +304,21 @@ impl View for Account {
                 ("] Statement", Char(']')),
                 ("w Save CSV", Char('w')),
             ],
+            (None, PERFORMANCE) => &[
+                ("m Accounts", Char('m')),
+                ("] Records", Char(']')),
+                ("w Save CSV", Char('w')),
+                ("$ Deposit", Char('$')),
+            ],
+            (None, RECORDS) => &[
+                ("m Accounts", Char('m')),
+                ("] Positions", Char(']')),
+                ("n New account", Char('n')),
+            ],
             (None, _) => &[
                 ("← Month before", Left),
                 ("m Accounts", Char('m')),
-                ("] Positions", Char(']')),
+                ("] Performance", Char(']')),
                 ("w Save CSV", Char('w')),
                 ("$ Deposit", Char('$')),
                 ("c Convert", Char('c')),
@@ -298,7 +347,7 @@ impl View for Account {
             self.pick_tab(tab);
             return Cmd::None;
         }
-        let rows = (shared.accounts.current()).map_or(0, |(held, _)| self.rows(held).len());
+        let rows = (shared.accounts.current()).map_or(0, |(held, _)| self.rows(held, shared).len());
         match self.list.on_mouse(mouse, rows) {
             Some(true) => self.on_own_key(KeyCode::Enter.into(), shared),
             _ => Cmd::None,
@@ -310,12 +359,25 @@ impl View for Account {
             let Some((held, _)) = shared.accounts.current() else {
                 return false;
             };
-            let mut keys = vec![(INDEX.to_owned(), Interval::D1)];
-            if held.currency() != "USD" {
-                keys.push((rate_symbol(held.currency()).0, Interval::D1));
+            let mut symbols = BTreeSet::from([INDEX.to_owned()]);
+            let mut add = |currency: &str| {
+                if currency != "USD" {
+                    symbols.insert(rate_symbol(currency).0);
+                }
+            };
+            add(held.currency());
+            let mut first = held.dealer.account.opened;
+            if self.tab == RECORDS {
+                for (one, _) in records(shared) {
+                    add(&one.account.currency);
+                    first = first.min(one.account.opened);
+                }
             }
+            let keys = symbols.into_iter().map(|symbol| (symbol, Interval::D1));
             let mut changed = false;
             for key in keys {
+                // With a holiday or two before it opened.
+                shared.bars.reach(&key, first - 10 * DAY);
                 changed |= shared.bars.tend(key, &shared.catalog, &shared.tx);
             }
             return changed;
@@ -660,22 +722,29 @@ fn change(amount: Money, percent: f64, currency: &str) -> Span<'static> {
     )
 }
 
-/// What the S&P 500 made since the day before `opened`, with its dividends, in percent and in
-/// `currency`.
-fn index(bars: &bars::Cache, currency: &str, opened: Ts) -> Option<f64> {
-    let grew = |symbol: String| {
-        let bars = &bars.get(&(symbol, Interval::D1))?.bars;
-        let first = bars
-            .iter()
-            .rev()
-            .find(|bar| bar.ts.div_euclid(DAY) < opened.div_euclid(DAY));
-        Some(bars.last()?.close.to_f64() / first?.close.to_f64())
+/// How `record`'s account did, against the S&P 500 once its prices came.
+fn did(record: &Record, shared: &Shared) -> Performance {
+    let bars = |symbol: &str| {
+        let bars = shared.bars.get(&(symbol.to_owned(), Interval::D1))?;
+        Some(&bars.bars[..])
     };
-    let rate = match currency {
-        "USD" => 1.0,
-        _ => grew(rate_symbol(currency).0)?,
+    performance(&record.days, level(bars, &record.account.currency))
+}
+
+/// Every account there was with how it did, the one that made the most first.
+fn records(shared: &Shared) -> Vec<(Record, Performance)> {
+    let Some(seen) = &shared.accounts.seen else {
+        return Vec::new();
     };
-    Some((grew(INDEX.to_owned())? * rate - 1.0) * 100.0)
+    let open = seen.held.iter().map(Held::record);
+    let mut all: Vec<_> = (open.chain(seen.past.iter().cloned()))
+        .map(|record| {
+            let did = did(&record, shared);
+            (record, did)
+        })
+        .collect();
+    all.sort_by(|(_, a), (_, b)| b.made().total_cmp(&a.made()));
+    all
 }
 
 /// What `held` is worth and how it does, on up to `room` lines: the most telling first.
@@ -688,19 +757,16 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
 
     let (day, part) = today(&held.days, stands, now());
     let all = stands.equity - stands.paid_in;
-    let grew = match stands.paid_in > Money::ZERO {
-        true => all.to_f64() / stands.paid_in.to_f64() * 100.0,
-        false => 0.0,
-    };
+    let did = did(&held.record(), shared);
     let mut worth = vec![
         Line::from(vec![
             label("Value"),
             Span::styled(amount_text(stands.equity, currency), bold),
         ]),
         Line::from(vec![label("Today"), change(day, part, currency)]),
-        Line::from(vec![label("In all"), change(all, grew, currency)]),
+        Line::from(vec![label("In all"), change(all, did.made(), currency)]),
     ];
-    if let Some(index) = index(&shared.bars, currency, account.opened) {
+    if let Some(index) = did.index_made() {
         worth.push(Line::from(vec![
             label("S&P 500, same days"),
             Span::styled(format!("{}{index:+.2}%", arrow(index)), color(index)),
@@ -1028,6 +1094,153 @@ fn month_table(held: &Held, world: &World, back: i64) -> Table {
             Cell::from(entry_text(entry, &world.products)),
             amount,
             left,
+        ]
+    });
+    (columns, rows.collect())
+}
+
+/// `▲ +1.37%`, in its color, or a dash while it isn't known.
+fn grew(percent: Option<f64>) -> Span<'static> {
+    let Some(percent) = percent else {
+        return Span::styled("–", Style::new().fg(MUTED));
+    };
+    Span::styled(part(Some(percent)), color(percent))
+}
+
+/// How an account did in a line: its return next to the S&P 500's, its deepest fall and what it
+/// closed.
+fn did_line(record: &Record, did: &Performance) -> Line<'static> {
+    let muted = Style::new().fg(MUTED);
+    let mut line = vec![Span::styled("Return ", muted), grew(Some(did.made()))];
+    if let Some(index) = did.index_made() {
+        let ahead = did.made() - index;
+        line.push(Span::styled("  S&P 500 ", muted));
+        line.push(grew(Some(index)));
+        line.push(Span::styled(
+            format!(", {}", ahead_text(ahead)),
+            color(ahead),
+        ));
+    }
+    if let Some(fall) = did.fall {
+        let days = format!(", {} to {}", fmt_date(fall.from), fmt_date(fall.to));
+        line.push(Span::styled("  Deepest fall ", muted));
+        line.push(grew(Some(fall.part)));
+        line.push(Span::styled(days, muted));
+    }
+    let (closed, won) = record.closed;
+    if closed > 0 {
+        line.push(Span::styled("  Closed ", muted));
+        line.push(Span::raw(format!("{closed}, {won} with a gain")));
+    }
+    Line::from(line)
+}
+
+/// What 100 came to in the account and in the S&P 500, day by day.
+fn grown(record: &Record, did: &Performance) -> Lines<'static> {
+    let line = |days: &[(Ts, f64)], color, fill| {
+        let start = days.first().map(|(first, _)| ((first - DAY) as f64, 0.0));
+        let days = days.iter().map(|(ts, worth)| (*ts as f64, worth - 100.0));
+        Series {
+            points: start.into_iter().chain(days).collect(),
+            color,
+            fill,
+        }
+    };
+    let own = if did.made() < 0.0 { FALL } else { RISE };
+    let last = |days: &[(Ts, f64)]| days.last().map_or(0.0, |(_, worth)| *worth);
+    let mut title = vec![Span::styled("━ this account", Style::new().fg(own))];
+    if !did.index.is_empty() {
+        title.push(Span::styled("  ━ S&P 500", Style::new().fg(MUTED)));
+    }
+    Lines {
+        title: Some(Line::from(title)),
+        series: vec![
+            line(&did.grew, own, Fill::Under),
+            line(&did.index, MUTED, Fill::None),
+        ],
+        marks: Vec::new(),
+        label: &|value| format!("{value:+.1}%"),
+        along: None,
+        slot: 0,
+        key: format!(
+            "{} {} {:.3} {:.3}",
+            record.account.number,
+            did.grew.len(),
+            last(&did.grew),
+            last(&did.index)
+        ),
+    }
+}
+
+/// The months of an account in `currency`, the newest first.
+fn months_table(currency: &str, did: &Performance) -> Table {
+    use Constraint::{Length, Min};
+    let columns = vec![
+        (Cell::from("Month"), Length(8), 0),
+        (right(format!("Made, {currency}")), Length(16), 1),
+        (right("Return"), Length(10), 0),
+        (right("S&P 500"), Length(10), 0),
+        (right("Ahead"), Length(10), 0),
+        // What's left, so that a wide pane doesn't pull them apart.
+        (Cell::from(""), Min(0), 0),
+    ];
+    let rows = did.months.iter().rev().map(|month| {
+        let made = format_price(month.made.to_f64(), places(currency));
+        vec![
+            Cell::from(fmt_date(month.start)[..7].to_owned()),
+            colored(made, month.made.to_f64()),
+            right(grew(Some(month.grew))),
+            right(grew(month.index)),
+            ahead(month.grew, month.index),
+            Cell::from(""),
+        ]
+    });
+    (columns, rows.collect())
+}
+
+/// By how many points a return is over the index's.
+fn ahead(made: f64, index: Option<f64>) -> Cell<'static> {
+    match index.map(|index| made - index) {
+        Some(ahead) => colored(format!("{ahead:+.2}"), ahead),
+        None => right("–"),
+    }
+}
+
+fn records_table(all: &[(Record, Performance)]) -> Table {
+    use Constraint::{Length, Min};
+    let columns = vec![
+        (Cell::from("Account"), Min(12), 0),
+        (right("Opened"), Length(11), 3),
+        (right("Ended"), Length(11), 4),
+        (right("Days"), Length(6), 2),
+        (right("Return"), Length(10), 0),
+        (right("S&P 500"), Length(10), 1),
+        (right("Ahead"), Length(10), 0),
+        (right("Deepest fall"), Length(13), 2),
+        (right("Closed"), Length(7), 5),
+        (right("With a gain"), Length(12), 6),
+    ];
+    let rows = all.iter().map(|(record, did)| {
+        let account = &record.account;
+        let (closed, won) = record.closed;
+        let share = match closed {
+            0 => "–".to_owned(),
+            _ => format!("{:.0}%", won as f64 / closed as f64 * 100.0),
+        };
+        vec![
+            Cell::from(Line::from(vec![
+                account.name.clone().into(),
+                Span::styled(format!("  {}", account.currency), Style::new().fg(MUTED)),
+            ])),
+            right(fmt_date(account.opened)),
+            right(account.ended.map_or("open".to_owned(), fmt_date)),
+            right(record.open_for().to_string()),
+            right(grew(Some(did.made()))),
+            right(grew(did.index_made())),
+            ahead(did.made(), did.index_made()),
+            right(grew(did.fall.map(|fall| fall.part))),
+            right(closed.to_string()),
+            right(share),
         ]
     });
     (columns, rows.collect())
