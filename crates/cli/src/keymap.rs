@@ -428,6 +428,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Options: the call or the put", "← →", OPTIONS, &[(Left, NONE)]),
     keys("Options: the next expiry or the previous", "] [", OPTIONS, &[(Char(']'), NONE)]),
     keys("Options: chart the contract selected", "Enter", OPTIONS, &[(Enter, NONE)]),
+    keys("Options: buy or sell the contract selected", "b", OPTIONS, &[(Char('b'), NONE)]),
     keys("Options: their volatility in 3D", "s", OPTIONS, &[(Char('s'), NONE)]),
     keys("Options: another symbol's", "/", OPTIONS, &[(Char('/'), NONE)]),
     keys("Options: ask for them again", "r", OPTIONS, &[(Char('r'), NONE)]),

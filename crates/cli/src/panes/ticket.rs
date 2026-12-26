@@ -10,7 +10,7 @@ use quantika_broker::{
 };
 use quantika_core::time::{HOUR, MINUTE, fmt_date, fmt_ts, now};
 use quantika_core::{Money, Price, Qty, Side, Ts};
-use quantika_run::account::{Level, Size, Wanted, exit, order_text, signed, waits_for};
+use quantika_run::account::{Level, Size, Wanted, at_expiry, exit, order_text, signed, waits_for};
 use quantika_run::prices::Market;
 use quantika_run::world::weekday;
 use ratatui::Frame;
@@ -350,7 +350,14 @@ impl Ticket {
         let price = found.look.price;
         let mut spans = vec![
             Span::styled(product.title(), Style::new().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  {}  ", product.name), Style::new().fg(MUTED)),
+            // An option's says what it's on, and its price has no room after another name.
+            Span::styled(
+                match product.kind {
+                    Kind::Option => "  ".to_owned(),
+                    _ => format!("  {}  ", product.name),
+                },
+                Style::new().fg(MUTED),
+            ),
             Span::raw(format!(
                 "{} {}",
                 price_text(price, product.decimals),
@@ -436,7 +443,7 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
     let (was, is) = (before.position(id).qty, after.position(id).qty);
     let plus = if is > was { "+" } else { "" };
     let more = format!("{plus}{}", qty_signed(is - was));
-    let title = format!("{} held", draft.product.title());
+    let title = "Position".to_owned();
     rows.push([title, qty_signed(was), more, qty_signed(is)]);
 
     // Where three columns don't fit, what the order changes shows by what it was and what it is.
@@ -497,15 +504,21 @@ fn says(draft: &Draft, held: &Held) -> Vec<String> {
             amount_text(-has, paid)
         ));
     }
-    let month = product.expires.map(fmt_date);
-    if let Some(day) = month.filter(|_| product.kind == Kind::Future) {
-        let one = product.value(Qty::from_f64(1.0), mark.look.price);
-        lines.push(format!(
-            "One is worth {}. What it makes is paid every night, till it expires on {day}.",
-            amount_text(one, paid)
-        ));
-    } else if product.expires.is_some() {
-        lines.push("It moves to the next month by itself, at both months' prices.".to_owned());
+    let one = product.value(Qty::from_f64(1.0), mark.look.price);
+    let one = format!("One is worth {}.", amount_text(one, paid));
+    match (product.kind, product.last_day().map(fmt_date)) {
+        (Kind::Option, Some(day)) => {
+            let qty = after.book.position(product.id).qty;
+            let ends = at_expiry(&held.dealer.account, product, qty);
+            lines.push(format!("{one} It ends on {day}: {ends}."));
+        }
+        (Kind::Future, Some(day)) => lines.push(format!(
+            "{one} What it makes is paid every night, till it expires on {day}."
+        )),
+        (_, Some(_)) => {
+            lines.push("It moves to the next month by itself, at both months' prices.".to_owned());
+        }
+        _ => {}
     }
     let replaces = |stop: bool, new: Option<Price>| {
         new.is_some() && exit(&held.dealer, product.id, stop).is_some()
