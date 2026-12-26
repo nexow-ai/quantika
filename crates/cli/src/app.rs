@@ -1009,15 +1009,15 @@ impl App {
                 let title = "Runs: Enter opens one".to_owned();
                 (title, items)
             }
-            Popover::Claude => {
+            Popover::Agent => {
                 let mut items = commands_where(&|command| match command.action {
-                    Action::Open(kind) => ["terminal", "claude", "agent"].contains(&kind),
+                    Action::Open(kind) => ["terminal", "agent"].contains(&kind),
                     _ => matches!(command.place, Place::Program),
                 });
                 items.extend(claude::MODELS.map(|model| format!("{MODEL}{model}")));
                 items.extend(claude::EFFORTS.map(|effort| format!("{EFFORT}{effort}")));
                 (
-                    "Claude: model and effort are for new ones".to_owned(),
+                    "Agent: model and effort are for new Claude Codes".to_owned(),
                     items,
                 )
             }
@@ -3169,7 +3169,7 @@ impl App {
             }
             "open" => {
                 let kind = request["kind"].as_str().unwrap_or_default();
-                if !panes::KINDS.iter().any(|known| known.key == kind) {
+                if panes::kind(kind).is_none() {
                     let kinds: Vec<&str> = panes::KINDS.iter().map(|known| known.key).collect();
                     return Err(format!("no kind {kind:?}: one of {}", kinds.join(", ")));
                 }
@@ -3311,6 +3311,12 @@ impl App {
                 "keys don't go to a browser pane's page: only the user types there. \
                         `app open browser '{\"url\": …}'` opens a page"
                     .into(),
+            );
+        }
+        // A VPN changes the address everything goes out from, a live run's orders among it.
+        if self.modal.is_none() && self.pane().view.key() == "vpn" {
+            return Err(
+                "keys don't go to the VPN pane: only the user turns a VPN on or off".into(),
             );
         }
         // A shell runs any line, outside the sandbox a Claude pane's commands run in: a terminal
@@ -6829,6 +6835,22 @@ mod tests {
             "{answer}"
         );
         assert_eq!(rig.app.pane().view.key(), "browser");
+    }
+
+    #[test]
+    fn an_agent_opens_the_vpn_pane_but_never_turns_one_on() {
+        let mut rig = Rig::new("vpn");
+        let open = json!({"verb": "open", "kind": "vpn"});
+        assert_eq!(ask(&mut rig, open)["ok"], true);
+        for keys in [
+            json!({"verb": "keys", "keys": ["enter"]}),
+            json!({"verb": "keys", "text": "1"}),
+        ] {
+            let answer = ask(&mut rig, keys);
+            let error = answer["error"].as_str().unwrap_or_default();
+            assert!(error.contains("only the user turns a VPN on"), "{answer}");
+        }
+        assert!(rig.app.shared.terms.is_empty(), "nothing ran");
     }
 
     #[test]

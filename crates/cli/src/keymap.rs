@@ -40,7 +40,8 @@ pub enum Popover {
     Runs,
     /// The accounts of virtual money: another to show, a new one, and what's done to one.
     Accounts,
-    Claude,
+    /// Coding agents: a new one, and Claude Code's model and effort.
+    Agent,
     /// Every coding agent's skills.
     Skills,
     Layout,
@@ -61,7 +62,7 @@ impl Popover {
         use Popover::*;
         matches!(
             self,
-            Project | Keys | Claude | Layout | Actions | Pane | ProjectTab
+            Project | Keys | Agent | Layout | Actions | Pane | ProjectTab
         )
     }
 }
@@ -202,7 +203,7 @@ pub const COMMANDS: &[Command] = &[
     popover("Show the keys for the focused pane", Popover::Keys),
     popover("Runs: backtest, open a run, or go live", Popover::Runs),
     popover("Accounts: pick, open, pay into, reset or end one", Popover::Accounts),
-    popover("Claude: open one, model and effort", Popover::Claude),
+    popover("Agent: open one, Claude Code's model and effort", Popover::Agent),
     popover("Skills: every agent's, on or off, into its pane", Popover::Skills),
     popover("Layout: split, zoom and quotes", Popover::Layout),
     popover("Change the theme or the accent color", Popover::Theme),
@@ -286,8 +287,8 @@ pub const COMMANDS: &[Command] = &[
     open("Open WhatsApp: your chats, once your phone scans a QR code", "whatsapp"),
     open("Open a browser: any web page or app, signed in between runs", "browser"),
     open("New terminal", "terminal").keyed("Alt+T 1"),
-    open("New Claude Code", "claude").keyed("Alt+T 2"),
-    open("New coding agent: pick one", "agent").keyed("Alt+T 3"),
+    open("New agent: Claude Code, Codex and more", "agent").keyed("Alt+T 2"),
+    open("Open the VPNs: free and paid ones, on and off", "vpn").keyed("Alt+T 3"),
     open("Open all projects: copy, rename or archive one", "projects"),
     open("Open the system's use", "system"),
     open("Open a widget: charts an agent made for the project", "widget"),
@@ -503,7 +504,7 @@ pub const FOOTER: [(&str, &str); 8] = [
     ("Project", "Project: switch, open, new tab or window"),
     ("Keys", "Show the keys for the focused pane"),
     ("Runs", "Runs: backtest, open a run, or go live"),
-    ("Claude", "Claude: open one, model and effort"),
+    ("Agent", "Agent: open one, Claude Code's model and effort"),
     ("Skills", "Skills: every agent's, on or off, into its pane"),
     ("Layout", "Layout: split, zoom and quotes"),
     ("Theme", "Change the theme or the accent color"),

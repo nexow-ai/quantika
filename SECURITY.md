@@ -70,6 +70,11 @@ permissions you would give a shell. Two things are kept from it:
   asked for from one of the app's terminals, open a prompt in the app that only you can answer.
   `quantika-cli app`, which agents use to drive the app, can't type into it.
 
+The VPN pane runs each VPN's own official program, and its installer only once you say yes; what
+they ask, `sudo`'s password among it, goes to them in the pane's terminal, and Quantika keeps
+none of it. Only your keys turn a VPN on or off: `quantika-cli app` can open the pane but can't
+type into it, and a widget's frame can't open it.
+
 A project's widgets run its programs, and a cloned project's could be anyone's: the first time a
 project's widgets would run, the app asks you, and keeps your answer outside the project.
 

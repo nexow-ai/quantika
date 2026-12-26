@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use portable_pty::CommandBuilder;
 
-/// The models and efforts a new Claude can start with, chosen in the footer's Claude popover.
+/// The models and efforts a new Claude can start with, chosen in the footer's Agent popover.
 /// `/model` and `/effort` change them within a session.
 pub const MODELS: [&str; 6] = [
     "claude-fable-5-2",
@@ -63,7 +63,7 @@ const fn agent_row(
     }
 }
 
-/// In the order of Alt+T's menu, after the terminal and Claude Code.
+/// In the order of the Agent pane's menu, after Claude Code.
 pub static AGENTS: [Agent; 11] = [
     agent_row(
         "Codex",

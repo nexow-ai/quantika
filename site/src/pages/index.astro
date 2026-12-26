@@ -315,8 +315,8 @@ const footer = facts.footer.join('|');
       {facts.agents.map((a, i) => (
         <article data-panel={i} hidden={i !== 1}>
           <h3><span>{a.key}</span>{a.label}</h3>
-          <dl><dt>runs</dt><dd><code>{a.program}</code></dd><dt>keys</dt><dd>{a.menu ? `Alt+T, Other agent, then ${a.menu}` : `Alt+T, then ${a.label}`}</dd></dl>
-          <p>{i === 0 ? 'A plain shell in your project, next to your agents: cargo, make, quantika-cli.' : i === 1 ? 'The Claude popover sets the model and effort each new one starts with. Quantika never sees your credentials.' : `If ${a.program} is missing, its pane offers its installer and runs it only if you say yes.`}</p>
+          <dl><dt>runs</dt><dd><code>{a.program}</code></dd><dt>keys</dt><dd>{a.menu ? `Alt+T 2, then ${a.menu}` : 'Alt+T 1'}</dd></dl>
+          <p>{i === 0 ? 'A plain shell in your project, next to your agents: cargo, make, quantika-cli.' : i === 1 ? 'The Agent popover sets the model and effort each new one starts with. Quantika never sees your credentials.' : `If ${a.program} is missing, its pane offers its installer and runs it only if you say yes.`}</p>
         </article>
       ))}
     </div>

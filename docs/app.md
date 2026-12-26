@@ -201,9 +201,9 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `browser` | Browser | Any web page or app, signed in between runs |
+| `vpn` | VPN | Free and paid VPNs, on and off |
 | `terminal` | Terminal | A shell in the project's folder |
-| `claude` | Claude Code | Anthropic's coding agent, on this project |
-| `agent` | Other agent | Codex, OpenCode and more coding agents |
+| `agent` | Agent | Claude Code, Codex and more coding agents: `claude` opens a Claude Code at once |
 | `widget` | Widget | Charts an agent makes for this project |
 | `system` | System | What the machine and Quantika are using |
 
@@ -467,12 +467,12 @@ them again.
 ### Terminals and coding agents
 
 **Terminal** is a shell in the project's folder; zsh and bash prompts there show the git branch
-after the directory. **Claude Code** starts with the model and effort the Claude popover says,
-told where a project's strategies go and how to drive the app, and a pane reopened later goes on
-with its conversation. **Other agent** asks which: Codex, Antigravity CLI, OpenCode, Copilot CLI,
-Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. One that isn't installed offers its
-official installer, which runs once you click Install or type `y`. A reopened pane picks up its
-last session there, where the agent can.
+after the directory. **Agent** asks which coding agent to run: Claude Code, Codex, Antigravity
+CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. One that
+isn't installed offers its official installer, which runs once you click Install or type `y`. A
+reopened pane picks up its last session there, where the agent can. Claude Code starts with the
+model and effort the footer's Agent popover says, told where a project's strategies go and how to
+drive the app, and its pane goes on with its own conversation when it's reopened.
 
 Each runs unmodified in its own pty, signed in with its own login: Quantika never sees those
 credentials. Its title shows what it's doing: ● working, ? waiting on you, ✓ done, ✗ failed.
@@ -570,6 +570,29 @@ open elsewhere. Chrome gets none of the keys the project's connections name.
 `F9` opens the page in a Chrome window with the same sign-ins, for what can't be done unseen, such
 as a Google sign-in, a passkey or picking a file. Closing that window brings the pane back.
 
+## VPN
+
+The VPN pane turns VPNs on and off for the whole computer, each through its own official Linux
+program: free ones first, Proton VPN, Windscribe, AdGuard VPN, Cloudflare WARP and Tailscale (out
+through a machine of yours), then paid ones, Mullvad, IVPN, NordVPN, ExpressVPN and Private
+Internet Access, and last your own WireGuard and OpenVPN connections saved in NetworkManager. Its
+top line says where the internet sees this computer, from Cloudflare's public trace page, and
+which VPN is on. It's checked every 30 seconds while the pane shows, and after each command.
+
+`Enter`, or a row's number, `1` to `9` then `0`, does what comes next: shows a missing one's
+official installer and runs it once you say yes, or opens the page to download a paid one, or
+turns it on, or off. `l` lists its countries, asks for one and goes there, `s` signs in, `a` adds
+a WireGuard `.conf` or OpenVPN `.ovpn` file of yours to NetworkManager, off until you turn it on,
+and `r` checks again. Each command runs in a terminal in the pane, so what it asks, `sudo`'s
+password among it, goes straight to the VPN's own program; one that fails leaves its message
+until `Enter`. Nothing is kept: closing the pane, or the app, leaves each VPN as it is.
+
+With a live run trading, or another VPN on, `Enter` first says what would happen, and a second
+`Enter` or `y` does it: a new address can drop the run's connection, and a venue that only knows
+your usual one may refuse its orders. Only your own keys work here: an agent's or Kwami's are
+refused, and a widget's frame never opens the pane. A VPN changes where you appear to be, not what
+an exchange's terms allow you to do from where you are.
+
 ## The footer
 
 The footer is the app's menu. Its buttons open popovers:
@@ -579,7 +602,7 @@ The footer is the app's menu. Its buttons open popovers:
 | Project | Switching and opening projects: see [Projects](#projects) |
 | Keys | The keys of the focused pane |
 | Runs | A new backtest, a sweep or Monte Carlo of the last one, a walk-forward, a live run, every run to compare, and each past run with its return, Sharpe and drawdown |
-| Claude | A new terminal, Claude Code or other agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
+| Agent | A new terminal or agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
 | Skills | Every coding agent's skills: `Enter` types one in its agent's pane, and `Tab` or a click on its ✓ turns it on or off for that agent's new sessions, in the agent's own settings |
 | Layout | Splitting, zooming and moving panes, even sizes, the classic layout, the quotes, and in the window full screen and opacity |
 | Theme | The theme, the accent and, in the window, the background: see [Themes and backgrounds](#themes-and-backgrounds) |

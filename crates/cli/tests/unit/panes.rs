@@ -242,6 +242,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "account", "tab": "records"}),
         json!({"pane": "ticket", "symbol": "AAPL", "size": "risk 1%", "sl": "3%", "tp": "2R"}),
         json!({"pane": "terminal", "name": "logs"}),
+        json!({"pane": "claude"}),
         json!({"pane": "widget", "widget": "nowhere"}),
         json!({"pane": "portfolio", "live": true}),
         json!({"pane": "whatsapp", "chat": "15550109999@s.whatsapp.net"}),
@@ -643,29 +644,45 @@ fn a_copy_of_a_program_is_another_one_like_it() {
 }
 
 #[test]
-fn another_agent_asks_which_and_then_runs_it() {
+fn the_agent_pane_asks_which_and_then_runs_it() {
     let mut rig = Rig::new("agents");
     let mut pane = rig.open(json!({"pane": "agent"}));
     assert!(
         rig.shared.terms.is_empty(),
         "nothing runs until one is picked"
     );
-    let first = crate::claude::AGENTS[0].program;
-    for keys in [&[KeyCode::Enter][..], &[KeyCode::Char('1')]] {
-        let mut cmd = Cmd::None;
-        for &key in keys {
-            cmd = rig.press(&mut pane, key);
-        }
-        let Cmd::Run(term::Kind::Agent(agent)) = cmd else {
-            panic!("{keys:?} picks an agent");
+    // Claude Code, then the others, each by its key.
+    let others = &crate::claude::AGENTS;
+    let (first, last) = (others[0].program, others[others.len() - 1].program);
+    for (key, program) in [
+        (KeyCode::Enter, "claude"),
+        (KeyCode::Char('1'), "claude"),
+        (KeyCode::Char('2'), first),
+        (KeyCode::Char('c'), last),
+    ] {
+        let Cmd::Run(agent) = rig.press(&mut pane, key) else {
+            panic!("{key:?} picks an agent");
         };
-        assert_eq!(agent.program, first);
+        assert_eq!(agent.name(), program, "{key:?}");
     }
+    let none = rig.press(&mut pane, KeyCode::Char('d'));
+    assert!(matches!(none, Cmd::None), "no agent has it");
     stub(&rig.root.join("bin").join(first), "#!/bin/sh\nexec cat\n");
     let mut agent = rig.open(json!({"pane": "agent", "program": first}));
     assert_eq!(agent.saved(&rig.shared)["program"], first);
     assert_eq!(agent.view.key(), "agent");
     agent.close(&mut rig.shared);
+    // Claude Code's is saved as it always was, with its conversation, however it was picked.
+    for asked in [
+        json!({"pane": "agent", "program": "claude"}),
+        json!({"pane": "claude"}),
+    ] {
+        let mut claude = rig.open(asked);
+        let saved = claude.saved(&rig.shared);
+        assert_eq!(saved["pane"], "claude");
+        assert!(saved["session"].is_string(), "{saved}");
+        claude.close(&mut rig.shared);
+    }
 }
 
 #[test]

@@ -915,6 +915,19 @@ impl Terminals {
         self.shell_in(dir).map(|term| self.keep(term))
     }
 
+    /// Starts `command`, as it is, in the project, for a pane that draws it. Returns its number.
+    pub fn run(&mut self, mut command: CommandBuilder) -> Result<u64, String> {
+        command.cwd(&self.root);
+        let term = spawn(
+            command,
+            Kind::Shell,
+            self.next_number,
+            NEW_SIZE,
+            self.tx.clone(),
+        )?;
+        Ok(self.keep(term))
+    }
+
     /// Starts `kind` in the project. Claude goes on with the conversation `saved`, or else
     /// starts one of its own. Returns its number.
     /// Starts `kind`: Claude Code in its conversation `saved`, if there's one, and asked

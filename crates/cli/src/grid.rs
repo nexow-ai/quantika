@@ -95,13 +95,13 @@ const SECTIONS: [Section; 7] = [
         name: "Agents",
         glyph: "✦",
         icon: r#"<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>"#,
-        kinds: &["claude", "agent", "kwami", "terminal"],
+        kinds: &["agent", "kwami", "terminal"],
     },
     Section {
         name: "Apps & widgets",
         glyph: "▦",
         icon: r#"<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>"#,
-        kinds: &["whatsapp", "browser", "projects", "system", "widget"],
+        kinds: &["whatsapp", "browser", "vpn", "projects", "system", "widget"],
     },
 ];
 
@@ -389,9 +389,9 @@ impl Grid {
             KeyCode::PageDown => self.vertical(4),
             KeyCode::Tab if self.filter.is_empty() => self.section(true),
             KeyCode::BackTab if self.filter.is_empty() => self.section(false),
-            // Before any filter, as kalipso's Alt+T 1, 2 and 3: a terminal, Claude Code, an agent.
+            // Before any filter, as kalipso's Alt+T 1, 2 and 3: a terminal, an agent, a VPN.
             KeyCode::Char(digit @ '1'..='3') if self.filter.is_empty() => {
-                let key = ["terminal", "claude", "agent"][digit as usize - '1' as usize];
+                let key = ["terminal", "agent", "vpn"][digit as usize - '1' as usize];
                 if let Some(kind) = crate::panes::kind(key) {
                     return Outcome::Pick(kind);
                 }
@@ -706,8 +706,8 @@ mod tests {
     }
 
     #[test]
-    fn one_two_and_three_pick_a_terminal_claude_and_an_agent_until_a_filter_is_typed() {
-        for (digit, kind) in [('1', "terminal"), ('2', "claude"), ('3', "agent")] {
+    fn one_two_and_three_pick_a_terminal_an_agent_and_a_vpn_until_a_filter_is_typed() {
+        for (digit, kind) in [('1', "terminal"), ('2', "agent"), ('3', "vpn")] {
             let mut grid = Grid::new(1, true, Vec::new());
             assert_eq!(
                 press(&mut grid, KeyCode::Char(digit)).as_deref(),
@@ -856,7 +856,7 @@ mod tests {
             "MACRO 6",
             "RESEARCH 7",
             "TRADING 5",
-            "AGENTS 4",
+            "AGENTS 3",
         ] {
             assert!(screen.contains(title), "{title}:\n{screen}");
         }

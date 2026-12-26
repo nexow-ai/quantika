@@ -38,6 +38,7 @@ mod sweep;
 mod system;
 mod tape;
 mod ticket;
+mod vpn;
 mod watchlist;
 mod whatsapp;
 mod widget;
@@ -343,6 +344,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(browser::Web::open(saved)?)),
     },
     Kind {
+        key: "vpn",
+        name: "VPN",
+        about: "Free and paid VPNs, on and off",
+        icon: r#"<path d="M12 3l7 3v5c0 4.500-3 8.500-7 10-4-1.500-7-5.500-7-10V6z"/><path d="M9 12l2 2 4-4"/>"#,
+        glyph: "◈",
+        open: |_, _| Ok(Box::<vpn::Vpns>::default()),
+    },
+    Kind {
         key: "terminal",
         name: "Terminal",
         about: "A shell in the project's folder",
@@ -351,17 +360,9 @@ pub const KINDS: &[Kind] = &[
         open: |shared, saved| Program::open(shared, term::Kind::Shell, saved),
     },
     Kind {
-        key: "claude",
-        name: "Claude Code",
-        about: "Anthropic's coding agent, on this project",
-        icon: r#"<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>"#,
-        glyph: "✻",
-        open: |shared, saved| Program::open(shared, term::Kind::Claude, saved),
-    },
-    Kind {
         key: "agent",
-        name: "Other agent",
-        about: "Codex, OpenCode and more coding agents",
+        name: "Agent",
+        about: "Claude Code, Codex and more coding agents",
         icon: r#"<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 8V4M9.5 4h5M9.5 13v1.5M14.5 13v1.5M2.5 12v4M21.5 12v4"/>"#,
         glyph: "@",
         open: program::Agents::open,
@@ -400,8 +401,10 @@ pub const KINDS: &[Kind] = &[
     },
 ];
 
-/// The kind a session calls `key`.
+/// The kind a session calls `key`. A Claude Code's pane is saved as `claude`, and so is what
+/// opens one on a job: an agent's.
 pub fn kind(key: &str) -> Option<&'static Kind> {
+    let key = if key == "claude" { "agent" } else { key };
     KINDS.iter().find(|kind| kind.key == key)
 }
 

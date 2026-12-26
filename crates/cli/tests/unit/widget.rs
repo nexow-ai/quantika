@@ -473,7 +473,8 @@ fn a_frame_says_when_its_data_is_from_what_its_rows_open_and_each_column_s_forma
 #[test]
 fn every_pane_is_one_a_frame_opens_or_one_it_never_does() {
     // Those that run programs, trade, type or sign in, and those not needed from a frame yet.
-    const NEVER: [&str; 22] = [
+    const NEVER: [&str; 23] = [
+        "vpn",
         "ticket",
         "watchlist",
         "news",
@@ -505,4 +506,6 @@ fn every_pane_is_one_a_frame_opens_or_one_it_never_does() {
             kind.key
         );
     }
+    // `claude` too, which opens an agent's pane on a prompt but is no kind of its own.
+    assert!(NEVER.iter().all(|kind| !OPENS.contains(kind)));
 }
