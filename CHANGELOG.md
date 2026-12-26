@@ -4,6 +4,37 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.46.0](https://github.com/nexow-ai/quantika/compare/v0.45.0...v0.46.0) (2026-12-26)
+
+### Features
+
+* **broker:** futures, settled every night until they expire ([d33483e](https://github.com/nexow-ai/quantika/commit/d33483e9d8c4427331c90edf098e9a020e501533))
+* **broker:** options on coins, and prediction markets' answers ([2e0f5cf](https://github.com/nexow-ai/quantika/commit/2e0f5cfabca0a3d67e427fe1d261486dec2ce9f9))
+* **broker:** options, bought and sold, exercised as they end ([9cc106b](https://github.com/nexow-ai/quantika/commit/9cc106b7b8dc05847d99604ece27eff196cc3225))
+* **broker:** perpetuals, with the funding their holders pay each other ([21f4bdb](https://github.com/nexow-ai/quantika/commit/21f4bdb7fd5c87ff0ab556b7752b824d85205799))
+* **broker:** the price at which each position's margin runs out ([390faec](https://github.com/nexow-ai/quantika/commit/390faecb432fb3c8536b1dd5b7b04e6172f50b9a))
+* **cli:** an order on a perpetual shows its last funding ([4a2c35f](https://github.com/nexow-ai/quantika/commit/4a2c35f62e720649f30327f1bc535ade265bab0b))
+* **cli:** an order on a question says what it costs and pays ([108c41d](https://github.com/nexow-ai/quantika/commit/108c41d03a4ca7a3b151ab21dc993b16f92a6630))
+* **cli:** buy and sell from the options chain with b ([538a58f](https://github.com/nexow-ai/quantika/commit/538a58f9b644c63e83d304a7b6b08089b187f604))
+* **cli:** futures in the order ticket and in Account ([1d91cb2](https://github.com/nexow-ai/quantika/commit/1d91cb2703ef3ed932bd768d2320d69fe12377d8))
+* **cli:** the close-out price of each position, and closing all on a market ([09532d0](https://github.com/nexow-ai/quantika/commit/09532d00e25fced88d5e1daac687981b304ac873))
+* **data:** options on coins and questions as they are now, and what they paid ([e52578f](https://github.com/nexow-ai/quantika/commit/e52578f856ed93fd157eefc86fca439b9c4c2d3e))
+* **data:** perpetuals at Binance, Hyperliquid and Deribit: marks, leverage and funding ([e8a0291](https://github.com/nexow-ai/quantika/commit/e8a029188856f012dba0c0c9932b93c6709327cd))
+* **data:** the months of a future ([dccc689](https://github.com/nexow-ai/quantika/commit/dccc6899fc927c39c9aa3dd31b29b60ad6cd3bf1))
+* **data:** what a US option's symbol says, and its price between bid and ask ([63cc7f9](https://github.com/nexow-ai/quantika/commit/63cc7f9fa986058ad799a4ef5b2698076409ef36))
+
+### Documentation
+
+* trading futures, and what a CFD on one does as they expire ([c69c3ec](https://github.com/nexow-ai/quantika/commit/c69c3ec38ea82276617203455d916ee07dfff642))
+* trading options on coins and prediction markets ([6dab0bb](https://github.com/nexow-ai/quantika/commit/6dab0bbae62a48a16c975e423ad86ef0c827b312))
+* trading options, what selling them ties up and how they end ([4fc2bdd](https://github.com/nexow-ai/quantika/commit/4fc2bdd5711c2738ac3c6c81d2bee43ff158f4f3))
+* trading perpetuals and their funding ([94b8ed7](https://github.com/nexow-ai/quantika/commit/94b8ed7c149f1221ef73f7b74abd90ed5e8fa354))
+* when a margin runs out, and what closes together ([7960c0b](https://github.com/nexow-ai/quantika/commit/7960c0bbbd8a8f73ce85e82a3928cd221db67ab0))
+
+### Chores
+
+* merge main into dev ([d9d39fe](https://github.com/nexow-ai/quantika/commit/d9d39fe354cd8b34618edcb6576b8b08269591df))
+
 ## [0.46.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.46.0-dev.3...v0.46.0-dev.4) (2026-12-26)
 
 ### Features
