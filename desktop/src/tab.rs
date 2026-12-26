@@ -12,6 +12,7 @@
 //! | `QUANTIKA_FROST` | how milky its popups' glass is, from 0 to 1 |
 //! | `QUANTIKA_WALLPAPER` | a PNG's path, or the name of ours (see `backdrop.rs`), or nothing |
 //! | `QUANTIKA_GLASS` | its popups this frame: the accent, then each one's column, row, width and height |
+//! | `QUANTIKA_LINES` | lines over its pictures, by commas: each one's color, then its x, y, width and height in pixels from the first cell's corner |
 //! | `QUANTIKA_DO` | something to do, see `App::ask`, then a count, so the same again is a change |
 //!
 //! Its theme's other colors come as any terminal's do, with OSC 4, 10, 11, 12 and 104, and its
@@ -65,6 +66,9 @@ pub struct Glass {
     pub glow: Rgb,
     pub panels: Vec<[u16; 4]>,
 }
+
+/// A line over a tab's pictures: its color, then its x, y, width and height, in pixels.
+pub type Line = (Rgb, [u16; 4]);
 
 impl Default for Look {
     /// Quantika Steel, as quantika-cli's `theme.rs` has it, until it says another.
@@ -124,6 +128,7 @@ pub struct Said {
     /// From 0 to 1.
     pub opacity: Option<f32>,
     pub glass: Glass,
+    pub lines: Vec<Line>,
     pub pictures: HashMap<char, Picture>,
     drawn: u32,
     /// What to write on the screen for the picture that just came.
@@ -183,6 +188,15 @@ impl Said {
                     glow: glow.unwrap_or_default(),
                     panels: numbers.as_chunks::<4>().0.to_vec(),
                 };
+            }
+            "QUANTIKA_LINES" => {
+                let line = |text: &str| {
+                    let mut words = text.split(' ');
+                    let color = color(words.next()?)?;
+                    let numbers: Vec<u16> = words.map_while(|word| word.parse().ok()).collect();
+                    Some((color, numbers.try_into().ok()?))
+                };
+                self.lines = value.split(',').filter_map(line).collect();
             }
             "QUANTIKA_DO" => {
                 // Without its count.
@@ -583,6 +597,10 @@ mod tests {
         ));
         say(variable("QUANTIKA_FROST", "0.16") + &variable("QUANTIKA_WALLPAPER", "/a b.png"));
         say(variable("QUANTIKA_GLASS", "#5BE9F5 3 4 30 10 1 1 5 5 9"));
+        say(variable(
+            "QUANTIKA_LINES",
+            "#5BE9F5 300 40 1 200,#0A1430 0 90 640 1,#0A1430 1 2 3,nope",
+        ));
         say("\x1b[?u\x1b[c\x1b]52;c;aG9sYQ==\x07".into());
         let said = parser.callbacks();
         assert_eq!(
@@ -607,6 +625,14 @@ mod tests {
         );
         assert_eq!(said.glass.glow, [0x5B, 0xE9, 0xF5]);
         assert_eq!(said.glass.panels, [[3, 4, 30, 10], [1, 1, 5, 5]]);
+        assert_eq!(
+            said.lines,
+            [
+                ([0x5B, 0xE9, 0xF5], [300, 40, 1, 200]),
+                ([0x0A, 0x14, 0x30], [0, 90, 640, 1])
+            ],
+            "what isn't a line is left out"
+        );
         assert_eq!(said.copied.as_deref(), Some("hola"));
         assert_eq!(said.reply, b"\x1b[?0u\x1b[?62;22c");
 
