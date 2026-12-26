@@ -17,7 +17,8 @@ pub const USAGE: &str =
          lists them, never their secrets. set asks for the key, and for the secret without
          showing it, or takes it from FILE, as Binance's Ed25519 private key. The key is the API
          key for binance and alpaca, and the account for oanda and hyperliquid. For elevenlabs,
-         Kwami's voice, the secret is the API key and the key a voice ID, or none for LEX's. A
+         Kwami's voice, the secret is the API key and the key a voice ID, or none for LEX's. For
+         cartesia, deepgram, openai and gemini, its other voices, the secret is the API key. A
          project's
          quantika.json names those it uses, for its test accounts and its live ones:
          {\"connections\": {\"binance\": {\"test\": \"NAME\", \"live\": \"NAME\"},
@@ -26,7 +27,17 @@ pub const USAGE: &str =
 
 /// The venues whose keys are kept here; IBKR's Gateway holds its own login. ElevenLabs' is
 /// Kwami's voice's.
-const VENUES: [&str; 5] = ["binance", "alpaca", "hyperliquid", "oanda", "elevenlabs"];
+const VENUES: [&str; 9] = [
+    "binance",
+    "alpaca",
+    "hyperliquid",
+    "oanda",
+    "elevenlabs",
+    "cartesia",
+    "deepgram",
+    "openai",
+    "gemini",
+];
 
 /// The project file that names the keys it uses.
 pub const FILE: &str = "quantika.json";
@@ -135,6 +146,16 @@ pub fn voice() -> Option<(String, String)> {
     let voice =
         (crate::face::settings().voice.or(named)).unwrap_or_else(|| crate::voice::VOICE.to_owned());
     (!secret.is_empty()).then_some((secret, voice))
+}
+
+/// The secret of `venue`'s first key by name, if there is one.
+pub fn secret(venue: &str) -> Option<String> {
+    let keys = folder();
+    let key = (names(&keys).iter())
+        .filter_map(|name| read(&keys, name).ok())
+        .find(|key| key.venue == venue)?;
+    let secret = fs::read_to_string(&key.secret).ok()?.trim().to_owned();
+    (!secret.is_empty()).then_some(secret)
 }
 
 /// The keys by name, with their venues and the start of their public parts, never a secret.
