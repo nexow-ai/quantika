@@ -132,6 +132,7 @@ These are the app's own keys, as `F1` lists them.
 | `Ctrl+Shift+→`, `←`, `↑`, `↓` | Resizes the focused pane that way |
 | `Alt+O` | Opens another folder: the welcome |
 | `F1` | Every command, to filter by typing and run with `Enter` |
+| `F2` | An order for the market in the focused pane: see [Trading](#trading). In Kwami, its controls |
 | `Ctrl+Q` | Quits |
 
 With the mouse, a click focuses a pane, dragging the border between two resizes them, dragging a
@@ -193,6 +194,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `runs` | Runs | Every backtest, to sort and compare |
 | `live` | Live | The live run: its account, orders and log |
 | `alerts` | Alerts | Be told when a price gets where you say |
+| `ticket` | Order | Buy or sell any market, with a stop and a target |
 | `account` | Account | An account's positions, orders, fills and statement: of virtual money, or OANDA's |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
@@ -383,6 +385,28 @@ and `r` reads them again. See [OANDA](./live.md#oanda). The same list, which the
 opens too, pays cash in, starts an account again, ends it, and says whether commands and agents may
 trade it. Your own keys always may. Theirs need your yes, once for each account, however they get
 to it, `quantika-cli app keys` included.
+
+**Order** is where you buy and sell. `F2` opens it from any pane, for the market selected there, and
+so does `b` in a chart, the watchlist, Markets, Signals, the tape, an order book and Account. `Tab`
+goes from field to field, and `←` and `→`, or a letter, change a choice:
+
+- **Side**, and **As**: a share, a coin, or a CFD, which needs less margin.
+- **Type**: `market` fills at the price as you send it; `limit` waits for a better price and `stop`
+  for a worse one; `stop limit` does one and then the other; `trailing stop` follows the best price
+  at the distance you say. All but the first are good until you cancel them, or `today`, or a date.
+- **Quantity**: `25`, `5000 EUR`, `10%` of the account, `risk 1%`, which buys as much as loses 1% of
+  it at the stop loss, or `all` that's held.
+- **Stop loss** and **Take profit**: a price, `3%` away, or for the target `2R`, twice what the stop
+  loss risks. There's one of each for the whole position, so new ones take the old ones' place.
+
+As you type, it says how much that is in the market's currency and in yours, what the stop loss
+loses and the target makes, and your cash, margin and what's available now and after the order.
+What stops an order shows under its field before you send it. `Enter` sends it, with no second
+question, and clears the quantity, so that another `Enter` doesn't send it twice.
+
+An order on a market that's open and live fills at once. Where prices come late, 15 minutes in most
+exchanges, it fills once the feed gets to the moment you sent it, at that moment's price. Where
+it's shut, it waits for the first price of the next session. The ticket says which. `Esc` clears it.
 
 **Portfolio** shows what the accounts the project connects hold, venue by venue: balances,
 positions and totals per currency, none converted, read only, again every 30 seconds while it
