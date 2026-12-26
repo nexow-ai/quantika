@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use quantika_core::time::{SECOND, now};
 use quantika_core::{Side, Ts};
 use quantika_run::project::{self, Running};
 use serde_json::Value;
@@ -18,6 +19,16 @@ use crate::app::Event;
 pub const KEPT: usize = 500;
 /// What the share of buys is over.
 const WINDOW: Duration = Duration::from_secs(60);
+/// The seconds of the book it keeps: a quarter of an hour.
+pub const SECONDS: i64 = 900;
+
+/// The book as it stood at the end of a second it changed in.
+pub struct Second {
+    /// Since 1970, by this computer's clock.
+    pub at: i64,
+    pub bids: Vec<(f64, f64)>,
+    pub asks: Vec<(f64, f64)>,
+}
 
 #[derive(Clone)]
 pub struct Trade {
@@ -46,6 +57,9 @@ pub struct Heard {
     /// The book's best levels, price and size, the best first: empty from venues that send none.
     pub bids: Vec<(f64, f64)>,
     pub asks: Vec<(f64, f64)>,
+    /// The book of each second it changed in, of the last [`SECONDS`] and the one before them,
+    /// the oldest first: no source gives a book's past, so it starts with the feed.
+    pub seconds: VecDeque<Arc<Second>>,
     /// Those of the last minute.
     pub flows: VecDeque<Flow>,
     /// The most decimals a price and a size have had, for all to line up.
@@ -110,6 +124,7 @@ impl Heard {
                 .collect()
         };
         if let (Some(bids), Some(asks)) = (levels("bids"), levels("asks")) {
+            self.keep(now() / SECOND, &bids, &asks);
             (self.bids, self.asks) = (bids, asks);
         }
         // The recent trades go behind those heard live already, the oldest last.
@@ -132,6 +147,29 @@ impl Heard {
             self.trouble = None;
         }
         self.quote = quote.or(self.quote);
+    }
+
+    /// Keeps the book as of the second `at`, the last it changed in.
+    fn keep(&mut self, at: i64, bids: &[(f64, f64)], asks: &[(f64, f64)]) {
+        // A clock set back stays in the second it was in.
+        let at = self.seconds.back().map_or(at, |last| last.at.max(at));
+        let second = Arc::new(Second {
+            at,
+            bids: bids.to_vec(),
+            asks: asks.to_vec(),
+        });
+        match self.seconds.back_mut() {
+            Some(last) if last.at == at => *last = second,
+            _ => self.seconds.push_back(second),
+        }
+        // The one before the first shown says what rested as it started.
+        while self
+            .seconds
+            .get(1)
+            .is_some_and(|next| next.at <= at - SECONDS)
+        {
+            self.seconds.pop_front();
+        }
     }
 
     /// Lets go of what's over a minute old by `now`.

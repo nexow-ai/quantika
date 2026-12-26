@@ -53,6 +53,7 @@ const SECTIONS: [Section; 7] = [
             "options",
             "tape",
             "book",
+            "liquidity",
             "correlation",
             "signals",
         ],
@@ -761,8 +762,7 @@ mod tests {
         press(&mut grid, KeyCode::Up);
         press(&mut grid, KeyCode::Up);
         assert_eq!(grid.selected, 1, "the first row has none above");
-        // Markets' ten cards fill three rows and one of their own, and Crypto's one starts
-        // another.
+        // Markets' cards fill rows of three and a shorter one, and Crypto's one starts another.
         press(&mut grid, KeyCode::Down);
         press(&mut grid, KeyCode::Down);
         assert_eq!(grid.selected, 7);
@@ -850,7 +850,7 @@ mod tests {
         let mut grid = Grid::new(1, true, Vec::new());
         let screen = drawn(&mut grid, 200, 60);
         for title in [
-            "MARKETS 10",
+            "MARKETS 11",
             "CRYPTO 1",
             "MACRO 6",
             "RESEARCH 7",
