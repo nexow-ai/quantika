@@ -2,6 +2,7 @@
 //! (`npm run build` in `crates/cli/face`); a headless Chrome of its own runs it on the GPU, and the
 //! Kwami pane shows its frames. Without Chrome or a GPU the pane draws its own blob instead.
 
+use std::collections::HashSet;
 use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ pub struct Settings {
     pub avatar: String,
     /// For each avatar: `{template, edits}`, the template it starts from and what's changed over it.
     pub looks: Map<String, Value>,
+    /// What's behind it, whichever avatar's shown: what's changed of the scene's settings.
+    pub scene: Map<String, Value>,
     /// An ElevenLabs voice, else the key's, else the default.
     pub voice: Option<String>,
 }
@@ -40,6 +43,7 @@ impl Default for Settings {
         Settings {
             avatar: "blob".into(),
             looks: Map::new(),
+            scene: Map::new(),
             voice: None,
         }
     }
@@ -87,7 +91,8 @@ impl Settings {
 
     /// The look as the page takes it.
     pub fn look(&self) -> Value {
-        json!({"avatar": self.avatar, "template": self.template(), "edits": self.edits()})
+        let (avatar, template) = (&self.avatar, self.template());
+        json!({"avatar": avatar, "template": template, "edits": self.edits(), "scene": self.scene})
     }
 }
 
@@ -114,6 +119,7 @@ fn read(file: &Path) -> Settings {
     if let Some(avatar) = word("avatar") {
         settings.avatar = avatar.to_owned();
         settings.looks = kept["looks"].as_object().cloned().unwrap_or_default();
+        settings.scene = kept["scene"].as_object().cloned().unwrap_or_default();
     } else if let (Some(kind), Some(name)) = (word("kind"), word("name")) {
         // As v0.42.0 kept it: a look's kind and name, LexDictum's Jarvis ones by their bare names.
         settings.avatar = kind.to_owned();
@@ -136,13 +142,18 @@ fn write(file: &Path, settings: &Settings) -> Result<(), String> {
             .create(dir)
             .map_err(wrong)?;
     }
-    let kept = json!({"avatar": settings.avatar, "looks": settings.looks, "voice": settings.voice});
+    let kept = json!({
+        "avatar": settings.avatar, "looks": settings.looks, "scene": settings.scene,
+        "voice": settings.voice,
+    });
     fs::write(file, kept.to_string()).map_err(wrong)
 }
 
 /// What the page offers: each avatar's settings in tabs, and the quick palettes.
 pub struct Schema {
     avatars: Vec<(String, Vec<Tab>)>,
+    /// The scene's settings, kept apart from the avatar's.
+    scene: HashSet<String>,
     pub palettes: Vec<String>,
 }
 
@@ -153,18 +164,16 @@ impl Schema {
         tabs.or(self.avatars.first()).map_or(&[], |(_, tabs)| tabs)
     }
 
-    /// `avatar`'s templates, as its Look section lists them.
-    pub fn templates(&self, avatar: &str) -> &[Choice] {
+    pub fn is_scene(&self, key: &str) -> bool {
+        self.scene.contains(key)
+    }
+
+    /// `avatar`'s setting `key`, in any tab.
+    pub fn field(&self, avatar: &str, key: &str) -> Option<&Field> {
         let mut fields = (self.tabs(avatar).iter())
             .flat_map(|tab| &tab.sections)
             .flat_map(|section| &section.fields);
-        match fields
-            .find(|field| field.key == "template")
-            .map(|field| &field.kind)
-        {
-            Some(Kind::Choice { options, .. }) => options,
-            _ => &[],
-        }
+        fields.find(|field| field.key == key)
     }
 
     fn parse(json: &Value) -> Schema {
@@ -235,11 +244,19 @@ impl Schema {
                     title: "Audio".into(),
                     sections: audio,
                 },
+                Tab {
+                    title: "Scene".into(),
+                    sections: controls::sections(&json["scene"]),
+                },
             ];
             (id, tabs)
         });
+        let scene = controls::sections(&json["scene"])
+            .into_iter()
+            .flat_map(|s| s.fields);
         Schema {
             avatars: avatars.collect(),
+            scene: scene.map(|field| field.key).collect(),
             palettes: (all("palettes").iter())
                 .filter_map(|name| Some(name.as_str()?.to_owned()))
                 .collect(),
@@ -377,9 +394,13 @@ impl Face {
         self.edit(format!("kwami.random({section})"));
     }
 
-    /// The colours of the quick palette `name`.
-    pub fn palette(&self, name: &str) {
-        self.edit(format!("kwami.palette({})", Value::from(name)));
+    /// The colours of the quick palette `name`, for the section titled `of`.
+    pub fn palette(&self, name: &str, of: &str) {
+        self.edit(format!(
+            "kwami.palette({}, {})",
+            Value::from(name),
+            Value::from(of)
+        ));
     }
 
     /// Runs `script`, which answers what it changed: kept, unless another avatar's shown by then.
@@ -570,12 +591,21 @@ mod tests {
         chosen.edit(json!({"scale": 5, "pupilRadius": 0.4}).as_object().unwrap());
         assert_eq!(
             chosen.look(),
-            json!({"avatar": "eye", "template": "eye-hazel", "edits": {"pupilRadius": 0.4, "scale": 5}})
+            json!({
+                "avatar": "eye", "template": "eye-hazel", "edits": {"pupilRadius": 0.4, "scale": 5},
+                "scene": {},
+            })
         );
+        chosen.scene.insert("overlay".into(), json!("orbs"));
         write(&file, &chosen).unwrap();
         assert_eq!(read(&file), chosen);
         chosen.reset();
         assert_eq!(chosen.look()["template"], Value::Null);
+        assert_eq!(
+            chosen.look()["scene"],
+            json!({"overlay": "orbs"}),
+            "the avatar's reset, not the scene"
+        );
         fs::write(&file, r#"{"kind": "jarvis", "name": "oro", "voice": null}"#).unwrap();
         let old = read(&file);
         assert_eq!(
@@ -600,6 +630,10 @@ mod tests {
                 {"id": "kwami", "name": "Kwami", "avatar": "blob", "colors": ["#ff0066", "#00ff66"]},
                 {"id": "eye-hazel", "name": "Hazel", "avatar": "eye", "colors": []},
             ],
+            "scene": [{"title": "Star field", "fields": [
+                {"key": "stars", "label": "Stars", "kind": "toggle"},
+                {"key": "resetScene", "label": "Back to the glass", "kind": "action"},
+            ]}],
             "palettes": ["triadic"],
         });
         let schema = Schema::parse(&schema);
@@ -608,7 +642,7 @@ mod tests {
             blob.iter()
                 .map(|tab| tab.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Avatar", "Audio"]
+            ["Avatar", "Audio", "Scene"]
         );
         let titles: Vec<_> = blob[0].sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["Look", "Skin"]);
@@ -635,6 +669,12 @@ mod tests {
             "the first, unknown"
         );
         assert_eq!(schema.palettes, ["triadic"]);
+        assert_eq!(schema.tabs("eye")[2].title, "Scene");
+        assert!(matches!(
+            schema.field("eye", "resetScene").map(|f| &f.kind),
+            Some(Kind::Action)
+        ));
+        assert!(schema.is_scene("stars") && !schema.is_scene("skin"));
         let page = html();
         assert!(page.contains("window.kwami") && page.matches("</script>").count() == 1);
     }
