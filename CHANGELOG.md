@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.43.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.2...v0.43.0-dev.3) (2026-12-26)
+
+### Features
+
+* **data:** order books kept in step, and what traded lately ([1df3da4](https://github.com/nexow-ai/quantika/commit/1df3da42c7d05aea777e18b74218178a45c7276b))
+* **run:** the tape prints the order book and what traded lately ([c1ee4a8](https://github.com/nexow-ai/quantika/commit/c1ee4a852cbb34627ad7174c74c6f2634e5a8023))
+
+### Bug Fixes
+
+* **data:** Hyperliquid's builder-deployed perpetuals have prices ([f3b4e40](https://github.com/nexow-ai/quantika/commit/f3b4e40124f762046855fbac745d36a4ddd1aecb))
+
+### Documentation
+
+* the tape's order books and what traded lately ([b54bf0d](https://github.com/nexow-ai/quantika/commit/b54bf0d73f0829992c67a6fba3dcf4d4dd61bafc))
+
 ## [0.43.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.1...v0.43.0-dev.2) (2026-12-25)
 
 ### Features
