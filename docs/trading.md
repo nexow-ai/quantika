@@ -22,8 +22,8 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 ## Accounts
 
 - **Currency:** any of 27. The account's value, margin and results are in it.
-- **Kind:** a margin account borrows, sells short, and trades CFDs and currencies. A cash account
-  pays in full for shares, funds and coins, and converts what it needs to on its own.
+- **Kind:** a margin account borrows, sells short, and trades futures, CFDs and currencies. A cash
+  account pays in full for shares, funds and coins, and converts what it needs to on its own.
 - **A balance in each currency:** buying Apple with euros leaves a margin account owing dollars, as at
   a broker. `c` in the Account pane converts, at the rate now.
 - **Everywhere the same:** accounts belong to the computer, not to a project. Every window and command
@@ -43,18 +43,39 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 | Other pairs of the 27 currencies | `fx` | 5% |
 | Major indices | `cfd` | 5% |
 | Other indices | `cfd` | 10% |
+| Futures: indices, commodities, bonds, currencies, coins | `future` | what its exchange asks: 1.6% on the euro, 6.7% on gold, 7.6% on the S&P 500, 22% on bitcoin |
 | Gold | `cfd` | 5% |
 | Other commodities | `cfd` | 10% |
 | Government bonds' futures | `cfd` | 3.33% |
 
-CFDs' and currencies' are what the EU lets retail brokers offer. A share is yours; a CFD pays the
-difference in its price, so it ties up less and pays interest every night. A pair with any other
-currency than the 27 is paid in full.
+CFDs' and currencies' are what the EU lets retail brokers offer, and futures' are of 26 December
+2026. A share is yours; a CFD pays the difference in its price, so it ties up less and pays interest
+every night. A pair with any other currency than the 27 is paid in full.
 
 Not everything on a chart can be bought. Economic figures, bond yields and indices of volatility such
 as the VIX are worked out, not traded, and India's exchanges forbid trading on their prices even with
-virtual money. Futures as such, options and perpetuals aren't here yet: a commodity trades as a CFD
-on its front contract.
+virtual money. Options and perpetuals aren't here yet.
+
+## Futures
+
+```sh
+quantika-cli buy MES=F 1 --sl 1%        # one contract: 5 dollars for each point of the S&P 500
+quantika-cli buy MES=F risk 1% --sl 1%  # as many as lose 1% of the account at the stop loss
+quantika-cli buy GC=F 10 --as cfd       # ten ounces of gold, with nothing that expires
+```
+
+- **It's for a month.** `ES=F` buys the month that trades most, shown as `ESH27` if that's March 2027.
+  Once you have one, `ES=F` is that one. To pick another, name it as Yahoo does: `ESM27.CME`.
+- **One is worth many times its price:** 50 times the index for `ES=F`, 100 ounces for `GC=F`, 1,000
+  barrels for `CL=F`. The order says how much before you send it. They trade whole; the micro ones,
+  such as `MES=F` and `MGC=F`, are a tenth.
+- **It's settled every night:** at 00:00 UTC what it made that day moves to your cash, or out of it, in
+  the contract's currency. Its price already has the interest in it, so it pays none.
+- **It expires.** Quantika tells you five days before. As its last day ends it's closed at its last
+  price, in cash, and what you ordered of it is cancelled: nobody delivers any barrels.
+- **A CFD on a future doesn't.** Five days before its month expires it moves to the next, and so do its
+  orders, by the difference between the two months' prices. Nothing is made or lost by that, and the
+  statement says `Rolled`.
 
 ## Orders
 
@@ -114,8 +135,10 @@ yes is for virtual money only: real money [asks every time](./live.md).
 - An order on a late feed takes as long as the feed to fill, though at the right price.
 - When a shut market opens is a guess from its last session. It doesn't know holidays.
 - CFDs on indices get no dividends, as no free source has them. Those on shares do.
-- A CFD on a commodity follows the front contract, and the day that changes it books the
-  difference between the two as a result.
+- A future that expired while Quantika was closed settles at the last price it saw of it, as Yahoo
+  drops those that are over.
+- Futures' margins are a part of their value, from one day. Exchanges set an amount for each contract
+  and raise it in rough markets.
 - A share that's no longer listed can't be sold. Ending the account, or starting it again, is the way
   out.
 - With one price for any size, thinly traded shares are easier to trade here than they are.
