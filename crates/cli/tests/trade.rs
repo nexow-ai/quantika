@@ -15,7 +15,8 @@ use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now, parse_date};
 use quantika_core::{AssetClass, Money, Price, Qty, Side, Ts};
 use serde_json::{Value, json};
 
-/// Answers as Yahoo does from the files next to it, and is offline to any other site.
+/// Answers as Yahoo does from the files next to it, a chart's first and then the one after it if
+/// there is, and is offline to any other site.
 const CURL: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 for url; do :; done
@@ -24,7 +25,8 @@ case "$url" in
   https://fc.yahoo.com/) printf '.yahoo.com\tTRUE\t/\tTRUE\t0\tA3\td=test\n' ;;
   *v1/test/getcrumb) echo crumb ;;
   *v7/finance/quote*) cat "$here/quote.json" ;;
-  *v8/finance/chart/*) name=${url#*chart/}; cat "$here/chart-${name%%\?*}.json" ;;
+  *v8/finance/chart/*) name=${url#*chart/}; chart="$here/chart-${name%%\?*}.json"
+    cat "$chart"; [ ! -e "$chart.next" ] || mv "$chart.next" "$chart" ;;
   *) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
 esac
 "#;
@@ -64,8 +66,14 @@ impl Desk {
 
     /// Apple's quote, at `price` at `at`, live and trading.
     fn quotes(&self, price: f64, at: Ts) {
+        self.quotes_late(price, at, 0);
+    }
+
+    /// The same of a market whose prices come so many `minutes` late.
+    fn quotes_late(&self, price: f64, at: Ts, minutes: i64) {
         let quote = json!({"symbol": "AAPL", "currency": "USD", "regularMarketPrice": price,
-            "regularMarketTime": at / SECOND, "marketState": "REGULAR", "exchangeDataDelayedBy": 0,
+            "regularMarketTime": at / SECOND, "marketState": "REGULAR",
+            "exchangeDataDelayedBy": minutes,
             "quoteType": "EQUITY", "priceHint": 2, "longName": "Apple Inc.",
             "gmtOffSetMilliseconds": -18_000_000});
         let json = json!({"quoteResponse": {"result": [quote], "error": null}});
@@ -415,4 +423,74 @@ fn an_account_in_the_past_goes_on_when_told_to_and_knows_no_more() {
     assert_eq!(desk.json(&["account"])["account"], json!("Main"));
     let list = desk.cli(&["account", "list"]).unwrap();
     assert!(list.contains("In the past"), "{list}");
+}
+
+#[test]
+fn a_strategy_trades_an_account_its_user_lets_it_until_that_ends() {
+    let desk = Desk::new("strategy");
+    let (broker, _) = desk.opened(now());
+    drop(broker);
+    // A quarter of an hour late, so what closed that long ago is news, and what hasn't is not.
+    let late = now() - 15 * MINUTE;
+    desk.quotes_late(200.0, late, 15);
+    let open = |back: i64| late - back * MINUTE - 30 * SECOND;
+    let mut bars: Vec<(Ts, [f64; 4])> = (2..8).rev().map(|back| (open(back), [200.0; 4])).collect();
+    desk.trades(&bars, 0);
+    let chart = desk.0.join("bin/chart-AAPL.json");
+    let before = fs::read(&chart).unwrap();
+    bars.push((open(1), [201.0; 4]));
+    desk.trades(&bars, 0);
+    fs::rename(&chart, chart.with_extension("json.next")).unwrap();
+    fs::write(&chart, before).unwrap();
+
+    let words = "live buy_hold --symbols AAPL --interval 1m --budget 1000 --account main";
+    let words: Vec<&str> = words.split(' ').collect();
+    desk.cli(&["account", "agents", "off"]).unwrap();
+    let why = desk.cli(&words).unwrap_err();
+    assert!(why.contains("there's no one to type yes"), "{why}");
+    let (_, let_it) = desk.typed(&["account", "agents", "on"], "yes");
+    assert!(let_it);
+
+    // Not for ever, should it not end.
+    let mut run = Command::new("timeout")
+        .args(["60", env!("CARGO_BIN_EXE_quantika-cli")])
+        .args(&words)
+        .env_clear()
+        .envs(desk.env())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(run.stdout.take().unwrap()).lines();
+    let mut said = |what: &str| {
+        let line = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find(|line| line.contains(what));
+        line.unwrap_or_else(|| panic!("it never said {what:?}"))
+    };
+    said("buy_hold for Main on AAPL, 1m bars: warmed up on 6 bars");
+    said("AAPL  close 201  position 0");
+    // It waits for the price of the moment it was sent, as anyone's order does.
+    let order = (0..100)
+        .map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            desk.json(&["orders"])
+        })
+        .find(|orders| orders.as_array().is_some_and(|all| !all.is_empty()));
+    let order = order.expect("it sent no order");
+    assert_eq!(
+        (&order[0]["who"], &order[0]["qty"], &order[0]["kind"]),
+        (&json!("buy_hold"), &json!(4.0), &json!("share")),
+        "{order}"
+    );
+    desk.quotes_late(202.0, now() + SECOND, 15);
+    said("fill  buy 4 AAPL at 202, fee 0");
+    // What its user pays in isn't something it made.
+    desk.cli(&["account", "deposit", "500"]).unwrap();
+    said("transfer  500 into the account");
+    let (_, ended) = desk.typed(&["account", "end", "Main"], "yes");
+    assert!(ended);
+    said("1 fills, run #1");
+    assert!(run.wait().unwrap().success());
 }

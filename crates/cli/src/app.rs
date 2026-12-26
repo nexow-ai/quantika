@@ -1202,7 +1202,14 @@ impl App {
     /// for their parameters.
     fn open_form(&mut self, kind: form::Kind, spec: &str) {
         let strategies = self.shared.all_strategies();
-        self.modal = Some(Modal::Form(Box::new(Form::new(kind, spec, strategies))));
+        // Those of now: a live run is.
+        let held = self.shared.accounts.seen.iter().flat_map(|seen| &seen.held);
+        let accounts = held.map(|one| &one.dealer.account);
+        let accounts = accounts
+            .map(|one| (one.name.clone(), one.number.clone()))
+            .collect();
+        let form = Form::new(kind, spec, strategies).trading_in(accounts);
+        self.modal = Some(Modal::Form(Box::new(form)));
         self.shared.build_strategies();
     }
 

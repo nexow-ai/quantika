@@ -1,17 +1,18 @@
 //! What the commands do, for the command line and the TUI alike.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use quantika_core::time::{DAY, HOUR, MINUTE, civil_from_days, days_from_civil};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, civil_from_days, days_from_civil};
 use quantika_core::time::{fmt_date, fmt_ts, now, parse_date};
 use quantika_core::{AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use quantika_data::binance::{self, Market};
 use quantika_data::oanda::{self, Env};
 use quantika_data::ticks::{self, Ticks};
 use quantika_data::yahoo::Action;
-use quantika_data::{Catalog, History, NewRun, Series, store, yahoo};
+use quantika_data::{Catalog, History, NewRun, Series, poll_bars, store, yahoo};
 use quantika_data::{
     alpaca, binance_options, curves, deribit, dex, economy, hyperliquid, ibkr, odds,
 };
@@ -25,7 +26,9 @@ use quantika_strategies::Entry;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
+use crate::prices;
 use crate::project::Info;
+use crate::venue::Trader;
 
 fn text<E: ToString>(err: E) -> String {
     err.to_string()
@@ -1514,10 +1517,10 @@ fn rank<P, M>(rows: &mut [(P, M)], score: impl Fn(&M) -> f64, lower: bool) {
     });
 }
 
-pub const LIVE_USAGE: &str =
-    "live NAME --symbols binance:A,B [--interval 1m] [--from YYYY-MM-DD] [--paper | --mainnet]
-         [backtest's options…] [param=value…]
-         Trades on Binance's testnet until Ctrl+C or SIGTERM, with QUANTIKA_BINANCE_KEY and
+pub const LIVE_USAGE: &str = "live NAME --symbols binance:A,B [--interval 1m] [--from YYYY-MM-DD]
+         [--paper | --account NAME | --mainnet] [backtest's options…] [param=value…]
+         --account trades any market in that account of virtual money, once its user lets commands.
+         Else it trades on Binance's testnet until Ctrl+C or SIGTERM, with QUANTIKA_BINANCE_KEY and
          QUANTIKA_BINANCE_SECRET_FILE, its Ed25519 private key; --paper fills orders on the
          simulator instead, and --mainnet trades for real. Futures are binance-usdm:BTCUSDT.
          hyperliquid:BTC,ETH trades Hyperliquid's perpetuals on its testnet, signed with the
@@ -1541,32 +1544,53 @@ pub const LIVE_USAGE: &str =
          as a process of its own that outlives the app, logging to .quantika/live.log.
          live NAME … runs the project's bot NAME, the words in bots/NAME.json, with any after.";
 
-/// The spec of the live run `words` describe, with 1m bars unless they say otherwise; the words
-/// it was parsed from, which leave out --paper and --mainnet; and whether they ask for those.
+/// Where a live run's orders go.
+#[derive(Clone, Debug, PartialEq)]
+pub enum To {
+    /// The venue's testnet, or its paper or practice account.
+    Test,
+    /// Quantika's simulator.
+    Paper,
+    /// The venue, with real money.
+    Mainnet,
+    /// An account of virtual money, by its name or number.
+    Account(String),
+}
+
+/// The spec of the live run `given` describes, with 1m bars unless it says otherwise; the words
+/// it was parsed from, which leave out where its orders go; and that.
 /// A mainnet run must say how much of the account it trades with and how much it may lose.
-pub fn live_spec(words: &[String]) -> Result<(Spec, Vec<String>, bool, bool), String> {
-    let flag = |name: &str| words.iter().any(|word| word == name);
-    let (paper, mainnet) = (flag("--paper"), flag("--mainnet"));
-    if paper && mainnet {
-        return Err("--paper or --mainnet, not both".into());
+pub fn live_spec(given: &[String]) -> Result<(Spec, Vec<String>, To), String> {
+    let (mut words, mut to) = (Vec::new(), Vec::new());
+    let mut given = given.iter();
+    while let Some(word) = given.next() {
+        match word.as_str() {
+            "--paper" => to.push(To::Paper),
+            "--mainnet" => to.push(To::Mainnet),
+            "--account" => {
+                let name = given.next().ok_or("--account which? --account Main")?;
+                to.push(To::Account(name.clone()));
+            }
+            _ => words.push(word.clone()),
+        }
     }
-    let mut words: Vec<String> = (words.iter())
-        .filter(|word| !matches!(word.as_str(), "--paper" | "--mainnet"))
-        .cloned()
-        .collect();
+    if to.len() > 1 {
+        return Err("--paper, --mainnet or --account NAME: one of them".into());
+    }
+    let to = to.pop().unwrap_or(To::Test);
     if !words.iter().any(|word| word == "--interval") {
         words.extend(["--interval".into(), "1m".into()]);
     }
     let spec = parse_spec(&words)?;
     let limits = spec.config.limits;
-    if mainnet && !(limits.budget.is_finite() && limits.max_drawdown.is_finite()) {
+    if to == To::Mainnet && !(limits.budget.is_finite() && limits.max_drawdown.is_finite()) {
         return Err(
             "--mainnet needs --budget N and --max-drawdown N: how much of the account \
                     the run trades with, and how far below its best equity it stops"
                 .into(),
         );
     }
-    Ok((spec, words, paper, mainnet))
+    Ok((spec, words, to))
 }
 
 /// Trades the strategy `words` describe on its symbols' venue until `stop` is set, then keeps
@@ -1585,12 +1609,23 @@ pub fn live(
     say: &mut dyn FnMut(String),
     watch: &mut dyn FnMut(&Ctx, Option<&Event>),
 ) -> Result<String, String> {
-    let (spec, words, paper, mainnet) = live_spec(words)?;
+    let (spec, words, to) = live_spec(words)?;
+    let (paper, mainnet) = (to == To::Paper, to == To::Mainnet);
     let entry = strategy(&spec.strategy)?;
     let interval = spec.interval;
-    let on = live_venue(&spec.symbols)?;
+    let on = match &to {
+        // It trades every market: with none of these venues' own feeds, their bars are asked for.
+        To::Account(_) => live_venue(&spec.symbols).ok(),
+        _ => Some(live_venue(&spec.symbols)?),
+    };
 
-    let from = spec.from.unwrap_or_else(|| now() - 1000 * interval.nanos());
+    let back = 1000 * interval.nanos();
+    let back = match on {
+        Some(_) => back,
+        // An exchange is open for a fifth of the week, if that, and Yahoo gives a week at once.
+        None => (6 * back).max(6 * DAY),
+    };
+    let from = spec.from.unwrap_or_else(|| now() - back);
     for given in &spec.symbols {
         say(fetch(catalog, given, interval, Some(from))?);
     }
@@ -1609,7 +1644,14 @@ pub fn live(
         })
         .collect();
     let warm: usize = series.iter().map(|bars| bars.len()).sum();
-    let instruments = numbered(found);
+    let mut instruments = numbered(found);
+    let trader = match &to {
+        To::Account(name) => {
+            let dir = prices::folder();
+            Some(Trader::new(&dir, name, entry.name, &mut instruments)?)
+        }
+        _ => None,
+    };
     let setup = Setup {
         traded: (0..instruments.len() as u32).map(InstrumentId).collect(),
         instruments,
@@ -1627,36 +1669,42 @@ pub fn live(
     // The venue first: it reads the account, which the run then starts from, before any bar.
     let instruments = setup.instruments.clone();
     let env = if mainnet { Env::Live } else { Env::Practice };
-    let venue: Option<Box<dyn Venue>> = match (on, paper) {
-        (_, true) => None,
-        (On::Binance(market), false) => {
+    let account = trader.as_ref().map(|trader| trader.name.clone());
+    let late = trader.as_ref().map_or(0, Trader::late);
+    let over = trader.as_ref().map(|trader| Arc::clone(&trader.over));
+    let practice = trader.is_none() && !paper;
+    let venue: Option<Box<dyn Venue>> = match (on.filter(|_| practice), trader) {
+        (_, Some(trader)) => Some(Box::new(trader.start(on.is_none(), events.clone())?)),
+        (None, None) => None,
+        (Some(On::Binance(market)), _) => {
             let keys = Keys::from_env()?;
             let binance = Binance::connect(market, mainnet, keys, instruments, events.clone())?;
             Some(Box::new(binance))
         }
-        (On::Hyperliquid, false) => {
+        (Some(On::Hyperliquid), _) => {
             let keys = quantika_exec::hyperliquid::Keys::from_env()?;
             let venue = Hyperliquid::connect(mainnet, keys, instruments, events.clone())?;
             Some(Box::new(venue))
         }
-        (On::Alpaca, false) => {
+        (Some(On::Alpaca), _) => {
             let keys = alpaca::Keys::from_env()?;
             let venue = Alpaca::connect(mainnet, keys, instruments, events.clone())?;
             Some(Box::new(venue))
         }
-        (On::Oanda, false) => Some(Box::new(Oanda::connect(env, instruments, events.clone())?)),
-        (On::Ibkr, false) => Some(Box::new(Ibkr::connect(
+        (Some(On::Oanda), _) => Some(Box::new(Oanda::connect(env, instruments, events.clone())?)),
+        (Some(On::Ibkr), _) => Some(Box::new(Ibkr::connect(
             mainnet,
             instruments,
             events.clone(),
         )?)),
     };
-    let mode = match (paper, mainnet, on) {
-        (true, _, _) => "paper",
-        (false, true, On::Oanda) => "LIVE",
-        (false, false, On::Oanda) => "practice",
-        (false, true, _) => "MAINNET",
-        (false, false, _) => "testnet",
+    let mode = match (&to, on) {
+        (To::Account(_), _) => format!("for {}", account.as_deref().unwrap_or_default()),
+        (To::Paper, _) => "paper".into(),
+        (To::Mainnet, Some(On::Oanda)) => "LIVE".into(),
+        (To::Test, Some(On::Oanda)) => "practice".into(),
+        (To::Mainnet, _) => "MAINNET".into(),
+        (To::Test, _) => "testnet".into(),
     };
     let symbols = (setup.instruments.iter())
         .map(|i| (i.symbol.clone(), i.id))
@@ -1665,15 +1713,15 @@ pub fn live(
     let next = (setup.series.iter())
         .map(|bars| bars.last().map_or(from, |bar| bar.ts + interval.nanos()))
         .collect();
-    let testnet = !paper && !mainnet;
+    let testnet = to == To::Test;
     let home = catalog.home().to_owned();
     let ticks = match on {
-        On::Binance(market) => Some(binance::tick_venue(market, testnet)),
-        On::Hyperliquid => Some(hyperliquid::tick_venue(testnet)),
+        Some(On::Binance(market)) => Some(binance::tick_venue(market, testnet)),
+        Some(On::Hyperliquid) => Some(hyperliquid::tick_venue(testnet)),
         // Its prices are the market's, from IEX, whichever account trades.
-        On::Alpaca => Some(alpaca::VENUE.to_owned()),
-        On::Oanda => Some(oanda::VENUE.to_owned()),
-        On::Ibkr => None, // Its feed has no ticks.
+        Some(On::Alpaca) => Some(alpaca::VENUE.to_owned()),
+        Some(On::Oanda) => Some(oanda::VENUE.to_owned()),
+        Some(On::Ibkr) | None => None, // Their feeds have no ticks.
     };
     if let Some(ticks) = ticks {
         say(format!(
@@ -1683,20 +1731,20 @@ pub fn live(
     }
     // Held to the run's end: dropping it ends OANDA's feed.
     let _feed = match on {
-        On::Binance(market) => {
+        Some(On::Binance(market)) => {
             binance::feed(market, testnet, symbols, next, interval, events, Some(home));
             None
         }
-        On::Hyperliquid => {
+        Some(On::Hyperliquid) => {
             hyperliquid::feed(testnet, symbols, next, interval, events, Some(home));
             None
         }
-        On::Alpaca => {
+        Some(On::Alpaca) => {
             let keys = alpaca::Keys::from_env()?;
             alpaca::feed(keys, symbols, next, interval, events, Some(home));
             None
         }
-        On::Oanda => {
+        Some(On::Oanda) => {
             let client = match paper {
                 true => oanda::Client::data()?,
                 false => oanda::Client::of(env)?,
@@ -1710,8 +1758,21 @@ pub fn live(
                 Some(home),
             ))
         }
-        On::Ibkr => {
+        Some(On::Ibkr) => {
             ibkr::feed(symbols, next, interval, events);
+            None
+        }
+        None => {
+            // Often, however long the bars, as a late market's come any time after their end.
+            let pace = (interval.nanos(), interval.nanos().min(5 * MINUTE), POLLS);
+            let ask = move |symbol: &str, from| Ok(history(symbol, interval, from, now())?.bars);
+            let symbols: Vec<(String, InstrumentId)> = spec
+                .symbols
+                .iter()
+                .cloned()
+                .zip(setup.traded.iter().copied())
+                .collect();
+            thread::spawn(move || poll_bars(&symbols, next, pace, &events, ask));
             None
         }
     };
@@ -1758,24 +1819,29 @@ pub fn live(
             .iter()
             .map(|id| ctx.open_orders(*id).len())
             .sum();
-        !stop.load(Ordering::Relaxed)
+        let over = over
+            .as_ref()
+            .is_some_and(|over| over.load(Ordering::Relaxed));
+        !over && !stop.load(Ordering::Relaxed)
     };
     let started = Instant::now();
     let live = Live {
         events: received,
         venue,
+        late,
         watch: Box::new(engine_watch),
     };
     let report = entry.live(&setup, &spec.params, live)?;
     let elapsed = started.elapsed();
     let mut notes = Vec::new();
     if open > 0 && !paper {
-        let at = match on {
-            On::Binance(_) => "Binance",
-            On::Hyperliquid => "Hyperliquid",
-            On::Alpaca => "Alpaca",
-            On::Oanda => "OANDA",
-            On::Ibkr => "IBKR",
+        let at = match on.filter(|_| account.is_none()) {
+            Some(On::Binance(_)) => "Binance",
+            Some(On::Hyperliquid) => "Hyperliquid",
+            Some(On::Alpaca) => "Alpaca",
+            Some(On::Oanda) => "OANDA",
+            Some(On::Ibkr) => "IBKR",
+            None => account.as_deref().unwrap_or_default(),
         };
         notes.push(format!("{open} order(s) still open at {at}"));
     }
@@ -1790,6 +1856,9 @@ pub fn live(
         notes,
     }))
 }
+
+/// How long after each minute the bars of markets with no feed are asked for.
+const POLLS: [Ts; 2] = [5 * SECOND, 20 * SECOND];
 
 /// Where a live run trades.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2191,10 +2260,7 @@ mod tests {
 
     #[test]
     fn mainnet_runs_must_say_what_they_may_trade_and_lose() {
-        let run = |line: &str| {
-            live_spec(&words(line))
-                .map(|(_, words, paper, mainnet)| (words.join(" "), paper, mainnet))
-        };
+        let run = |line: &str| live_spec(&words(line)).map(|(_, words, to)| (words.join(" "), to));
         let real = "buy_hold --symbols binance:BTCUSDT --mainnet";
         assert!(
             run(real)
@@ -2207,13 +2273,18 @@ mod tests {
             Ok((
                 "buy_hold --symbols binance:BTCUSDT --budget 1000 --max-drawdown 100 --interval 1m"
                     .into(),
-                false,
-                true
+                To::Mainnet
             ))
         );
         let testnet = "buy_hold --symbols binance:BTCUSDT --interval 5m";
-        assert_eq!(run(testnet), Ok((testnet.into(), false, false)));
+        assert_eq!(run(testnet), Ok((testnet.into(), To::Test)));
         assert!(run(&format!("{testnet} --paper --mainnet")).is_err());
+        assert_eq!(
+            run(&format!("{testnet} --account Main")),
+            Ok((testnet.into(), To::Account("Main".into())))
+        );
+        assert!(run(&format!("{testnet} --account Main --paper")).is_err());
+        assert!(run(&format!("{testnet} --account")).is_err());
     }
 
     #[test]

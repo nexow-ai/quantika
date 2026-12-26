@@ -356,8 +356,9 @@ walk-forward row types the `walk` command for the last backtest at a new termina
 
 **Live** follows the project's live run: its account, open orders, equity and log. `Enter` starts
 the run, or follows the one going; `e` edits it in the form, where its mode is Test account,
-Simulator or Mainnet; `s` stops it, which keeps it in the catalog; `w` keeps it as a bot of the
-project's and `b` picks a bot to run next. A Mainnet run waits for you to type `yes`. See
+Simulator, Mainnet or [one of your accounts](./live.md#an-account-of-virtual-money) of virtual money;
+`s` stops it, which keeps it in the catalog; `w` keeps it as a bot of the project's and `b` picks a
+bot to run next. A Mainnet run waits for you to type `yes`, and so does the first in an account. See
 [Live trading](./live.md#the-daemon-and-the-app).
 
 A new project starts on the Trade desk: the watchlist, a chart over your account, and an order.

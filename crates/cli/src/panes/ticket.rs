@@ -93,7 +93,7 @@ impl Ticket {
         ];
         for (field, name) in fields.iter_mut().zip(NAMES) {
             if let Some(value) = saved[name].as_str()
-                && (field.choices.is_empty() || name == "as" || field.choices.contains(&value))
+                && (name == "as" || field.can_be(value))
             {
                 field.set(value);
             }
@@ -616,7 +616,7 @@ impl View for Ticket {
                 let usual = found.ways.iter().find(|one| !cash || one.kind.owned());
                 let usual = usual.map_or(ways[0], |one| one.kind.name());
                 field.set(ways.iter().find(|one| **one == had).unwrap_or(&usual));
-                field.choices = ways;
+                field.choices = ways.into_iter().map(str::to_owned).collect();
             }
         }
         let draft = self.draft(held, world, shared);

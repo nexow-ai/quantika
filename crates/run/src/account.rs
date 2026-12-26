@@ -607,7 +607,7 @@ impl Client<'_> {
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
         let days = self.desk.broker.store().days(account).map_err(text)?;
         let stands = self.stands(account)?;
-        let (today, part) = today(&days, &stands, self.desk.now());
+        let (today, percent) = today(&days, &stands, self.desk.now());
         let store = self.desk.broker.store();
         let goes = dealer
             .challenge(store, &stands, self.desk.now())
@@ -618,7 +618,7 @@ impl Client<'_> {
             let float = |amount: Money| amount.to_f64();
             let cash = (dealer.book.of(Ledger::Cash)).map(|(_, of, has)| (of, float(has)));
             let more = json!({
-                "value": float(stands.equity), "today": float(today), "today_percent": part,
+                "value": float(stands.equity), "today": float(today), "today_percent": percent,
                 "paid_in": float(stands.paid_in), "cash": cash.collect::<BTreeMap<_, _>>(),
                 "margin_used": float(stands.used), "margin_ordered": float(stands.reserved),
                 "available": float(stands.free()), "margin_level": stands.level(),
@@ -649,7 +649,7 @@ impl Client<'_> {
         let bare = |amount| yahoo::format_price(amount, quantika_broker::places(currency));
         let mut said = format!(
             "{}  {}  {} account, {who}\n\
-             Value      {}   today {} ({part:+.2}%)   in all {}\n\
+             Value      {}   today {} ({})   in all {}\n\
              Cash       {}\n\
              Margin     {} used, {} for orders, {} available",
             account.name,
@@ -657,6 +657,7 @@ impl Client<'_> {
             account.kind.name(),
             amount_text(stands.equity, currency),
             signed(today, currency),
+            part(Some(percent)),
             signed(stands.equity - stands.paid_in, currency),
             cash.join("   "),
             bare(stands.used.to_f64()),
@@ -1071,12 +1072,9 @@ impl Wanted {
         world: &World,
         who: &str,
     ) -> Result<(Product, Order), String> {
-        let cash = dealer.account.kind == AccountKind::Cash;
         let product = match self.way {
             Some(way) => found.ways.iter().find(|one| one.kind == way),
-            None => (found.ways.iter())
-                .find(|one| !cash || one.kind.owned())
-                .or(found.ways.first()),
+            None => usual(found, &dealer.account),
         };
         let mut product = (product.cloned()).ok_or_else(|| {
             let ways: Vec<&str> = found.ways.iter().map(|one| one.kind.name()).collect();
@@ -1108,6 +1106,15 @@ impl Wanted {
         }
         Ok((product, order))
     }
+}
+
+/// What a market is held as in `account` unless its user says: the usual way, or in a cash account
+/// one that's owned.
+pub(crate) fn usual<'a>(found: &'a Market, account: &Account) -> Option<&'a Product> {
+    let cash = account.kind == AccountKind::Cash;
+    (found.ways.iter())
+        .find(|one| !cash || one.kind.owned())
+        .or(found.ways.first())
 }
 
 /// The account that the words after `account open` ask for.
@@ -1698,7 +1705,7 @@ fn positions_text(
             price(line.price),
             bare(line.value),
             bare(line.result),
-            format!("{:+.2}%", percent(line)),
+            part(Some(percent(line))),
             close_out(dealer, world, product, least).unwrap_or("–".into()),
         ]);
     }
@@ -1784,7 +1791,15 @@ fn compared(records: Vec<Record>) -> (Vec<(Record, Performance)>, Option<String>
 
 /// A return, `+1.37%`.
 pub fn part(percent: Option<f64>) -> String {
-    percent.map_or("–".to_owned(), |percent| format!("{percent:+.2}%"))
+    let Some(percent) = percent else {
+        return "–".to_owned();
+    };
+    let text = format!("{percent:+.2}%");
+    if text == "-0.00%" {
+        "+0.00%".to_owned()
+    } else {
+        text
+    }
 }
 
 /// How a challenge that began with `began` goes: `7.20% to go, 3.10% left to lose today and 8.40%

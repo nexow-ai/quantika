@@ -79,6 +79,11 @@ user to look at and send. Commands and agents may trade an account only once the
 yes for it, a question the command asks itself: if it's refused, tell the user, and never try to
 get around it. The accounts' file can't be written from here: only the commands change it.
 
+`quantika-cli live NAME --symbols AAPL --interval 1h --account Main` has a strategy trade in one, on
+any market. It writes the account itself, which a sandbox doesn't allow: keep its words as a bot,
+`bots/NAME.json` with `{"spec": "sma_cross --symbols AAPL --interval 1h --account Main"}`, and tell
+the user to start it with `b` in the Live pane.
+
 ## Widgets
 
 Asked for a chart or a dashboard, write a widget: `widgets/NAME.json` names a program of the

@@ -61,7 +61,7 @@ mod product;
 mod store;
 
 pub use book::{Book, Entry, Ledger, Position, Posting, What};
-pub use book::{amount_text, places, price_text, qty_text};
+pub use book::{amount_text, places, price_text, qty_text, rounded};
 pub use broker::Broker;
 pub use dealer::{Challenge, Dealer, Event, World};
 pub use margin::{CLOSE_OUT, Line, Standing, Worst, night, standing};

@@ -8,7 +8,7 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
     self as broker, AccountKind, CLOSE_OUT, Day, Entry, Kind, Ledger, Order, Product, Status,
-    Verdict, What, World, amount_text, places, price_text, qty_text, rate_symbol,
+    Verdict, What, World, amount_text, places, price_text, qty_text, rate_symbol, rounded,
 };
 use quantika_core::time::{DAY, civil_from_days, fmt_date, fmt_rfc3339, fmt_ts};
 use quantika_core::{Interval, Money, Price, Qty, Side, Ts};
@@ -714,10 +714,11 @@ fn arrow(amount: f64) -> &'static str {
 
 /// `▲ 388.32 +0.38%`
 fn change(amount: Money, percent: f64, currency: &str) -> Span<'static> {
+    let amount = rounded(amount, currency);
     let arrow = arrow(amount.to_f64());
     let bare = format_price(amount.abs().to_f64(), places(currency));
     Span::styled(
-        format!("{arrow}{bare} {percent:+.2}%"),
+        format!("{arrow}{bare} {}", part(Some(percent))),
         color(amount.to_f64()),
     )
 }
@@ -939,7 +940,7 @@ fn positions_table(held: &Held, world: &World) -> Table {
             ),
             right(bare(line.value)),
             colored(bare(line.result), line.result.to_f64()),
-            colored(format!("{:+.2}%", percent(line)), line.result.to_f64()),
+            colored(part(Some(percent(line))), line.result.to_f64()),
         ])
     });
     (columns, rows.collect())

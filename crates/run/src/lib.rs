@@ -13,6 +13,7 @@ pub mod performance;
 pub mod prices;
 pub mod project;
 pub mod tape;
+mod venue;
 pub mod world;
 
 use std::fmt::Display;

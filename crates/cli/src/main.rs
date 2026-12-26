@@ -62,6 +62,7 @@ use quantika_core::{Bar, Interval, Price};
 use quantika_data::library::{self, Category};
 use quantika_data::yahoo::Action;
 use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
+use quantika_run::commands::To;
 use quantika_run::{catalog, commands, live, say};
 use serde_json::json;
 
@@ -350,12 +351,22 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         // The ones that run a strategy, which may be the project's. Real money waits for the
-        // user's yes: in the Quantika it was started from, maybe by an agent, else on its terminal.
+        // user's yes, as an account of virtual money does the first time: in the Quantika it was
+        // started from, maybe by an agent, else on its terminal.
         command => {
-            if command == "live" && args.iter().any(|arg| arg == "--mainnet") {
+            let asks = |arg: &String| arg == "--mainnet" || arg == "--account";
+            if command == "live" && args.iter().any(asks) {
                 // Its words checked first: a yes to a run that can't start is a wasted one.
-                commands::live_spec(args)?;
-                control::allow(&format!("quantika-cli live {}", args.join(" ")))?;
+                match commands::live_spec(args)?.2 {
+                    To::Mainnet => {
+                        control::allow(&format!("quantika-cli live {}", args.join(" ")))?
+                    }
+                    // Only if it hasn't their yes yet, which is for good.
+                    To::Account(name) => {
+                        control::trade("account", &["agents".into(), "on".into(), name])?;
+                    }
+                    To::Test | To::Paper => {}
+                }
             }
             quantika_run::run(command, args)
         }

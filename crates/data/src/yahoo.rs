@@ -269,6 +269,9 @@ fn get(url: &str) -> Result<Value, String> {
 
 // --- History ---
 
+/// The latest that Yahoo's prices come.
+const LATE: Ts = 20 * 60 * SECOND;
+
 /// How far back Yahoo keeps bars of `interval`, and how much one request may ask for.
 fn limits(interval: Interval) -> (Option<Ts>, Ts) {
     match interval {
@@ -557,6 +560,9 @@ fn parse_chart(
         false => &[],
     };
     let length = interval.nanos();
+    // Many exchanges' prices come late, and then so does the end of a bar.
+    let heard = meta["regularMarketTime"].as_i64().map(|ts| ts * SECOND);
+    let forming = |end: Ts| end > now || heard.is_some_and(|at| at < end) && now < end + LATE;
     let mut bars = Vec::with_capacity(times.len());
     for (i, time) in times.iter().enumerate() {
         let number = |column: &[Value]| column.get(i)?.as_f64().filter(|x| x.is_finite());
@@ -572,8 +578,8 @@ fn parse_chart(
         // The last day of some indices has only its close, and zeros for the rest.
         let [open, high, low] = [open, high, low].map(|x| if x == 0.0 { close } else { x });
         let ts = time * SECOND;
-        if ts + length > now {
-            continue; // Still forming.
+        if forming(ts + length) {
+            continue;
         }
         // The adjusted close's ratio to the close carries splits and dividends to the bar.
         let factor = match number(adjusted) {
@@ -698,7 +704,9 @@ pub fn format_price(price: f64, decimals: usize) -> String {
         }
         grouped.push(digit);
     }
-    let sign = if price < 0.0 { "-" } else { "" };
+    // What's nothing at these decimals isn't below it.
+    let nothing = text.bytes().all(|byte| matches!(byte, b'0' | b'.'));
+    let sign = if price < 0.0 && !nothing { "-" } else { "" };
     match fraction {
         "" => format!("{sign}{grouped}"),
         _ => format!("{sign}{grouped}.{fraction}"),
@@ -1560,6 +1568,7 @@ mod tests {
         assert_eq!(format_price(1234567.8, 2), "1,234,567.80");
         assert_eq!(format_price(999.0, 0), "999");
         assert_eq!(format_price(-1234.5, 1), "-1,234.5");
+        assert_eq!(format_price(-0.004, 2), "0.00");
     }
 
     fn chart(adjclose: Value) -> Value {
@@ -1612,6 +1621,16 @@ mod tests {
         );
         let all = parse_chart(&json, "SPY", Interval::D1, 6 * DAY).unwrap();
         assert_eq!(all.bars.len(), 4, "day 4 has closed");
+        // Of a market whose prices come late, the end of a bar does too, and 20 minutes at most.
+        let mut late = json.clone();
+        late["chart"]["result"][0]["meta"]["regularMarketTime"] = json!(5 * 86400 - 600);
+        let bars = |now| {
+            parse_chart(&late, "SPY", Interval::D1, now)
+                .unwrap()
+                .bars
+                .len()
+        };
+        assert_eq!([bars(5 * DAY + 1), bars(5 * DAY + LATE)], [3, 4]);
         // Of an index's last day Yahoo may have only the close, and zeros.
         let mut index = json.clone();
         for column in ["open", "high", "low"] {

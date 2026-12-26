@@ -13,7 +13,6 @@
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::Duration;
 
 use ibapi::client::blocking::Client;
 use ibapi::contracts::Contract;
@@ -22,7 +21,7 @@ use quantika_core::time::{DAY, HOUR, SECOND, now};
 use quantika_core::{AssetClass, Bar, Event, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use time::OffsetDateTime;
 
-use crate::{History, caught_up, next_poll, note};
+use crate::{History, poll_bars};
 
 pub const VENUE: &str = "ibkr";
 const ADDRESS_VAR: &str = "QUANTIKA_IBKR_ADDRESS";
@@ -186,35 +185,12 @@ pub fn feed(
     interval: Interval,
     events: Sender<Event>,
 ) {
-    thread::spawn(move || poll_bars(&symbols, next, interval, &events));
-}
-
-/// Asks for the bars closed since each symbol's next one, at once, then after each interval
-/// ends, or hour for longer ones, until nobody listens.
-fn poll_bars(
-    symbols: &[(String, InstrumentId)],
-    mut next: Vec<Ts>,
-    interval: Interval,
-    events: &Sender<Event>,
-) {
-    let (step, period) = (interval.nanos(), interval.nanos().min(HOUR));
-    loop {
-        let mut found = Vec::new();
-        for (k, (symbol, id)) in symbols.iter().enumerate() {
-            let fetched =
-                client().and_then(|client| bars(&client, symbol, interval, next[k], now()));
-            match fetched {
-                Ok(bars) => found.extend(bars.into_iter().map(|bar| (k, *id, bar))),
-                Err(err) => note(format!("ibkr feed: {symbol}'s bars: {err}")),
-            }
-        }
-        let caught = caught_up(found, &mut next, step);
-        if !caught.into_iter().all(|event| events.send(event).is_ok()) {
-            return; // Nobody is listening any more.
-        }
-        let wait = next_poll(now(), period, POLLS) - now();
-        thread::sleep(Duration::from_nanos(wait.max(0) as u64));
-    }
+    let step = interval.nanos();
+    let ask = move |symbol: &str, from| {
+        client().and_then(|client| bars(&client, symbol, interval, from, now()))
+    };
+    let pace = (step, step.min(HOUR), POLLS);
+    thread::spawn(move || poll_bars(&symbols, next, pace, &events, ask));
 }
 
 #[cfg(test)]
