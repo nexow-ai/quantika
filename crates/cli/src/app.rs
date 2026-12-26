@@ -21,7 +21,7 @@ use crossterm::event::{
 use quantika_broker::amount_text;
 use quantika_core::time::{fmt_date, fmt_ts, parse_date};
 use quantika_core::{Bar, Interval, Ts};
-use quantika_data::library;
+use quantika_data::library::{self, Market};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
@@ -110,6 +110,9 @@ const PANE_MENU: [(&str, &str); 9] = [
     ("Reopen the pane closed last", "Reopen the pane closed last"),
     ("Close", "Close the focused pane"),
 ];
+/// The most markets a symbol prompt lists.
+const MARKET_ROWS: usize = 100;
+
 /// A project tab's, on the Quantika window's tab row.
 const PROJECT_TAB_MENU: [(&str, &str); 5] = [
     ("New project tab", "New project tab: the welcome"),
@@ -504,6 +507,64 @@ fn symbol_text(text: &str) -> String {
     match text.trim().split_once(':') {
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
         None => text.trim().to_uppercase(),
+    }
+}
+
+/// Whether `then` asks for a market: its list is the library's markets for what's typed.
+fn finds_markets(then: &Then) -> bool {
+    matches!(then, Then::Chart | Then::Tape | Then::Watch)
+}
+
+/// The rows a list shows for `filter`: for a market, the library's found again; else the items
+/// that match it, best first.
+fn refilter(items: &mut Vec<String>, filter: &str, then: &Then) -> Vec<usize> {
+    if !finds_markets(then) {
+        return rank(items, filter);
+    }
+    *items = market_rows(then, filter);
+    (0..items.len()).collect()
+}
+
+/// A symbol prompt's rows for `typed`, each starting with the symbol it gives: the library's
+/// markets that `then` takes, best first, and `typed` itself, when it isn't one of those, first if
+/// only a symbol has what it has, a venue or a sign, `binance:XYZUSDT`, and last if it may be a
+/// name.
+fn market_rows(then: &Then, typed: &str) -> Vec<String> {
+    let takes = |market: &&Market| match then {
+        Then::Tape => quantika_run::tape::check(market.symbol).is_ok(),
+        Then::Watch => !market.symbol.contains(':'),
+        _ => true,
+    };
+    let found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let mut rows: Vec<String> = (found.iter().take(MARKET_ROWS))
+        .map(|market| {
+            let (flag, region) = library::region(market.region);
+            let kind = market.category.title().1;
+            format!(
+                "{}  {} · {flag} {region} · {kind}",
+                market.symbol, market.name
+            )
+        })
+        .collect();
+    let typed = typed.trim();
+    let known = (found.iter()).any(|market| market.symbol.eq_ignore_ascii_case(typed));
+    if !typed.is_empty() && !typed.contains(char::is_whitespace) && !known {
+        let row = format!("{}  as typed: the library hasn't it", symbol_text(typed));
+        match typed.contains(|c: char| !c.is_alphabetic()) {
+            true => rows.insert(0, row),
+            false => rows.push(row),
+        }
+    }
+    rows
+}
+
+/// A symbol to watch, called as the library calls it, if it has it.
+fn watch_of(symbol: String) -> Watch {
+    let market = library::find(&symbol);
+    Watch {
+        label: market.map_or_else(|| symbol.clone(), |market| market.label.to_owned()),
+        name: market.map_or_else(|| symbol.clone(), |market| market.name.to_owned()),
+        symbol,
     }
 }
 
@@ -2704,8 +2765,12 @@ impl App {
                 }
             }
             Cmd::AskWatch => {
-                let title = "Watch a Yahoo symbol: SPY, BTC-USD, EURUSD=X, ^GSPC";
-                self.modal = Some(Modal::input(title, "", Then::Watch));
+                let title = "Watch a market: its name or Yahoo's symbol, SPY, BTC-USD, EURUSD=X";
+                self.modal = Some(Modal::pick(
+                    title,
+                    market_rows(&Then::Watch, ""),
+                    Then::Watch,
+                ));
             }
             Cmd::Unwatch(symbol) => {
                 match self.shared.catalog.remove_watch(&symbol) {
@@ -2839,12 +2904,16 @@ impl App {
             Cmd::AlertsChanged => self.watchlist_changed(),
             Cmd::Say(text) => self.message = Some(text),
             Cmd::AskTape => {
-                let title = "Follow a symbol's trades: binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
-                self.modal = Some(Modal::input(title, "", Then::Tape));
+                let title = "Follow a market's trades: its name, or a symbol, binance:BTCUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
+                self.modal = Some(Modal::pick(title, market_rows(&Then::Tape, ""), Then::Tape));
             }
             Cmd::AskChart => {
-                let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
-                self.modal = Some(Modal::input(title, "", Then::Chart));
+                let title = "Chart a market: its name, or a symbol, SPY, BTC-USD, binance:BTCUSDT, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
+                self.modal = Some(Modal::pick(
+                    title,
+                    market_rows(&Then::Chart, ""),
+                    Then::Chart,
+                ));
             }
             Cmd::AskLine(title, now) => {
                 self.modal = Some(Modal::input(&title, &now, Then::Line));
@@ -3795,6 +3864,7 @@ impl App {
                 filter,
                 shown,
                 selected,
+                then,
                 ..
             } => {
                 let last = shown.len().saturating_sub(1);
@@ -3811,7 +3881,7 @@ impl App {
                     KeyCode::PageDown => *selected = (*selected + 10).min(last),
                     KeyCode::Backspace => {
                         filter.pop();
-                        *shown = rank(items, filter);
+                        *shown = refilter(items, filter, then);
                         *selected = 0;
                     }
                     KeyCode::Char(c)
@@ -3820,7 +3890,7 @@ impl App {
                             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                     {
                         filter.push(c);
-                        *shown = rank(items, filter);
+                        *shown = refilter(items, filter, then);
                         *selected = 0;
                     }
                     _ => {}
@@ -3865,6 +3935,10 @@ impl App {
         let Some(mut choice) = shown.get(*selected).map(|&index| items[index].clone()) else {
             return;
         };
+        // A market's row starts with its symbol.
+        if finds_markets(then) {
+            choice = choice.split("  ").next().unwrap_or_default().to_owned();
+        }
         // A right-click menu's rows are shorter than the commands they run.
         if let Then::Popover(kind) = then
             && let Some((_, command)) =
@@ -4101,11 +4175,7 @@ impl App {
                         "The watchlist takes Yahoo's symbols: open a chart of {symbol} instead"
                     ));
                 }
-                let watch = Watch {
-                    label: symbol.clone(),
-                    name: symbol.clone(),
-                    symbol,
-                };
+                let watch = watch_of(symbol);
                 self.shared.catalog.add_watch(&watch).map_err(text)?;
                 self.message = Some(format!("Watching {}", watch.symbol));
                 self.watchlist_changed();
@@ -4441,10 +4511,11 @@ impl App {
                 filter,
                 shown,
                 selected,
+                then,
                 ..
             }) => {
                 filter.push_str(&text.replace(['\r', '\n'], " "));
-                *shown = rank(items, filter);
+                *shown = refilter(items, filter, then);
                 *selected = 0;
             }
             Some(Modal::Shell { term, .. }) => term.paste(text),
@@ -5847,6 +5918,73 @@ mod tests {
     }
 
     #[test]
+    fn a_symbol_prompt_finds_markets_by_name_and_takes_any_symbol_as_typed() {
+        let mut rig = Rig::new("find");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let rows = |rig: &mut Rig, ask: Cmd, text: &str| {
+            rig.app.run(ask);
+            text.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            let Some(Modal::Pick { items, shown, .. }) = &rig.app.modal else {
+                panic!("a list of markets");
+            };
+            shown
+                .iter()
+                .map(|&at| items[at].clone())
+                .collect::<Vec<_>>()
+        };
+        let symbol = |rig: &Rig| rig.app.pane().view.saved(&rig.app.shared)["symbol"].clone();
+        let found = rows(&mut rig, Cmd::AskChart, "toyota");
+        assert_eq!(found[0], "7203.T  Toyota Motor · 🇯🇵 Japan · Stocks");
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(symbol(&rig), "7203.T");
+        // Not all capitals, as the library has it.
+        assert!(rows(&mut rig, Cmd::AskChart, "kpepe")[0].starts_with("hyperliquid:kPEPE  "));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(symbol(&rig), "hyperliquid:kPEPE");
+        // One the library hasn't: first if only a symbol has a venue, last if it may be a name.
+        let typed = rows(&mut rig, Cmd::AskChart, "binance:xyzusdt");
+        assert_eq!(typed[0], "binance:XYZUSDT  as typed: the library hasn't it");
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(symbol(&rig), "binance:XYZUSDT");
+        let word = rows(&mut rig, Cmd::AskChart, "tesla");
+        assert!(word[0].starts_with("TSLA  "), "{word:?}");
+        assert_eq!(
+            word.last().unwrap(),
+            "TESLA  as typed: the library hasn't it"
+        );
+        rig.key(KeyCode::Esc, NONE);
+
+        // A tape only lists what has live trades, and the watchlist only Yahoo's symbols.
+        let trades = rows(&mut rig, Cmd::AskTape, "bitcoin");
+        let library = trades.iter().filter(|row| !row.contains("  as typed"));
+        let symbols = library.map(|row| row.split("  ").next().unwrap());
+        assert!(
+            symbols
+                .clone()
+                .all(|symbol| quantika_run::tape::check(symbol).is_ok())
+        );
+        assert!(symbols.clone().any(|symbol| symbol == "binance:BTCUSDT"));
+        rig.key(KeyCode::Esc, NONE);
+        let yahoo = rows(&mut rig, Cmd::AskWatch, "toyota");
+        assert!(
+            yahoo
+                .iter()
+                .all(|row| !row.split("  ").next().unwrap().contains(':'))
+        );
+        rig.key(KeyCode::Enter, NONE);
+        let watched = rig.app.shared.catalog.watchlist().unwrap();
+        let toyota = watched
+            .iter()
+            .find(|watch| watch.symbol == "7203.T")
+            .unwrap();
+        assert_eq!(
+            (toyota.label.as_str(), toyota.name.as_str()),
+            ("TOYOTA", "Toyota Motor")
+        );
+    }
+
+    #[test]
     fn the_border_between_two_panes_drags_both_ways() {
         use MouseButton::Left;
         let mut rig = Rig::new("drag");
@@ -6200,7 +6338,7 @@ mod tests {
             asked["prompt"]
                 .as_str()
                 .unwrap()
-                .starts_with("Watch a Yahoo symbol")
+                .starts_with("Watch a market")
         );
         let busy = ask(&mut rig, json!({"verb": "swap", "pane": 1, "with": 2}));
         assert!(
