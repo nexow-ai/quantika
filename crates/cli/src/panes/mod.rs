@@ -76,6 +76,7 @@ pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
 pub use program::Program;
 pub use projects::Projects;
+pub use replay::Replay;
 pub use run::RunPane;
 pub use sweep::Sweep;
 pub use tape::Tape;

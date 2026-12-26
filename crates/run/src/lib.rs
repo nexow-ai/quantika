@@ -8,9 +8,12 @@ pub mod country;
 pub mod library;
 pub mod listings;
 pub mod live;
+pub mod past;
+pub mod performance;
 pub mod prices;
 pub mod project;
 pub mod tape;
+mod venue;
 pub mod world;
 
 use std::fmt::Display;

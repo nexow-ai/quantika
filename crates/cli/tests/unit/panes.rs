@@ -238,6 +238,8 @@ fn states() -> Vec<Value> {
         json!({"pane": "account", "tab": "orders"}),
         json!({"pane": "account", "tab": "fills"}),
         json!({"pane": "account", "tab": "statement"}),
+        json!({"pane": "account", "tab": "performance"}),
+        json!({"pane": "account", "tab": "records"}),
         json!({"pane": "ticket", "symbol": "AAPL", "size": "risk 1%", "sl": "3%", "tp": "2R"}),
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
@@ -1938,6 +1940,101 @@ fn a_replay_steps_plays_and_stops_at_the_end() {
 }
 
 #[test]
+fn a_replay_of_the_past_shows_the_account_that_trades_it() {
+    use quantika_broker::{AccountKind, Broker, Event as Did, Order, offered};
+    use quantika_core::{AssetClass, Money, Side, time::parse_date};
+
+    let mut rig = Rig::new("past");
+    let saved = json!({"pane": "replay", "past": true, "symbol": "AAPL"});
+    let mut pane = rig.open(saved.clone());
+    let screen = rig.rows(&mut pane, 100, 24).join("\n");
+    assert!(screen.contains("No account is in the past"), "{screen}");
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Enter),
+        Cmd::OpenAccount
+    ));
+
+    // Ten bought at 300 on 2 March, split four for one on the 4th, with a stop loss at 72 then.
+    let day = |date: &str| parse_date(date).unwrap();
+    let bar = |date: &str, close: f64| Bar {
+        ts: day(date) + 14 * HOUR,
+        open: Price::from_f64(close),
+        high: Price::from_f64(close + 1.0),
+        low: Price::from_f64(close - 1.0),
+        close: Price::from_f64(close),
+        volume: Qty::from_f64(1_000.0),
+    };
+    let dir = rig.root.join("then");
+    let mut broker = Broker::open(&dir).unwrap();
+    let cash = Money::from_f64(100_000.0);
+    let from = day("2020-03-02");
+    let opened = broker.open_past("Crash", "USD", AccountKind::Margin, cash, from);
+    let account = opened.unwrap();
+    let look = quantika_broker::Look {
+        price: Price::from_f64(300.0),
+        at: from,
+        ..Default::default()
+    };
+    broker.look(&[("AAPL".into(), look)], from).unwrap();
+    let ways = offered("AAPL", AssetClass::Equity, ("USD", 2), "Apple").unwrap();
+    let order = Order {
+        stop_loss: Some(Price::from_f64(288.0)),
+        ..Order::new(Side::Buy, Some(Qty::from_f64(10.0)), "you")
+    };
+    broker.place(account.id, &ways[0], order, from).unwrap();
+    let split = quantika_data::yahoo::Action::Split(4, 1);
+    let end = |date: &str| day(date) + 23 * HOUR;
+    let aapl = || "AAPL".to_owned();
+    let did = [
+        (
+            end("2020-03-02"),
+            Did::Bar(aapl(), bar("2020-03-02", 300.0)),
+        ),
+        (day("2020-03-04") + 14 * HOUR, Did::Action(aapl(), split)),
+        (end("2020-03-04"), Did::Bar(aapl(), bar("2020-03-04", 80.0))),
+    ];
+    broker.advance(&did).unwrap();
+    broker.set_clock(day("2020-03-05")).unwrap();
+    rig.shared.accounts.then = Some(crate::accounts::look(&broker, &[], &mut Default::default()));
+
+    // The bars as they'd come, at the prices since the split.
+    let bars = vec![bar("2020-03-02", 75.0), bar("2020-03-04", 80.0)];
+    let clock = day("2020-03-05");
+    let replay = pane.is_mut::<Replay>().unwrap();
+    replay.asked = Some((clock, 1));
+    let charted = quantika_run::past::Charted {
+        bars,
+        splits: vec![(day("2020-03-04") + 14 * HOUR, 4.0)],
+        tick: Price::from_f64(0.01),
+    };
+    replay.said.lock().unwrap().bars = Some((aapl(), clock, Ok(charted)));
+    assert!(pane.view.tend(&mut rig.shared));
+    let screen = rig.rows(&mut pane, 100, 30).join("\n");
+    for shown in ["2020-03-04", "day 4 of Crash", "Long 40 at 75.00", "72.00"] {
+        assert!(screen.contains(shown), "{shown} isn't in\n{screen}");
+    }
+    assert_eq!(pane.view.title(&rig.shared), "AAPL in the past, Crash");
+    assert_eq!(pane.view.saved(&rig.shared)["past"], true);
+    assert!(pane.view.shows(&saved));
+
+    // It doesn't go back, and shows another market when asked to.
+    assert!(matches!(rig.press(&mut pane, KeyCode::Left), Cmd::None));
+    assert!(matches!(
+        rig.press(&mut pane, KeyCode::Enter),
+        Cmd::AskLine(..)
+    ));
+    // An agent's keys go through the account's yes.
+    rig.shared.from_socket = true;
+    let Cmd::Trade(_, words) = rig.press(&mut pane, KeyCode::Right) else {
+        panic!("it went on by itself");
+    };
+    assert_eq!(
+        words,
+        [["account", "play", &account.number].map(str::to_owned)]
+    );
+}
+
+#[test]
 fn a_replay_of_a_series_has_no_fills_and_one_of_two_symbols_has_each() {
     let mut rig = Rig::new("replay-series");
     // QQQ, the same bars as SPY's.
@@ -2995,6 +3092,34 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
         csv.lines().last().unwrap().ends_with("EUR,9500,100500"),
         "{csv}"
     );
+
+    // Its return next to the index's, by months, and then every account there was.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let screen = rig.rows(&mut pane, 150, 40).join("\n");
+    for text in [
+        "Return +0.46%  S&P 500 +21.00%, 20.54 points behind it",
+        "━ this account  ━ S&P 500",
+        "Made, EUR",
+    ] {
+        assert!(screen.contains(text), "{text} in\n{screen}");
+    }
+    let mut old = {
+        let (held, _) = rig.shared.accounts.current().unwrap();
+        held.record()
+    };
+    old.account.name = "Before".into();
+    old.account.ended = Some(now() - DAY);
+    for (_, day) in &mut old.days {
+        day.equity += day.paid_in;
+    }
+    let seen = rig.shared.accounts.seen.as_mut().unwrap();
+    seen.past = std::sync::Arc::new(vec![old]);
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let screen = rig.rows(&mut pane, 150, 40);
+    let at = |name: &str| screen.iter().position(|line| line.starts_with(name));
+    let (before, main) = (at("Before").unwrap(), at("Main").unwrap());
+    assert!(before < main, "the best first\n{}", screen.join("\n"));
+    assert!(screen[main].contains("open") && screen[main].contains("-20.54"));
 }
 
 #[test]
@@ -3009,7 +3134,7 @@ fn with_no_account_the_pane_opens_one() {
     fs::remove_dir_all(&rig.shared.accounts.dir).unwrap();
     let screen = rig.rows(&mut pane, 100, 10).join("\n");
     assert!(
-        screen.contains("No account yet. Enter opens one"),
+        screen.contains("No account is open. Enter opens one"),
         "{screen}"
     );
     assert_eq!(pane.view.actions()[0].0, "Enter Open an account");

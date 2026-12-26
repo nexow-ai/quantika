@@ -79,6 +79,44 @@ fn a_spec_goes_into_its_fields_and_comes_back_as_the_same_words() {
 }
 
 #[test]
+fn a_live_run_trades_in_an_account_by_its_name_or_its_number_if_that_has_a_space() {
+    let accounts = [("Main", "QK-1111-1111"), ("Main 2", "QK-2222-2222")];
+    let accounts = accounts.map(|(name, number)| (name.to_owned(), number.to_owned()));
+    let made = |mode: &str| {
+        let spec = format!("sma_cross --symbols SPY {mode}");
+        Form::new(Kind::Live, &spec, commands::infos()).trading_in(accounts.to_vec())
+    };
+    let mode = |form: &Form| {
+        let mode = form.fields.iter().find(|field| field.part == Part::Mode);
+        mode.unwrap().value().to_owned()
+    };
+    let spec = |mode: &str| words(&format!("sma_cross --symbols SPY --interval 1m {mode}"));
+    let mut form = made("--account Main");
+    assert_eq!(
+        (mode(&form).as_str(), form.words()),
+        ("Account Main", spec("--account Main"))
+    );
+    let at = form
+        .fields
+        .iter()
+        .position(|field| field.part == Part::Mode)
+        .unwrap();
+    form.fields[at].on_key(key(KeyCode::Right));
+    let second = spec("--account QK-2222-2222");
+    assert_eq!(
+        (mode(&form).as_str(), form.words()),
+        ("Account Main 2", second.clone())
+    );
+    // As it's kept, and once the project's strategies are known.
+    let mut form = made("--account QK-2222-2222");
+    form.learn(commands::infos()[..1].to_vec());
+    assert_eq!(
+        (mode(&form).as_str(), form.words()[3..].to_vec()),
+        ("Account Main 2", second[3..].to_vec())
+    );
+}
+
+#[test]
 fn another_strategy_brings_its_parameters_and_a_changed_one_is_said() {
     let mut form = Form::new(Kind::Backtest, "buy_hold --symbols SPY", commands::infos());
     assert_eq!(form.words(), words("buy_hold --symbols SPY --interval 1d"));
@@ -138,6 +176,32 @@ fn a_mistake_stays_in_the_form_under_its_field() {
         ))
     );
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn an_account_s_mistakes_show_under_their_fields() {
+    let (home, catalog) = catalog("account");
+    for (row, typed, why) in [
+        (0, "", "name"),
+        (2, "0", "0 isn't over 0"),
+        (4, "2020-13-45", "--from is a day in the past"),
+    ] {
+        let mut form = Form::account(Vec::new());
+        let label = form.fields[row].label;
+        form.click(row);
+        retype(&mut form, typed);
+        assert_eq!(form.check(&catalog), None);
+        let shown = screen(&form);
+        let mut under = shown.lines().skip_while(|line| !line.contains(label));
+        let under = under.nth(1).unwrap();
+        assert!(under.contains('✗') && under.contains(why), "{shown}");
+    }
+    let mut form = Form::account(Vec::new());
+    form.click(4);
+    retype(&mut form, "2020-02-14");
+    let words = form.check(&catalog).unwrap().join(" ");
+    assert!(words.ends_with("--from 2020-02-14"), "{words}");
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]

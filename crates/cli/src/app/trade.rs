@@ -2,23 +2,22 @@
 //! they are, and has them do what the user's keys ask and the commands that come from its
 //! terminals.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::Instant;
 
-use quantika_broker::amount_text;
-use quantika_core::time::now;
+use quantika_broker::{Broker, amount_text};
+use quantika_core::time::fmt_date;
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::format_price;
-use quantika_run::{account, prices};
+use quantika_run::{account, past, prices};
 use ratatui::style::Style;
 use ratatui::text::Span;
 use serde_json::{Value, json};
 
 use super::{App, Event};
-use crate::accounts::{self, Held, Seen};
+use crate::accounts::{self, Changed, Held, Seen};
 use crate::alerts;
 use crate::control;
 use crate::form::Form;
@@ -63,11 +62,33 @@ fn asked(tx: &SyncSender<Event>, pid: Option<u32>, what: &str) -> Result<bool, S
 impl App {
     /// Keeps the accounts up with their markets for as long as the app is open.
     pub fn watch_accounts(&mut self) {
-        let (tell, changed) = mpsc::channel();
-        self.shared.accounts.changed = Some(tell);
+        let ((tell, changed), (tell_then, changed_then)) = (mpsc::channel(), mpsc::channel());
+        self.shared.accounts.changed = Changed(vec![tell, tell_then]);
         let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());
+        let (past, tx_then) = (past::folder(&dir), tx.clone());
         thread::spawn(move || {
-            let mut had = HashMap::new();
+            let (mut had, mut broker) = (accounts::Read::default(), None);
+            loop {
+                if broker.is_none() && past.join("accounts.db").exists() {
+                    broker = Broker::open(&past).ok();
+                }
+                if let Some(broker) = &mut broker
+                    && broker.read().is_ok()
+                {
+                    let seen = accounts::look(broker, &[], &mut had);
+                    if tx_then.send(Event::PastAccounts(Box::new(seen))).is_err() {
+                        return;
+                    }
+                }
+                match changed_then.recv_timeout(prices::PACE) {
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    // One look does for all that came meanwhile.
+                    _ => changed_then.try_iter().for_each(drop),
+                }
+            }
+        });
+        thread::spawn(move || {
+            let mut had = accounts::Read::default();
             prices::tend(&dir, &changed, |broker, missing| {
                 let seen = accounts::look(broker, missing, &mut had);
                 tx.send(Event::Accounts(Box::new(seen))).is_ok()
@@ -75,11 +96,19 @@ impl App {
         });
     }
 
-    pub(super) fn on_accounts(&mut self, seen: Seen) {
+    /// Takes how the accounts are, those of now or those in the `past`, and tells what's new.
+    pub(super) fn on_accounts(&mut self, seen: Seen, past: bool) {
         self.needs_draw = true;
-        let had = self.shared.accounts.seen.take();
-        let news = (had.as_ref()).map_or(Vec::new(), |had| accounts::news(had, &seen));
-        self.shared.accounts.seen = Some(seen);
+        let accounts = &mut self.shared.accounts;
+        let kept = match past {
+            true => &mut accounts.then,
+            false => &mut accounts.seen,
+        };
+        let had = kept.replace(seen);
+        let news = match (&had, &kept) {
+            (Some(had), Some(seen)) => accounts::news(had, seen),
+            _ => Vec::new(),
+        };
         if news.is_empty() {
             return;
         }
@@ -90,7 +119,7 @@ impl App {
         if had.is_some_and(|had| had.missing == [prices::CATCHING]) {
             text = format!("While you were away: {text}");
         }
-        if self.shared.accounts.heralds() {
+        if !past && self.shared.accounts.heralds() {
             alerts::notify_as("Quantika", &text);
         }
         self.to_terminal.push('\x07');
@@ -117,7 +146,7 @@ impl App {
                 Ok(text) => json!({"ok": true, "text": text}),
                 Err(why) => control::failed(&why),
             });
-            changed.map(|changed| changed.send(()));
+            changed.tell();
         });
     }
 
@@ -146,7 +175,7 @@ impl App {
                     break;
                 }
             }
-            changed.map(|changed| changed.send(()));
+            changed.tell();
             let said = said.map(|said| if done.is_empty() { said } else { done });
             let _ = tx.send(Event::Traded(said));
         });
@@ -170,8 +199,7 @@ impl App {
 
     /// Asks for the account to open, in a form that's all filled in.
     pub(super) fn open_account(&mut self) {
-        let seen = self.shared.accounts.seen.iter();
-        let held = seen.flat_map(|seen| &seen.held);
+        let held = self.shared.accounts.open();
         let taken = held.map(|one| one.name().to_owned()).collect();
         self.modal = Some(Modal::Form(Box::new(Form::account(taken))));
     }
@@ -179,12 +207,27 @@ impl App {
     /// Opens the account that the form's `words` are, and shows it.
     pub(super) fn opened_account(&mut self, words: Words) {
         let name = words[2].clone();
+        let past = words.iter().any(|word| word == "--from");
         self.send(format!("Opened {name}"), vec![words]);
         // One an agent asks for waits for a yes that may not come.
         if !self.shared.from_socket {
             self.pick_account(&name);
         }
-        self.show(json!({"pane": "account"}), true);
+        match past {
+            true => self.show_past(),
+            false => drop(self.show(json!({"pane": "account"}), true)),
+        }
+    }
+
+    /// Shows the replay of the past that its account trades, on the market selected in the focused
+    /// pane if there's none yet.
+    fn show_past(&mut self) {
+        let market = self.pane().view.market(&self.shared);
+        let market = market.unwrap_or_else(|| "SPY".to_owned());
+        self.show(
+            json!({"pane": "replay", "past": true, "symbol": market}),
+            true,
+        );
     }
 
     /// Has the app show the account called `name` from now on.
@@ -201,13 +244,15 @@ impl App {
     /// The Accounts popover's rows.
     pub(super) fn account_rows(&self) -> Vec<String> {
         let accounts = &self.shared.accounts;
-        let mut rows: Vec<String> = (accounts.seen.iter().flat_map(|seen| &seen.held))
+        let mut rows: Vec<String> = (accounts.open())
             .map(|one| {
                 let worth = amount_text(one.stands.equity, one.currency());
+                let clock = one.dealer.account.clock;
                 format!(
-                    "{}  {:<14} {worth:>20}",
+                    "{}  {:<14} {worth:>20}{}",
                     one.dealer.account.number,
-                    one.name()
+                    one.name(),
+                    clock.map_or(String::new(), |clock| format!("  in {}", fmt_date(clock)))
                 )
             })
             .collect();
@@ -244,11 +289,15 @@ impl App {
                 None => self.run(Cmd::Account(env)),
             };
         }
-        let seen = self.shared.accounts.seen.iter();
-        let mut held = seen.flat_map(|seen| &seen.held);
-        let picked = held.find(|one| item.starts_with(&one.dealer.account.number));
-        if let Some(name) = picked.map(|one| one.name().to_owned()) {
-            return self.pick_account(&name);
+        let picked =
+            (self.shared.accounts.open()).find(|one| item.starts_with(&one.dealer.account.number));
+        let picked = picked.map(|one| (one.name().to_owned(), one.dealer.account.clock));
+        if let Some((name, clock)) = picked {
+            self.pick_account(&name);
+            if clock.is_some() {
+                self.show_past();
+            }
+            return;
         }
         let Some((held, _)) = self.shared.accounts.current() else {
             return;
@@ -305,14 +354,19 @@ impl App {
 fn strips(held: &Held) -> Vec<Vec<Span<'static>>> {
     let (stands, currency) = (&held.stands, held.currency());
     let muted = Style::new().fg(theme::MUTED);
-    let (_, part) = account::today(&held.days, stands, now());
+    let (_, part) = account::today(&held.days, stands, held.now());
     let (arrow, style) = match part {
         _ if part < 0.0 => ("▼", Style::new().fg(theme::FALL)),
         _ if part > 0.0 => ("▲", Style::new().fg(theme::RISE)),
         _ => ("", muted),
     };
     let whole = format_price(stands.equity.to_f64(), 0);
-    let name = Span::styled(format!(" {}", held.name()), muted);
+    let clock = held.dealer.account.clock;
+    let name = match clock {
+        Some(clock) => format!(" {} in {}", held.name(), fmt_date(clock)),
+        None => format!(" {}", held.name()),
+    };
+    let name = Span::styled(name, muted);
     let worth = Span::raw(format!(" {}", amount_text(stands.equity, currency)));
     let round = Span::raw(format!(" {whole} {currency}"));
     let day = Span::styled(format!(" {arrow}{:.2}%", part.abs()), style);

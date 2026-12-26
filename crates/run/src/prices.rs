@@ -10,17 +10,18 @@ use quantika_broker::{
     Broker, CURRENCIES, Event, Kind, Look, Mark, Product, coin_option, offered, option, outcome,
     perpetual,
 };
-use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, fmt_ts, now};
 use quantika_core::{AssetClass, Bar, Interval, Price, Ts};
 use quantika_data::binance::{self, Market as Binance};
 use quantika_data::odds::{self, Question};
 use quantika_data::options::Terms;
-use quantika_data::yahoo::{self, Snapshot};
+use quantika_data::yahoo::{self, Action, Snapshot};
 use quantika_data::{binance_options, deribit, dex, economy, hyperliquid, perps, shared_home};
 use rayon::prelude::*;
 
 use crate::account::rates_of;
 use crate::commands::{history, split_symbol, traded};
+use crate::past;
 use crate::world::weekday;
 
 /// How often a market is looked at while it trades.
@@ -65,16 +66,29 @@ pub struct Market {
 }
 
 /// The market `given` names, or `had` with its price asked for again, with the prices to trade it
-/// at: its own, and what each of `currencies` is worth and the one it's paid in.
+/// at: its own, and what each of `currencies` is worth and the one it's paid in. All as they were
+/// by `clock`, if that's given.
 pub fn quoted(
     given: &str,
     had: Option<&Market>,
     currencies: &[&str],
+    clock: Option<Ts>,
 ) -> Result<(Market, Vec<(String, Look)>), String> {
     let mut found = had.map_or_else(|| market(given), |had| Ok(had.clone()))?;
+    if let Some(clock) = clock {
+        found = found.then(clock)?;
+    }
     let product = found.ways[0].clone();
     let mut asked = rates_of(&[currencies, &[product.pays_in()]].concat());
     asked.retain(|symbol| *symbol != product.symbol);
+    if let Some(clock) = clock {
+        let mut seen = vec![(product.symbol.clone(), found.look)];
+        for symbol in asked {
+            let look = past::look(&symbol, clock)?;
+            seen.push((symbol, look));
+        }
+        return Ok((found, seen));
+    }
     asked.extend(product.underlying.clone());
     asked.extend(had.map(|_| product.symbol.clone()));
     let mut seen = looks(&asked)
@@ -96,6 +110,24 @@ pub fn quoted(
 }
 
 impl Market {
+    /// It as it was by `clock`, and what it was at then.
+    pub fn then(self, clock: Ts) -> Result<Market, String> {
+        let ways = past::ways(self.ways)?;
+        let look = past::look(&ways[0].symbol, clock)?;
+        // The last price of the day before its last bar's.
+        let bars = past::chart(&ways[0].symbol, clock, 60)?.bars;
+        let day = |bar: &Bar| bar.ts.div_euclid(DAY);
+        let today = bars.last().map(day);
+        let before = bars.iter().rev().find(|bar| Some(day(bar)) < today);
+        Ok(Market {
+            look,
+            close: before.map(|bar| bar.close),
+            session: None,
+            ways,
+            ..self
+        })
+    }
+
     /// When it closes, if it's open, or opens next: at the time it last did, on the next day that
     /// isn't its weekend. Its holidays aren't known.
     pub fn turns(&self, now: Ts) -> Option<Ts> {
@@ -306,7 +338,7 @@ fn pips(price: f64) -> usize {
 }
 
 /// `price` as `symbol` trades: Yahoo works a currency's out to more.
-fn tick(symbol: &str, price: Price) -> Price {
+pub(crate) fn tick(symbol: &str, price: Price) -> Price {
     match symbol.ends_with("=X") {
         true => price.round_to(Price(10_i64.pow(9 - pips(price.to_f64()).min(9) as u32))),
         false => price,
@@ -356,7 +388,7 @@ fn look(found: &Snapshot) -> Look {
 }
 
 /// `ask`s about each of `items`, four at a time: the answers, in their order.
-fn each<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+pub(crate) fn each<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
     if items.len() < 2 {
         return items.iter().map(ask).collect();
     }
@@ -450,9 +482,31 @@ fn price_then(symbol: &str, at: Ts) -> Result<Option<Price>, String> {
     Ok(bars.iter().rev().find(by).map(|bar| bar.close))
 }
 
+/// `bars` of the market `symbol`, each news a `span` after it began, and its dividends and splits.
+pub(crate) fn events(
+    symbol: &str,
+    span: Ts,
+    bars: Vec<Bar>,
+    actions: Vec<(Ts, Action)>,
+) -> Vec<(Ts, Event)> {
+    let price = |price| tick(symbol, price);
+    let bars = (bars.into_iter())
+        .map(|bar| Bar {
+            open: price(bar.open),
+            high: price(bar.high),
+            low: price(bar.low),
+            close: price(bar.close),
+            ..bar
+        })
+        .map(|bar| (bar.ts + span, Event::Bar(symbol.to_owned(), bar)));
+    let actions =
+        (actions.into_iter()).map(|(ts, action)| (ts, Event::Action(symbol.to_owned(), action)));
+    bars.chain(actions).collect()
+}
+
 /// What the market `symbol` did since `mark`, of what's known by `to`: the shortest bars that are
 /// kept from that long ago, with the dividends and splits of a share and the funding of a perpetual.
-fn past(
+fn since(
     symbol: &str,
     mark: &Mark,
     (share, perpetual): (bool, bool),
@@ -471,20 +525,11 @@ fn past(
         true => funding(symbol, mark.look.at - LAST_FUNDED)?,
         false => Vec::new(),
     };
-    let price = |price| tick(symbol, price);
-    let bars = (history.bars.into_iter())
-        .map(|bar| Bar {
-            open: price(bar.open),
-            high: price(bar.high),
-            low: price(bar.low),
-            close: price(bar.close),
-            ..bar
-        })
-        .map(|bar| (bar.ts + span, Event::Bar(symbol.to_owned(), bar)))
-        .filter(|(end, _)| *end <= to - mark.look.delay);
-    let actions =
-        (actions.into_iter()).map(|(ts, action)| (ts, Event::Action(symbol.to_owned(), action)));
-    Ok(bars.chain(actions).chain(funding).collect())
+    let mut bars = history.bars;
+    bars.retain(|bar| bar.ts + span <= to - mark.look.delay);
+    let mut events = events(symbol, span, bars, actions);
+    events.extend(funding);
+    Ok(events)
 }
 
 /// `events` as they came: at one moment, a bar that ends before the dividend or the split of a
@@ -587,6 +632,9 @@ impl Desk {
     pub fn refresh(&mut self, also: &[String]) -> Result<Vec<String>, String> {
         self.broker.read().map_err(text)?;
         let mut said = Vec::new();
+        if let Some(clock) = self.broker.world().clock {
+            return self.refresh_past(clock, also);
+        }
         self.roll(&mut said)?;
         let behind = self.catch_up(&mut said)?;
 
@@ -626,6 +674,78 @@ impl Desk {
         self.open_sessions(&mut seen, &mut said)?;
         self.broker.look(&seen, now()).map_err(text)?;
         Ok(said)
+    }
+
+    /// The time it is for the accounts: now, or when that is for those in the past.
+    pub fn now(&self) -> Ts {
+        self.broker.world().now()
+    }
+
+    /// [`Desk::refresh`] of accounts in the past, where it's `clock`: only what nobody looked at
+    /// is looked at, as the rest is as it was until they [`Desk::play`] on.
+    fn refresh_past(&mut self, clock: Ts, also: &[String]) -> Result<Vec<String>, String> {
+        let watched = self.broker.watched();
+        let new = |symbol: &&String| match watched.contains(symbol) {
+            true => self.mark(symbol).is_none(),
+            false => true,
+        };
+        let mut asked: Vec<String> = watched.iter().chain(also).filter(new).cloned().collect();
+        asked.dedup();
+        let (mut seen, mut said) = (Vec::new(), Vec::new());
+        for (symbol, look) in asked.iter().zip(each(&asked, |one| past::look(one, clock))) {
+            match look {
+                Ok(look) => seen.push((symbol.clone(), look)),
+                Err(why) => said.push(why),
+            }
+        }
+        if !seen.is_empty() {
+            self.broker.look(&seen, clock).map_err(text)?;
+        }
+        Ok(said)
+    }
+
+    /// Goes on to `to`, for accounts in the past: with all their markets did until then, the
+    /// interest of each night at the rates of its day, and nothing from after it.
+    pub fn play(&mut self, to: Ts) -> Result<(), String> {
+        self.broker.read().map_err(text)?;
+        let clock = self.broker.world().clock;
+        let clock = clock.ok_or("only an account in the past can go on")?;
+        let to = to.min(now());
+        if to <= clock {
+            return Err(format!("it's {} there already", fmt_ts(clock)));
+        }
+        let mut events: Vec<(Ts, Event)> = (self.broker.nights(to).into_iter())
+            .map(|night| (night, Event::Night))
+            .collect();
+        let watched = self.broker.watched();
+        let since = |symbol: String| {
+            let last = self.mark(&symbol).map_or(clock, |mark| mark.look.at);
+            (symbol, last)
+        };
+        let watched: Vec<(String, Ts)> = watched.into_iter().map(since).collect();
+        for did in each(&watched, |(symbol, last)| past::did(symbol, *last, to)) {
+            events.extend(did?);
+        }
+        in_order(&mut events);
+        let products = self.broker.in_use();
+        let mut currencies: BTreeSet<String> = (products)
+            .flat_map(|one| [Some(one.pays_in()), one.base()])
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        for dealer in self.broker.dealers() {
+            currencies.insert(dealer.account.currency.clone());
+            currencies.extend(dealer.book.currencies().map(str::to_owned));
+        }
+        for until_night in events.chunk_by(|(_, one), _| !matches!(one, Event::Night)) {
+            if let Some((night, Event::Night)) = until_night.last() {
+                let rate = |one: &String| Ok((one.clone(), past::rate(one, *night)?));
+                let rates = currencies.iter().map(rate);
+                self.broker.set_rates(rates.collect::<Result<_, String>>()?);
+            }
+            self.broker.advance(until_night).map_err(text)?;
+        }
+        self.broker.set_clock(to).map_err(text)
     }
 
     /// The options on coins and the questions, held or ordered, that are over by `now`, with what
@@ -768,7 +888,7 @@ impl Desk {
             unseen.partition(|(symbol, ..)| self.waits(symbol, now));
         let mut behind: Vec<String> = waiting.into_iter().map(|(symbol, ..)| symbol).collect();
         let pasts = each(&unseen, |(symbol, mark, pays)| {
-            past(symbol, mark, *pays, now)
+            since(symbol, mark, *pays, now)
         });
         let mut events = Vec::new();
         for ((symbol, ..), past) in unseen.iter().zip(pasts) {
@@ -875,7 +995,6 @@ pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[
 mod tests {
     use quantika_core::Qty;
     use quantika_core::time::{fmt_rfc3339, parse_rfc3339};
-    use quantika_data::yahoo::Action;
 
     use super::*;
 

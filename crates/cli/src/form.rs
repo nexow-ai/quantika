@@ -47,8 +47,8 @@ pub enum Part {
     Switch(&'static str),
     /// `name=value`, unless it's the default.
     Param(&'static str, f64),
-    /// A live run's `--paper` or `--mainnet`, or neither, for the venue's test account: a
-    /// testnet, or a paper or practice account.
+    /// A live run's `--paper`, `--mainnet` or `--account NAME`, or none, for the venue's test
+    /// account: a testnet, or a paper or practice account.
     Mode,
     /// Any other words, as typed.
     Rest,
@@ -61,7 +61,7 @@ pub struct Field {
     pub part: Part,
     pub input: LineInput,
     /// What a choice can be, which ←/→ go through. Empty for text.
-    pub choices: Vec<&'static str>,
+    pub choices: Vec<String>,
     /// Shown while it's empty: an example, or what empty means.
     pub hint: &'static str,
     /// Folded under More options.
@@ -83,7 +83,7 @@ impl Field {
     pub fn choice(label: &'static str, part: Part, choices: Vec<&'static str>) -> Field {
         Field {
             input: LineInput::new(choices[0]),
-            choices,
+            choices: choices.into_iter().map(str::to_owned).collect(),
             ..Field::text(label, part, "")
         }
     }
@@ -119,8 +119,13 @@ impl Field {
             _ => None,
         };
         if let Some(at) = at {
-            self.set(self.choices[at]);
+            self.input = LineInput::new(&self.choices[at]);
         }
+    }
+
+    /// Whether it can be `value`: any text, or one of its choices.
+    pub fn can_be(&self, value: &str) -> bool {
+        self.choices.is_empty() || self.choices.iter().any(|one| one == value)
     }
 
     /// Draws its value on `area`, or its hint while it's empty.
@@ -146,6 +151,9 @@ impl Field {
     }
 }
 
+/// What a live run's mode in an account of virtual money starts with, before its name.
+const ACCOUNT: &str = "Account ";
+
 /// A row of the form: a field, or the one that folds and unfolds the rest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
@@ -167,6 +175,8 @@ pub struct Form {
     strategies: Vec<Info>,
     /// The names of the accounts there are, which a new one can't have.
     taken: Vec<String>,
+    /// The names and the numbers of those a live run can trade in.
+    accounts: Vec<(String, String)>,
     fields: Vec<Field>,
     /// The row with the focus, an index into `rows()`.
     focus: usize,
@@ -244,6 +254,7 @@ impl Form {
             kind,
             strategies,
             taken: Vec::new(),
+            accounts: Vec::new(),
             fields,
             focus: 0,
             more: false,
@@ -259,6 +270,20 @@ impl Form {
         form
     }
 
+    /// It with `accounts`, their names and numbers, for a live run to trade in.
+    pub fn trading_in(mut self, accounts: Vec<(String, String)>) -> Form {
+        if let Some(mode) = self.fields.iter_mut().find(|one| one.part == Part::Mode) {
+            let named = |name: &String| format!("{ACCOUNT}{name}");
+            let given = mode.value().strip_prefix(ACCOUNT).map(str::to_owned);
+            if let Some((name, _)) = accounts.iter().find(|(_, one)| Some(one) == given.as_ref()) {
+                mode.set(&named(name));
+            }
+            mode.choices
+                .extend(accounts.iter().map(|(name, _)| named(name)));
+        }
+        Form { accounts, ..self }
+    }
+
     /// The form for a new account, all filled in: in the currency of where this computer is set to,
     /// and by a name that isn't one of those `taken`.
     pub fn account(taken: Vec<String>) -> Form {
@@ -270,7 +295,16 @@ impl Form {
             Field::text("Name", Part::Name, "what to call it"),
             Field::choice("Currency", Part::Option("--currency"), CURRENCIES.to_vec()),
             Field::text("Starting cash", Part::Option("--cash"), "100000"),
-            Field::choice("Kind", Part::Option("--kind"), vec!["margin", "cash"]),
+            Field::choice(
+                "Kind",
+                Part::Option("--kind"),
+                vec!["margin", "cash", "challenge"],
+            ),
+            Field::text(
+                "Starts",
+                Part::Option("--from"),
+                "now, or 2020-02-03 to trade the past",
+            ),
         ];
         fields[0].set(&name.unwrap_or_default());
         fields[1].set(home);
@@ -279,6 +313,7 @@ impl Form {
             kind: Kind::Account,
             strategies: Vec::new(),
             taken,
+            accounts: Vec::new(),
             fields,
             focus: 0,
             more: false,
@@ -296,7 +331,8 @@ impl Form {
             Some(Row::Field(at)) => Some(form.fields[*at].part),
             _ => None,
         };
-        let mut form = Form::new(self.kind, &self.words().join(" "), strategies);
+        let form = Form::new(self.kind, &self.words().join(" "), strategies);
+        let mut form = form.trading_in(self.accounts.clone());
         // A sweep's as typed, for one value to stay one.
         let same = self.fields[0].value() == form.fields[0].value();
         for field in self.fields.iter().filter(|_| same) {
@@ -338,7 +374,7 @@ impl Form {
                     let value = words.next().unwrap_or_default();
                     let field = &mut self.fields[at];
                     // A choice keeps one it knows.
-                    if field.choices.is_empty() || field.choices.contains(&value) {
+                    if field.can_be(value) {
                         field.set(value);
                     }
                 }
@@ -346,6 +382,10 @@ impl Form {
                 Some((at, _)) => self.fields[at].set(word.split_once('=').unwrap_or_default().1),
                 None if word == "--paper" => self.set(Part::Mode, "Simulator"),
                 None if word == "--mainnet" => self.set(Part::Mode, "Mainnet"),
+                None if word == "--account" => {
+                    let name = words.next().unwrap_or_default();
+                    self.set(Part::Mode, &format!("{ACCOUNT}{name}"));
+                }
                 None => {
                     rest.push(word);
                     // An option the form has no field for, and its value.
@@ -462,6 +502,16 @@ impl Form {
                 }
                 Part::Mode if value == "Simulator" => words.push("--paper".to_owned()),
                 Part::Mode if value == "Mainnet" => words.push("--mainnet".to_owned()),
+                Part::Mode if value.starts_with(ACCOUNT) => {
+                    let name = &value[ACCOUNT.len()..];
+                    // Words are told apart by the spaces between them, and a number has none.
+                    let known = self.accounts.iter().find(|(one, _)| one == name);
+                    let known = known
+                        .filter(|_| name.contains(' '))
+                        .map(|(_, number)| number);
+                    let name = known.map_or(name, String::as_str);
+                    words.extend(["--account".to_owned(), name.to_owned()]);
+                }
                 Part::Rest => words.extend(value.split_whitespace().map(str::to_owned)),
                 _ => {}
             }
@@ -486,8 +536,9 @@ impl Form {
             Kind::Sweep => commands::sweep_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::MonteCarlo => commands::mc_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::Live => commands::live_spec(&words).map(drop),
-            Kind::Account => account::opening(&words[2..]).and_then(|(name, ..)| {
-                match self.taken.iter().any(|one| one.eq_ignore_ascii_case(&name)) {
+            Kind::Account => account::opening(&words[2..]).and_then(|asked| {
+                let name = &asked.name;
+                match self.taken.iter().any(|one| one.eq_ignore_ascii_case(name)) {
                     true => Err(format!("there's an account called {name} already")),
                     false => Ok(()),
                 }
@@ -500,6 +551,7 @@ impl Form {
         let named = match self.kind {
             // Its choices can't be wrong, and a wrong name says so.
             Kind::Account if err.contains("name") || err.contains("called") => part(Part::Name),
+            Kind::Account if err.contains("--from") => part(Part::Option("--from")),
             Kind::Account => part(Part::Option("--cash")),
             _ if err.contains(" bars of ") => part(Part::Option("--symbols")),
             _ => (self.fields.iter())
@@ -691,7 +743,8 @@ pub fn draw(frame: &mut Frame, form: &Form) -> (Rect, TabHits) {
         if field.part == Part::Option("--kind") {
             let about = match field.value() {
                 "margin" => "Borrows to buy more, sells short and trades CFDs and currencies",
-                _ => "Pays in full for what it buys, and never owes",
+                "cash" => "Pays in full for what it buys, and never owes",
+                _ => "Win by making 10%. Losing 5% in a day, or 10% in all, ends it",
             };
             under(about.to_owned(), muted);
         }

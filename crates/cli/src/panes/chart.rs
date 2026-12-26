@@ -446,7 +446,7 @@ fn rows(pixels: u32) -> f64 {
 }
 
 /// The price `value` on its row of what [`draw_prices`] draws, in black on its color.
-fn draw_price(
+pub(super) fn draw_price(
     frame: &mut Frame,
     (picture, axis): (Rect, u16),
     ((low, high), pixels): ((f64, f64), u32),

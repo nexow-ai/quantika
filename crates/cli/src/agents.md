@@ -71,12 +71,18 @@ accounting: `quantika-cli account` shows one, `account list` all, `buy SYMBOL HO
 futures (`ES=F`) and US options (`AAPL 345C 2027-02-19`) in whole contracts too, and
 perpetuals (`binance-usdm:BTCUSDT`, `hyperliquid:BTC`, `deribit:ETH-PERPETUAL`), options on
 coins (`deribit:BTC-26MAR27-50000-C`) and prediction markets (`odds:TICKER`),
-`orders` lists what waits, `close SYMBOL` closes. Each takes `--json` and `--account NAME`, and
+`orders` lists what waits, `close SYMBOL` closes. An account opened with `--from 2020-02-14`
+trades the past, and `account play NAME 1w` moves its clock on. Each takes `--json` and `--account NAME`, and
 `quantika-cli buy --help` has the rest. `app open account` shows it, and `app open ticket
 '{"symbol":"AAPL","side":"buy","size":"risk 1%","sl":"3%","tp":"2R"}'` fills in an order for the
 user to look at and send. Commands and agents may trade an account only once the user has typed
 yes for it, a question the command asks itself: if it's refused, tell the user, and never try to
 get around it. The accounts' file can't be written from here: only the commands change it.
+
+`quantika-cli live NAME --symbols AAPL --interval 1h --account Main` has a strategy trade in one, on
+any market. It writes the account itself, which a sandbox doesn't allow: keep its words as a bot,
+`bots/NAME.json` with `{"spec": "sma_cross --symbols AAPL --interval 1h --account Main"}`, and tell
+the user to start it with `b` in the Live pane.
 
 ## Widgets
 

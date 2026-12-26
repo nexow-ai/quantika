@@ -476,7 +476,8 @@ fn a_folder_never_opened_shows_the_trade_desk() {
     }
     tui.sees("SP500").sees("6,912.40");
     // With no account yet, both of its panes say how to open one, and it's two Enters away.
-    tui.sees("No account yet").sees("Enter opens an account");
+    tui.sees("No account is open")
+        .sees("Enter opens an account");
     tui.send(&alt('d')).sees("Dashboards: Trade is shown");
 }
 

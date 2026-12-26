@@ -2,14 +2,14 @@
 //! trade every market, for people and agents, on the command line and in the app.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, thread};
 
 use quantika_broker::{
-    Account, AccountKind, Broker, CURRENCIES, Day, Dealer, Entry, Kind, Ledger, Look, Mark, Marks,
-    Order, Product, Standing, Status, What, World, amount_text, opening_cash, price_text, qty_text,
-    rate_symbol,
+    Account, AccountKind, Broker, CURRENCIES, Challenge, Day, Dealer, Entry, Kind, Ledger, Look,
+    Mark, Marks, Order, Product, Standing, Status, Store, Verdict, What, World, amount_text,
+    opening_cash, price_text, qty_text, rate_symbol,
 };
 use quantika_core::time::{DAY, HOUR, fmt_date, fmt_rfc3339, fmt_ts, now, parse_date};
 use quantika_core::{Money, Price, Qty, Side, Ts};
@@ -17,16 +17,29 @@ use quantika_data::options::Terms as Contract;
 use quantika_data::{geo, yahoo};
 use serde_json::{Value, json};
 
+use crate::commands::{later, span};
 use crate::json_or_text;
+use crate::past;
+use crate::performance::{Performance, Record, index_bars, level, performance};
 use crate::prices::{Desk, Market, known_as, market};
 use crate::world::{options, weekday};
 
 pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
          What an account of virtual money has: its value, cash, margin, positions and orders.
          All the markets trade in one, with no commission, and the accounting is a broker's.
-    open NAME [--currency EUR] [--cash 100000] [--kind margin|cash]
-         A cash account pays for what it buys in full; a margin one borrows and sells short.
+    open NAME [--currency EUR] [--cash 100000] [--kind margin|cash|challenge]
+         A cash account pays for what it buys in full; a margin one borrows and sells short. A
+         challenge is a margin one that's won by making 10%, with nothing left open, and lost by
+         losing 5% in a day or 10% in all.
+    open NAME --from YYYY-MM-DD
+         An account in the past, one at a time: it's that day for it, nothing says what came
+         after, and an order fills at the next price. Shares, funds, indices, currencies and coins.
+    play [NAME] [1d|2w|3m|1y|YYYY-MM-DD]
+         Goes on that long there, a day if it isn't said, and says what happened.
     list | statement [NAME] [--from YYYY-MM-DD] [--to YYYY-MM-DD]
+    performance [NAME]          its return each month next to the S&P 500's, its deepest fall and
+                                the positions it closed. Paying in or taking out isn't a return.
+    records                     the same of every account there was, the best first
     deposit AMOUNT | withdraw AMOUNT | convert AMOUNT FROM TO [--account NAME]
     reset NAME | end NAME       ends it, its statement kept; reset opens another like it
     agents on|off [NAME]        lets commands and agents trade it, or no longer: the user types
@@ -56,8 +69,43 @@ pub const CLOSE_USAGE: &str = "close SYMBOL|--all [SYMBOL] [--as KIND] [--accoun
 /// that they can't be asked now, for another question that's open, and an error that they said no.
 pub type Ask<'a> = &'a dyn Fn(&str) -> Result<bool, String>;
 
+/// Where there's nothing to list.
+const NONE: &str = "No account yet: quantika-cli account open Main";
+
 fn text<E: ToString>(err: E) -> String {
     err.to_string()
+}
+
+/// Which of `dir` and `past` has the account that `words` name, or if they name none, one that's
+/// open: those of now come first, and of either those that are open.
+fn place(dir: &Path, past: &Path, command: &str, words: &[String]) -> Result<PathBuf, String> {
+    if !past.join("accounts.db").exists() {
+        return Ok(dir.to_owned());
+    }
+    let accounts = |dir: &Path| {
+        let store = Store::open(dir).and_then(|store| store.accounts());
+        store.map_err(|err| format!("{}: {err}", dir.display()))
+    };
+    let (now, then) = (accounts(dir)?, accounts(past)?);
+    let is =
+        |one: &Account, word: &String| one.name.eq_ignore_ascii_case(word) || one.number == *word;
+    let named: Vec<&String> = match command {
+        "account" => {
+            let all = [&now[..], &then[..]].concat();
+            let of = |word: &&String| all.iter().any(|one| is(one, word));
+            words.iter().filter(of).collect()
+        }
+        _ => {
+            let after = words.windows(2).filter(|two| two[0] == "--account");
+            after.map(|two| &two[1]).collect()
+        }
+    };
+    let has = |all: &[Account], open: bool| {
+        let mut all = all.iter().filter(|one| !open || one.ended.is_none());
+        all.any(|one| named.is_empty() || named.iter().any(|word| is(one, word)))
+    };
+    let its_past = !has(&now, true) && (has(&then, true) || !has(&now, false) && has(&then, false));
+    Ok(if its_past { past } else { dir }.to_owned())
 }
 
 /// Runs `command` on the accounts in `dir` for `who`, and returns what it says. One that changes
@@ -73,17 +121,42 @@ pub fn run(
     let (as_json, mut words) = json_or_text(args);
     let all = words.iter().any(|word| word == "--all");
     words.retain(|word| word != "--all");
-    let mut desk = Client {
-        desk: Desk::open(dir)?,
-        // A command says who runs it, and may say what isn't so.
-        who: match who {
-            "you" | "broker" if ask.is_some() => "command",
-            who => who,
-        },
-        ask,
-        as_json,
-        all,
+    let (root, past) = (dir, past::folder(dir));
+    let at = |dir: &Path| -> Result<Client, String> {
+        Ok(Client {
+            desk: Desk::open(dir)?,
+            others: if dir == past { root } else { &past }.to_owned(),
+            // A command says who runs it, and may say what isn't so.
+            who: match who {
+                "you" | "broker" if ask.is_some() => "command",
+                who => who,
+            },
+            ask,
+            as_json,
+            all,
+        })
     };
+    if let ("account", Some("list" | "records")) = (command, words.first().map(String::as_str)) {
+        let now = at(dir)?.account(&words)?;
+        if !past.join("accounts.db").exists() {
+            return Ok(now);
+        }
+        let then = at(&past)?.account(&words)?;
+        return Ok(match as_json {
+            true => {
+                let rows = |said: &str| serde_json::from_str::<Vec<Value>>(said).map_err(text);
+                Value::from([rows(&now)?, rows(&then)?].concat()).to_string()
+            }
+            false if now == NONE => format!("In the past:\n{then}"),
+            false => format!("{now}\n\nIn the past:\n{then}"),
+        });
+    }
+    let dir = match command == "account" && words.first().is_some_and(|word| word == "open") {
+        true if words.iter().any(|word| word == "--from") => past.clone(),
+        true => dir.to_owned(),
+        false => place(dir, &past, command, &words)?,
+    };
+    let mut desk = at(&dir)?;
     match command {
         "account" => desk.account(&words),
         "buy" => desk.order(Side::Buy, &words),
@@ -97,6 +170,8 @@ pub fn run(
 /// Whoever is at the desk.
 struct Client<'a> {
     desk: Desk,
+    /// Where the accounts are that aren't at this desk: those of now, or in the past.
+    others: PathBuf,
     who: &'a str,
     ask: Option<Ask<'a>>,
     as_json: bool,
@@ -191,9 +266,8 @@ impl Client<'_> {
                 let account = self.entitled(name)?;
                 self.desk.refresh(&[])?;
                 let amount = if verb == "deposit" { amount } else { -amount };
-                self.broker()
-                    .deposit(account, amount, now())
-                    .map_err(text)?;
+                let at = self.desk.now();
+                self.broker().deposit(account, amount, at).map_err(text)?;
                 self.show(account, Vec::new())
             }
             "convert" => {
@@ -205,15 +279,19 @@ impl Client<'_> {
                 let (from, to) = (from.to_uppercase(), to.to_uppercase());
                 let account = self.entitled(name)?;
                 self.desk.refresh(&rates_of(&[&from, &to]))?;
+                let at = self.desk.now();
                 let taken =
-                    (self.broker().convert(account, (&from, &to), amount, now())).map_err(text)?;
+                    (self.broker().convert(account, (&from, &to), amount, at)).map_err(text)?;
                 let (given, taken) = (amount_text(amount, &from), amount_text(taken, &to));
                 match self.as_json {
                     true => self.show(account, Vec::new()),
                     false => Ok(format!("Converted {given} to {taken}")),
                 }
             }
+            "play" => self.play(rest),
             "statement" => self.statement(rest),
+            "performance" => self.performance(rest),
+            "records" => self.records(),
             "reset" | "end" => {
                 let [name] = rest else {
                     return Err(format!("{verb} which account? account {verb} Main"));
@@ -256,23 +334,89 @@ impl Client<'_> {
     }
 
     fn open(&mut self, words: &[String]) -> Result<String, String> {
-        let (name, currency, cash, kind) = &opening(words)?;
-        let (cash, kind) = (*cash, *kind);
+        let Opening {
+            name,
+            currency,
+            cash,
+            kind,
+            from,
+        } = &opening(words)?;
         // Checked first: a yes to an account that can't be opened is a wasted one.
         let store = self.desk.broker.store();
-        store.can_open(name, currency, cash).map_err(text)?;
+        store.can_open(name, currency, *cash).map_err(text)?;
+        if self.others.join("accounts.db").exists() {
+            // A name is of one of all of them.
+            let others = Store::open(&self.others);
+            (others.and_then(|others| others.can_open(name, currency, *cash))).map_err(text)?;
+        }
+        if let Some(from) = *from {
+            // What its currency was worth then, or nothing can be counted in it.
+            for symbol in rates_of(&[currency]) {
+                past::look(&symbol, from)?;
+            }
+        }
+        let when = from.map_or(String::new(), |from| {
+            format!(", from {} on", fmt_date(from))
+        });
         self.yes(&format!(
-            "open {name}, an account of virtual money that commands and agents may trade"
+            "open {name}, an account of virtual money that commands and agents may trade{when}"
         ))?;
-        let account = (self
-            .broker()
-            .open_account(name, currency, kind, cash, now()))
-        .map_err(text)?
-        .id;
+        let broker = self.broker();
+        let account = match *from {
+            Some(from) => broker.open_past(name, currency, *kind, *cash, from),
+            None => broker.open_account(name, currency, *kind, *cash, now()),
+        };
+        let account = account.map_err(text)?.id;
         let asked = self.ask.is_some();
         self.broker().let_agents(account, asked).map_err(text)?;
         let missing = self.desk.refresh(&[])?;
         self.show(account, missing)
+    }
+
+    /// Goes on in the past, and says what happened meanwhile.
+    fn play(&mut self, words: &[String]) -> Result<String, String> {
+        let clock = self.desk.now();
+        let until = |word: &String| {
+            let span = span(word).map(|span| later(clock, span));
+            span.ok().or_else(|| parse_date(word))
+        };
+        let (to, name) = match words {
+            [] => (None, None),
+            [one] => (until(one), Some(one).filter(|one| until(one).is_none())),
+            [name, long] => (until(long), Some(name)),
+            _ => return Err("play how long? account play Main 2w".into()),
+        };
+        if let ([_, long], None) = (words, to) {
+            return Err(format!("play {long}? 5d, 2w, 3m, 1y or a day: 2020-03-16"));
+        }
+        let account = self.entitled(name.map(String::as_str))?;
+        let store = |desk: &Desk| {
+            let entries = desk.broker.store().entries(account, 0);
+            entries.map_err(text)
+        };
+        let last = store(&self.desk)?.last().map_or(0, |(id, _)| *id);
+        self.desk.refresh(&[])?;
+        self.desk.play(to.unwrap_or(clock + DAY))?;
+        // Each night's interest would hide the rest.
+        let nightly = |one: &Entry| one.what == What::Interest;
+        let new =
+            (store(&self.desk)?.into_iter()).filter(|(id, entry)| *id > last && !nightly(entry));
+        let products = &self.desk.broker.world().products;
+        let told =
+            new.map(|(_, one)| format!("{}  {}", fmt_date(one.ts), entry_text(&one, products)));
+        let told: Vec<String> = told.collect();
+        if self.dealer(account).is_err() {
+            let all = self.desk.broker.store().accounts().map_err(text)?;
+            let over = all.into_iter().find(|one| one.id == account);
+            let over = over.ok_or("the account is gone")?;
+            let why = (over.verdict).map_or("it lost all it had", Verdict::text);
+            return Err(format!("{}\n{} is over: {why}", told.join("\n"), over.name));
+        }
+        let shown = self.show(account, Vec::new())?;
+        match self.as_json || told.is_empty() {
+            true => Ok(shown),
+            false => Ok(format!("{}\n\n{shown}", told.join("\n"))),
+        }
     }
 
     /// Ends the account called `name`, and with `again` opens another like it.
@@ -288,7 +432,8 @@ impl Client<'_> {
         self.yes(&what)?;
         // What it's worth now goes on its last day.
         self.desk.refresh(&[])?;
-        self.broker().end(old.id, now()).map_err(text)?;
+        let at = self.desk.now();
+        self.broker().end(old.id, at).map_err(text)?;
         let ended = format!("Ended {}: account statement {}", old.name, old.number);
         if !again {
             return Ok(ended);
@@ -296,7 +441,11 @@ impl Client<'_> {
         let entries = self.desk.broker.store().entries(old.id, 0).map_err(text)?;
         let first = (entries.first()).and_then(|(_, deposit)| deposit.postings.first());
         let cash = first.map_or_else(|| opening_cash(&old.currency), |paid| paid.amount);
-        let new = (self.broker()).open_account(&old.name, &old.currency, old.kind, cash, now());
+        let (name, currency, broker) = (&old.name, &old.currency, self.broker());
+        let new = match old.clock {
+            Some(_) => broker.open_past(name, currency, old.kind, cash, old.opened),
+            None => broker.open_account(name, currency, old.kind, cash, now()),
+        };
         let new = new.map_err(text)?.id;
         self.broker().let_agents(new, old.agents).map_err(text)?;
         self.show(new, Vec::new())
@@ -334,9 +483,118 @@ impl Client<'_> {
         }
         match (self.as_json, lines.is_empty()) {
             (true, _) => Ok(Value::from(rows).to_string()),
-            (false, true) => Ok("No account yet: quantika-cli account open Main".into()),
+            (false, true) => Ok(NONE.into()),
             (false, false) => Ok(lines.join("\n")),
         }
+    }
+
+    /// The account called `name`, or numbered so: of two, the one that's open, or the last to have
+    /// ended.
+    fn find(&self, name: &str) -> Result<Account, String> {
+        let all = self.desk.broker.store().accounts().map_err(text)?;
+        (all.into_iter())
+            .find(|one| one.name.eq_ignore_ascii_case(name) || one.number == name)
+            .ok_or_else(|| format!("no account {name}: `account list` shows them all"))
+    }
+
+    fn performance(&mut self, words: &[String]) -> Result<String, String> {
+        let (names, [name]) = options(words, ["--account"], "performance")?;
+        self.desk.refresh(&[])?;
+        let account = match names.first().copied().or(name) {
+            Some(name) => self.find(name)?,
+            None => self.pick(None)?,
+        };
+        let record = Record::of(self.desk.broker.store(), account).map_err(text)?;
+        let (did, missing) = compared(vec![record]);
+        let Some((record, did)) = did.first() else {
+            return Ok(String::new());
+        };
+        if self.as_json {
+            return Ok(record_json(record, did).to_string());
+        }
+        let account = &record.account;
+        let (closed, won) = record.closed;
+        let mut rows = vec![["month", "made", "return", "S&P 500", "ahead"].map(str::to_owned)];
+        rows.extend(did.months.iter().rev().map(|month| {
+            let ahead = month.index.map(|index| month.grew - index);
+            [
+                fmt_date(month.start)[..7].to_owned(),
+                signed(month.made, &account.currency),
+                part(Some(month.grew)),
+                part(month.index),
+                ahead.map_or("–".to_owned(), |ahead| format!("{ahead:+.2}")),
+            ]
+        }));
+        let fall = did.fall.map_or("none".to_owned(), |fall| {
+            let (from, to) = (fmt_date(fall.from), fmt_date(fall.to));
+            format!("{}, from {from} to {to}", part(Some(fall.part)))
+        });
+        let mut said = format!(
+            "{}  {}  {}\nReturn        {}{}\nDeepest fall  {fall}\nClosed        \
+             {closed} positions, {won} with a gain\n\n{}",
+            account.name,
+            account.number,
+            days_text(record.open_for()),
+            part(Some(did.made())),
+            did.index_made().map_or(String::new(), |index| {
+                let ahead = did.made() - index;
+                format!("   S&P 500 {}, {}", part(Some(index)), ahead_text(ahead))
+            }),
+            table(&rows)
+        );
+        said += &missing.map_or(String::new(), |why| format!("\n\nNot compared: {why}"));
+        Ok(said)
+    }
+
+    /// Every account there was, the one that made the most first.
+    fn records(&mut self) -> Result<String, String> {
+        self.desk.refresh(&[])?;
+        let store = self.desk.broker.store();
+        let all = store.accounts().map_err(text)?.into_iter();
+        let all: Result<Vec<Record>, _> = all.map(|one| Record::of(store, one)).collect();
+        let (mut did, missing) = compared(all.map_err(text)?);
+        did.sort_by(|(_, a), (_, b)| b.made().total_cmp(&a.made()));
+        if self.as_json {
+            let rows = did.iter().map(|(record, did)| record_json(record, did));
+            return Ok(rows.collect::<Value>().to_string());
+        }
+        if did.is_empty() {
+            return Ok(NONE.into());
+        }
+        let columns = [
+            "account",
+            "number",
+            "days",
+            "return",
+            "S&P 500",
+            "ahead",
+            "deepest fall",
+            "closed",
+            "won",
+        ];
+        let mut rows = vec![columns.map(str::to_owned)];
+        rows.extend(did.iter().map(|(record, did)| {
+            let ahead = did.index_made().map(|index| did.made() - index);
+            let open = match (record.account.ended, record.account.verdict) {
+                (None, _) => ", open",
+                (_, Some(Verdict::Won)) => ", won",
+                (_, Some(_)) => ", lost",
+                _ => "",
+            };
+            [
+                format!("{}{open}", record.account.name),
+                record.account.number.clone(),
+                record.open_for().to_string(),
+                part(Some(did.made())),
+                part(did.index_made()),
+                ahead.map_or("–".to_owned(), |ahead| format!("{ahead:+.2}")),
+                part(did.fall.map(|fall| fall.part)),
+                record.closed.0.to_string(),
+                record.closed.1.to_string(),
+            ]
+        }));
+        let missing = missing.map_or(String::new(), |why| format!("\n\nNot compared: {why}"));
+        Ok(table(&rows) + &missing)
     }
 
     fn stands(&self, account: i64) -> Result<Standing, String> {
@@ -349,23 +607,30 @@ impl Client<'_> {
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
         let days = self.desk.broker.store().days(account).map_err(text)?;
         let stands = self.stands(account)?;
-        let (today, part) = today(&days, &stands, now());
+        let (today, percent) = today(&days, &stands, self.desk.now());
+        let store = self.desk.broker.store();
+        let goes = dealer
+            .challenge(store, &stands, self.desk.now())
+            .map_err(text)?;
+        let least = goes.map(|goes| goes.least(stands.equity));
         if self.as_json {
             let mut said = account_json(&dealer.account);
             let float = |amount: Money| amount.to_f64();
             let cash = (dealer.book.of(Ledger::Cash)).map(|(_, of, has)| (of, float(has)));
             let more = json!({
-                "value": float(stands.equity), "today": float(today), "today_percent": part,
+                "value": float(stands.equity), "today": float(today), "today_percent": percent,
                 "paid_in": float(stands.paid_in), "cash": cash.collect::<BTreeMap<_, _>>(),
                 "margin_used": float(stands.used), "margin_ordered": float(stands.reserved),
                 "available": float(stands.free()), "margin_level": stands.level(),
                 "made": {"open": float(stands.open), "closed": float(stands.closed),
                     "income": float(stands.income), "currency": float(stands.currency)},
-                "positions": positions_json(dealer, world, &stands),
+                "positions": positions_json(dealer, world, &stands, least),
                 "orders": (dealer.orders.iter())
                     .map(|order| order_json(order, None, &dealer.account, world))
                     .collect::<Vec<_>>(),
                 "missing": missing,
+                "challenge": goes.map(|goes| json!({"to_go": float(goes.to_go),
+                    "left_today": float(goes.today), "left_in_all": float(goes.in_all)})),
             });
             for (key, value) in more.as_object().into_iter().flatten() {
                 said[key] = value.clone();
@@ -384,7 +649,7 @@ impl Client<'_> {
         let bare = |amount| yahoo::format_price(amount, quantika_broker::places(currency));
         let mut said = format!(
             "{}  {}  {} account, {who}\n\
-             Value      {}   today {} ({part:+.2}%)   in all {}\n\
+             Value      {}   today {} ({})   in all {}\n\
              Cash       {}\n\
              Margin     {} used, {} for orders, {} available",
             account.name,
@@ -392,6 +657,7 @@ impl Client<'_> {
             account.kind.name(),
             amount_text(stands.equity, currency),
             signed(today, currency),
+            part(Some(percent)),
             signed(stands.equity - stands.paid_in, currency),
             cash.join("   "),
             bare(stands.used.to_f64()),
@@ -405,8 +671,14 @@ impl Client<'_> {
                          closed for you";
             }
         }
+        if let Some(clock) = world.clock {
+            said += &format!("\nIn the past  it's {} UTC there", fmt_ts(clock));
+        }
+        if let Some(goes) = &goes {
+            said += &format!("\nChallenge  {}", challenge_text(goes, stands.paid_in));
+        }
         if !stands.lines.is_empty() {
-            said += &format!("\n\n{}", positions_text(dealer, world, &stands));
+            said += &format!("\n\n{}", positions_text(dealer, world, &stands, least));
         }
         if !dealer.orders.is_empty() {
             let orders = dealer.orders.iter();
@@ -433,10 +705,7 @@ impl Client<'_> {
         self.desk.refresh(&[])?;
         let store = self.desk.broker.store();
         let account = match names.first().copied().or(name) {
-            // Of two with a name, the one that's open, or the last to have ended.
-            Some(name) => (store.accounts().map_err(text)?.into_iter())
-                .find(|one| one.name.eq_ignore_ascii_case(name) || one.number == name)
-                .ok_or_else(|| format!("no account {name}: `account list` shows them all"))?,
+            Some(name) => self.find(name)?,
             None => self.pick(None)?,
         };
         let products = &self.desk.broker.world().products;
@@ -493,19 +762,28 @@ impl Client<'_> {
         Ok(lines.join("\n"))
     }
 
+    /// The market `symbol`, as it was then for accounts in the past.
+    fn market(&self, symbol: &str) -> Result<Market, String> {
+        let found = market(symbol)?;
+        match self.desk.broker.world().clock {
+            Some(clock) => found.then(clock),
+            None => Ok(found),
+        }
+    }
+
     fn order(&mut self, side: Side, words: &[String]) -> Result<String, String> {
         let wanted = Wanted::parse(side, words, self.all)?;
         let account = self.entitled(wanted.account.as_deref())?;
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
         // The month that's held is the one meant.
         let held = dealer.contract(world, &known_as(&wanted.symbol));
-        let found = market(held.map_or(&wanted.symbol, |held| &held.symbol))?;
+        let found = self.market(held.map_or(&wanted.symbol, |held| &held.symbol))?;
         // What it's paid in is looked at too: the account may have none of it yet.
         let product = &found.ways[0];
         let mut also = rates_of(&[product.pays_in(), wanted.size.currency().unwrap_or("USD")]);
         also.extend(product.underlying.clone());
         also.push(product.symbol.clone());
-        let began = now();
+        let began = world.clock.map_or_else(now, |_| 0);
         let missing = self.desk.refresh(&also)?;
         for symbol in &also {
             if self
@@ -519,7 +797,8 @@ impl Client<'_> {
         }
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
         let (product, order) = wanted.draft(&found, dealer, world, self.who)?;
-        let placed = (self.broker().place(account, &product, order, now())).map_err(text)?;
+        let at = self.desk.now();
+        let placed = (self.broker().place(account, &product, order, at)).map_err(text)?;
         self.said(&[placed])
     }
 
@@ -621,7 +900,8 @@ impl Client<'_> {
         };
         let mut done = Vec::new();
         for order in orders {
-            (self.broker().cancel(order.account, order.id, now()))
+            let at = self.desk.now();
+            (self.broker().cancel(order.account, order.id, at))
                 .map_err(|why| format!("order {}: {why}", order.id))?;
             done.extend(self.desk.broker.store().order(order.id).map_err(text)?);
         }
@@ -653,10 +933,11 @@ impl Client<'_> {
         let mut new = terms.order(old.clone(), last.map_err(text)?, product.decimals)?;
         new.qty = qty.map(Qty::from_f64).or(old.qty);
         if let Some(until) = until {
-            let found = market(&product.symbol)?;
-            new.until = days_end(until, found.zone, &found.look, now())?;
+            let found = self.market(&product.symbol)?;
+            new.until = days_end(until, found.zone, &found.look, self.desk.now())?;
         }
-        let changed = (self.broker().change(old.account, old.id, &new, now())).map_err(text)?;
+        let at = self.desk.now();
+        let changed = (self.broker().change(old.account, old.id, &new, at)).map_err(text)?;
         self.said(&[changed])
     }
 
@@ -700,7 +981,8 @@ impl Client<'_> {
         let mut done = Vec::new();
         for (product, out) in held {
             let order = Order::new(out, None, self.who);
-            let placed = self.broker().place(account, &product, order, now());
+            let at = self.desk.now();
+            let placed = self.broker().place(account, &product, order, at);
             done.push(placed.map_err(|why| format!("{}: {why}", product.symbol))?);
         }
         self.said(&done)
@@ -790,12 +1072,9 @@ impl Wanted {
         world: &World,
         who: &str,
     ) -> Result<(Product, Order), String> {
-        let cash = dealer.account.kind == AccountKind::Cash;
         let product = match self.way {
             Some(way) => found.ways.iter().find(|one| one.kind == way),
-            None => (found.ways.iter())
-                .find(|one| !cash || one.kind.owned())
-                .or(found.ways.first()),
+            None => usual(found, &dealer.account),
         };
         let mut product = (product.cloned()).ok_or_else(|| {
             let ways: Vec<&str> = found.ways.iter().map(|one| one.kind.name()).collect();
@@ -808,7 +1087,7 @@ impl Wanted {
         let last = world.marks.price(&product).map_err(text)?;
         let order = Order::new(self.side, None, who);
         let mut order = self.terms.order(order, last, product.decimals)?;
-        order.placed = now();
+        order.placed = world.now();
         let near = order.near().unwrap_or(last);
         let equity = dealer.standing(world).map_err(text)?.equity;
         let equity = (equity, dealer.account.currency.as_str());
@@ -829,11 +1108,30 @@ impl Wanted {
     }
 }
 
-/// The account that the words after `account open` ask for: its name, its currency, the cash it
-/// opens with and its kind.
-pub fn opening(words: &[String]) -> Result<(String, String, Money, AccountKind), String> {
-    let named = ["--currency", "--cash", "--kind"];
-    let (names, [currency, cash, kind]) = options(words, named, "account open")?;
+/// What a market is held as in `account` unless its user says: the usual way, or in a cash account
+/// one that's owned.
+pub(crate) fn usual<'a>(found: &'a Market, account: &Account) -> Option<&'a Product> {
+    let cash = account.kind == AccountKind::Cash;
+    (found.ways.iter())
+        .find(|one| !cash || one.kind.owned())
+        .or(found.ways.first())
+}
+
+/// The account that the words after `account open` ask for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening {
+    pub name: String,
+    pub currency: String,
+    /// What it opens with.
+    pub cash: Money,
+    pub kind: AccountKind,
+    /// The day it starts on, if that's in the past.
+    pub from: Option<Ts>,
+}
+
+pub fn opening(words: &[String]) -> Result<Opening, String> {
+    let named = ["--currency", "--cash", "--kind", "--from"];
+    let (names, [currency, cash, kind, from]) = options(words, named, "account open")?;
     let [name] = names[..] else {
         return Err("open an account called what? account open Main".into());
     };
@@ -844,11 +1142,20 @@ pub fn opening(words: &[String]) -> Result<(String, String, Money, AccountKind),
     };
     let kind = match kind {
         Some(kind) => AccountKind::parse(kind)
-            .ok_or_else(|| format!("no kind {kind}: an account is margin or cash"))?,
+            .ok_or_else(|| format!("no kind {kind}: an account is margin, cash or challenge"))?,
         None => AccountKind::Margin,
     };
     quantika_broker::can_open(name, &currency, cash).map_err(text)?;
-    Ok((name.trim().to_owned(), currency, cash, kind))
+    let day = |day| parse_date(day).filter(|day| *day <= now() - DAY);
+    let from = (from.map(|from| day(from).ok_or("--from is a day in the past: 2020-02-03")))
+        .transpose()?;
+    Ok(Opening {
+        name: name.trim().to_owned(),
+        currency,
+        cash,
+        kind,
+        from,
+    })
 }
 
 /// The symbols that say what `currencies` are worth.
@@ -1110,7 +1417,15 @@ pub fn order_line(order: &Order, fill: Option<&Entry>, world: &World) -> String 
         Some(done) => format!(". {status} {} UTC", fmt_ts(done)),
         None => {
             let mark = world.marks.0.get(&product.symbol).copied();
-            format!(". {}", waits_for(order, &mark.unwrap_or_default(), now()))
+            format!(
+                ". {}",
+                waits_for(
+                    order,
+                    &mark.unwrap_or_default(),
+                    world.now(),
+                    world.clock.is_some()
+                )
+            )
         }
     };
     if !order.reason.is_empty() {
@@ -1158,18 +1473,20 @@ pub fn order_text(order: &Order, product: &Product) -> String {
     text
 }
 
-/// What an order that isn't filled waits for, in a market last seen as `mark` says.
-pub fn waits_for(order: &Order, mark: &Mark, now: Ts) -> String {
+/// What an order that isn't filled waits for, in a market last seen as `mark` says, by `now`,
+/// which may be in the `past`.
+pub fn waits_for(order: &Order, mark: &Mark, now: Ts, past: bool) -> String {
     let look = &mark.look;
     let clock = |ts: Ts| fmt_ts(ts)[11..].to_owned();
     let last = look.price.to_f64();
-    match (order.near(), look.open) {
+    match (order.near(), look.open || past) {
         (Some(near), open) => {
             let away = (near.to_f64() - last).abs() / last.abs() * 100.0;
             let shut = if open { "" } else { ", and its market is shut" };
             format!("{away:.2}% away{shut}")
         }
         (None, false) => "Fills when its market opens".to_owned(),
+        (None, true) if past => "Fills at the next bar's open".to_owned(),
         (None, true) if look.delay > 0 => format!(
             "Fills at the price of {}, known at about {} UTC",
             clock(order.placed),
@@ -1323,7 +1640,7 @@ pub fn at_expiry(account: &Account, product: &Product, qty: Qty) -> String {
         return "it's paid what it's worth at its venue's price at 08:00 UTC".to_owned();
     }
     match product.terms() {
-        Some(terms) if !on.starts_with('^') && account.kind == AccountKind::Margin => {
+        Some(terms) if !on.starts_with('^') && account.kind != AccountKind::Cash => {
             let way = if terms.call { "over" } else { "under" };
             let verb = match terms.call == (qty >= Qty::ZERO) {
                 true => "buys",
@@ -1337,10 +1654,15 @@ pub fn at_expiry(account: &Account, product: &Product, qty: Qty) -> String {
     }
 }
 
-/// Where the margin of `dealer`'s account runs out if only what `product` follows moves, as it's
-/// shown: an option's is a price of what it's on.
-pub fn close_out(dealer: &Dealer, world: &World, product: &Product) -> Option<String> {
-    let (market, price) = dealer.closes_at(world, product.id)?;
+/// Where the margin of `dealer`'s account runs out, or it's worth no more than `least`, if only
+/// what `product` follows moves, as it's shown: an option's is a price of what it's on.
+pub fn close_out(
+    dealer: &Dealer,
+    world: &World,
+    product: &Product,
+    least: Option<Money>,
+) -> Option<String> {
+    let (market, price) = dealer.closes_at(world, product.id, least)?;
     let decimals = match market == product.symbol {
         true => product.decimals,
         false => quantika_data::decimals(price.to_f64()),
@@ -1348,7 +1670,12 @@ pub fn close_out(dealer: &Dealer, world: &World, product: &Product) -> Option<St
     Some(yahoo::format_price(price.to_f64(), decimals))
 }
 
-fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
+fn positions_text(
+    dealer: &Dealer,
+    world: &World,
+    stands: &Standing,
+    least: Option<Money>,
+) -> String {
     let currency = &dealer.account.currency;
     let mut rows = vec![[
         "position".to_owned(),
@@ -1378,10 +1705,15 @@ fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
             price(line.price),
             bare(line.value),
             bare(line.result),
-            format!("{:+.2}%", percent(line)),
-            close_out(dealer, world, product).unwrap_or("–".into()),
+            part(Some(percent(line))),
+            close_out(dealer, world, product, least).unwrap_or("–".into()),
         ]);
     }
+    table(&rows)
+}
+
+/// `rows` in columns, the first to the left and the others to the right.
+fn table<const N: usize>(rows: &[[String; N]]) -> String {
     let width = |at: usize| rows.iter().map(|row| row[at].chars().count()).max();
     let lines = rows.iter().map(|row| {
         let cells = row.iter().enumerate().map(|(at, cell)| {
@@ -1405,7 +1737,12 @@ pub fn exit(dealer: &Dealer, product: i64, stop: bool) -> Option<&Order> {
     })
 }
 
-fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Value> {
+fn positions_json(
+    dealer: &Dealer,
+    world: &World,
+    stands: &Standing,
+    least: Option<Money>,
+) -> Vec<Value> {
     let exit = |product, stop| {
         let order = exit(dealer, product, stop);
         order.and_then(Order::near).map(Price::to_f64)
@@ -1422,7 +1759,7 @@ fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Valu
                 "result_percent": percent(line), "margin": line.margin.to_f64(),
                 "stop_loss": exit(line.product, true), "take_profit": exit(line.product, false),
                 "expires": product.expires.map(fmt_date), "underlying": product.underlying,
-                "close_out": dealer.closes_at(world, line.product).map(|(market, price)| {
+                "close_out": dealer.closes_at(world, line.product, least).map(|(market, price)| {
                     json!({"symbol": market, "price": price.to_f64()})
                 }),
             }))
@@ -1430,10 +1767,87 @@ fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Valu
         .collect()
 }
 
+/// How each of `records` did, against the S&P 500 where its prices come, or why they didn't.
+fn compared(records: Vec<Record>) -> (Vec<(Record, Performance)>, Option<String>) {
+    let currencies: Vec<&str> = (records.iter())
+        .map(|one| one.account.currency.as_str())
+        .collect();
+    let first = records.iter().map(|one| one.account.opened).min();
+    let (bars, missing) = match first.map(|first| index_bars(&currencies, first)) {
+        Some(Ok(bars)) => (bars, None),
+        Some(Err(why)) => (Default::default(), Some(why)),
+        None => Default::default(),
+    };
+    let did = records.into_iter().map(|record| {
+        let level = level(
+            |symbol| bars.get(symbol).map(Vec::as_slice),
+            &record.account,
+        );
+        let did = performance(&record.days, level);
+        (record, did)
+    });
+    (did.collect(), missing)
+}
+
+/// A return, `+1.37%`.
+pub fn part(percent: Option<f64>) -> String {
+    let Some(percent) = percent else {
+        return "–".to_owned();
+    };
+    let text = format!("{percent:+.2}%");
+    if text == "-0.00%" {
+        "+0.00%".to_owned()
+    } else {
+        text
+    }
+}
+
+/// How a challenge that began with `began` goes: `7.20% to go, 3.10% left to lose today and 8.40%
+/// in all`.
+pub fn challenge_text(goes: &Challenge, began: Money) -> String {
+    let part = |amount: Money| amount.to_f64() / began.to_f64() * 100.0;
+    let to_go = match goes.to_go > Money::ZERO {
+        true => format!("{:.2}% to go", part(goes.to_go)),
+        false => "made: it's won once all is closed".to_owned(),
+    };
+    format!(
+        "{to_go}, {:.2}% left to lose today and {:.2}% in all",
+        part(goes.today.min(goes.in_all)),
+        part(goes.in_all)
+    )
+}
+
+pub fn days_text(days: i64) -> String {
+    format!("{days} day{}", if days == 1 { "" } else { "s" })
+}
+
+/// How a return compares with the S&P 500's, `points` over it.
+pub fn ahead_text(points: f64) -> String {
+    let way = if points < 0.0 { "behind" } else { "ahead of" };
+    format!("{:.2} points {way} it", points.abs())
+}
+
+fn record_json(record: &Record, did: &Performance) -> Value {
+    let mut row = account_json(&record.account);
+    let months = did.months.iter().map(|month| {
+        json!({"month": fmt_date(month.start)[..7], "made": month.made.to_f64(),
+            "return": month.grew, "sp500": month.index})
+    });
+    row["return"] = json!(did.made());
+    row["sp500"] = json!(did.index_made());
+    row["fall"] = json!(did.fall.map(|fall| {
+        json!({"percent": fall.part, "from": fmt_date(fall.from), "to": fmt_date(fall.to)})
+    }));
+    (row["closed"], row["won"]) = (json!(record.closed.0), json!(record.closed.1));
+    row["months"] = months.collect();
+    row
+}
+
 fn account_json(account: &Account) -> Value {
     json!({"account": account.name, "number": account.number, "currency": account.currency,
         "kind": account.kind.name(), "opened": fmt_rfc3339(account.opened),
-        "ended": account.ended.map(fmt_rfc3339), "agents": account.agents})
+        "ended": account.ended.map(fmt_rfc3339), "agents": account.agents,
+        "verdict": account.verdict.map(Verdict::name), "clock": account.clock.map(fmt_rfc3339)})
 }
 
 fn order_json(order: &Order, fill: Option<&Entry>, account: &Account, world: &World) -> Value {
@@ -1651,14 +2065,22 @@ mod tests {
         let mut order = Order::new(Side::Buy, None, "you");
         order.placed = now;
         assert_eq!(
-            waits_for(&order, &mark, now),
+            waits_for(&order, &mark, now, false),
             "Fills at the price of 16:03, known at about 16:18 UTC"
         );
         order.limit = Some(p(340.0));
-        assert_eq!(waits_for(&order, &mark, now), "1.09% away");
+        assert_eq!(waits_for(&order, &mark, now, false), "1.09% away");
         mark.look.open = false;
         order.limit = None;
-        assert_eq!(waits_for(&order, &mark, now), "Fills when its market opens");
+        assert_eq!(
+            waits_for(&order, &mark, now, false),
+            "Fills when its market opens"
+        );
+        // The past goes on when it's played, whatever the hour.
+        assert_eq!(
+            waits_for(&order, &mark, now, true),
+            "Fills at the next bar's open"
+        );
     }
 
     #[test]
@@ -1691,6 +2113,8 @@ mod tests {
             kind: AccountKind::Margin,
             opened: 0,
             ended: None,
+            verdict: None,
+            clock: None,
             agents: false,
             night: at("2027-02-18T00:00:00Z"),
         };

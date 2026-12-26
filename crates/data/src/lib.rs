@@ -28,6 +28,9 @@ pub mod yahoo;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::mpsc::Sender;
+use std::thread;
+use std::time::Duration;
 
 use quantika_core::time::now;
 use quantika_core::{Bar, Event, Instrument, InstrumentId, Interval, Ts, resample};
@@ -404,6 +407,33 @@ pub(crate) fn caught_up(
             })
         })
         .collect()
+}
+
+/// Asks `ask` for the bars of each of `symbols` that opened since its next one, at once and then
+/// each of `after` past the start of every `period`, and sends those that closed, `step` long,
+/// until nobody listens.
+pub fn poll_bars(
+    symbols: &[(String, InstrumentId)],
+    mut next: Vec<Ts>,
+    (step, period, after): (Ts, Ts, [Ts; 2]),
+    events: &Sender<Event>,
+    ask: impl Fn(&str, Ts) -> std::result::Result<Vec<Bar>, String>,
+) {
+    loop {
+        let mut found = Vec::new();
+        for (k, (symbol, id)) in symbols.iter().enumerate() {
+            match ask(symbol, next[k]) {
+                Ok(bars) => found.extend(bars.into_iter().map(|bar| (k, *id, bar))),
+                Err(err) => note(format!("{symbol}'s bars: {err}")),
+            }
+        }
+        let caught = caught_up(found, &mut next, step);
+        if !caught.into_iter().all(|event| events.send(event).is_ok()) {
+            return; // Nobody is listening any more.
+        }
+        let wait = next_poll(now(), period, after) - now();
+        thread::sleep(Duration::from_nanos(wait.max(0) as u64));
+    }
 }
 
 /// When a feed that polls for bars asks next, after `now`: each of `after` past the start of

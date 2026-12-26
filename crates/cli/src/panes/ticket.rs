@@ -93,7 +93,7 @@ impl Ticket {
         ];
         for (field, name) in fields.iter_mut().zip(NAMES) {
             if let Some(value) = saved[name].as_str()
-                && (field.choices.is_empty() || name == "as" || field.choices.contains(&value))
+                && (name == "as" || field.can_be(value))
             {
                 field.set(value);
             }
@@ -216,13 +216,14 @@ impl Ticket {
             }
         }
         let mut world = world.clone();
+        let looked = world.now();
         for (symbol, look) in &quoted.looks {
             let mark = world.marks.0.entry(symbol.clone()).or_default();
             // The accounts' own can be newer.
             if look.at >= mark.look.at {
                 *mark = Mark {
                     look: *look,
-                    looked: now(),
+                    looked,
                     doubt: None,
                 };
             }
@@ -347,7 +348,7 @@ impl Ticket {
     }
 
     /// The market's line: its name, its price, and whether it trades.
-    fn head(&self, found: &Market, draft: Option<&Draft>) -> Line<'static> {
+    fn head(&self, found: &Market, draft: Option<&Draft>, clock: Option<Ts>) -> Line<'static> {
         let product = draft.map_or(&found.ways[0], |draft| &draft.product);
         let price = found.look.price;
         let mut spans = vec![
@@ -369,6 +370,11 @@ impl Ticket {
         if let Some(close) = found.close {
             let change = (price.to_f64() / close.to_f64() - 1.0) * 100.0;
             spans.push(Span::styled(format!(" {change:+.2}%"), color(change)));
+        }
+        if let Some(clock) = clock {
+            let state = format!("  at {} UTC: orders fill at the next price", fmt_ts(clock));
+            spans.push(Span::styled(state, Style::new().fg(MUTED)));
+            return Line::from(spans);
         }
         spans.extend([Span::raw("  "), dot(found.look.open)]);
         let turns = found.turns(now());
@@ -432,7 +438,7 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
         }
     }
     let (was, is) = (&held.stands, &draft.stands);
-    if held.dealer.account.kind == AccountKind::Margin {
+    if held.dealer.account.kind != AccountKind::Cash {
         rows.push(money(format!("Margin used, {own}"), was.used, is.used, own));
     }
     rows.push(money(
@@ -492,7 +498,7 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
     let what = order_text(order, product);
     let when = match (order.waits(), mark.is_live(order.placed)) {
         (false, true) => "Fills at once, at the price as you send it".to_owned(),
-        _ => waits_for(order, &mark, order.placed),
+        _ => waits_for(order, &mark, order.placed, world.clock.is_some()),
     };
     let mut lines = vec![format!(
         "{}{}. {when}. Commission 0.00.",
@@ -534,10 +540,15 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
         }
         _ => {}
     }
-    if let Some(price) = close_out(after, world, product) {
+    let least = (held.challenge).map(|goes| goes.least(held.stands.equity));
+    if let Some(price) = close_out(after, world, product, least) {
         let market = product.underlying.as_ref().unwrap_or(&product.symbol);
         lines.push(format!(
-            "If {market} gets to {price}, your margin runs out and it's closed."
+            "If {market} gets to {price}, {}.",
+            match least {
+                Some(_) => "the challenge is lost",
+                None => "your margin runs out and it's closed",
+            }
         ));
     }
     if let Some((rate, hours)) = funding {
@@ -605,7 +616,7 @@ impl View for Ticket {
                 let usual = found.ways.iter().find(|one| !cash || one.kind.owned());
                 let usual = usual.map_or(ways[0], |one| one.kind.name());
                 field.set(ways.iter().find(|one| **one == had).unwrap_or(&usual));
-                field.choices = ways;
+                field.choices = ways.into_iter().map(str::to_owned).collect();
             }
         }
         let draft = self.draft(held, world, shared);
@@ -613,7 +624,7 @@ impl View for Ticket {
         let muted = Style::new().fg(MUTED);
         let accent = (Style::new().fg(theme::accent())).add_modifier(Modifier::BOLD);
         let head = match (found, quoted.and_then(|quoted| quoted.why.clone())) {
-            (Some(found), _) => self.head(found, draft.as_ref().ok()),
+            (Some(found), _) => self.head(found, draft.as_ref().ok(), world.clock),
             (None, Some(why)) => Line::styled(why, Style::new().fg(FALL)),
             (None, None) if self.symbol.is_empty() => Line::styled("Which market?", muted),
             (None, None) => Line::styled(format!("Looking for {}…", self.symbol), muted),

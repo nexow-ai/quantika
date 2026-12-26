@@ -156,9 +156,11 @@ impl View for Live {
             };
             let hint = Paragraph::new(
                 "No live run yet. Enter starts the one above in a process of its own, which goes \
-                 on after Quantika quits. --paper fills on the simulator, without it the venue's \
-                 testnet or paper account takes the orders (its keys must be set, as docs/live.md \
-                 says), and --mainnet trades real money within --budget and --max-drawdown.",
+                 on after Quantika quits, and e changes it. --account Main trades any market in \
+                 that account of virtual money, and --paper fills on the simulator. Without them \
+                 the venue's testnet or paper account takes the orders (its keys must be set, as \
+                 docs/live.md says), and --mainnet trades real money within --budget and \
+                 --max-drawdown.",
             )
             .wrap(Wrap { trim: true })
             .style(Style::new().fg(MUTED));

@@ -22,6 +22,28 @@ named! {
         Margin = "margin",
         /// It pays all it buys in full, and only sells what it has.
         Cash = "cash",
+        /// A margin one with a [`Challenge`](crate::Challenge): won once it made enough, and lost
+        /// once it lost too much.
+        Challenge = "challenge",
+    }
+}
+
+named! {
+    /// How a challenge ended.
+    Verdict {
+        Won = "won",
+        LostInADay = "lost-in-a-day",
+        Lost = "lost",
+    }
+}
+
+impl Verdict {
+    pub fn text(self) -> &'static str {
+        match self {
+            Verdict::Won => "won: it made 10%",
+            Verdict::LostInADay => "lost: 5% went in a day",
+            Verdict::Lost => "lost: 10% went in all",
+        }
     }
 }
 
@@ -40,6 +62,10 @@ pub struct Account {
     pub agents: bool,
     /// When it was closed for good, by its owner or with nothing left in it.
     pub ended: Option<Ts>,
+    /// How it ended, if it was a challenge and that's why.
+    pub verdict: Option<Verdict>,
+    /// When it is for it, if it's in the past.
+    pub clock: Option<Ts>,
 }
 
 /// What an account was worth as a day ended, or is by now, in its currency.
@@ -62,7 +88,9 @@ CREATE TABLE accounts (
     opened_at INTEGER NOT NULL,
     night INTEGER NOT NULL,
     agents INTEGER NOT NULL DEFAULT 0,
-    ended_at INTEGER
+    ended_at INTEGER,
+    verdict TEXT,
+    clock INTEGER
 );
 CREATE UNIQUE INDEX accounts_open ON accounts (name COLLATE NOCASE) WHERE ended_at IS NULL;
 CREATE TABLE products (
@@ -165,19 +193,20 @@ impl Store {
             match made {
                 0 => {
                     conn.execute_batch(SCHEMA)?;
-                    Ok(conn.pragma_update(None, "user_version", 3)?)
+                    Ok(conn.pragma_update(None, "user_version", 5)?)
                 }
-                1 | 2 => {
-                    if made == 1 {
-                        conn.execute_batch(
-                            "ALTER TABLE products ADD COLUMN size INTEGER NOT NULL DEFAULT 1000000;
-                             ALTER TABLE products ADD COLUMN expires INTEGER;",
-                        )?;
-                    }
-                    conn.execute_batch("ALTER TABLE products ADD COLUMN underlying TEXT;")?;
-                    Ok(conn.pragma_update(None, "user_version", 3)?)
+                1..=4 => {
+                    let added = [
+                        "ALTER TABLE products ADD COLUMN size INTEGER NOT NULL DEFAULT 1000000;
+                         ALTER TABLE products ADD COLUMN expires INTEGER;",
+                        "ALTER TABLE products ADD COLUMN underlying TEXT;",
+                        "ALTER TABLE accounts ADD COLUMN verdict TEXT;",
+                        "ALTER TABLE accounts ADD COLUMN clock INTEGER;",
+                    ];
+                    conn.execute_batch(&added[made as usize - 1..].concat())?;
+                    Ok(conn.pragma_update(None, "user_version", 5)?)
                 }
-                3 => Ok(()),
+                5 => Ok(()),
                 _ => Err("A newer Quantika keeps these accounts: update this one".into()),
             }
         })?;
@@ -214,25 +243,30 @@ impl Store {
         }
     }
 
-    /// Opens an account called `name` with `cash` in it.
+    /// Opens an account called `name` with `cash` in it, `now` or, with `past`, when that is for
+    /// it. What the markets were at is forgotten then: the last one's can be of later days.
     pub fn open_account(
         &self,
         name: &str,
         currency: &str,
         kind: AccountKind,
         cash: Money,
-        now: Ts,
+        (now, past): (Ts, bool),
     ) -> Result<Account> {
         let name = name.trim();
         self.write(|store| {
             store.can_open(name, currency, cash)?;
+            if past {
+                store.conn.execute("DELETE FROM marks", [])?;
+            }
+            let clock = past.then_some(now);
             let night = now.div_euclid(DAY) * DAY;
             let random = RandomState::new().build_hasher().finish();
             let number = format!("QK-{:04}-{:04}", random % 10_000, random / 10_000 % 10_000);
             store.conn.execute(
-                "INSERT INTO accounts (number, name, currency, kind, opened_at, night)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![number, name, currency, kind, now, night],
+                "INSERT INTO accounts (number, name, currency, kind, opened_at, night, clock)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![number, name, currency, kind, now, night, clock],
             )?;
             let account = Account {
                 id: store.conn.last_insert_rowid(),
@@ -244,6 +278,8 @@ impl Store {
                 night,
                 agents: false,
                 ended: None,
+                verdict: None,
+                clock,
             };
             let deposit = Entry::deposit(now, currency, cash);
             store.post(account.id, &mut Book::default(), &deposit)?;
@@ -264,7 +300,8 @@ impl Store {
 
     fn accounts_where(&self, filter: &str, given: &str) -> Result<Vec<Account>> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT id, number, name, currency, kind, opened_at, night, agents, ended_at, ?1
+            "SELECT id, number, name, currency, kind, opened_at, night, agents, ended_at,
+                    verdict, clock, ?1
              FROM accounts WHERE {filter}"
         ))?;
         let rows = statement.query_map([given], |row| {
@@ -278,6 +315,8 @@ impl Store {
                 night: row.get(6)?,
                 agents: row.get(7)?,
                 ended: row.get(8)?,
+                verdict: row.get(9)?,
+                clock: row.get(10)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -297,6 +336,29 @@ impl Store {
             params![account, now],
         )?;
         Ok(())
+    }
+
+    /// Notes when it is for `account`, which is in the past.
+    pub(crate) fn set_clock(&self, account: i64, ts: Ts) -> Result<()> {
+        let sql = "UPDATE accounts SET clock = ?2 WHERE id = ?1";
+        self.conn.execute(sql, params![account, ts])?;
+        Ok(())
+    }
+
+    /// Notes how the challenge `account` ended.
+    pub(crate) fn judge(&self, account: i64, verdict: Verdict) -> Result<()> {
+        let sql = "UPDATE accounts SET verdict = ?2 WHERE id = ?1";
+        self.conn.execute(sql, params![account, verdict])?;
+        Ok(())
+    }
+
+    /// What `account` was worth as the day before that of `ts` ended.
+    pub(crate) fn worth_before(&self, account: i64, ts: Ts) -> Result<Option<Money>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT equity FROM days WHERE account_id = ?1 AND day < ?2 ORDER BY day DESC LIMIT 1",
+        )?;
+        let worth = statement.query_row(params![account, ts.div_euclid(DAY)], |row| row.get(0));
+        Ok(worth.optional()?.map(Money))
     }
 
     /// Notes `product`, or what's new of the one with its symbol and kind: not its size, which

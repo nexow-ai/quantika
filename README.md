@@ -62,7 +62,7 @@ curl -fsSL https://quantika.trade/install.sh | sh
 | **Quant research** | Fifteen metrics on every run: `total_return`, `cagr`, `volatility`, `sharpe`, `sortino`, `max_drawdown` and its length in days, `calmar`, `trades`, `win_rate`, `profit_factor`, `exposure`, `turnover`, `fees` and `final_equity`. Every run, its equity curve and its fills are kept in a SQLite catalog. Decisions are made on a bar's close and filled at the next open: there is no look-ahead to opt out of. `sweep` backtests every combination of a strategy's parameters on every core, `walk` tests the best of each training span on the span after it, and `mc` redraws a run's trades at random to show how much of its result was luck. |
 | **Portfolio management** | Many instruments in one run: `target_weight` takes each position to a share of equity. One base currency, with instruments priced in others valued through FX rates; shorts and leverage when you allow them. |
 | **Risk limits** | Every order is checked before any venue sees it: lot and tick rounding, no price yet, shorting, gross leverage, maximum order value, warm-up. A run trades within its `--budget`, and once equity falls `--max-drawdown` below its best it closes what it holds and stops. A live run refuses an account already holding more than its limits allow. |
-| **Live execution** | Binance spot and USDⓈ-M futures, testnet by default, with Ed25519 API keys; Hyperliquid perpetuals; Alpaca and Interactive Brokers US stocks; OANDA FX, metals and CFDs, on a practice account by default. Keys are kept outside every project, which names those it uses, and a project's bots are its live runs, kept by name. `--paper` trades on live prices, and `--mainnet` with real money when you mean it. A run starts from the account's balances and positions, fetches the bars it missed, and reconciles after every reconnect. It runs as a daemon of its own that outlives the terminal app. |
+| **Live execution** | Binance spot and USDⓈ-M futures, testnet by default, with Ed25519 API keys; Hyperliquid perpetuals; Alpaca and Interactive Brokers US stocks; OANDA FX, metals and CFDs, on a practice account by default. Keys are kept outside every project, which names those it uses, and a project's bots are its live runs, kept by name. `--paper` trades on live prices, `--account Main` in an account of virtual money on every market, and `--mainnet` with real money when you mean it. A run starts from the account's balances and positions, fetches the bars it missed, and reconciles after every reconnect. It runs as a daemon of its own that outlives the terminal app. |
 | **Every market** | A library of some 7,400 markets in fourteen categories, from indices, stocks, ETFs and bonds to commodities, futures, options, crypto, crypto futures, crypto options and meme coins, each split by region with its flag. Quotes, daily candles with volume, options chains with their greeks, every country's economic figures and yield curves, this week's economic calendar and the news, all from free sources that need no key. |
 | **Derivatives** | Perpetual futures: USDⓈ-M contracts with leverage and shorts, live and in backtests, through the same engine. Options chains from Deribit, Binance and Yahoo with implied volatility and Greeks, by Black-Scholes where a venue gives none, and volatility surfaces in 3D. Accounts of virtual money trade futures, perpetuals, options on shares, indices and coins, and prediction markets, with their margin, settlement, funding and exercise. |
 | **Agentic trading** | Claude Code, Codex and ten other coding agents run in a pane, inside your project, beside the charts and runs: they write strategies in its `strategies/` folder, test them and run backtests, and Quantika compiles them as they run. They drive the app itself through `quantika-cli app`, and build its dashboard: ask one for a chart and it writes a widget, a live pane of the project's. Real money still waits for your yes in the app. The repo ships quant skills that teach them the traps: overfitting and the deflated Sharpe ratio, look-ahead and survivorship bias, cost models, position sizing. The `agent` strategy has Claude trade through the engine itself: at each bar it sets each symbol's share of equity, and every answer is cached by its request, so a backtest run again asks nothing twice and comes out the same. |
@@ -112,6 +112,7 @@ quantika-cli sweep sma_cross --symbols SPY,QQQ fast=5..50:5 slow=50..300:25   # 
 quantika-cli walk sma_cross --symbols SPY,QQQ fast=5..50:5 slow=50..300:25 --train 3y --test 1y
 quantika-cli mc sma_cross --symbols SPY,QQQ fast=20 slow=100                  # how much was luck
 quantika-cli live sma_cross --symbols binance:BTCUSDT --interval 1m --paper --budget 5000 --max-drawdown 500
+quantika-cli live sma_cross --symbols AAPL,MSFT --interval 1h --account Main  # with virtual money
 quantika-cli library stocks --region JP                      # Japan's largest stocks, of 7,400 markets
 quantika-cli options SPY                                     # its expiries, implied volatility and open interest
 quantika-cli                                                 # the terminal app
@@ -154,14 +155,14 @@ A pane shows one of these:
 | Strategies | Quantika's and the project's, ready to backtest |
 | Data | The bars in the catalog, and the venues they come from |
 | Backtest | A run's metrics, its prices with every fill, its equity, drawdown and fills |
-| Replay | A run, or a chart, unfolding bar by bar |
+| Replay | A run, a chart, or the past you trade in, unfolding bar by bar |
 | Sweep map | Every mix of two of a strategy's parameters, as a heat map or a surface in 3D |
 | Monte Carlo | How much of a backtest was luck: its trades redrawn into many paths |
 | Runs | Every backtest, to sort and compare |
 | Live | The live run: its account, orders and log, and the project's bots |
 | Alerts | Prices to be told of, on screen and as a desktop notice |
 | Order | Buy or sell any market with virtual money: market, limit, stop and trailing orders, sized in units, money or risk, with a stop loss and a target. It says what the order does to your cash and margin before you send it. `F2` opens it from any pane |
-| Account | An account of virtual money that trades every market: its value beside the S&P 500's, margin, positions, orders, fills and statement, with keys to close, reverse, protect and convert. An OANDA account's positions and orders too |
+| Account | An account of virtual money that trades every market: its value beside the S&P 500's, margin, positions, orders, fills and statement, its return each month and the records of every account you had, with keys to close, reverse, protect and convert. An OANDA account's positions and orders too |
 | Portfolio | What your accounts of virtual money hold, and those the project connects, venue by venue, read only |
 | WhatsApp | Your WhatsApp chats, read and written here once your phone links Quantika by the QR code it shows: search them, start one with a number, see read receipts and reactions, see photos, stickers and video stills in the chat, play voice messages, open documents, send a file by its path or by dropping it on the window, and get a desktop notice for new messages; Ctrl+O twice signs out. It needs Node.js 20 or newer, and speaks WhatsApp Web's protocol through [Baileys](https://github.com/WhiskeySockets/Baileys), an unofficial library; the link and the chats stay in `~/.config/quantika/whatsapp`, which only you open |
 | Browser | Any web page or app, drawn by the Chrome, Chromium, Brave or Edge you have, with the mouse and keys: still signed in, on the same page, when the project opens again. Each project keeps its own sign-ins, outside its folder. `F9` opens the page in a Chrome window for what needs one, such as a Google sign-in. It needs the Quantika window or a terminal that draws pictures |
@@ -171,9 +172,9 @@ A pane shows one of these:
 | System | What the machine and Quantika are using |
 
 A new backtest, and a live run's `e` Edit, open a form: the strategy and its parameters, the
-symbols, the interval and dates, a live run's mode (Test account, Simulator or Mainnet) and
-the rest under More options. Enter runs it once the command line's own parser takes it, and a
-mistake stays in the form, under the field it's about.
+symbols, the interval and dates, a live run's mode (Test account, Simulator, Mainnet or one of your
+accounts of virtual money) and the rest under More options. Enter runs it once the command line's
+own parser takes it, and a mistake stays in the form, under the field it's about.
 
 The footer is the app's menu: Project, Keys, Runs (new backtest, live run, all runs to compare,
 every past run), Claude (the model and effort new Claude Code panes start with), Skills, Layout,
@@ -274,7 +275,7 @@ Department's and Kalshi's. See
 | `walk NAME --symbols A,B [options] param=… --train 3y --test 1y [--by sharpe]` | Walk-forward: picks the best parameters over each training span, runs them over the span after it, and joins those into one out-of-sample result |
 | `mc NAME --symbols A,B [options] [--paths 10000] [--seed 1] [--json]` | Monte Carlo: backtests and keeps the run, then redraws its trades at random into many paths and shows how return and drawdown spread |
 | `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md). `live BOT` runs one of the project's bots |
-| `account [NAME] [--json]`, `account open NAME [--currency EUR] [--cash 100000] [--kind margin\|cash]` | Accounts of virtual money that trade every market with no commission: value, cash in each currency, margin, positions and orders. `account list\|statement\|deposit\|withdraw\|convert\|reset\|end\|agents` do the rest |
+| `account [NAME] [--json]`, `account open NAME [--currency EUR] [--cash 100000] [--kind margin\|cash\|challenge] [--from YYYY-MM-DD]` | Accounts of virtual money that trade every market with no commission: value, cash in each currency, margin, positions and orders. With `--from` it trades the past, which `account play [NAME] [1d\|2w\|3m\|YYYY-MM-DD]` moves on. `account list\|performance\|records\|statement\|deposit\|withdraw\|convert\|reset\|end\|agents` do the rest |
 | `buy\|sell SYMBOL HOW-MANY [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY] [--as share\|future\|cfd]` | Trades a share, fund, index, future, perpetual, option (`AAPL 345C 2027-02-19`), currency, commodity, coin or question (`odds:KXFED-27DEC-T4.00`) in an account, at the price now or at a limit or stop: `25`, `5000 EUR`, `10%` or `risk 1%`, with a stop loss and take profit such as `--sl 3% --tp 2R` |
 | `orders [--all] [cancel ID \| change ID …]`, `close SYMBOL\|--all [--as cfd]` | An account's orders, cancelled or changed while they wait; closing a position or all of them |
 | `portfolio [--live] [--json]` | What the accounts the project connects hold, read only: balances, positions and totals per currency |

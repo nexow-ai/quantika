@@ -19,7 +19,7 @@ use crossterm::event::{
     MouseEventKind,
 };
 use quantika_broker::amount_text;
-use quantika_core::time::{fmt_date, parse_date};
+use quantika_core::time::{fmt_date, fmt_ts, parse_date};
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{self, LastPrice, Quote};
@@ -52,7 +52,7 @@ use crate::media;
 use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
 use crate::oanda;
 use crate::panes::{
-    self, Chart, Cmd, MonteCarlo, Pane, Program, RunPane, Shared, Sweep, Tape, Widget,
+    self, Chart, Cmd, MonteCarlo, Pane, Program, Replay, RunPane, Shared, Sweep, Tape, Widget,
 };
 use crate::session;
 use crate::skills;
@@ -200,6 +200,8 @@ pub enum Event {
     Acted(Env, Result<String, String>),
     /// The accounts of virtual money as they are now.
     Accounts(Box<Seen>),
+    /// Those in the past.
+    PastAccounts(Box<Seen>),
     /// A market that a ticket asked for, by the symbol it did with.
     Quoted(String, Answer),
     /// What the user's keys had done to one came to.
@@ -1200,7 +1202,14 @@ impl App {
     /// for their parameters.
     fn open_form(&mut self, kind: form::Kind, spec: &str) {
         let strategies = self.shared.all_strategies();
-        self.modal = Some(Modal::Form(Box::new(Form::new(kind, spec, strategies))));
+        // Those of now: a live run is.
+        let held = self.shared.accounts.seen.iter().flat_map(|seen| &seen.held);
+        let accounts = held.map(|one| &one.dealer.account);
+        let accounts = accounts
+            .map(|one| (one.name.clone(), one.number.clone()))
+            .collect();
+        let form = Form::new(kind, spec, strategies).trading_in(accounts);
+        self.modal = Some(Modal::Form(Box::new(form)));
         self.shared.build_strategies();
     }
 
@@ -1812,7 +1821,8 @@ impl App {
                 }
                 self.needs_draw = true;
             }
-            Event::Accounts(seen) => self.on_accounts(*seen),
+            Event::Accounts(seen) => self.on_accounts(*seen, false),
+            Event::PastAccounts(seen) => self.on_accounts(*seen, true),
             Event::Traded(done) => self.on_traded(done),
             Event::Quoted(symbol, answer) => {
                 self.shared.accounts.on_quoted(symbol, answer);
@@ -3527,8 +3537,12 @@ impl App {
             lines.insert(0, shown);
         }
         if let Some((held, _)) = self.shared.accounts.current() {
+            let clock = held.dealer.account.clock;
+            let when = clock.map_or(String::new(), |clock| {
+                format!(", where it's {} UTC", fmt_ts(clock))
+            });
             lines.push(format!(
-                "Account: {} {}, {} positions, {} orders waiting. `quantika-cli account` has it all",
+                "Account: {}{when} {}, {} positions, {} orders waiting. `quantika-cli account` has it all",
                 held.name(),
                 amount_text(held.stands.equity, held.currency()),
                 held.stands.lines.len(),
@@ -4197,6 +4211,11 @@ impl App {
                 {
                     let cmd = projects.answer(value, &self.shared)?;
                     self.run(cmd);
+                } else if let Some(pane) = self.panes.get_mut(&self.focus)
+                    && let Some(replay) = pane.is_mut::<Replay>()
+                    && !value.trim().is_empty()
+                {
+                    replay.set_market(value.trim());
                 }
             }
             Then::RenameHere(to) => {
@@ -6306,7 +6325,7 @@ mod tests {
                     let mut broker = Broker::open(&rig.app.shared.accounts.dir).unwrap();
                     broker.read().unwrap();
                     rig.app
-                        .on_accounts(accounts::look(&broker, &[], &mut Default::default()));
+                        .on_accounts(accounts::look(&broker, &[], &mut Default::default()), false);
                     rig.draw();
                     return rig.app.message.clone().unwrap_or_default();
                 }
@@ -6433,7 +6452,7 @@ mod tests {
     fn a_name_that_s_taken_or_no_cash_shows_under_its_field() {
         let mut rig = Rig::new("open-errors");
         let dir = rig.app.shared.accounts.dir.clone();
-        rig.app.on_accounts(accounts::sample(&dir));
+        rig.app.on_accounts(accounts::sample(&dir), false);
         rig.app.open_account();
         assert!(rig.draw().contains("Main 2"), "a name that's free");
         rig.key(KeyCode::Char('u'), KeyModifiers::CONTROL);

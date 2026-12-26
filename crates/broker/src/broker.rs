@@ -39,6 +39,7 @@ fn refresh(store: &Store, dealers: &mut Dealers, world: &mut World) -> Result<()
         dealer.refresh(store)?;
     }
     (world.products, world.marks) = (store.products()?, store.marks()?);
+    world.clock = (dealers.values()).find_map(|dealer| dealer.account.clock);
     Ok(())
 }
 
@@ -243,9 +244,41 @@ impl Broker {
         cash: Money,
         now: Ts,
     ) -> Result<Account> {
-        let account = (self.store).open_account(name, currency, kind, cash, now)?;
+        let account = (self.store).open_account(name, currency, kind, cash, (now, false))?;
         self.read()?;
         Ok(account)
+    }
+
+    /// Opens an account as [`Broker::open_account`] does, in the past: it's `clock` there. All that
+    /// are open in one file share their markets' prices, so there's one of these at a time.
+    pub fn open_past(
+        &mut self,
+        name: &str,
+        currency: &str,
+        kind: AccountKind,
+        cash: Money,
+        clock: Ts,
+    ) -> Result<Account> {
+        self.read()?;
+        if let Some(open) = self.dealers().next() {
+            let open = &open.account.name;
+            return Err(format!("{open} is in the past already: end it first").into());
+        }
+        let account = (self.store).open_account(name, currency, kind, cash, (clock, true))?;
+        self.read()?;
+        Ok(account)
+    }
+
+    /// Has it be `ts` for the accounts here, which are in the past.
+    pub fn set_clock(&mut self, ts: Ts) -> Result<()> {
+        self.act(|store, dealers, world| {
+            world.clock = Some(ts);
+            for dealer in dealers.values_mut() {
+                dealer.account.clock = Some(ts);
+                store.set_clock(dealer.account.id, ts)?;
+            }
+            Ok(())
+        })
     }
 
     /// Lets commands and agents trade `account`, or no longer.
@@ -334,6 +367,7 @@ impl Broker {
             }
             for dealer in dealers.values_mut() {
                 dealer.wait(store, world, now)?;
+                dealer.judge(store, world, now)?;
                 dealer.note_day(store, world, now)?;
             }
             Ok(())

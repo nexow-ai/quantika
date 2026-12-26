@@ -61,14 +61,14 @@ mod product;
 mod store;
 
 pub use book::{Book, Entry, Ledger, Position, Posting, What};
-pub use book::{amount_text, places, price_text, qty_text};
+pub use book::{amount_text, places, price_text, qty_text, rounded};
 pub use broker::Broker;
-pub use dealer::{Dealer, Event, World};
+pub use dealer::{Challenge, Dealer, Event, World};
 pub use margin::{CLOSE_OUT, Line, Standing, Worst, night, standing};
 pub use orders::{Order, Status};
 pub use prices::{Look, Mark, Marks, is_dollar_coin, rate_symbol};
 pub use product::{Kind, Product, coin_option, offered, option, outcome, perpetual};
-pub use store::{Account, AccountKind, Day, Store};
+pub use store::{Account, AccountKind, Day, Store, Verdict};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
