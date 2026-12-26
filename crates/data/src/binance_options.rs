@@ -7,7 +7,7 @@ use quantika_core::time::{DAY, civil_from_days, now};
 use quantika_core::{AssetClass, Instrument, InstrumentId, Interval, Price, Qty, Ts};
 use serde_json::Value;
 
-use crate::options::{Chain, Contract, Greeks, eight_utc};
+use crate::options::{Chain, Contract, Greeks, Listed, eight_utc};
 use crate::{History, binance, rows};
 
 pub const VENUE: &str = "binance-options";
@@ -49,10 +49,63 @@ fn parse_name(name: &str) -> Option<(Ts, f64, bool)> {
     let [_, date, strike, kind] = name.split('-').collect::<Vec<_>>()[..] else {
         return None;
     };
+    Some((parse_date(date)?, strike.parse().ok()?, kind == "C"))
+}
+
+/// An expiry as contracts are named after it: `261225`.
+pub(crate) fn parse_date(date: &str) -> Option<Ts> {
     let digits = |range: std::ops::Range<usize>| date.get(range)?.parse::<u32>().ok();
     let (year, month, day) = (digits(0..2)?, digits(2..4)?, digits(4..6)?);
-    let expiry = eight_utc(2000 + i64::from(year), month, day);
-    Some((expiry, strike.parse().ok()?, kind == "C"))
+    Some(eight_utc(2000 + i64::from(year), month, day))
+}
+
+/// What the options `symbols` are marked at, of those that trade.
+pub fn marks(symbols: &[&str]) -> Result<Vec<(String, f64)>, String> {
+    let one = match symbols {
+        [symbol] => format!("?symbol={symbol}"),
+        _ => String::new(),
+    };
+    let json = binance::get(&format!("{REST}/mark{one}"))?;
+    let mark = |row: &Value| {
+        let symbol = row["symbol"].as_str()?;
+        let price = some(&row["markPrice"])?;
+        (symbols.contains(&symbol)).then(|| (symbol.to_owned(), price))
+    };
+    Ok(rows(&json).iter().filter_map(mark).collect())
+}
+
+/// The option `symbol`, if it trades.
+pub fn find(symbol: &str) -> Result<Option<Listed>, String> {
+    let info = binance::get(&format!("{REST}/exchangeInfo"))?;
+    let all = rows(&info["optionSymbols"]).iter();
+    let mut found = all.filter(|one| one["symbol"] == symbol && one["status"] == "TRADING");
+    let Some(terms) = found.next() else {
+        return Ok(None);
+    };
+    let price = marks(&[symbol])?.pop();
+    let pair = terms["underlying"].as_str().unwrap_or_default();
+    Ok(price.map(|(_, price)| Listed {
+        underlying: format!("{}:{pair}", binance::Market::UsdM.venue()),
+        currency: terms["quoteAsset"].as_str().unwrap_or("USDT").to_owned(),
+        size: terms["unit"].as_f64().unwrap_or(1.0),
+        price,
+    }))
+}
+
+/// What the coin of `symbol` was at as it expired, once Binance says so.
+pub fn delivered(symbol: &str) -> Result<Option<f64>, String> {
+    let (expiry, ..) =
+        parse_name(symbol).ok_or_else(|| format!("Binance has no option {symbol}"))?;
+    let coin = symbol.split('-').next().unwrap_or(symbol);
+    let ms = expiry / 1_000_000;
+    // All of a day's are at one price.
+    let json = binance::get(&format!(
+        "{REST}/exerciseHistory?underlying={coin}USDT&startTime={}&endTime={}&limit=1",
+        ms - 1,
+        ms + 1
+    ))?;
+    let of_day = rows(&json).iter().find(|row| row["expiryDate"] == ms);
+    Ok(of_day.and_then(|row| number(&row["realStrikePrice"])))
 }
 
 /// The options on `underlying`, `BTCUSDT`, of every expiry, or of `expiry` with what's open of

@@ -74,6 +74,93 @@ pub fn history(name: &str, interval: Interval, from: Ts, to: Ts) -> Result<Histo
     })
 }
 
+/// A question as it is now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub symbol: String,
+    pub title: String,
+    /// The chance of its first answer, in percent: between what's bid and asked, or its last.
+    pub price: f64,
+    /// Whether it trades.
+    pub open: bool,
+    /// What a contract on that answer pays, in cents, once it's decided, and since when.
+    pub pays: Option<(f64, Ts)>,
+}
+
+/// The questions `names`, of those there are.
+pub fn questions_now(names: &[&str]) -> Result<Vec<Question>, String> {
+    let (slugs, tickers): (Vec<&str>, Vec<&str>) =
+        (names.iter()).partition(|name| name.chars().any(|c| c.is_ascii_lowercase()));
+    let mut found = Vec::new();
+    if !tickers.is_empty() {
+        let json = kalshi_get(&format!("{KALSHI}/markets?tickers={}", tickers.join(",")))?;
+        found.extend(rows(&json["markets"]).iter().filter_map(of_kalshi));
+    }
+    // ponytail: one request each, as its list misses a question for a minute as it closes.
+    for slug in slugs {
+        found.extend(polymarket_get(slug)?.as_ref().and_then(of_polymarket));
+    }
+    Ok(found)
+}
+
+fn of_kalshi(market: &Value) -> Option<Question> {
+    let (bid, ask) = (
+        number(&market["yes_bid_dollars"]),
+        number(&market["yes_ask_dollars"]),
+    );
+    let open = market["status"] == "active";
+    // With nobody on one side its quotes say 0 and 1.
+    let between = match (bid, ask) {
+        (Some(bid), Some(ask)) if open && bid > 0.0 && ask < 1.0 => Some((bid + ask) / 2.0),
+        _ => None,
+    };
+    let price = between.or(number(&market["last_price_dollars"]))?;
+    let pays = match market["result"].as_str() {
+        Some("yes") => Some(1.0),
+        Some("no") => Some(0.0),
+        // Neither: what each is worth of a dollar.
+        _ => number(&market["settlement_value_dollars"]),
+    };
+    let at = market["settlement_ts"].as_str().and_then(parse_rfc3339);
+    let answer = market["yes_sub_title"].as_str().unwrap_or_default();
+    let title = market["title"].as_str()?;
+    Some(Question {
+        symbol: market["ticker"].as_str()?.to_owned(),
+        title: match title.contains(answer) {
+            true => title.to_owned(),
+            false => format!("{title}: {answer}"),
+        },
+        price: price * 100.0,
+        open,
+        // It's final only once it's settled: a result can be disputed till then.
+        pays: pays.zip(at).map(|(pays, at)| (pays * 100.0, at)),
+    })
+}
+
+fn of_polymarket(market: &Value) -> Option<Question> {
+    let listed = |key: &str| -> Vec<String> {
+        serde_json::from_str(market[key].as_str().unwrap_or("[]")).unwrap_or_default()
+    };
+    let first: f64 = listed("outcomePrices").first()?.parse().ok()?;
+    let closed = market["closed"] == true;
+    let question = market["question"].as_str()?;
+    // `2026-12-26 03:25:33.357001+00`.
+    let at = market["closedTime"].as_str().and_then(|at| {
+        let at = at.replacen(' ', "T", 1);
+        parse_rfc3339(&format!("{}Z", at.get(..19)?))
+    });
+    Some(Question {
+        symbol: market["slug"].as_str()?.to_owned(),
+        title: match listed("outcomes").first() {
+            Some(answer) if answer != "Yes" => format!("{question}: {answer}"),
+            _ => question.to_owned(),
+        },
+        price: first * 100.0,
+        open: !closed && market["acceptingOrders"] == true,
+        pays: at.filter(|_| closed).map(|at| (first * 100.0, at)),
+    })
+}
+
 /// From `from` to `to`, in spans of at most [`MOST`] steps of `step`.
 fn spans(from: Ts, to: Ts, step: Ts) -> impl Iterator<Item = (Ts, Ts)> {
     let long = MOST * step;
@@ -91,6 +178,12 @@ fn kalshi_get(url: &str) -> Result<Value, String> {
         Some(err) => Err(format!("Kalshi: {err}")),
         None => Ok(json),
     }
+}
+
+/// Polymarket's market `slug`, trading or over, if there's one.
+fn polymarket_get(slug: &str) -> Result<Option<Value>, String> {
+    let market = get(&format!("{GAMMA}/markets/slug/{slug}"), "Polymarket")?;
+    Ok(Some(market).filter(|market| market["slug"] == slug))
 }
 
 /// A number Kalshi writes as text, as dollars are.
@@ -151,9 +244,7 @@ fn kalshi_bars(json: &Value, step: Ts) -> Vec<Bar> {
 /// A Polymarket market's question, with its first answer where that isn't Yes, and its prices
 /// in bars of `minutes`.
 fn polymarket(slug: &str, minutes: i64, from: Ts, to: Ts) -> Result<(String, Vec<Bar>), String> {
-    let markets = get(&format!("{GAMMA}/markets?slug={slug}"), "Polymarket")?;
-    let market =
-        (rows(&markets).first()).ok_or_else(|| format!("Polymarket has no market {slug}"))?;
+    let market = polymarket_get(slug)?.ok_or_else(|| format!("Polymarket has no market {slug}"))?;
     // Lists in a string.
     let listed = |key: &str| -> Vec<String> {
         serde_json::from_str(market[key].as_str().unwrap_or("[]")).unwrap_or_default()
@@ -324,6 +415,43 @@ mod tests {
         let ohlc = [first.open, first.high, first.low, first.close].map(|p| p.to_f64());
         assert_eq!(ohlc, [30.0, 42.0, 25.0, 42.0]);
         assert_eq!(bars[1].close.to_f64(), 31.0);
+    }
+
+    #[test]
+    fn a_question_is_between_its_quotes_until_its_decided() {
+        let kalshi = |status: &str, bid: &str, ask: &str, result: &str, at: Value| {
+            let json = json!({"ticker": "KXEUUK-25-34", "status": status, "title": "Rejoin?",
+                "yes_sub_title": "Before 2034", "yes_bid_dollars": bid, "yes_ask_dollars": ask,
+                "last_price_dollars": "0.3000", "result": result, "settlement_ts": at});
+            of_kalshi(&json).unwrap()
+        };
+        let open = kalshi("active", "0.3100", "0.3300", "", Value::Null);
+        assert_eq!(open.title, "Rejoin?: Before 2034");
+        assert_eq!((open.price, open.open, open.pays), (32.0, true, None));
+        let bare = kalshi("active", "0.0000", "0.3300", "", Value::Null);
+        assert_eq!(bare.price, 30.0, "nobody bids: its last");
+        // Its result can be disputed until it's paid.
+        let known = kalshi("determined", "0.0000", "1.0000", "yes", Value::Null);
+        assert_eq!((known.open, known.pays), (false, None));
+        let at = "2026-12-26T03:15:51.903876Z";
+        let paid = kalshi("finalized", "0.0000", "1.0000", "no", json!(at));
+        assert_eq!(paid.pays, Some((0.0, parse_rfc3339(at).unwrap())));
+
+        let polymarket = |closed: bool, prices: &str| {
+            let json = json!({"slug": "spread", "question": "Spread: Seahawks",
+                "outcomes": "[\"Seahawks\", \"Rams\"]", "outcomePrices": prices,
+                "closed": closed, "acceptingOrders": !closed,
+                "closedTime": closed.then_some("2026-12-26 03:25:33.357001+00")});
+            of_polymarket(&json).unwrap()
+        };
+        let open = polymarket(false, "[\"0.315\", \"0.685\"]");
+        assert_eq!(
+            (open.title.as_str(), open.price),
+            ("Spread: Seahawks: Seahawks", 31.5)
+        );
+        assert_eq!((open.open, open.pays), (true, None));
+        let at = parse_rfc3339("2026-12-26T03:25:33Z").unwrap();
+        assert_eq!(polymarket(true, "[\"1\", \"0\"]").pays, Some((100.0, at)));
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub fn find(venue: &str, symbol: &str) -> Result<Perpetual, String> {
         }
         deribit::VENUE => {
             let terms = deribit::get(&format!("get_instrument?instrument_name={symbol}"))?;
-            let now = deribit::get(&format!("ticker?instrument_name={symbol}"))?;
+            let now = deribit::now_of(symbol)?;
             parse_deribit(&terms, &now).ok_or_else(none)
         }
         _ => {
@@ -135,15 +135,7 @@ pub fn marks(venue: &str, symbols: &[&str]) -> Result<Vec<(String, f64)>, String
             }
             Ok(found)
         }
-        // ponytail: one request each. Its summaries have all of a currency's, a thousand rows.
-        deribit::VENUE => (symbols.iter())
-            .map(|symbol| {
-                let now = deribit::get(&format!("ticker?instrument_name={symbol}"))?;
-                let price = number(&now["mark_price"]).filter(|_| now["state"] == "open");
-                Ok(price.map(|price| ((*symbol).to_owned(), price)))
-            })
-            .filter_map(Result::transpose)
-            .collect(),
+        deribit::VENUE => deribit::marks(symbols),
         _ => {
             let one = match symbols {
                 [symbol] => format!("?symbol={symbol}"),
