@@ -345,9 +345,9 @@ pub fn search(
     })
 }
 
-/// The markets that have every word of `text`, best first: by how well they fit it, see
-/// [`Market::fit`], then by their place in their region, then by the order regions and categories
-/// are shown in. A symbol comes once, as the market [`find`] gives: a stock, not its options.
+/// The markets that have every word of `text`, best first: by how well they fit it (an exact
+/// symbol or name, then one that starts with it, then words that start words of its), then by
+/// their place in their region, then by the order regions and categories are shown in. A symbol comes once, as the market [`find`] gives: a stock, not its options.
 pub fn best(text: &str) -> Vec<&'static Market> {
     let text = text.trim().to_lowercase();
     let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
