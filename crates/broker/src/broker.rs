@@ -9,6 +9,7 @@ use quantika_core::time::DAY;
 use quantika_core::{Money, Ts};
 use quantika_data::yahoo::Action;
 
+use crate::margin::followed;
 use crate::{
     Account, AccountKind, Dealer, Event, Kind, Look, Mark, Order, Product, Result, Store, World,
     rate_symbol,
@@ -62,6 +63,7 @@ fn watched(dealers: &Dealers, world: &World) -> Vec<String> {
     for product in in_use(dealers, world) {
         currencies.insert(product.pays_in());
         markets.insert(product.symbol.clone());
+        markets.extend(product.underlying.clone());
     }
     currencies.remove("USD");
     let mut all: Vec<String> = (currencies.into_iter())
@@ -70,6 +72,42 @@ fn watched(dealers: &Dealers, world: &World) -> Vec<String> {
     markets.retain(|symbol| !all.contains(symbol));
     all.extend(markets);
     all
+}
+
+/// Moves the options on `symbol` by what that did since it `was`, if they aren't trading, or it's
+/// the past, which nobody knows of them: what they protect moved, and they'd look worthless or
+/// ruinous next to it. No order fills at that price: they go on from the next they're seen at.
+fn follow(
+    store: &Store,
+    world: &mut World,
+    symbol: &str,
+    was: Option<Look>,
+    past: bool,
+) -> Result<()> {
+    let World {
+        products, marks, ..
+    } = world;
+    let (Some(was), Some(now)) = (was, marks.0.get(symbol).map(|mark| mark.look)) else {
+        return Ok(());
+    };
+    if now.at <= was.at {
+        return Ok(());
+    }
+    let on_it = |one: &&Product| one.underlying.as_deref() == Some(symbol);
+    for option in products.values().filter(on_it) {
+        let Some(mark) = marks.0.get_mut(&option.symbol) else {
+            continue;
+        };
+        let stale = past || !mark.look.open;
+        let Some(price) =
+            followed(option, mark.look.price, was, now).filter(|_| stale && mark.look.at < now.at)
+        else {
+            continue;
+        };
+        (mark.look.price, mark.look.open) = (price, false);
+        store.save_mark(&option.symbol, mark)?;
+    }
+    Ok(())
 }
 
 impl Broker {
@@ -276,7 +314,9 @@ impl Broker {
                 if !watched.contains(symbol) {
                     world.marks.0.remove(symbol);
                 }
+                let was = world.marks.0.get(symbol).map(|mark| mark.look);
                 let news = world.marks.see(symbol, *look, now);
+                follow(store, world, symbol, was, false)?;
                 if let Some(mark) = world.marks.0.get(symbol) {
                     store.save_mark(symbol, mark)?;
                 }
@@ -302,15 +342,12 @@ impl Broker {
             for (ts, event) in events {
                 match event {
                     Event::Bar(symbol, bar) => {
-                        let known = world
-                            .marks
-                            .0
-                            .get(symbol)
-                            .map_or(Ts::MIN, |mark| mark.look.at);
-                        if *ts <= known {
+                        let was = world.marks.0.get(symbol).map(|mark| mark.look);
+                        if was.is_some_and(|was| *ts <= was.at) {
                             continue;
                         }
                         world.marks.pass(symbol, *ts, bar);
+                        follow(store, world, symbol, was, true)?;
                         for dealer in dealers.values_mut() {
                             dealer.bar(store, world, symbol, (bar.ts, *ts), bar)?;
                         }

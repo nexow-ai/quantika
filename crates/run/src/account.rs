@@ -13,6 +13,7 @@ use quantika_broker::{
 };
 use quantika_core::time::{DAY, HOUR, fmt_date, fmt_rfc3339, fmt_ts, now, parse_date};
 use quantika_core::{Money, Price, Qty, Side, Ts};
+use quantika_data::options::Terms as Contract;
 use quantika_data::{geo, yahoo};
 use serde_json::{Value, json};
 
@@ -30,7 +31,7 @@ pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
     reset NAME | end NAME       ends it, its statement kept; reset opens another like it
     agents on|off [NAME]        lets commands and agents trade it, or no longer: the user types
                                 a yes in Quantika, once for each account";
-pub const ORDER_USAGE: &str = "buy|sell SYMBOL HOW-MANY [--as share|future|cfd|coin|fx]
+pub const ORDER_USAGE: &str = "buy|sell SYMBOL HOW-MANY [--as share|option|future|cfd|coin|fx]
          [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until today|cancelled|YYYY-MM-DD]
          [--account NAME] [--json]
          Trades a share, a fund, an index, a future, a currency, a commodity or a coin, with
@@ -38,13 +39,15 @@ pub const ORDER_USAGE: &str = "buy|sell SYMBOL HOW-MANY [--as share|future|cfd|c
          or P behind its best (--trail). --sl and --tp are the position's stop loss and take
          profit. HOW-MANY is 25, 5000 EUR, 10% of the account, risk 1% of it at the stop loss, or
          all that's held. P is a price, 3% away, or for --tp 2R: twice what the stop loss risks.
-         A future trades in whole contracts: ES=F is the month that trades most, or the one held.";
+         A future trades in whole contracts: ES=F is the month that trades most, or the one held.
+         So does an option, on 100 shares: AAPL 345C 2027-02-19, with its strike, C or P and its
+         last day, which options AAPL lists. One can be sold without having it.";
 pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
          The orders that wait, and with --all those that don't any more.
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
 pub const CLOSE_USAGE: &str =
-    "close SYMBOL|--all [--as share|future|cfd|coin|fx] [--account NAME] [--json]
+    "close SYMBOL|--all [--as share|option|future|cfd|coin|fx] [--account NAME] [--json]
          Closes a position, or every one.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
@@ -498,6 +501,7 @@ impl Client<'_> {
         // What it's paid in is looked at too: the account may have none of it yet.
         let product = &found.ways[0];
         let mut also = rates_of(&[product.pays_in(), wanted.size.currency().unwrap_or("USD")]);
+        also.extend(product.underlying.clone());
         also.push(product.symbol.clone());
         let began = now();
         let missing = self.desk.refresh(&also)?;
@@ -659,7 +663,7 @@ impl Client<'_> {
         let way = way.map(way_of).transpose()?;
         let symbol = match (self.all, &symbols[..]) {
             (true, []) => None,
-            (false, [symbol]) => Some(known_as(symbol)),
+            (false, [_, ..]) => Some(known_as(&symbols.join(" "))),
             _ => return Err(format!("usage: quantika-cli {CLOSE_USAGE}")),
         };
         let account = self.entitled(name)?;
@@ -740,16 +744,26 @@ impl Wanted {
                 account,
             ],
         ) = options(words, named, side.name())?;
-        let mut size = words.iter().skip(1).copied().collect::<Vec<_>>().join(" ");
+        // An option's name is three words, if they aren't given as one.
+        let option = words.get(..3).map(|three| three.join(" "));
+        let option = option.filter(|name| Contract::named(name).is_some());
+        let rest = if option.is_some() { 3 } else { 1 };
+        let symbol = option.or_else(|| words.first().map(|word| (*word).to_owned()));
+        let mut size = words
+            .iter()
+            .skip(rest)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
         if all {
             size = "all".to_owned();
         }
-        let (Some(symbol), false) = (words.first(), size.is_empty()) else {
+        let (Some(symbol), false) = (symbol, size.is_empty()) else {
             return Err(format!("usage: quantika-cli {ORDER_USAGE}"));
         };
         Ok(Wanted {
             side,
-            symbol: (*symbol).to_owned(),
+            symbol,
             size: Size::parse(&size)?,
             way: way.map(way_of).transpose()?,
             terms: Terms {
@@ -1213,6 +1227,12 @@ pub fn entry_text(entry: &Entry, products: &HashMap<i64, Product>) -> String {
             format!("Rolled: {sign}{} {title} at {price}", qty_text(qty))
         }
         What::Settlement => format!("Settled {title} at {price}"),
+        What::Expiry if entry.price == Some(Price::ZERO) => format!("{title} ended"),
+        What::Expiry => format!("{title} ended, worth {price}"),
+        What::Exercise => {
+            let verb = if qty > Qty::ZERO { "Bought" } else { "Sold" };
+            format!("{verb} {} {title} at {price}, by an option", qty_text(qty))
+        }
         What::Dividend if owed => format!("Dividend owed on {title}, sold short"),
         What::Dividend => format!("Dividend of {title}"),
         What::Split => {
@@ -1271,13 +1291,42 @@ pub fn percent(line: &quantika_broker::Line) -> f64 {
 /// How long before a future expires its holder is told.
 const SOON: Ts = 5 * DAY;
 
-/// What there is to know of `product` if it's a future that expires within days of `day`.
-pub fn expires_soon(product: &Product, day: Ts) -> Option<String> {
-    let at = product.expires.filter(|_| product.kind == Kind::Future)?;
-    (at - day <= SOON).then(|| {
-        let (title, at) = (product.title(), fmt_date(at));
-        format!("{title} expires on {at}: it's settled at its last price then")
-    })
+/// What there is to know of the `qty` that `account` has of `product`, if that's a future
+/// that expires within days or an option that does today.
+pub fn expires_soon(account: &Account, product: &Product, qty: Qty) -> Option<String> {
+    let (title, last) = (product.title(), product.last_day()?);
+    let left = last - account.night;
+    match product.kind {
+        Kind::Future if left <= SOON => {
+            let at = fmt_date(last);
+            Some(format!(
+                "{title} expires on {at}: it's settled at its last price then"
+            ))
+        }
+        Kind::Option if left <= 0 => {
+            let ends = at_expiry(account, product, qty);
+            Some(format!("{title} ends today: {ends}"))
+        }
+        _ => None,
+    }
+}
+
+/// What becomes of `qty` of the option `product`, below zero for those sold, once it expires.
+pub fn at_expiry(account: &Account, product: &Product, qty: Qty) -> String {
+    let on = product.underlying.as_deref().unwrap_or_default();
+    match product.terms() {
+        Some(terms) if !on.starts_with('^') && account.kind == AccountKind::Margin => {
+            let way = if terms.call { "over" } else { "under" };
+            let verb = match terms.call == (qty >= Qty::ZERO) {
+                true => "buys",
+                false => "sells",
+            };
+            let shares = Qty(qty.0.abs() * i128::from(product.size) / 1_000_000);
+            let (strike, shares) = (terms.strike, qty_text(shares));
+            format!("if {on} closes {way} {strike}, it {verb} {shares} at that")
+        }
+        _ => format!("it's paid what it's worth as {on} closes"),
+    }
 }
 
 fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
@@ -1351,7 +1400,7 @@ fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Valu
                 "value": line.value.to_f64(), "result": line.result.to_f64(),
                 "result_percent": percent(line), "margin": line.margin.to_f64(),
                 "stop_loss": exit(line.product, true), "take_profit": exit(line.product, false),
-                "expires": product.expires.map(fmt_date),
+                "expires": product.expires.map(fmt_date), "underlying": product.underlying,
             }))
         })
         .collect()
@@ -1586,6 +1635,60 @@ mod tests {
         mark.look.open = false;
         order.limit = None;
         assert_eq!(waits_for(&order, &mark, now), "Fills when its market opens");
+    }
+
+    #[test]
+    fn an_option_is_named_in_three_words_or_one_and_says_how_it_ends() {
+        let wanted = |words: &str| {
+            let words: Vec<String> = words.split(' ').map(str::to_owned).collect();
+            Wanted::parse(Side::Buy, &words, false).map(|one| (one.symbol, one.size))
+        };
+        let two = Size::Units(2.0);
+        let named = wanted("AAPL 345C 2027-02-19 2").unwrap();
+        assert_eq!(named, ("AAPL 345C 2027-02-19".into(), two.clone()));
+        let symbol = "AAPL270219C00345000";
+        assert_eq!(
+            wanted(&format!("{symbol} 2")).unwrap(),
+            (symbol.into(), two)
+        );
+        assert!(wanted("AAPL 345C 2027-02-19").is_err(), "how many?");
+
+        let option = |symbol: &str, on: &str| quantika_broker::option(symbol, on, "USD").unwrap();
+        let (call, put) = (
+            option(symbol, "AAPL"),
+            option("AAPL270219P00345000", "AAPL"),
+        );
+        let index = option("SPXW270219C07430000", "^SPX");
+        let mut account = Account {
+            id: 1,
+            number: String::new(),
+            name: "Main".into(),
+            currency: "EUR".into(),
+            kind: AccountKind::Margin,
+            opened: 0,
+            ended: None,
+            agents: false,
+            night: at("2027-02-18T00:00:00Z"),
+        };
+        for (product, qty, ends) in [
+            (&call, 2.0, "if AAPL closes over 345, it buys 200 at that"),
+            (&call, -1.0, "if AAPL closes over 345, it sells 100 at that"),
+            (&put, 1.0, "if AAPL closes under 345, it sells 100 at that"),
+            (&put, -1.0, "if AAPL closes under 345, it buys 100 at that"),
+            (&index, 1.0, "it's paid what it's worth as ^SPX closes"),
+        ] {
+            assert_eq!(at_expiry(&account, product, Qty::from_f64(qty)), ends);
+        }
+        let one = Qty::from_f64(1.0);
+        assert_eq!(expires_soon(&account, &call, one), None);
+        account.night += DAY;
+        let soon = expires_soon(&account, &call, one).unwrap();
+        assert!(
+            soon.starts_with("AAPL 345C 2027-02-19 ends today: if AAPL"),
+            "{soon}"
+        );
+        account.kind = AccountKind::Cash;
+        assert!(at_expiry(&account, &call, one).starts_with("it's paid"));
     }
 
     #[test]

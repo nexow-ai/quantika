@@ -6,7 +6,7 @@ use std::thread;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
-    self as broker, AccountKind, CLOSE_OUT, Day, Entry, Ledger, Order, Product, Status, What,
+    self as broker, AccountKind, CLOSE_OUT, Day, Entry, Kind, Ledger, Order, Product, Status, What,
     World, amount_text, places, price_text, qty_text, rate_symbol,
 };
 use quantika_core::time::{DAY, civil_from_days, fmt_date, fmt_rfc3339, fmt_ts, now};
@@ -800,8 +800,9 @@ fn positions_table(held: &Held, world: &World) -> Table {
         let product = world.products.get(&line.product)?;
         let mark = world.marks.0.get(&product.symbol);
         let entry = product.average(held.dealer.book.position(line.product));
-        let soon = expires_soon(product, held.dealer.account.night)
-            .and(product.expires)
+        // An option's name has its day.
+        let soon = expires_soon(&held.dealer.account, product, line.qty)
+            .and(product.expires.filter(|_| product.kind == Kind::Future))
             .map(|day| format!("  ends {}", &fmt_date(day)[5..]));
         let level = |stop| {
             let order = exit(&held.dealer, line.product, stop).and_then(Order::near);

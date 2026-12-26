@@ -141,8 +141,32 @@ impl Dealer {
         Ok(now)
     }
 
+    /// Whether what `product` ties up is counted together with the options on the same thing.
+    fn is_hedged(&self, world: &World, product: &Product) -> bool {
+        let on = |id: i64| world.products.get(&id)?.underlying.as_deref();
+        let mut held = self.book.positions();
+        product.kind == Kind::Option || held.any(|(id, _)| on(id) == Some(&product.symbol))
+    }
+
     /// How much more `qty` of `product` would tie up at `price`, in the account's currency.
     fn extra(&self, world: &World, product: &Product, qty: Qty, price: Price) -> Result<Money> {
+        if self.is_hedged(world, product) {
+            let mut world = world.clone();
+            world.products.insert(product.id, product.clone());
+            world.marks.put(&product.symbol, price);
+            let mut after = self.book.clone();
+            let held = self.book.position(product.id);
+            after.apply(&Entry::fill((0, String::new()), product, held, qty, price))?;
+            let tied = |book: &Book| -> Result<Money> {
+                let (currency, whole) = (&self.account.currency, self.is_cash());
+                let World {
+                    products, marks, ..
+                } = &world;
+                let lines = margin::standing(currency, whole, book, products, marks)?.lines;
+                Ok((lines.iter()).fold(Money::ZERO, |sum, line| sum + line.margin))
+            };
+            return Ok((tied(&after)? - tied(&self.book)?).max(Money::ZERO));
+        }
         let held = self.book.position(product.id).qty;
         let more = (held + qty).abs() - held.abs();
         if more <= Qty::ZERO {
@@ -186,7 +210,9 @@ impl Dealer {
         let turned = (qty.abs() - more).to_f64();
         let most = turned + more.to_f64() * (free.to_f64() / extra.to_f64());
         let most = product.round(most);
-        if !most.is_zero() {
+        if more <= Qty::ZERO {
+            why += ": it covers options that were sold";
+        } else if !most.is_zero() {
             let verb = if qty > Qty::ZERO { "buy" } else { "sell" };
             why = format!("{why}: you can {verb} {}", qty_text(most));
         }
@@ -271,10 +297,13 @@ impl Dealer {
             return Err("That time is over".into());
         }
 
-        if product.kind == Kind::Future && qty.0 % i128::from(SCALE) != 0 {
-            return Err("A future is traded in whole contracts".into());
+        if product.is_whole() && qty.0 % i128::from(SCALE) != 0 {
+            let kind = product.kind.name();
+            let a = if kind == "option" { "An" } else { "A" };
+            return Err(format!("{a} {kind} is traded in whole contracts").into());
         }
-        if order.reduce {
+        // Selling what covers an option sold needs what that would alone.
+        if order.reduce && (order.waits() || !self.is_hedged(world, product)) {
             return Ok(());
         }
         if let Some(day) = product.expires.filter(|_| product.is_over(order.placed)) {
@@ -802,9 +831,81 @@ impl Dealer {
             .collect();
         for id in over {
             if !self.book.position(id).qty.is_zero() {
-                self.close(store, world, id, "It expired", midnight)?;
+                match world.product(id)?.underlying.clone() {
+                    Some(on) => self.exercise(store, world, (id, &on), midnight)?,
+                    None => self.close(store, world, id, "It expired", midnight)?,
+                }
             }
             self.cancel_all(store, |order| order.product == id, "It expired", midnight)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the option `id`, `on` what its last price is the one it settles at. If it's worth a
+    /// cent, one on a share buys or sells those at its strike, and one on an index is paid that.
+    /// So is a cash account's, which may not have the money or the shares.
+    fn exercise(
+        &mut self,
+        store: &Store,
+        world: &mut World,
+        (id, on): (i64, &str),
+        ts: Ts,
+    ) -> Result<()> {
+        let product = world.product(id)?.clone();
+        let terms = product.terms().ok_or("that's no option")?;
+        let mark = world.marks.0.get(on);
+        let spot = mark
+            .ok_or_else(|| format!("no price for {on} yet"))?
+            .look
+            .price;
+        let worth = Price::from_f64(terms.intrinsic(spot.to_f64()));
+        let delivers = worth >= Price::from_f64(0.01) && !on.starts_with('^') && !self.is_cash();
+        let paid = if delivers { Price::ZERO } else { worth };
+        let held = self.book.position(id);
+        let entry = Entry {
+            what: What::Expiry,
+            ..Entry::fill(
+                (ts, format!("expiry:{id}")),
+                &product,
+                held,
+                -held.qty,
+                paid,
+            )
+        };
+        self.post(store, &entry)?;
+        if !delivers {
+            return Ok(());
+        }
+        let known = |one: &&Product| one.symbol == on && one.kind == Kind::Share;
+        let share = match world.products.values().find(known) {
+            Some(share) => share.clone(),
+            None => {
+                let mut share = Product {
+                    symbol: on.to_owned(),
+                    kind: Kind::Share,
+                    margin: 500_000,
+                    size: 1_000_000,
+                    expires: None,
+                    underlying: None,
+                    ..product.clone()
+                };
+                share.id = store.put_product(&share)?;
+                world.products.insert(share.id, share.clone());
+                share
+            }
+        };
+        let units = Qty(held.qty.0 * i128::from(product.size) / 1_000_000);
+        let units = if terms.call { units } else { -units };
+        let had = self.book.position(share.id);
+        let (key, strike) = (format!("exercise:{id}"), Price::from_f64(terms.strike));
+        let entry = Entry {
+            what: What::Exercise,
+            ..Entry::fill((ts, key), &share, had, units, strike)
+        };
+        self.post(store, &entry)?;
+        if self.book.position(share.id).qty.0.signum() != had.qty.0.signum() {
+            let closes = |one: &Order| one.reduce && one.product == share.id;
+            self.cancel_all(store, closes, "Its position was closed", ts)?;
         }
         Ok(())
     }
@@ -873,15 +974,35 @@ impl Dealer {
 
     /// A dividend on the shares it had before the market opened at `ts`, or their split, which its
     /// orders are split by too.
+    ///
+    /// ponytail: the options on a share that's split are closed at their last price, where an
+    /// exchange changes what they're on.
     pub(crate) fn action(
         &mut self,
         store: &Store,
-        world: &World,
+        world: &mut World,
         symbol: &str,
         ts: Ts,
         action: Action,
     ) -> Result<()> {
         let day = fmt_date(ts);
+        if let Action::Split(..) = action {
+            let on = |id: &i64| {
+                let product = world.products.get(id);
+                product.is_some_and(|one| one.underlying.as_deref() == Some(symbol))
+            };
+            let held = self.book.positions().map(|(id, _)| id);
+            let ordered = self.orders.iter().map(|order| order.product);
+            let options: BTreeSet<i64> = held.chain(ordered).filter(on).collect();
+            for id in options {
+                let why = format!("{symbol} was split");
+                if !store.held(self.account.id, id, ts)?.is_zero() {
+                    self.close(store, world, id, &why, ts)?;
+                }
+                let before = |order: &Order| order.product == id && order.placed < ts;
+                self.cancel_all(store, before, &why, ts)?;
+            }
+        }
         for product in world.products.values().filter(|one| one.symbol == symbol) {
             let held = store.held(self.account.id, product.id, ts)?;
             match action {

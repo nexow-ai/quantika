@@ -40,6 +40,10 @@ fn sell_all() -> Order {
 
 /// The way `symbol` is held here: the usual one, but gold as a CFD.
 fn way(symbol: &str) -> Product {
+    if let Some(terms) = quantika_data::options::Terms::of(symbol) {
+        let on = if terms.root == "AAPL" { "AAPL" } else { "^SPX" };
+        return option(symbol, on, "USD").unwrap();
+    }
     let (class, expires) = match symbol {
         "BTC-USD" => (AssetClass::Crypto, None),
         "^GSPC" => (AssetClass::Index, None),
@@ -909,6 +913,242 @@ fn a_future_pays_what_it_made_every_night_until_it_expires() {
 }
 
 #[test]
+fn an_option_that_ends_over_its_strike_delivers_the_shares() {
+    let (call, put) = ("AAPL261218C00100000", "AAPL261218P00100000");
+    let night = |desk: &mut Desk, time: &str| {
+        desk.now = at(time);
+        desk.broker.advance(&[(desk.now, Event::Night)]).unwrap();
+    };
+    // Each option, bought or sold, where Apple ends, and the shares and dollars that leaves.
+    for (symbol, qty, ends, shares, cash) in [
+        (call, 2.0, 107.0, 200.0, -1_000.0 - 20_000.0),
+        (call, 2.0, 99.0, 0.0, -1_000.0),
+        (call, -1.0, 107.0, -100.0, 500.0 + 10_000.0),
+        (put, 1.0, 91.0, -100.0, -500.0 + 10_000.0),
+        (put, -2.0, 91.0, 200.0, 1_000.0 - 20_000.0),
+        (put, -2.0, 100.0, 0.0, 1_000.0),
+    ] {
+        let mut desk = Desk::margin(100_000.0);
+        desk.see("AAPL", 100.0);
+        desk.see(symbol, 5.0);
+        assert!(
+            desk.refused(symbol, buy(0.5))
+                .starts_with("An option is traded in whole")
+        );
+        desk.sent(symbol, if qty > 0.0 { buy(qty) } else { sell(-qty) });
+        assert_eq!(desk.cash("USD"), -500.0 * qty, "100 of each");
+        let waits = desk.sent(
+            symbol,
+            Order {
+                limit: Some(p(50.0)),
+                ..sell(1.0)
+            },
+        );
+        night(&mut desk, "18T00:00");
+        assert_eq!(desk.held(symbol), qty, "it trades for all of its last day");
+        let before = desk.cash("USD");
+        desk.now = at("18T20:00");
+        desk.see("AAPL", ends);
+        let worth = if symbol == call {
+            ends - 100.0
+        } else {
+            100.0 - ends
+        };
+        desk.see(symbol, worth.max(0.01));
+        desk.see(symbol, worth.max(0.01));
+        let equity = desk.stands().equity;
+        night(&mut desk, "19T00:00");
+        let what = format!("{qty} {symbol} at {ends}");
+        assert_eq!(
+            (desk.held(symbol), desk.held("AAPL")),
+            (0.0, shares),
+            "{what}"
+        );
+        let moved = desk.cash("USD") - before;
+        assert!(
+            (moved - (cash + 500.0 * qty)).abs() < 5.0,
+            "{what}: {moved}, but for interest"
+        );
+        // Exercised it's worth what it was, but for the cent it's shown at when it's worth none.
+        close(desk.stands().equity, equity, 8.0, &what);
+        assert_eq!(desk.order(&waits).reason, "It expired");
+        assert!(
+            desk.refused(symbol, buy(1.0))
+                .contains("expired on 2026-12-18")
+        );
+    }
+
+    // An index's are paid, and those that settle in the morning are over the day before.
+    for (symbol, last, next) in [
+        ("SPXW261218C07000000", "18T00:00", "19T00:00"),
+        ("SPX261218C07000000", "17T00:00", "18T00:00"),
+    ] {
+        let mut desk = Desk::margin(100_000.0);
+        desk.see("^SPX", 7_000.0);
+        desk.see(symbol, 40.0);
+        desk.sent(symbol, buy(1.0));
+        desk.see("^SPX", 7_030.0);
+        night(&mut desk, last);
+        assert_eq!(desk.held(symbol), 1.0);
+        let before = desk.cash("USD");
+        night(&mut desk, next);
+        assert_eq!(desk.held(symbol), 0.0);
+        assert!((desk.cash("USD") - before - 3_000.0).abs() < 1.0);
+        close(
+            desk.stands().closed,
+            money(-1_000.0 / 1.0716),
+            0.01,
+            "less what it cost",
+        );
+    }
+
+    // A cash account's is paid too: it may not have what the shares cost.
+    let mut desk = Desk::open(AccountKind::Cash, 1_000.0);
+    desk.see("AAPL", 100.0);
+    desk.see(call, 5.0);
+    assert!(
+        desk.refused(call, sell(1.0))
+            .contains("only sells what it has")
+    );
+    desk.sent(call, buy(1.0));
+    desk.see("AAPL", 107.0);
+    night(&mut desk, "18T00:00");
+    night(&mut desk, "19T00:00");
+    assert_eq!(
+        (desk.held(call), desk.held("AAPL"), desk.cash("USD")),
+        (0.0, 0.0, 700.0)
+    );
+}
+
+#[test]
+fn what_covers_an_option_sold_isnt_sold_from_under_it() {
+    let (call, higher) = ("AAPL270115C00105000", "AAPL270115C00115000");
+    let open = |cash: f64| {
+        let mut desk = Desk::margin(cash);
+        for (symbol, price) in [("AAPL", 100.0), (call, 2.0), (higher, 0.5)] {
+            desk.see(symbol, price);
+        }
+        desk
+    };
+    let used = |desk: &Desk| (desk.stands().used.to_f64() * 1.0716).round();
+
+    // Shares cover calls: they need no more than the shares do.
+    let mut desk = open(20_000.0);
+    assert!(desk.refused(call, sell(20.0)).contains("you can sell"));
+    desk.sent("AAPL", buy(300.0));
+    assert_eq!(used(&desk), 15_000.0);
+    desk.sent(call, sell(3.0));
+    assert_eq!(used(&desk), 15_000.0);
+    desk.sent("AAPL", sell(300.0));
+    let bare = used(&desk);
+    assert!(
+        (3_900.0..4_200.0).contains(&bare),
+        "13 dollars each: {bare}"
+    );
+
+    // A spread needs what's between its strikes, and what was bought can't go first.
+    let mut desk = open(10_000.0);
+    desk.sent(higher, buy(10.0));
+    assert_eq!(used(&desk), 500.0, "bought, it's paid in full");
+    desk.sent(call, sell(10.0));
+    let spread = used(&desk);
+    assert!((7_500.0..=8_501.0).contains(&spread), "{spread}");
+    let why = desk.refused(higher, sell(10.0));
+    assert!(why.ends_with("it covers options that were sold"), "{why}");
+    let waits = desk.sent(
+        call,
+        Order {
+            limit: Some(p(1.0)),
+            ..buy(10.0)
+        },
+    );
+    assert!(waits.reduce);
+
+    // A split ends them, at their last price.
+    let ts = at("17T14:30");
+    desk.now = ts;
+    let split = Event::Action("AAPL".into(), Action::Split(4, 1));
+    let equity = desk.stands().equity;
+    desk.broker.advance(&[(ts, split)]).unwrap();
+    assert_eq!((desk.held(call), desk.held(higher)), (0.0, 0.0));
+    assert_eq!(desk.order(&waits).status, Status::Cancelled);
+    assert_eq!(desk.stands().equity, equity);
+}
+
+#[test]
+fn a_put_protects_its_shares_while_nobody_sees_its_price() {
+    let put = "AAPL270219P00095000";
+    let start = || {
+        let mut desk = Desk::margin(20_000.0);
+        desk.see("AAPL", 100.0);
+        desk.see(put, 2.5);
+        desk.sent("AAPL", buy(400.0));
+        desk.sent(put, buy(4.0));
+        desk.sent(
+            put,
+            Order {
+                stop: Some(p(1.0)),
+                ..sell(4.0)
+            },
+        );
+        desk
+    };
+    // Apple loses 40% in two days while Quantika is closed: 16,000 dollars of the shares' 40,000.
+    let mut desk = start();
+    let fall = |day: i64, price: f64| {
+        let ts = desk.now + day * DAY;
+        let bar = Bar {
+            ts,
+            ..crate::prices::point(ts, p(price))
+        };
+        (ts + MINUTE, Event::Bar("AAPL".into(), bar))
+    };
+    let events = [fall(1, 80.0), fall(2, 60.0)];
+    desk.broker.advance(&events).unwrap();
+    desk.now += 2 * DAY + MINUTE;
+    assert_eq!(
+        (desk.held("AAPL"), desk.held(put)),
+        (400.0, 4.0),
+        "nothing's closed"
+    );
+    let world = desk.broker.world();
+    let mark = world.marks.0[put];
+    assert!((35.0..35.5).contains(&mark.look.price.to_f64()), "{mark:?}");
+    // They cost 102.50 with the put, which sells them at 95.
+    let made = desk.stands().open.to_f64() * 1.0716;
+    assert!((-3_000.0..-2_700.0).contains(&made), "{made}");
+    // Its next price is far from the last anybody saw, and that's what it goes on from.
+    desk.see(put, 35.4);
+    desk.see(put, 35.4);
+    assert_eq!(desk.held(put), 4.0, "nobody sold it at 1.00");
+    assert_eq!(desk.broker.world().marks.0[put].look.price, p(35.4));
+
+    // So it is as a session opens, before the first quote of its options.
+    let mut desk = start();
+    let shut = |price: f64, at: Ts| Look {
+        price: p(price),
+        at,
+        ..Look::default()
+    };
+    let last = desk.now;
+    desk.look(put, shut(2.5, last));
+    desk.now += 17 * HOUR;
+    let gap = [
+        (
+            "AAPL".to_owned(),
+            Look {
+                open: true,
+                ..shut(85.0, desk.now)
+            },
+        ),
+        (put.to_owned(), shut(2.5, last)),
+    ];
+    desk.broker.look(&gap, desk.now).unwrap();
+    let price = desk.broker.world().marks.0[put].look.price.to_f64();
+    assert!((10.0..12.0).contains(&price), "{price}");
+}
+
+#[test]
 fn a_cfd_moves_to_the_next_month_without_making_or_losing_anything() {
     let mut desk = Desk::margin(100_000.0);
     let (december, february) = ("GCZ26.CMX", "GCG27.CMX");
@@ -1023,12 +1263,14 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
             ("BTC-USD", 5_000.0),
             ("^GSPC", 7_000.0),
             ("GC=F", 3_600.0),
+            ("AAPL270115C00105000", 4.0),
+            ("AAPL270115P00090000", 1.5),
         ];
         for (symbol, price) in prices {
             desk.see(symbol, price);
         }
         for _ in 0..150 {
-            let (symbol, price) = &mut prices[random.below(4) as usize];
+            let (symbol, price) = &mut prices[random.below(6) as usize];
             let (symbol, last) = (*symbol, *price);
             let away = |random: &mut Random| Some(p(last * (1.0 + random.around() * 0.05)));
             let some = |random: &mut Random| match random.below(3) {
@@ -1036,7 +1278,10 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
                 _ => None,
             };
             if random.below(3) == 0 {
-                let qty = q(random.below(30_000) as f64 / last);
+                let qty = match symbol.len() {
+                    ..10 => q(random.below(30_000) as f64 / last),
+                    _ => q(1.0 + random.below(9) as f64),
+                };
                 let side = if random.below(2) == 0 {
                     Side::Buy
                 } else {
@@ -1058,7 +1303,7 @@ fn whatever_is_sent_nobody_ends_up_with_what_they_cant_pay_for() {
                 }
             } else {
                 let jump = if random.below(20) == 0 { 0.3 } else { 0.02 };
-                *price = (last * (1.0 + random.around() * jump)).max(1.0);
+                *price = (last * (1.0 + random.around() * jump)).max(0.5);
                 let price = *price;
                 desk.see(symbol, price);
                 desk.see(symbol, price);
