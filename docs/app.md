@@ -195,7 +195,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `live` | Live | The live run: its account, orders and log |
 | `alerts` | Alerts | Be told when a price gets where you say |
 | `ticket` | Order | Buy or sell any market, with a stop and a target |
-| `account` | Account | An account's positions, orders, fills and statement: of virtual money, or OANDA's |
+| `account` | Account | An account's positions, orders, fills, statement and performance: of virtual money, or OANDA's |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `browser` | Browser | Any web page or app, signed in between runs |
@@ -368,7 +368,7 @@ opening, they catch up with all that happened meanwhile.
 Its head has what the account is worth, what it made today and in all, what the S&P 500 made over
 the same days with its dividends and in the account's currency, its cash in each currency, and its
 margin. At 100% of margin only orders that close pass, and at 200% positions are closed for you.
-Under it are four tabs, which `[` and `]` or a click switch:
+Under it are six tabs, which `[` and `]` or a click switch:
 
 - **Positions**, each with its average price, its price now, its stop loss and target, the price at
   which your margin would run out if nothing else moved, and its result. `●` is a market that trades
@@ -380,6 +380,9 @@ Under it are four tabs, which `[` and `]` or a click switch:
 - **Fills**, what was bought and sold, and what each closed made.
 - **Statement**, every movement of cash a month at a time, `←` and `→` for another: what it began
   with, what was paid in, what it made and what it was worth as it ended.
+- **Performance**, its return next to the S&P 500's, day by day as a chart and month by month, with
+  its deepest fall and how many positions it closed with a gain.
+- **Records**, the same of every account you ever had, the best first.
 
 `Enter` charts the selected row's market, `$` pays cash in or takes it out, `c` converts a currency
 to another at the rate now, `w` saves the whole statement as a CSV in the project, and `n` opens
