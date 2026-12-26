@@ -217,8 +217,9 @@ than one tab, quantika-cli draws the window's tabs on its top row, each with wha
 doing. Right-click one for its menu, drag it to move it, middle-click it to close it, or use
 Ctrl+Shift+T/R/D/W (new, reopen the last closed, duplicate, close) and Alt+R to rename. The window
 keeps its tabs: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one tab or
-all of them. AltGr held with ←/→, or tapped then 1–9, switches tabs. The window opens filling the
-screen, and Alt+Enter brings it down to a smaller window and back.
+all of them. AltGr held with ←/→, or tapped then 1–9, switches tabs. The window opens in full
+screen, over the desktop's bars, and Alt+Enter brings it down to a smaller window and back. Turn
+off "Full screen over the desktop's bars" in the Layout popover to fill the screen only up to them.
 
 ## Venues and data
 
@@ -276,7 +277,7 @@ Department's and Kalshi's. See
 | `keys [set NAME --venue VENUE \| remove NAME]` | The venues' keys, kept outside every project; a project's `quantika.json` names those it uses |
 | `app VERB …` | Drives the Quantika app it runs in, from one of its terminal panes: what an agent uses |
 | `widget [check NAME \| --help]` | The project's widgets; `check` runs one until its first frame and says what's wrong with it |
-| `tape SYMBOL [--json]` | A symbol's live trades as they happen, until Ctrl+C: Binance's, Hyperliquid's or Alpaca's, and OANDA's prices |
+| `tape SYMBOL [--json]` | A symbol's live trades as they happen, until Ctrl+C: Binance's, Hyperliquid's or Alpaca's, and OANDA's prices; `--json` adds Binance's and Hyperliquid's order books and what traded lately |
 | `oanda [--live] NAME [ARG…] [key=value…] [--body JSON]` | Calls any of OANDA's v20 endpoints and prints its JSON; with no NAME, lists them |
 | `bench [--instruments 100] [--bars 100000]` | How fast the engine replays and backtests, best and median of three |
 | `--version` | The installed version |

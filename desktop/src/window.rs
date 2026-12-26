@@ -10,7 +10,7 @@ use winit::event::{MouseButton, MouseScrollDelta};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
-use winit::window::{CursorIcon, ResizeDirection, Window, WindowAttributes};
+use winit::window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowAttributes};
 
 use crate::backdrop::{self, Wallpaper};
 use crate::gl::{self, Gl};
@@ -127,9 +127,11 @@ pub enum OnBar {
 }
 
 impl Win {
+    /// Opens over the `whole` screen, or else up to the desktop's bars.
     pub fn new(
         event_loop: &ActiveEventLoop,
         wake: EventLoopProxy<crate::Event>,
+        whole: bool,
     ) -> Result<Win, Box<dyn Error>> {
         // No frame, as the app fills it: the desktop's own keys move it. It opens filling the
         // screen, and Alt+Enter brings it down to its size.
@@ -138,7 +140,8 @@ impl Win {
             .with_decorations(false)
             .with_transparent(true)
             .with_inner_size(LogicalSize::new(1280, 800))
-            .with_maximized(true);
+            .with_fullscreen(whole.then_some(Fullscreen::Borderless(None)))
+            .with_maximized(!whole);
         // By this name the desktop finds its menu entry, and so its icon.
         let attributes = WindowAttributesExtX11::with_name(attributes, "quantika", "quantika");
         let attributes = WindowAttributesExtWayland::with_name(attributes, "quantika", "quantika");
@@ -168,6 +171,25 @@ impl Win {
             gl,
             window,
         })
+    }
+
+    /// Whether it fills the screen, all of it or up to the desktop's bars.
+    fn filled(&self) -> bool {
+        self.window.fullscreen().is_some() || self.window.is_maximized()
+    }
+
+    /// Fills the `whole` screen, or else up to the desktop's bars, or with `None` comes down to
+    /// its own size.
+    pub fn fill(&self, whole: Option<bool>) {
+        let full = whole == Some(true);
+        self.window
+            .set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
+        self.window.set_maximized(whole == Some(false));
+    }
+
+    /// Alt+Enter: down to its own size, or back to filling the screen, the `whole` of it or not.
+    pub fn toggle_fill(&self, whole: bool) {
+        self.fill((!self.filled()).then_some(whole));
     }
 
     pub fn front(&self) -> Option<&Tab> {
@@ -450,7 +472,7 @@ impl Win {
     }
 
     pub fn mouse_moved(&mut self, to: PhysicalPosition<f64>, mods: ModifiersState) {
-        let edge = edge(to, self.size()).filter(|_| !self.window.is_maximized());
+        let edge = edge(to, self.size()).filter(|_| !self.filled());
         if edge != self.edge {
             self.edge = edge;
             let icon = edge.map_or(CursorIcon::Default, CursorIcon::from);

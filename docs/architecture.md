@@ -20,6 +20,7 @@
 |---|---|
 | `quantika-core` | Fixed-point `Price`, `Qty` and `Money`; `Ts` and `Interval`; `Instrument`; `Bar`, `Quote`, `Trade` and the `Event` the engine is fed; `Order` and `Fill` |
 | `quantika-data` | The bar store and the SQLite catalog ([Data](./data.md)), where a project's data is, and the connectors that bring data in: Yahoo's history, and each venue's history and live feed |
+| `quantika-broker` | Accounts that trade with virtual money: a journal of entries that each add up to zero in every currency, orders and what prices, dividends, splits and nights do to them, what an account is worth and the margin it uses, kept in one file for the whole computer |
 | `quantika-engine` | `Engine`, `Replay`, the simulated venue, the portfolio, risk limits and the metrics |
 | `quantika-exec` | The connectors that send orders out: Binance, Hyperliquid, Alpaca, OANDA and IBKR order entry, implementing the engine's `Venue`; and reading what an account holds, for the Portfolio |
 | `quantika-strategies` | The strategies that ship and their registry ([Strategies](./strategies.md)) |
@@ -28,7 +29,9 @@
 | `quantika` (desktop) | The app's own window: `quantika-cli` in a pty per project tab, drawn with OpenGL. It links none of the crates above |
 
 Feeds (data in) live in `data` and order adapters (data out) in `exec`, so a backtest never links
-anything that can place an order.
+anything that can place an order. `broker` sends nothing anywhere: it needs `data`, for prices, and
+`engine`, for the rule that says which price fills an order, so that a virtual account and a
+backtest agree. Its accounts are never in a project's data, which is copied with the project.
 
 ## One loop for backtests and live runs
 

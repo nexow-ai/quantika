@@ -6,7 +6,8 @@
 //! missed, which it fetches when it connects.
 //!
 //! ponytail: Hyperliquid keeps the latest 5000 candles of each interval, so history starts at
-//! most 5000 bars back. Spot and builder-deployed perpetuals aren't here.
+//! most 5000 bars back. Spot isn't here, and builder-deployed perpetuals, named as `xyz:TSLA`,
+//! have prices and books but no orders.
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -20,6 +21,7 @@ use quantika_core::{
 };
 use serde_json::{Value, json};
 
+use crate::book::{Book, Recent};
 use crate::ticks::Recorder;
 use crate::ws::{self, Message};
 use crate::{History, Ticker, caught_up, note, rows, yearly};
@@ -57,6 +59,15 @@ pub fn info(testnet: bool, request: &Value) -> Result<Value, String> {
 /// The perpetuals' metadata, which numbers them for orders.
 pub fn meta(testnet: bool) -> Result<Value, String> {
     info(testnet, &json!({"type": "meta"}))
+}
+
+/// The metadata of the perpetuals `coin` is listed with: Hyperliquid's own, or for one named
+/// as `xyz:TSLA`, those its builder deployed.
+pub fn meta_of(testnet: bool, coin: &str) -> Result<Value, String> {
+    match coin.split_once(':') {
+        Some((dex, _)) => info(testnet, &json!({"type": "meta", "dex": dex})),
+        None => meta(testnet),
+    }
 }
 
 /// Every perpetual that can be traded.
@@ -135,7 +146,7 @@ fn parse_instrument(meta: &Value, coin: &str) -> Result<Instrument, String> {
 
 /// `coin`'s finished `interval` bars from `from` to `to`, from mainnet.
 pub fn history(coin: &str, interval: Interval, from: Ts, to: Ts) -> Result<History, String> {
-    let instrument = parse_instrument(&meta(false)?, coin)?;
+    let instrument = parse_instrument(&meta_of(false, coin)?, coin)?;
     let bars = candles(false, coin, interval, from, to)?;
     Ok(History { instrument, bars })
 }
@@ -224,6 +235,20 @@ impl Bars {
 }
 
 /// The events a message carries for `symbols`: quotes, trades, and a bar its candle closes.
+/// A trade as Hyperliquid sends it, its side the taker's: `B` bought, `A` sold.
+fn parse_trade(trade: &Value) -> Option<Trade> {
+    Some(Trade {
+        ts: trade["time"].as_i64()? * MS,
+        price: price(&trade["px"])?,
+        qty: qty(&trade["sz"])?,
+        taker: match trade["side"].as_str() {
+            Some("B") => Some(Side::Buy),
+            Some("A") => Some(Side::Sell),
+            _ => None,
+        },
+    })
+}
+
 fn parse_message(text: &str, symbols: &[(String, InstrumentId)], bars: &mut Bars) -> Vec<Event> {
     let Ok(message) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
@@ -258,16 +283,7 @@ fn parse_message(text: &str, symbols: &[(String, InstrumentId)], bars: &mut Bars
                 let k = find(&trade["coin"])?;
                 Some(Event::Trade {
                     id: symbols[k].1,
-                    trade: Trade {
-                        ts: trade["time"].as_i64()? * MS,
-                        price: price(&trade["px"])?,
-                        qty: qty(&trade["sz"])?,
-                        taker: match trade["side"].as_str() {
-                            Some("B") => Some(Side::Buy),
-                            Some("A") => Some(Side::Sell),
-                            _ => None,
-                        },
-                    },
+                    trade: parse_trade(trade)?,
                 })
             })
             .collect(),
@@ -398,6 +414,126 @@ async fn stream(
     }
 }
 
+/// Sends `coin`'s book into `books` from a thread of its own, until `books`' receiver is gone:
+/// its 20 best levels a side, whole as Hyperliquid sends them, which is seconds apart, and in
+/// between with the best bid and ask it sends several times a second.
+///
+/// ponytail: 20 levels a side, about 0.04% of BTC's price; `nSigFigs` would group wider ones.
+pub fn book(coin: &str, books: Sender<Book>) {
+    let coin = coin.to_owned();
+    thread::spawn(move || {
+        let runtime = match ws::runtime() {
+            Ok(runtime) => runtime,
+            Err(err) => return note(format!("hyperliquid book: {err}")),
+        };
+        runtime.block_on(keep_book(&coin, &books));
+    });
+}
+
+async fn keep_book(coin: &str, books: &Sender<Book>) {
+    loop {
+        let connected = async {
+            let mut socket = ws::connect(ws_url(false)).await?;
+            for kind in ["l2Book", "bbo"] {
+                let subscription = json!({"type": kind, "coin": coin});
+                let message = json!({"method": "subscribe", "subscription": subscription});
+                let sent = socket.send(Message::text(message.to_string())).await;
+                sent.map_err(|err| err.to_string())?;
+            }
+            Ok::<_, String>(socket)
+        };
+        let mut book = None;
+        match connected.await {
+            Ok(mut socket) => {
+                let (mut ping, mut heard) = (tokio::time::interval(PING), ws::Heard::default());
+                loop {
+                    tokio::select! {
+                        message = socket.next() => match message {
+                            Some(Ok(Message::Text(text))) => {
+                                heard.heard();
+                                if parse_book(&text, coin, &mut book)
+                                    && books.send(book.clone().unwrap_or_default()).is_err()
+                                {
+                                    return;
+                                }
+                            }
+                            Some(Ok(_)) => heard.heard(),
+                            Some(Err(err)) => {
+                                note(format!("hyperliquid book: {err}"));
+                                break;
+                            }
+                            None => break,
+                        },
+                        _ = ping.tick() => {
+                            let ping = Message::text(json!({"method": "ping"}).to_string());
+                            if socket.send(ping).await.is_err() {
+                                break;
+                            }
+                        }
+                        alive = heard.quiet() => {
+                            if !alive {
+                                note("hyperliquid book: silent for a minute".into());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) => note(format!("hyperliquid book: {err}")),
+        }
+        note("hyperliquid book: reconnecting".into());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Brings `book` up to a message of `coin`'s: a whole book, `l2Book`'s, its bids then its asks
+/// best first, or the best bid and ask, `bbo`'s, once there's a book. Whether it changed.
+fn parse_book(text: &str, coin: &str, book: &mut Option<Book>) -> bool {
+    let Ok(message) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let data = &message["data"];
+    let level = |level: &Value| Some((price(&level["px"])?, qty(&level["sz"])?));
+    let ts = data["time"].as_i64().map(|ms| ms * MS);
+    match (message["channel"].as_str(), ts, book.as_mut()) {
+        _ if data["coin"] != coin => false,
+        (Some("l2Book"), Some(ts), _) => {
+            let side = |k: usize| -> Option<Vec<_>> {
+                rows(&data["levels"][k]).iter().map(level).collect()
+            };
+            let (Some(bids), Some(asks)) = (side(0), side(1)) else {
+                return false;
+            };
+            *book = Some(Book::of(ts, &bids, &asks));
+            true
+        }
+        // A side with no orders is null.
+        (Some("bbo"), Some(ts), Some(book)) => {
+            let (bid, ask) = (level(&data["bbo"][0]), level(&data["bbo"][1]));
+            book.top(ts, bid, ask);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// `coin`'s last 30 minutes' bars, a minute each, and its last trades. Hyperliquid's candles
+/// don't say how much was bought.
+pub fn recent(coin: &str) -> Result<Recent, String> {
+    let (to, step) = (now(), Interval::M1.nanos());
+    let bars = candles(false, coin, Interval::M1, to - 30 * step, to)?;
+    let trades = info(false, &json!({"type": "recentTrades", "coin": coin}))?;
+    let mut trades: Vec<Trade> = (rows(&trades).iter().map(parse_trade))
+        .collect::<Option<_>>()
+        .ok_or("Hyperliquid sent a trade that isn't one")?;
+    trades.sort_by_key(|trade| trade.ts);
+    Ok(Recent {
+        step,
+        bars: bars.into_iter().map(|bar| (bar, None)).collect(),
+        trades,
+    })
+}
+
 /// Connects and subscribes to `symbols`' best bids and offers, trades and candles.
 async fn connect(
     testnet: bool,
@@ -475,6 +611,29 @@ mod tests {
             forming: vec![None],
             next: vec![0],
         }
+    }
+
+    #[test]
+    fn a_book_is_whole_from_l2book_and_kept_at_its_best_by_bbo() {
+        let mut book = None;
+        let bbo = r#"{"channel": "bbo", "data": {"coin": "BTC", "time": 2,
+            "bbo": [{"px": "99.5", "sz": "7", "n": 1}, null]}}"#;
+        assert!(!parse_book(bbo, "BTC", &mut book), "nothing to keep yet");
+        let whole = r#"{"channel": "l2Book", "data": {"coin": "BTC", "time": 1,
+            "levels": [[{"px": "100", "sz": "1", "n": 1}, {"px": "99", "sz": "2", "n": 3}],
+            [{"px": "101", "sz": "3", "n": 1}]]}}"#;
+        assert!(parse_book(whole, "BTC", &mut book));
+        assert!(!parse_book(
+            &whole.replace("\"BTC\"", "\"ETH\""),
+            "BTC",
+            &mut book
+        ));
+        // The best bid down to 99.5, crossing 100; no ask said, so the asks stay.
+        assert!(parse_book(bbo, "BTC", &mut book));
+        assert_eq!(
+            book.unwrap().json(5),
+            json!({"ts": 2 * MS, "bids": [["99.5", "7"], ["99", "2"]], "asks": [["101", "3"]]})
+        );
     }
 
     #[test]
