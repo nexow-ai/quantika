@@ -4,6 +4,27 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.51.0...v0.52.0-dev.1) (2026-12-26)
+
+### Features
+
+* **cli:** a right-click menu inside every pane ([7610a51](https://github.com/nexow-ai/quantika/commit/7610a5126fc7371b570535d1ee2a3d452d4ebfb8))
+* **cli:** find any market by name wherever one is asked ([335f40f](https://github.com/nexow-ai/quantika/commit/335f40fcb1e1c189fc499b44095d921c4d82b287))
+* **data:** rank the library's markets for a name or a symbol ([9db5871](https://github.com/nexow-ai/quantika/commit/9db587126f977b8517d0132bd73a665c384439c4))
+
+### Bug Fixes
+
+* **cli:** keep the library's spelling of a typed symbol ([f75266e](https://github.com/nexow-ai/quantika/commit/f75266ef977b6532daaab38716423c31cd2b272b))
+
+### Documentation
+
+* **data:** say how best ranks without linking a private item ([726b100](https://github.com/nexow-ai/quantika/commit/726b10053b4cf053cb803e0f5d3006b4223cd61d))
+* finding markets by name, and the menu inside a pane ([7aad064](https://github.com/nexow-ai/quantika/commit/7aad064d9ff720f3bea1be534177f8d70b705f45))
+
+### Tests
+
+* **cli:** open the sample account at noon ([7bc95e2](https://github.com/nexow-ai/quantika/commit/7bc95e25c6b9f5ef04e3458d511907085568eeeb))
+
 ## [0.51.0](https://github.com/nexow-ai/quantika/compare/v0.50.0...v0.51.0) (2026-12-26)
 
 ### Features
