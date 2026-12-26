@@ -51,6 +51,17 @@ pub struct Quoted {
     pending: bool,
 }
 
+/// What an account has in a market, for the market's chart.
+#[derive(Default)]
+pub struct OnChart {
+    /// The prices of its positions and of the orders that wait.
+    pub levels: Vec<(f64, Color)>,
+    /// When it bought or sold, at what price, and whether it bought.
+    pub fills: Vec<(Ts, f64, bool)>,
+    /// Its positions, by what else than the market itself they're called, as a CFD on it.
+    pub held: Vec<(String, Line)>,
+}
+
 /// How long a market that couldn't be asked about waits for the next try, or a shut one.
 const SLOW: Duration = Duration::from_secs(60);
 
@@ -158,6 +169,56 @@ impl Accounts {
         let Seen { world, held, .. } = self.seen.as_ref()?;
         let named = held.iter().find(|one| one.name() == self.name);
         Some((named.or(held.first())?, world))
+    }
+
+    /// What the account the app shows has in the market `symbol`, for its chart. Prices are in
+    /// the market's main currency, as a chart's are: pounds, where the market quotes pence.
+    pub fn on_chart(&self, symbol: &str) -> OnChart {
+        let mut on = OnChart::default();
+        let Some((held, world)) = self.current() else {
+            return on;
+        };
+        for product in world.products.values().filter(|one| one.symbol == symbol) {
+            let per = yahoo::unit(&product.currency).1 as f64;
+            let price = |price: Price| price.to_f64() / per;
+            for order in held
+                .dealer
+                .orders
+                .iter()
+                .filter(|one| one.product == product.id)
+            {
+                let color = match (order.qty.is_none(), order.is_stop()) {
+                    (false, _) => theme::NOTE,
+                    (true, true) => theme::FALL,
+                    (true, false) => theme::RISE,
+                };
+                on.levels
+                    .extend(order.near().map(|near| (price(near), color)));
+            }
+            for (_, entry) in held
+                .entries
+                .iter()
+                .filter(|(_, one)| one.product == Some(product.id))
+            {
+                if let (What::Fill, Some(at)) = (entry.what, entry.price) {
+                    let buy = entry.postings.iter().any(|one| one.qty > Qty::ZERO);
+                    on.fills.push((entry.ts, price(at), buy));
+                }
+            }
+            if let Some(line) = held
+                .stands
+                .lines
+                .iter()
+                .find(|one| one.product == product.id)
+            {
+                let entry = product.average(held.dealer.book.position(product.id));
+                on.levels.push((price(entry), theme::accent()));
+                let title = product.title();
+                let what = if title == symbol { "held" } else { &title };
+                on.held.push((what.to_owned(), *line));
+            }
+        }
+        on
     }
 
     /// Whether there are some that nobody looked at yet.
