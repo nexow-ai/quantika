@@ -55,7 +55,7 @@ pub struct Holding {
     pub symbol: String,
     pub qty: f64,
     pub entry: f64,
-    /// The quote's middle, or the last close before a quote came.
+    /// The quote's middle, or the last price before a quote came.
     pub mark: f64,
     pub pnl: f64,
 }
@@ -78,7 +78,7 @@ impl Snapshot {
                 let (qty, entry) = (ctx.position(id).to_f64(), ctx.entry(id).to_f64());
                 let mark = match ctx.quote(id) {
                     Some(quote) => (quote.bid.to_f64() + quote.ask.to_f64()) / 2.0,
-                    None => ctx.bars(id).last().map_or(0.0, |bar| bar.close.to_f64()),
+                    None => ctx.last(id).to_f64(),
                 };
                 Holding {
                     symbol: instrument.symbol.clone(),

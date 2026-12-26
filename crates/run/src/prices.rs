@@ -388,7 +388,7 @@ fn look(found: &Snapshot) -> Look {
 }
 
 /// `ask`s about each of `items`, four at a time: the answers, in their order.
-fn each<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+pub(crate) fn each<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
     if items.len() < 2 {
         return items.iter().map(ask).collect();
     }

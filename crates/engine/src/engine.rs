@@ -244,6 +244,11 @@ impl<'a> Ctx<'a> {
         self.portfolio.position(id).avg
     }
 
+    /// What `id` last traded at.
+    pub fn last(&self, id: InstrumentId) -> Price {
+        self.portfolio.last(id)
+    }
+
     pub fn cash(&self, currency: &str) -> Money {
         self.portfolio.cash(currency)
     }
@@ -717,6 +722,8 @@ pub struct Live<'w> {
     pub events: Receiver<Event>,
     /// Where orders go. With none, the simulator fills them, as in a backtest: paper trading.
     pub venue: Option<Box<dyn Venue>>,
+    /// How late the market's events come: what's no older isn't news from before.
+    pub late: Ts,
     /// The run also ends when the events stop.
     pub watch: Watch<'w>,
 }
@@ -742,7 +749,13 @@ pub fn live<S: Strategy>(strategy: S, setup: &Setup, mut live: Live) -> Result<R
         };
         if let Some(event) = event {
             let step = setup.interval.nanos();
-            engine.ctx.warming = matches!(event, Event::Bar { ts, .. } if ts + step <= now());
+            // Nor does a strategy trade before its venue says what the account holds.
+            let unknown = engine.ctx.live.is_some() && !engine.accounted;
+            engine.ctx.warming = match event {
+                Event::Bar { ts, .. } => unknown || ts + step + live.late <= now(),
+                Event::Quote { .. } | Event::Trade { .. } => unknown,
+                _ => false,
+            };
             engine.on_event(event);
             engine.ctx.warming = false;
         }
@@ -756,7 +769,7 @@ pub fn live<S: Strategy>(strategy: S, setup: &Setup, mut live: Live) -> Result<R
 #[cfg(test)]
 mod tests {
     use quantika_core::AssetClass;
-    use quantika_core::time::DAY;
+    use quantika_core::time::{DAY, HOUR};
 
     use super::*;
 
@@ -1209,6 +1222,7 @@ mod tests {
             Live {
                 events,
                 venue: Some(Box::new(Recorder(std::rc::Rc::clone(&sent), accounts))),
+                late: 0,
                 watch: Box::new(|_, _| {
                     watched += 1;
                     true
@@ -1236,6 +1250,43 @@ mod tests {
         assert_eq!(report.equity[0].1, 50_000.0, "from the account's start");
         // 25,000 in cash and 250 marked at the last trade, 110.
         assert_eq!(report.equity.last().unwrap().1, 52_500.0);
+    }
+
+    #[test]
+    fn a_bar_from_a_late_market_is_news_until_the_next_one_could_have_come() {
+        let history = bars(&[(100.0, 100.0, 100.0, 100.0)]);
+        let traded = |late: Ts, accounted: bool| {
+            let (tx, events) = std::sync::mpsc::channel();
+            let ts = now() - DAY - HOUR; // The next one closed an hour ago.
+            if accounted {
+                tx.send(Event::Account { ts }).unwrap();
+            }
+            let bar = Bar {
+                ts: ts - DAY,
+                ..history[0]
+            };
+            let id = InstrumentId(0);
+            tx.send(Event::Bar { id, ts, bar }).unwrap();
+            drop(tx);
+            let sent = std::rc::Rc::default();
+            let accounts = vec![Account {
+                cash: Money::from_f64(1_000.0),
+                ..Account::default()
+            }];
+            let strategy = Script(|ctx: &mut Ctx, id, _: &Bar| {
+                let _ = ctx.target_weight(id, 0.5);
+            });
+            let run = Live {
+                events,
+                venue: Some(Box::new(Recorder(std::rc::Rc::clone(&sent), accounts))),
+                late,
+                watch: Box::new(|_, _| true),
+            };
+            live(strategy, &setup(vec![&history], Config::default()), run).unwrap();
+            sent.borrow().len()
+        };
+        assert_eq!([traded(0, true), traded(2 * HOUR, true)], [0, 1]);
+        assert_eq!(traded(2 * HOUR, false), 0, "with what?");
     }
 
     #[test]
@@ -1277,6 +1328,7 @@ mod tests {
             Live {
                 events,
                 venue: Some(Box::new(Recorder(std::rc::Rc::clone(&sent), accounts))),
+                late: 0,
                 watch: Box::new(|_, _| true),
             },
         )
@@ -1360,6 +1412,7 @@ mod tests {
             Live {
                 events,
                 venue: Some(Box::new(Recorder(std::rc::Rc::clone(&sent), accounts))),
+                late: 0,
                 watch: Box::new(|_, _| true),
             },
         )

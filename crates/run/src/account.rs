@@ -1071,12 +1071,9 @@ impl Wanted {
         world: &World,
         who: &str,
     ) -> Result<(Product, Order), String> {
-        let cash = dealer.account.kind == AccountKind::Cash;
         let product = match self.way {
             Some(way) => found.ways.iter().find(|one| one.kind == way),
-            None => (found.ways.iter())
-                .find(|one| !cash || one.kind.owned())
-                .or(found.ways.first()),
+            None => usual(found, &dealer.account),
         };
         let mut product = (product.cloned()).ok_or_else(|| {
             let ways: Vec<&str> = found.ways.iter().map(|one| one.kind.name()).collect();
@@ -1108,6 +1105,15 @@ impl Wanted {
         }
         Ok((product, order))
     }
+}
+
+/// What a market is held as in `account` unless its user says: the usual way, or in a cash account
+/// one that's owned.
+pub(crate) fn usual<'a>(found: &'a Market, account: &Account) -> Option<&'a Product> {
+    let cash = account.kind == AccountKind::Cash;
+    (found.ways.iter())
+        .find(|one| !cash || one.kind.owned())
+        .or(found.ways.first())
 }
 
 /// The account that the words after `account open` ask for.
