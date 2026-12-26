@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.43.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.3...v0.43.0-dev.4) (2026-12-26)
+
+### Features
+
+* **cli:** a Layout setting for full screen over the desktop's bars ([45d64ad](https://github.com/nexow-ai/quantika/commit/45d64ad9e8dc9b08a6f9e2227e3b749764a364de))
+* **desktop:** open windows in full screen, unless the settings say not ([ec0e489](https://github.com/nexow-ai/quantika/commit/ec0e48960abd16137d4942528e1bfdb344d5a2d0))
+
+### Documentation
+
+* say the window opens in full screen, and where to turn it off ([0e496a4](https://github.com/nexow-ai/quantika/commit/0e496a40ddfc53fb780521f6486083d0783c39d7))
+
 ## [0.43.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.43.0-dev.2...v0.43.0-dev.3) (2026-12-26)
 
 ### Features
