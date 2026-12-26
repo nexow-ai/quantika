@@ -164,7 +164,7 @@ first part's share, and panes, each its kind and what it shows:
 {"layout": {"split": "across", "share": 0.45, "parts": [
    {"pane": "markets", "category": "indices", "region": "US", "view": "list"},
    {"split": "down", "share": 0.6, "parts": [
-     {"pane": "chart", "symbol": "^GSPC", "timeframe": "1d", "candles": true},
+     {"pane": "chart", "symbol": "^GSPC", "timeframe": "1d", "style": "candles"},
      {"pane": "news", "topic": "world"}]}]}}
 ```
 
@@ -174,7 +174,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 
 | Key | Pane | What it's for |
 |---|---|---|
-| `chart` | Chart | A symbol's price, as candles or a line |
+| `chart` | Chart | A symbol's price, as candles, bars or a line |
 | `watchlist` | Watchlist | Live prices of the symbols you follow |
 | `markets` | Markets | Every market, by kind and country |
 | `surface` | Surface | Volatility and yields in 3D |
@@ -224,9 +224,11 @@ Yahoo's symbols.
 
 **Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
 `Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
-`1h`, `4h`, `1d`, `1wk`), `c` switches between candles and a line, `l` draws a low-pass filter
+`1h`, `4h`, `1d`, `1wk`), `c` goes through its styles (candles, hollow candles, Heikin-Ashi,
+bars, a line and an area), `g` puts its prices on a log scale and back, `l` draws a low-pass filter
 over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
-again. It shows what your account of virtual money has there: what it holds and what that made, with
+again. Dragging it scrolls back in time and the wheel zooms where the pointer is; as you near its
+oldest bar, it fetches older ones. It shows what your account of virtual money has there: what it holds and what that made, with
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
 `▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
 chart, on the bar under it, with its price on the right and its time underneath; the line above the
