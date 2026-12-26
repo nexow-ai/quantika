@@ -107,10 +107,11 @@ pub struct Grid<'a> {
 /// one's size.
 #[derive(Clone, Copy, Default)]
 pub struct Placed {
-    area: Rect,
+    /// Where its cells are, and how big each is.
+    pub area: Rect,
     first: (usize, usize),
     pub shown: (usize, usize),
-    size: (u16, u16),
+    pub size: (u16, u16),
 }
 
 impl Placed {

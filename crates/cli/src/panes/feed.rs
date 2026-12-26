@@ -30,6 +30,14 @@ pub struct Second {
     pub asks: Vec<(f64, f64)>,
 }
 
+/// What traded in a second: at each price, how much was bought and how much sold.
+#[derive(Clone)]
+pub struct Traded {
+    /// Since 1970, by the venue's clock.
+    pub at: i64,
+    pub prices: Vec<(f64, f64, f64)>,
+}
+
 #[derive(Clone)]
 pub struct Trade {
     pub ts: Ts,
@@ -60,6 +68,11 @@ pub struct Heard {
     /// The book of each second it changed in, of the last [`SECONDS`] and the one before them,
     /// the oldest first: no source gives a book's past, so it starts with the feed.
     pub seconds: VecDeque<Arc<Second>>,
+    /// What traded in each second of the last [`SECONDS`], the oldest first: live, and before
+    /// that as the history line says.
+    pub traded: VecDeque<Arc<Traded>>,
+    /// When the first trade heard live was: what traded before it is the history line's.
+    live_since: Option<Ts>,
     /// Those of the last minute.
     pub flows: VecDeque<Flow>,
     /// The most decimals a price and a size have had, for all to line up.
@@ -127,6 +140,7 @@ impl Heard {
             self.keep(now() / SECOND, &bids, &asks);
             (self.bids, self.asks) = (bids, asks);
         }
+        self.add_traded(&live, &past, &said["history"]);
         // The recent trades go behind those heard live already, the oldest last.
         let oldest = self.trades.back().map_or(Ts::MAX, |trade| trade.ts);
         (self.trades).extend(past.into_iter().rev().filter(|trade| trade.ts < oldest));
@@ -147,6 +161,65 @@ impl Heard {
             self.trouble = None;
         }
         self.quote = quote.or(self.quote);
+    }
+
+    /// Counts what traded, by second and price: the `live` trades, and before the first of those
+    /// heard the history line's `past` ones, and before those its bars, where they last a second
+    /// and say how much was bought, each at its close.
+    ///
+    /// ponytail: a flood of more than the tape's 200 trades a tenth of a second counts only the
+    /// newest 200, and a trade whose side nobody knows isn't counted.
+    fn add_traded(&mut self, live: &[Trade], past: &[Trade], history: &Value) {
+        if self.live_since.is_none() {
+            self.live_since = live.iter().map(|trade| trade.ts).min();
+        }
+        let since = self.live_since.unwrap_or(Ts::MAX);
+        let past = past.iter().filter(|trade| trade.ts < since);
+        let first = past.clone().map(|trade| trade.ts).min().unwrap_or(since);
+        for trade in live.iter().chain(past) {
+            match trade.side {
+                Some(Side::Buy) => self.trade(trade.ts, trade.price, trade.qty, 0.0),
+                Some(Side::Sell) => self.trade(trade.ts, trade.price, 0.0, trade.qty),
+                None => {}
+            }
+        }
+        if history["step"].as_i64() == Some(SECOND) {
+            let number = |value: &Value| value.as_str()?.parse::<f64>().ok();
+            for bar in history["bars"].as_array().into_iter().flatten() {
+                let (Some(ts), Some(close), Some(volume), Some(bought)) = (
+                    bar["ts"].as_i64(),
+                    number(&bar["close"]),
+                    number(&bar["volume"]),
+                    number(&bar["bought"]),
+                ) else {
+                    continue;
+                };
+                if ts + SECOND <= first {
+                    self.trade(ts, close, bought, volume - bought);
+                }
+            }
+        }
+        let newest = self.traded.back().map_or(0, |traded| traded.at);
+        while (self.traded.front()).is_some_and(|traded| traded.at <= newest - SECONDS) {
+            self.traded.pop_front();
+        }
+    }
+
+    /// Counts `bought` and `sold` at `price` in the second of `ts`.
+    fn trade(&mut self, ts: Ts, price: f64, bought: f64, sold: f64) {
+        let at = ts.div_euclid(SECOND);
+        let k = self.traded.partition_point(|traded| traded.at < at);
+        if self.traded.get(k).is_none_or(|traded| traded.at != at) {
+            let prices = Vec::new();
+            self.traded.insert(k, Arc::new(Traded { at, prices }));
+        }
+        let traded = Arc::make_mut(&mut self.traded[k]);
+        match traded.prices.iter_mut().find(|(at, ..)| *at == price) {
+            Some((_, was_bought, was_sold)) => {
+                (*was_bought, *was_sold) = (*was_bought + bought, *was_sold + sold)
+            }
+            None => traded.prices.push((price, bought, sold)),
+        }
     }
 
     /// Keeps the book as of the second `at`, the last it changed in.
