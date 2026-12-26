@@ -435,10 +435,10 @@ fn an_account_out_of_margin_closes_what_lost_the_most_then_the_next() {
     assert_eq!(call.worst(|_| true), None);
     let out = at(0.06);
     assert!(out.level().unwrap() < 0.5);
-    assert_eq!(out.worst(|_| true), Some(Worst::Position(5)));
+    assert_eq!(out.worst(|_| true), Some(Worst::Positions(vec![5])));
     assert_eq!(
         out.worst(|id| id != 5),
-        Some(Worst::Position(8)),
+        Some(Worst::Positions(vec![8])),
         "its market is shut"
     );
 }

@@ -127,7 +127,7 @@ impl Account {
                     return Cmd::None;
                 };
                 return match self.tab {
-                    POSITIONS => position_key(c, held, &held.stands.lines[at], product),
+                    POSITIONS => position_key(c, held, world, &held.stands.lines[at], product),
                     ORDERS => order_key(c, held, orders(held)[at], product),
                     _ => Cmd::None,
                 };
@@ -242,6 +242,7 @@ impl View for Account {
                 ("x Close", Char('x')),
                 ("e Stop & target", Char('e')),
                 ("r Reverse", Char('r')),
+                ("X Close all on it", Char('X')),
                 ("Enter Chart", Enter),
                 ("m Accounts", Char('m')),
                 ("] Orders", Char(']')),
@@ -375,7 +376,13 @@ fn confirm(question: String, all: Vec<Words>) -> Cmd {
     Cmd::AskTrade(question, None, Box::new(move |_| Ok(all.clone())))
 }
 
-fn position_key(key: char, held: &Held, line: &broker::Line, product: &Product) -> Cmd {
+fn position_key(
+    key: char,
+    held: &Held,
+    world: &World,
+    line: &broker::Line,
+    product: &Product,
+) -> Cmd {
     let (account, title) = (held.dealer.account.number.clone(), product.title());
     let (out, name) = (out_of(line.qty), held.name());
     let about = price_text(line.price, product.decimals);
@@ -399,6 +406,24 @@ fn position_key(key: char, held: &Held, line: &broker::Line, product: &Product) 
                 .into(),
             ],
         ),
+        'X' => {
+            let market = product.underlying.as_ref().unwrap_or(&product.symbol);
+            let all = held.stands.lines.iter();
+            let on = all.filter(|line| {
+                let one = world.products.get(&line.product);
+                one.is_some_and(|one| {
+                    one.symbol == *market || one.underlying.as_ref() == Some(market)
+                })
+            });
+            confirm(
+                format!("Close all {} positions on {market}?", on.count()),
+                vec![
+                    ["close", "--all", market, "--account", &account]
+                        .map(str::to_owned)
+                        .into(),
+                ],
+            )
+        }
         'r' => {
             let twice = (line.qty + line.qty).abs().to_string();
             confirm(
@@ -792,6 +817,7 @@ fn positions_table(held: &Held, world: &World) -> Table {
         (right("Now"), Length(12), 2),
         (right("Stop"), Length(10), 5),
         (right("Target"), Length(10), 6),
+        (right("Close-out"), Length(11), 7),
         (right(format!("Value, {currency}")), Length(14), 3),
         (right("Result"), Length(13), 0),
         (right("%"), Length(8), 1),
@@ -826,6 +852,11 @@ fn positions_table(held: &Held, world: &World) -> Table {
             right(format!("{}{price}", if late { "~" } else { "" })),
             level(true),
             level(false),
+            right(
+                (held.close_outs.get(&line.product))
+                    .cloned()
+                    .unwrap_or("–".into()),
+            ),
             right(bare(line.value)),
             colored(bare(line.result), line.result.to_f64()),
             colored(format!("{:+.2}%", percent(line)), line.result.to_f64()),

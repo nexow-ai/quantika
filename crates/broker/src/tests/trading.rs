@@ -1219,6 +1219,70 @@ fn what_covers_an_option_sold_isnt_sold_from_under_it() {
 }
 
 #[test]
+fn the_margin_runs_out_at_the_price_it_was_said_to() {
+    let closes = |desk: &Desk, symbol: &str| {
+        let dealer = desk.broker.dealers().next().unwrap();
+        let world = desk.broker.world();
+        let mut held = dealer.book.positions();
+        let of = |id| world.products[&id].symbol == symbol;
+        let id = held.find(|(id, _)| of(*id)).unwrap().0;
+        dealer.closes_at(world, id)
+    };
+    // Up for one sold, down for one bought, and never for shares paid in full.
+    for (order, over) in [(buy(20.0), false), (sell(20.0), true)] {
+        let mut desk = Desk::margin(10_000.0);
+        desk.see("^GSPC", 7_000.0);
+        desk.see("AAPL", 100.0);
+        desk.sent("AAPL", buy(10.0));
+        desk.sent("^GSPC", order);
+        assert_eq!(closes(&desk, "AAPL"), None);
+        let (market, price) = closes(&desk, "^GSPC").unwrap();
+        assert_eq!(market, "^GSPC");
+        let price = price.to_f64();
+        assert_eq!(price > 7_000.0, over, "{price}");
+        let short = if over { -0.5 } else { 0.5 };
+        desk.see("^GSPC", price + short);
+        assert_eq!(
+            desk.held("^GSPC").abs(),
+            20.0,
+            "at {price}, and nearly there"
+        );
+        desk.see("^GSPC", price - short);
+        assert_eq!(desk.held("^GSPC"), 0.0, "at {price}, and past it");
+        assert_eq!(desk.held("AAPL"), 10.0);
+    }
+
+    // A put spread ties up all it can lose, so its margin never runs out.
+    let (sold, bought) = ("AAPL270219P00095000", "AAPL270219P00085000");
+    let mut desk = Desk::margin(2_500.0);
+    for (symbol, price) in [("AAPL", 100.0), (sold, 3.0), (bought, 1.0)] {
+        desk.see(symbol, price);
+    }
+    desk.sent(bought, buy(2.0));
+    desk.sent(sold, sell(2.0));
+    assert_eq!(closes(&desk, sold), None);
+
+    // Calls sold on shares: what they're on says when, and none is left bare.
+    let call = "AAPL270219C00105000";
+    let mut desk = Desk::margin(20_000.0);
+    desk.see("AAPL", 100.0);
+    desk.see(call, 2.0);
+    desk.sent("AAPL", buy(400.0));
+    desk.sent(call, sell(4.0));
+    let (market, price) = closes(&desk, call).unwrap();
+    assert_eq!(closes(&desk, "AAPL"), Some((market.clone(), price)));
+    let price = price.to_f64();
+    assert!(market == "AAPL" && (55.0..62.0).contains(&price), "{price}");
+    for price in [80.0, 70.0, price + 0.1] {
+        desk.see(call, 0.01);
+        desk.see("AAPL", price);
+    }
+    assert_eq!((desk.held("AAPL"), desk.held(call)), (400.0, -4.0));
+    desk.see("AAPL", price - 0.1);
+    assert_eq!((desk.held("AAPL"), desk.held(call)), (0.0, 0.0));
+}
+
+#[test]
 fn a_put_protects_its_shares_while_nobody_sees_its_price() {
     let put = "AAPL270219P00095000";
     let start = || {

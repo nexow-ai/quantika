@@ -2912,6 +2912,7 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
     for text in [
         "Value 100,455.00 EUR",
         "In all ▲ 455.00 +0.46%",
+        "Close-out",
         "only you may trade it",
         "Positions 2",
         "Orders 4",
@@ -2934,6 +2935,8 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
     assert_eq!(reverse, [format!("sell AAPL 50 --as share {account}")]);
     let all = keys(&mut rig, &mut pane, 'F', "").unwrap();
     assert_eq!(all, [format!("close --all {account}")]);
+    let on_it = keys(&mut rig, &mut pane, 'X', "").unwrap();
+    assert_eq!(on_it, [format!("close --all AAPL {account}")]);
     // Its stop loss moves, and its target goes: what's as it was isn't sent again.
     let exits = keys(&mut rig, &mut pane, 'e', "3% 380").unwrap();
     assert_eq!(

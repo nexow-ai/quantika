@@ -370,10 +370,11 @@ the same days with its dividends and in the account's currency, its cash in each
 margin. At 100% of margin only orders that close pass, and at 200% positions are closed for you.
 Under it are four tabs, which `[` and `]` or a click switch:
 
-- **Positions**, each with its average price, its price now, its stop loss and target, and its
-  result. `●` is a market that trades now, `○` one that's shut, and `~` a price that comes late.
-  `x` closes the selected one, `r` reverses it, and `F` closes them all, each once you confirm. `e`
-  sets its stop loss and target: `95 110`, `5% 10%`, or `-` for none.
+- **Positions**, each with its average price, its price now, its stop loss and target, the price at
+  which your margin would run out if nothing else moved, and its result. `●` is a market that trades
+  now, `○` one that's shut, and `~` a price that comes late. `x` closes the selected one, `X` all
+  that's on the same market, options too, `r` reverses it, and `F` closes them all, each once you
+  confirm. `e` sets its stop loss and target: `95 110`, `5% 10%`, or `-` for none.
 - **Orders**, those that wait first, each with what it waits for or why it's no longer there. `x`
   cancels one, `e` changes its price, and `F` cancels them all.
 - **Fills**, what was bought and sold, and what each closed made.

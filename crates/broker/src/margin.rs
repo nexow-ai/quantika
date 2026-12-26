@@ -22,6 +22,9 @@ pub struct Line {
     /// What it made or lost since it was opened.
     pub result: Money,
     pub margin: Money,
+    /// The first of the positions whose margin is counted together with its, its own if none is:
+    /// options sold, and all that's held on the same thing.
+    pub with: i64,
 }
 
 /// What an account is worth and may still do, in its currency.
@@ -63,7 +66,8 @@ impl Standing {
     }
 
     /// What's closed next for an account under [`CLOSE_OUT`]: what lost it the most, of what
-    /// `open` says trades now, or with nothing lost what ties up the most.
+    /// `open` says trades now, or with nothing lost what ties up the most. Options sold go with
+    /// all that covers them, or what's left would tie up more.
     pub fn worst(&self, open: impl Fn(i64) -> bool) -> Option<Worst> {
         if self.level().is_none_or(|level| level >= CLOSE_OUT) {
             return None;
@@ -71,9 +75,21 @@ impl Standing {
         // With nothing of its own left, it has no currency to pay another back with.
         let owes = self.borrowed.0 > Money::ZERO && self.equity > Money::ZERO;
         let owed = owes.then_some((self.currency, self.borrowed.1, Worst::Currencies));
-        (self.lines.iter())
-            .filter(|line| open(line.product))
-            .map(|line| (line.result, line.margin, Worst::Position(line.product)))
+        let mut together: BTreeMap<i64, Vec<&Line>> = BTreeMap::new();
+        for line in &self.lines {
+            together.entry(line.with).or_default().push(line);
+        }
+        (together.into_values())
+            .filter(|lines| lines.iter().all(|line| open(line.product)))
+            .map(|lines| {
+                let sum = |of: fn(&Line) -> Money| {
+                    let all = lines.iter().map(|line| of(line));
+                    all.fold(Money::ZERO, |sum, one| sum + one)
+                };
+                let ids = lines.iter().map(|line| line.product).collect();
+                let (result, margin) = (sum(|line| line.result), sum(|line| line.margin));
+                (result, margin, Worst::Positions(ids))
+            })
             .chain(owed)
             .min_by_key(|(result, margin, _)| ((*result).min(Money::ZERO), -*margin))
             .map(|(.., worst)| worst)
@@ -81,9 +97,10 @@ impl Standing {
 }
 
 /// What to close for an account that ran out of margin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Worst {
-    Position(i64),
+    /// One, or all that's counted together.
+    Positions(Vec<i64>),
     /// What it owes in one currency to hold others: they pay it back.
     Currencies,
 }
@@ -210,9 +227,18 @@ fn hedge(
         let all = marks.convert(Money::from_f64(all), paid, currency)?;
         // Those sold carry it, each its part.
         let sold: f64 = legs.iter().map(|leg| leg.units.min(0.0)).sum();
-        for line in lines.iter_mut().filter(|line| on(line) == Some(underlying)) {
-            let size = products[&line.product].size as f64 / 1e6;
-            line.margin = all * (line.qty.to_f64().min(0.0) * size / sold);
+        let follows = |line: &Line| {
+            let own = product(line).is_some_and(|one| one.symbol == underlying);
+            own || on(line) == Some(underlying)
+        };
+        let ids = lines.iter().filter(|line| follows(line));
+        let first = ids.map(|line| line.product).min().unwrap_or_default();
+        for line in lines.iter_mut().filter(|line| follows(line)) {
+            line.with = first;
+            if on(line) == Some(underlying) {
+                let size = products[&line.product].size as f64 / 1e6;
+                line.margin = all * (line.qty.to_f64().min(0.0) * size / sold);
+            }
         }
     }
     Ok(())
@@ -256,6 +282,7 @@ pub fn standing(
             value: worth,
             result: ours(value - held.cost)?,
             margin: risked.abs() * (part as f64 / 1e6),
+            with: id,
         });
     }
     hedge(&mut now.lines, products, marks, currency)?;

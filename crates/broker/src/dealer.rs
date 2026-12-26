@@ -11,7 +11,7 @@ use quantika_data::yahoo::Action;
 use crate::book::rounded;
 use crate::prices::point;
 use crate::{
-    Account, AccountKind, Book, CURRENCIES, Day, Entry, Kind, Ledger, Marks, Order, Product,
+    Account, AccountKind, Book, CURRENCIES, Day, Entry, Kind, Ledger, Look, Marks, Order, Product,
     Result, Standing, Status, Store, What, Worst, amount_text, is_dollar_coin, margin, qty_text,
 };
 
@@ -144,6 +144,68 @@ impl Dealer {
             now.reserved += self.extra(world, product, qty, price)?;
         }
         Ok(now)
+    }
+
+    /// The nearest price at which the margin would run out if nothing else moved but what `product`
+    /// follows, and the market that price is of: an option's is what it's on.
+    ///
+    /// ponytail: between a hundredth of its price and ten times it. With options it's looked for in
+    /// steps of 3%, which miss a gap narrower than that.
+    pub fn closes_at(&self, world: &World, product: i64) -> Option<(String, Price)> {
+        let one = world.products.get(&product)?;
+        let market = one.underlying.as_ref().unwrap_or(&one.symbol);
+        let was = world.marks.0.get(market)?.look;
+        let options: Vec<(&Product, Price)> = (self.book.positions())
+            .filter_map(|(id, _)| world.products.get(&id))
+            .filter(|one| one.underlying.as_ref() == Some(market))
+            .filter_map(|one| Some((one, world.marks.price(one).ok()?)))
+            .collect();
+        let (currency, whole) = (&self.account.currency, self.is_cash());
+        let mut marks = world.marks.clone();
+        let at = |part: f64| Price::from_f64(was.price.to_f64() * part);
+        let mut is_out = |part: f64| {
+            let now = Look {
+                price: at(part),
+                ..was
+            };
+            marks.put(market, now.price);
+            for (option, price) in &options {
+                let price = margin::followed(option, *price, was, now).unwrap_or(*price);
+                marks.put(&option.symbol, price);
+            }
+            let stands = margin::standing(currency, whole, &self.book, &world.products, &marks);
+            stands.is_ok_and(|now| now.level().is_some_and(|level| level < margin::CLOSE_OUT))
+        };
+        // An answer pays a dollar at most.
+        let most = match one.kind {
+            Kind::Outcome => 100.0 / was.price.to_f64(),
+            _ => 10.0,
+        };
+        let mut edge = |step: f64| {
+            let (mut near, mut far) = (1.0, step);
+            while !is_out(far) {
+                (near, far) = (far, far * step);
+                if !(0.01..=most).contains(&far) {
+                    return None;
+                }
+            }
+            for _ in 0..30 {
+                let middle = (near + far) / 2.0;
+                match is_out(middle) {
+                    true => far = middle,
+                    false => near = middle,
+                }
+            }
+            Some(far)
+        };
+        // Without options it only gets worse on the way.
+        let (down, up) = match options.is_empty() {
+            true => (0.01, most),
+            false => (1.0 / 1.03, 1.03),
+        };
+        let edges = [edge(down), edge(up)].into_iter().flatten();
+        let nearest = edges.min_by(|a, b| (a - 1.0).abs().total_cmp(&(b - 1.0).abs()))?;
+        Some((market.clone(), at(nearest)))
     }
 
     /// Whether what `product` ties up is counted together with the options on the same thing, or
@@ -757,8 +819,10 @@ impl Dealer {
             let why = format!("close-out:{}", self.last);
             match now.worst(trades) {
                 None => break now,
-                Some(Worst::Position(id)) => {
-                    self.close(store, world, id, "Its margin ran out", ts)?;
+                Some(Worst::Positions(ids)) => {
+                    for id in ids {
+                        self.close(store, world, id, "Its margin ran out", ts)?;
+                    }
                 }
                 Some(Worst::Currencies) => {
                     let owed = now.within.iter().find(|(_, has)| *has < Money::ZERO);
