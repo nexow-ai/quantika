@@ -339,7 +339,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Browser: zoom out", "Alt+,", BROWSER, &[(Char(','), ALT)]),
     keys("Browser: the pages' own size", "Alt+0", BROWSER, &[(Char('0'), ALT)]),
     keys("Browser: open the page in a Chrome window, for what can't sign in here", "F9", BROWSER, &[(F(9), NONE)]),
-    keys("Kwami: how it looks: the kwami library's blobs, Eleven orbs and Jarvis", "F2", KWAMI, &[(F(2), NONE)]),
+    keys("Kwami: its controls: avatar, template and every setting", "F2", KWAMI, &[(F(2), NONE)]),
     keys("Kwami: the voice it speaks with", "F3", KWAMI, &[(F(3), NONE)]),
     keys("Widget globe: move over the Earth, or drag it", "← → ↑ ↓", WIDGET, &[(Left, NONE)]),
     keys("Widget globe: zoom in or out, or the wheel", "+ -", WIDGET, &[(Char('+'), NONE)]),

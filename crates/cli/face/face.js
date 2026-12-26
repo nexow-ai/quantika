@@ -1,19 +1,23 @@
 // Kwami's face in the Kwami pane: the kwami library draws it in a headless Chrome on the GPU, and
 // the pane shows Chrome's frames. quantika-cli drives it through window.kwami (see face.rs):
 //
-//   kwami.looks()            the looks it has: {blob, jarvis, eleven}, each [[name, colors], …]
-//   kwami.show(kind, name)   that look: kind is blob, jarvis or eleven
+//   kwami.schema()           every avatar's settings, the templates and the quick palettes
+//   kwami.look(look)         {avatar, template, edits}: that avatar, as the template with the edits
+//                            over it; answers every setting's value
+//   kwami.change(key, value) one setting; answers the settings it changed, with any it derives
+//   kwami.random(section)    a section's settings at random, or every one's with none; answers them
+//   kwami.palette(name)      the colours of a quick palette; answers them
 //   kwami.set(mood, level)   idle, listening, thinking or speaking, and the voice's loudness, 0 to 1
 //   kwami.gpu()              what WebGL draws with, which says whether it's software
 //   kwami.seen()             that the pane is drawn: at least every second, or the face sleeps
 
 import { Avatar, logger, setMaxFps } from 'kwami'
-import { BLOB, ELEVEN, JARVIS } from './looks.js'
+import { AVATARS, PALETTES, TEMPLATES, defaults, fields, random } from './fields.js'
 
-/** LexDictum's lens: 40° from 14 away. The library's 100° from 6 is a fisheye that flattens the blob. */
+/** LexDictum's lens for the blob: 40° from 14 away. The library's 100° from 6 is a fisheye that
+ *  flattens it; the other avatars are made for that one, the particle face's points sized by it. */
 const CAMERA = { fov: 40, distance: 14 }
-/** The library's own voice response, for a look of few broad lobes; spikier looks take less of it. */
-const VOICE = { reactivity: 1.45, spikeDensity: 1.18 }
+const LIBRARY = { fov: 100, distance: 6 }
 /** How much of the stage's shorter half the blob's outline may reach. */
 const FILL = 0.9
 /** Frames a second: quiet, it hardly moves. */
@@ -40,8 +44,8 @@ const avatar = new Avatar(canvas, {
   scene: { enableControls: false, enableShadows: false, fov: CAMERA.fov, cameraPosition: { x: 0, y: 0, z: CAMERA.distance }, background: { type: 'transparent' } },
   jarvis: { backdrop: false }
 })
-let kind = 'blob'
-let look = BLOB.kwami
+let id = 'blob'
+let values = defaults(id)
 let mood = 'idle'
 let target = 0
 let shown = 0
@@ -78,75 +82,107 @@ function tick() {
 }
 requestAnimationFrame(tick)
 
-/** The blob's scale for the stage: its own, but lobes and all within FILL of the stage. */
+/** What draws the avatar shown. */
+const drawn = () => AVATARS[id].get(avatar)
+
+/** What fits the stage: the blob's scale, lobes and all within FILL of it, and Jarvis's detail. */
 function fit() {
   const width = innerWidth
   const height = innerHeight
   if (width <= 0 || height <= 0) return
   avatar.getScene().resize(width, height)
   const blob = avatar.getBlob()
-  if (blob) {
+  if (blob && id === 'blob') {
     const half = (CAMERA.fov / 2) * (Math.PI / 180)
     const room = Math.atan(FILL * Math.tan(half) * Math.min(1, width / height))
-    const { x, y, z } = look.amplitude
-    const reach = Math.max(1.2, 1 + 0.14 * Math.max(x, y, z))
-    blob.setScale(Math.min(look.scale, (CAMERA.distance * Math.sin(room)) / reach))
+    const reach = Math.max(1.2, 1 + 0.14 * Math.max(values.amplitudeX, values.amplitudeY, values.amplitudeZ))
+    blob.setScale(Math.min(values.scale, (CAMERA.distance * Math.sin(room)) / reach))
   }
   const jarvis = avatar.getJarvis()
-  if (jarvis) {
-    const rich = Math.min(width, height) >= 320
-    jarvis.setQuality(Math.min(width, height) < 300 ? 'low' : 'medium')
-    jarvis.setPanels(rich)
-    jarvis.setLabels(rich)
-    jarvis.setGrid(rich)
+  if (jarvis && id === 'jarvis') {
+    const short = Math.min(width, height)
+    const rich = short >= 320
+    jarvis.setQuality(values.quality !== 'auto' ? values.quality : short < 300 ? 'low' : 'medium')
+    jarvis.setPanels(values.panels && rich)
+    jarvis.setLabels(values.labels && rich)
+    jarvis.setGrid(values.grid && rich)
   }
 }
 addEventListener('resize', fit)
 
-function apply() {
-  const blob = avatar.getBlob()
-  if (blob && kind === 'blob') {
-    const rad = Math.PI / 180
-    const { x, y, z } = look.orientation
-    blob.getMesh().rotation.set(x * rad, y * rad, z * rad)
-    // Skin first: setSkin carries the colour, opacity and shine across.
-    blob.setSkin(look.skin)
-    blob.setColors(look.colors.x, look.colors.y, look.colors.z)
-    blob.setSpikes(look.spikes.x, look.spikes.y, look.spikes.z)
-    blob.setAmplitude(look.amplitude.x, look.amplitude.y, look.amplitude.z)
-    blob.setTime(look.time.x, look.time.y, look.time.z)
-    blob.setRotation(look.rotation.x, look.rotation.y, look.rotation.z)
-    blob.setShininess(look.shininess)
-    blob.setLightIntensity(look.lightIntensity)
-    blob.setOpacity(look.opacity)
-    blob.setWireframe(look.wireframe)
-    blob.audioEffects.breathing = look.breathing
-    // The more lobes a look has, the less a voice adds: it keeps the spikes it has at rest.
-    const calm = Math.min(1, 1.5 / Math.max(look.spikes.x, look.spikes.y, look.spikes.z))
-    blob.audioEffects.reactivity = VOICE.reactivity * calm
-    blob.audioEffects.spikeDensity = VOICE.spikeDensity * calm
+/** Runs the setters of `keys`, each once. */
+function apply(keys) {
+  const r = drawn()
+  if (!r) return
+  const setters = new Set(fields(id).filter((f) => keys.includes(f.key) && f.set).map((f) => f.set))
+  for (const set of setters) {
+    try {
+      set(r, values)
+    } catch (error) {
+      console.warn('kwami: a setting failed', error)
+    }
   }
-  if (kind === 'jarvis') avatar.getJarvis()?.setColors(look)
-  if (kind === 'eleven') avatar.getEleven()?.setColors(look)
   fit()
 }
 
-const LOOKS = { blob: BLOB, jarvis: JARVIS, eleven: ELEVEN }
-const colors = { blob: (l) => [l.colors.x, l.colors.y, l.colors.z], jarvis: (l) => [l.primary, l.secondary, l.accent], eleven: (l) => l }
+const field = (key) => fields(id).find((f) => f.key === key)
+const round = (f, v) => (f.kind === 'range' ? Math.min(f.max, Math.max(f.min, Number(v))) : v)
+/** The schema as quantika-cli reads it: without the setters. */
+const plain = (sections) => sections.map(({ title, palettes, fields }) => ({ title, palettes: !!palettes, fields: fields.map(({ set, derive, ...f }) => f) }))
 
 window.kwami = {
-  looks: () => Object.fromEntries(Object.entries(LOOKS).map(([k, all]) => [k, Object.entries(all).map(([name, l]) => [name, colors[k](l)])])),
-  show(nextKind, name) {
-    const next = LOOKS[nextKind]?.[name]
-    if (!next) return false
-    if (nextKind !== kind) {
-      avatar.switchRenderer(nextKind === 'blob' ? 'blob-xyz' : nextKind)
-      kind = nextKind
-      if (kind !== 'blob') avatar.setState(mood)
+  schema: () => ({
+    avatars: Object.entries(AVATARS).map(([key, a]) => ({ id: key, name: a.name, avatar: plain(a.avatar), audio: plain(a.audio) })),
+    templates: TEMPLATES.map(({ id, name, avatar, colors }) => ({ id, name, avatar, colors })),
+    palettes: Object.keys(PALETTES)
+  }),
+  look({ avatar: next = 'blob', template, edits = {} } = {}) {
+    if (!AVATARS[next]) return null
+    if (next !== id) {
+      // Before the renderer's made: some keep where the camera is.
+      const { fov, distance } = next === 'blob' ? CAMERA : LIBRARY
+      const camera = avatar.getScene().camera
+      Object.assign(camera, { fov, zoom: 1 })
+      camera.position.set(0, 0, distance)
+      camera.updateProjectionMatrix()
+      avatar.switchRenderer(AVATARS[next].renderer)
+      id = next
+      if (id !== 'blob') avatar.setState(mood)
+      // The black hole draws a whole square of sky: faded out round it, onto the window's glass.
+      canvas.style.maskImage = id === 'black-hole' ? 'radial-gradient(closest-side, #000 70%, transparent)' : ''
     }
-    look = next
-    apply()
-    return true
+    const base = TEMPLATES.find((t) => t.id === template && t.avatar === id)?.values ?? {}
+    values = { ...defaults(id), ...base, ...edits }
+    apply(Object.keys(values))
+    return values
+  },
+  change(key, value) {
+    const f = field(key)
+    if (!f) return {}
+    const changes = { [key]: round(f, value) }
+    Object.assign(values, changes)
+    if (f.derive) Object.assign(changes, f.derive(values, drawn()))
+    Object.assign(values, changes)
+    apply(Object.keys(changes))
+    return changes
+  },
+  random(section) {
+    const sections = [...AVATARS[id].avatar, ...AVATARS[id].audio].filter((s) => !section || s.title === section)
+    const changes = {}
+    for (const s of sections) for (const f of s.fields) if (f.random !== false && f.kind !== 'text') changes[f.key] = random(f)
+    Object.assign(values, changes)
+    apply(Object.keys(changes))
+    return changes
+  },
+  palette(name) {
+    const make = PALETTES[name]
+    if (!make) return {}
+    const [a, b, c] = make()
+    const keys = { blob: ['colorX', 'colorY', 'colorZ'], eleven: ['darker', 'lighter'], jarvis: ['primary', 'secondary', 'accent'] }[id] ?? []
+    const changes = Object.fromEntries(keys.map((key, i) => [key, [a, b, c][i]]))
+    Object.assign(values, changes)
+    apply(Object.keys(changes))
+    return changes
   },
   set(nextMood, level) {
     target = Math.min(1, Math.max(0, Number(level) || 0))
@@ -173,4 +209,4 @@ window.kwami = {
   }
 }
 setMaxFps(QUIET_FPS)
-apply()
+window.kwami.look({ avatar: 'blob', template: 'kwami' })
