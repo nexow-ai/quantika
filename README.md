@@ -282,7 +282,7 @@ Department's and Kalshi's. See
 | `keys [set NAME --venue VENUE \| remove NAME]` | The venues' keys, kept outside every project; a project's `quantika.json` names those it uses |
 | `app VERB …` | Drives the Quantika app it runs in, from one of its terminal panes: what an agent uses |
 | `widget [check NAME \| --help]` | The project's widgets; `check` runs one until its first frame and says what's wrong with it |
-| `tape SYMBOL [--json]` | A symbol's live trades as they happen, until Ctrl+C: Binance's, Hyperliquid's, Deribit's or Alpaca's, and OANDA's prices; `--json` adds Binance's, Hyperliquid's and Deribit's order books and what traded lately |
+| `tape SYMBOL [--json]` | A symbol's live trades as they happen, until Ctrl+C: Binance's, Hyperliquid's, Deribit's or Alpaca's, and OANDA's prices; `--json` adds Binance's, Hyperliquid's and Deribit's order books, OANDA's price tiers, and what traded lately |
 | `oanda [--live] NAME [ARG…] [key=value…] [--body JSON]` | Calls any of OANDA's v20 endpoints and prints its JSON; with no NAME, lists them |
 | `bench [--instruments 100] [--bars 100000]` | How fast the engine replays and backtests, best and median of three |
 | `--version` | The installed version |

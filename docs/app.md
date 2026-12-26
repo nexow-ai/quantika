@@ -258,7 +258,8 @@ last of them closes.
 level's size, the sizes up to it and a bar of them, and its trades beside them when the pane is
 wide. Above, the middle, the spread in basis points, and how the bids and asks within 10 basis
 points of the middle weigh against each other. Binance's spot and futures books and Deribit's show
-their 100 best levels a side, Hyperliquid's 20; other venues send their best bid and ask alone. It takes
+their 100 best levels a side, Hyperliquid's 20, and OANDA's its few price tiers, each a price and how
+much OANDA offers there; Alpaca sends its best bid and ask alone. It takes
 the same keys as the Tape, and shares its connection.
 
 **Order Surface** maps where a symbol's book rested over its last 15 minutes, a column a second:
