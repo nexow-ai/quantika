@@ -4,6 +4,13 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.6...v0.44.0-dev.7) (2026-12-26)
+
+### Features
+
+* **cli:** a listed choice the schema doesn't name shows its owner's name for it ([bc8a8c6](https://github.com/nexow-ai/quantika/commit/bc8a8c6b207aa6fa556d79ef4d576e1dad745fee))
+* **kwami:** a Voice tab: every voice of the three apps and the account's, tuning and conversation ([db7d130](https://github.com/nexow-ai/quantika/commit/db7d130a9b31af18a2bb952e1d9f5cee4aa057eb))
+
 ## [0.44.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.5...v0.44.0-dev.6) (2026-12-26)
 
 ### Features
