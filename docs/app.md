@@ -243,7 +243,8 @@ again. [Data](./data.md#what-moves-together) says how it's worked out.
 
 **Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid or
 Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
-and `r` connects again.
+and `r` connects again. Panes of one symbol share one connection to its venue, which ends when the
+last of them closes.
 
 **Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what
 traders watch for: the 50-day average crossing the 200-day, the RSI at an extreme, a new 52-week

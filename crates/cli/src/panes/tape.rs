@@ -1,15 +1,10 @@
 //! The tape: one symbol's live quote and trades, as they happen.
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use quantika_core::{Side, Ts};
+use quantika_core::Side;
 use quantika_data::yahoo::format_price;
-use quantika_run::project::{self, Running};
 use quantika_run::tape::clock;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -18,179 +13,21 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Wrap};
 use serde_json::{Value, json};
 
+use super::feed::{Feed, Heard};
 use super::{Action, Cmd, Shared, View, hint, muted, right};
-use crate::app::Event;
 use crate::theme::{FALL, MUTED, NOTE, RISE};
 use crate::ui;
 
-/// The trades it keeps, the newest: more than fit a tall pane.
-const KEPT: usize = 500;
-/// What the share of buys is over.
-const WINDOW: Duration = Duration::from_secs(60);
 /// The columns the bar of buys and sells takes.
 const BAR: u16 = 20;
-
-#[derive(Clone)]
-struct Trade {
-    ts: Ts,
-    price: f64,
-    qty: f64,
-    side: Option<Side>,
-}
-
-/// How many trades came at once, and how much they bought and sold.
-#[derive(Clone)]
-struct Flow {
-    at: Instant,
-    count: u64,
-    bought: f64,
-    sold: f64,
-}
-
-/// What the feed has said, which its thread writes and the pane draws.
-#[derive(Clone, Default)]
-struct Heard {
-    /// The bid, its size, the ask and its size.
-    quote: Option<[f64; 4]>,
-    /// The newest first.
-    trades: VecDeque<Trade>,
-    /// Those of the last minute.
-    flows: VecDeque<Flow>,
-    /// The most decimals a price and a size have had, for all to line up.
-    decimals: (usize, usize),
-    /// What it ran into, until something comes again.
-    trouble: Option<String>,
-    /// It ended, and why.
-    ended: Option<String>,
-    /// Whether it has said anything, if only that nothing trades.
-    connected: bool,
-}
-
-impl Heard {
-    /// Takes a line `quantika-cli tape --json` printed.
-    fn take(&mut self, line: &str, at: Instant) {
-        let Ok(said) = serde_json::from_str::<Value>(line) else {
-            return;
-        };
-        self.connected = true;
-        let read = |value: &Value, decimals: &mut usize| -> Option<f64> {
-            let text = value.as_str()?;
-            let after = text.split_once('.').map_or(0, |(_, after)| after.len());
-            *decimals = after.max(*decimals);
-            text.parse().ok()
-        };
-        let (prices, sizes) = (&mut self.decimals.0, &mut self.decimals.1);
-        let quote = &said["quote"];
-        let mut whole = || {
-            Some([
-                read(&quote["bid"], prices)?,
-                read(&quote["bid_qty"], sizes)?,
-                read(&quote["ask"], prices)?,
-                read(&quote["ask_qty"], sizes)?,
-            ])
-        };
-        let quote = whole();
-        for trade in said["trades"].as_array().into_iter().flatten() {
-            let (Some(ts), Some(price), Some(qty)) = (
-                trade["ts"].as_i64(),
-                read(&trade["price"], &mut self.decimals.0),
-                read(&trade["qty"], &mut self.decimals.1),
-            ) else {
-                continue;
-            };
-            let side = match trade["side"].as_str() {
-                Some("buy") => Some(Side::Buy),
-                Some("sell") => Some(Side::Sell),
-                _ => None,
-            };
-            self.trades.push_front(Trade {
-                ts,
-                price,
-                qty,
-                side,
-            });
-        }
-        self.trades.truncate(KEPT);
-        if let Some(count) = said["count"].as_u64() {
-            self.flows.push_back(Flow {
-                at,
-                count,
-                bought: said["bought"].as_f64().unwrap_or(0.0),
-                sold: said["sold"].as_f64().unwrap_or(0.0),
-            });
-        }
-        self.forget(at);
-        if quote.is_some() || said["count"].is_u64() {
-            self.trouble = None;
-        }
-        self.quote = quote.or(self.quote);
-    }
-
-    /// Lets go of what's over a minute old by `now`.
-    fn forget(&mut self, now: Instant) {
-        while (self.flows.front()).is_some_and(|flow| now.duration_since(flow.at) > WINDOW) {
-            self.flows.pop_front();
-        }
-    }
-}
-
-/// A `quantika-cli tape` that runs. Dropping it ends it.
-struct Feed {
-    heard: Arc<Mutex<Heard>>,
-    /// Whether it has said something since the pane was last drawn.
-    news: Arc<AtomicBool>,
-    running: Running,
-}
-
-impl Drop for Feed {
-    fn drop(&mut self) {
-        self.running.cancel();
-    }
-}
-
-impl Feed {
-    fn start(symbol: &str, shared: &Shared) -> Result<Feed, String> {
-        let words = ["tape", symbol, "--json"];
-        let asked = project::start(&shared.quantika, &shared.root, &words)?;
-        let feed = Feed {
-            heard: Arc::default(),
-            news: Arc::default(),
-            running: asked.running(),
-        };
-        let (heard, news) = (Arc::clone(&feed.heard), Arc::clone(&feed.news));
-        let tx = shared.tx.clone();
-        thread::spawn(move || {
-            let tell = |change: &dyn Fn(&mut Heard)| {
-                change(&mut heard.lock().unwrap_or_else(PoisonError::into_inner));
-                // Once, until the pane has looked: a flood never fills the app's queue.
-                if !news.swap(true, Ordering::AcqRel) {
-                    let _ = tx.send(Event::Wake);
-                }
-            };
-            let ended = asked.follow(|line, trouble| {
-                tell(&|heard| match trouble {
-                    true => heard.trouble = Some(line.to_owned()),
-                    false => heard.take(line, Instant::now()),
-                });
-            });
-            let why = ended.err().unwrap_or_else(|| "The feed ended".into());
-            tell(&|heard| heard.ended = Some(why.clone()));
-        });
-        Ok(feed)
-    }
-
-    fn heard(&self) -> Heard {
-        let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-        heard.forget(Instant::now());
-        heard.clone()
-    }
-}
 
 #[derive(Default)]
 pub struct Tape {
     /// As the command line names it. Empty before one is picked.
     symbol: String,
-    feed: Option<Feed>,
+    feed: Option<Arc<Feed>>,
+    /// How many times the feed had said something when it was last looked at.
+    drawn: u64,
     /// Why there's no feed, if it couldn't start.
     failed: Option<String>,
     /// What it showed when it was paused, to read it.
@@ -261,10 +98,16 @@ impl View for Tape {
             KeyCode::Char('p') => {
                 self.paused = match self.paused.take() {
                     Some(_) => None,
-                    None => Some(self.feed.as_ref().map(Feed::heard).unwrap_or_default()),
+                    None => Some(
+                        self.feed
+                            .as_ref()
+                            .map(|feed| feed.heard())
+                            .unwrap_or_default(),
+                    ),
                 };
             }
             KeyCode::Char('r') => {
+                shared.feed_again(&self.symbol);
                 self.set_symbol(self.symbol.clone());
                 self.tend(shared);
             }
@@ -275,12 +118,13 @@ impl View for Tape {
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
         if let Some(feed) = &self.feed {
-            return feed.news.swap(false, Ordering::AcqRel);
+            let said = feed.said();
+            return std::mem::replace(&mut self.drawn, said) != said;
         }
         if self.symbol.is_empty() || self.failed.is_some() {
             return false;
         }
-        match Feed::start(&self.symbol, shared) {
+        match shared.feed(&self.symbol) {
             Ok(feed) => self.feed = Some(feed),
             Err(err) => self.failed = Some(err),
         }

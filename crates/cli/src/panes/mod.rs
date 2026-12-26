@@ -12,6 +12,7 @@ mod correlation;
 mod country;
 mod data;
 mod economy;
+mod feed;
 mod globe;
 mod job;
 mod kwami;
@@ -549,6 +550,8 @@ pub struct Shared {
     pub covered: ratatui::layout::Rect,
     /// The project's Kwami, while a pane shows it.
     pub kwami: std::rc::Weak<crate::kwami::Kwami>,
+    /// Each symbol's live feed, while a pane has it.
+    feeds: HashMap<String, std::sync::Weak<feed::Feed>>,
 }
 
 impl Shared {
@@ -582,6 +585,7 @@ impl Shared {
             pointer: None,
             covered: ratatui::layout::Rect::default(),
             kwami: std::rc::Weak::new(),
+            feeds: HashMap::new(),
         }
     }
 
