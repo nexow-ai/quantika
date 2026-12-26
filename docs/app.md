@@ -361,13 +361,15 @@ A new project starts on the Trade desk: the watchlist, a chart over your account
 **Account** shows an account of virtual money, which trades every market at its real prices, with no
 commission and a broker's accounting. `Enter` opens your first, in a form that's all filled in: a
 name, one of 27 currencies, the cash it starts with, and its kind. A margin account borrows, sells
-short and trades futures, CFDs and currencies; a cash one pays in full, options too. Accounts belong
-to the computer, so every project shows the same ones, and they go on while Quantika is closed: on
-opening, they catch up with all that happened meanwhile.
+short and trades futures, CFDs and currencies; a cash one pays in full, options too; and
+[a challenge](./trading.md#challenges) is a margin one that's won by making 10%, and lost by losing
+5% in a day or 10% in all. Accounts belong to the computer, so every project shows the same ones,
+and they go on while Quantika is closed: on opening, they catch up with all that happened meanwhile.
 
 Its head has what the account is worth, what it made today and in all, what the S&P 500 made over
 the same days with its dividends and in the account's currency, its cash in each currency, and its
-margin. At 100% of margin only orders that close pass, and at 200% positions are closed for you.
+margin. A challenge's says how much is to go, and how much may be lost yet. At 100% of margin only
+orders that close pass, and at 200% positions are closed for you.
 Under it are six tabs, which `[` and `]` or a click switch:
 
 - **Positions**, each with its average price, its price now, its stop loss and target, the price at
@@ -382,7 +384,8 @@ Under it are six tabs, which `[` and `]` or a click switch:
   with, what was paid in, what it made and what it was worth as it ended.
 - **Performance**, its return next to the S&P 500's, day by day as a chart and month by month, with
   its deepest fall and how many positions it closed with a gain.
-- **Records**, the same of every account you ever had, the best first.
+- **Records**, the same of every account you ever had, the best first, with the challenges won and
+  lost.
 
 `Enter` charts the selected row's market, `$` pays cash in or takes it out, `c` converts a currency
 to another at the rate now, `w` saves the whole statement as a CSV in the project, and `n` opens

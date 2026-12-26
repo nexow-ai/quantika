@@ -24,6 +24,7 @@ The [panes](./app.md#trading) say what their keys do. This page is about how the
 - **Currency:** any of 27. The account's value, margin and results are in it.
 - **Kind:** a margin account borrows, sells short, and trades futures, CFDs and currencies. A cash
   account pays in full for shares, funds, coins and options, and converts what it needs to on its own.
+  [A challenge](#challenges) is a margin account to win or lose.
 - **A balance in each currency:** buying Apple with euros leaves a margin account owing dollars, as at
   a broker. `c` in the Account pane converts, at the rate now.
 - **Everywhere the same:** accounts belong to the computer, not to a project. Every window and command
@@ -182,6 +183,22 @@ wait to open something reserve theirs.
   nothing else moves. An option's is a price of what it's on.
 - An account never owes anyone. If a gap takes it under zero, the broker bears the rest and the
   account is over.
+
+## Challenges
+
+```sh
+quantika-cli account open Attempt --kind challenge
+```
+
+A challenge is a margin account with a goal, as firms that fund traders set one:
+
+- **It's won** by making 10% of what it began with, once nothing is left open.
+- **It's lost** by losing 5% of that in a day, or 10% in all. What's open counts at its price now. A
+  day starts at 00:00 UTC, with what the account was worth then.
+- **Losing it closes everything** at once, at the last price where a market is shut, and the account
+  ends. The close-out price next to each position is where that happens.
+- **There's no deadline,** and nothing is paid in or taken out. Once it's over, another can be opened
+  by the same name, and [the records](#performance) keep them all.
 
 ## Performance
 
