@@ -89,12 +89,17 @@ pub struct Question {
 
 /// The questions `names`, of those there are.
 pub fn questions_now(names: &[&str]) -> Result<Vec<Question>, String> {
-    let (slugs, tickers): (Vec<&str>, Vec<&str>) =
+    let (slugs, mut tickers): (Vec<&str>, Vec<&str>) =
         (names.iter()).partition(|name| name.chars().any(|c| c.is_ascii_lowercase()));
-    let mut found = Vec::new();
-    if !tickers.is_empty() {
-        let json = kalshi_get(&format!("{KALSHI}/markets?tickers={}", tickers.join(",")))?;
+    let mut found: Vec<Question> = Vec::new();
+    // Kalshi moves those settled some weeks ago to another list.
+    for list in ["markets", "historical/markets"] {
+        if tickers.is_empty() {
+            break;
+        }
+        let json = kalshi_get(&format!("{KALSHI}/{list}?tickers={}", tickers.join(",")))?;
         found.extend(rows(&json["markets"]).iter().filter_map(of_kalshi));
+        tickers.retain(|ticker| !found.iter().any(|one| one.symbol == *ticker));
     }
     // ponytail: one request each, as its list misses a question for a minute as it closes.
     for slug in slugs {

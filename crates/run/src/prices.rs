@@ -653,6 +653,12 @@ impl Desk {
         };
         let mut asked = self.broker.watched();
         asked.retain(due);
+        // One that's over has no price but the last, which `ended` asks for.
+        let over = |one: &&Product| one.on_coin() && one.is_over(start);
+        let over: Vec<&str> = (self.broker.in_use().filter(over))
+            .map(|one| one.symbol.as_str())
+            .collect();
+        asked.retain(|symbol| !over.contains(&symbol.as_str()));
         for symbol in also {
             if !asked.contains(symbol) {
                 asked.push(symbol.clone());
