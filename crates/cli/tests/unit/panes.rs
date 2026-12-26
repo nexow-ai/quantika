@@ -1442,6 +1442,45 @@ fn a_tape_follows_a_symbol_pauses_and_ends_with_its_pane() {
 }
 
 #[test]
+fn tapes_of_one_symbol_share_its_feed_until_the_last_closes() {
+    let mut rig = Rig::new("tape-shared");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let line = json!({"quote": {"bid": "1", "bid_qty": "1", "ask": "2", "ask_qty": "1"}});
+    // A second line once there's a file.
+    let script = format!(
+        "#!/bin/sh\necho x >> tries\necho $$ > started\necho '{line}'\n\
+         while [ ! -e go ]; do sleep 0.02; done\necho '{line}'\nexec sleep 60\n"
+    );
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let tape = json!({"pane": "tape", "symbol": "binance:BTCUSDT"});
+    let (mut one, mut two) = (rig.open(tape.clone()), rig.open(tape.clone()));
+    for pane in [&mut one, &mut two] {
+        pane.view.tend(&mut rig.shared);
+        until("told", || {
+            rig.rows(pane, 60, 6).join("\n").contains("bid 1")
+        });
+    }
+    let tries = |rig: &Rig| fs::read_to_string(rig.root.join("tries")).unwrap().len() / 2;
+    assert_eq!(tries(&rig), 1, "one feed for both");
+    // Each redraws once for what it hasn't seen, whoever looked first.
+    until("both looked", || {
+        !one.view.tend(&mut rig.shared) && !two.view.tend(&mut rig.shared)
+    });
+    fs::write(rig.root.join("go"), "").unwrap();
+    until("one has news", || one.view.tend(&mut rig.shared));
+    assert!(two.view.tend(&mut rig.shared), "and so has the other");
+    one.close(&mut rig.shared);
+    drop(one);
+    let mut three = rig.open(tape);
+    three.view.tend(&mut rig.shared);
+    assert_eq!(tries(&rig), 1, "the third joins the one still running");
+    assert!(runs(&rig, "started"));
+    drop((two, three));
+    until("over", || !runs(&rig, "started"));
+}
+
+#[test]
 fn a_flooded_tape_keeps_the_newest_and_wakes_the_app_once() {
     let mut rig = Rig::new("flood");
     let quantika = rig.root.join("bin/quantika-cli");
