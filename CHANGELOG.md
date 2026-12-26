@@ -4,6 +4,13 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.4...v0.44.0-dev.5) (2026-12-26)
+
+### Features
+
+* **cli:** listed choices and actions in the settings panel ([421e4de](https://github.com/nexow-ai/quantika/commit/421e4de6acbd8fd73974504cfc2449dc7aaaf24f))
+* **kwami:** a Scene tab: pictures, videos, HDRIs, overlays and stars ([7c375d3](https://github.com/nexow-ai/quantika/commit/7c375d3147dc3b5669b9a12b85f7be0e1d3fb48d))
+
 ## [0.44.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.3...v0.44.0-dev.4) (2026-12-26)
 
 ### Features
