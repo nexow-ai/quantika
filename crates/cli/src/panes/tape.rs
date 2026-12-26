@@ -1,4 +1,4 @@
-//! The tape: one symbol's live quote and trades, as they happen.
+//! The tape: one symbol's live quote and trades, as they happen. The order book is its other kind.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use ratatui::widgets::{Cell, Paragraph, Wrap};
 use serde_json::{Value, json};
 
 use super::feed::{Feed, Heard};
-use super::{Action, Cmd, Shared, View, hint, muted, right};
+use super::{Action, Cmd, Shared, View, book, hint, muted, right};
 use crate::theme::{FALL, MUTED, NOTE, RISE};
 use crate::ui;
 
@@ -23,6 +23,8 @@ const BAR: u16 = 20;
 
 #[derive(Default)]
 pub struct Tape {
+    /// Whether it's the Order Book pane, which shows the book beside the trades.
+    book: bool,
     /// As the command line names it. Empty before one is picked.
     symbol: String,
     feed: Option<Arc<Feed>>,
@@ -42,9 +44,18 @@ impl Tape {
         }
     }
 
+    /// The Order Book pane.
+    pub fn book(saved: &Value) -> Tape {
+        Tape {
+            book: true,
+            ..Tape::open(saved)
+        }
+    }
+
     /// Follows another symbol, from the next time it's tended.
     pub fn set_symbol(&mut self, symbol: String) {
         *self = Tape {
+            book: self.book,
             symbol,
             ..Tape::default()
         };
@@ -53,14 +64,16 @@ impl Tape {
 
 impl View for Tape {
     fn key(&self) -> &'static str {
-        "tape"
+        if self.book { "book" } else { "tape" }
     }
 
     fn title(&self, _: &Shared) -> String {
         let paused = if self.paused.is_some() { " paused" } else { "" };
-        match self.symbol.as_str() {
-            "" => "Tape".into(),
-            symbol => format!("{symbol} tape{paused}"),
+        match (self.symbol.as_str(), self.book) {
+            ("", false) => "Tape".into(),
+            ("", true) => "Order Book".into(),
+            (symbol, false) => format!("{symbol} tape{paused}"),
+            (symbol, true) => format!("{symbol} book{paused}"),
         }
     }
 
@@ -139,7 +152,8 @@ impl View for Tape {
         saved["symbol"] == self.symbol.as_str()
     }
 
-    /// The quote and the last minute's share of buys, then the trades, the newest first.
+    /// The quote and the last minute's share of buys, then the trades, the newest first. The
+    /// book's are drawn by [`book`].
     fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, _: &mut Shared) {
         if self.symbol.is_empty() {
             let text = "Enter asks for a symbol: binance:BTCUSDT, hyperliquid:BTC, or alpaca:SPY \
@@ -155,7 +169,9 @@ impl View for Tape {
         let gray = Style::new().fg(MUTED);
         let (prices, sizes) = heard.decimals;
         let mut top = Vec::new();
-        if let Some([bid, bid_qty, ask, ask_qty]) = heard.quote {
+        if self.book {
+            top = book::heading(&heard);
+        } else if let Some([bid, bid_qty, ask, ask_qty]) = heard.quote {
             let side = |name: &'static str, price: f64, qty: f64, color: Color| {
                 Line::from(vec![
                     Span::styled(name, gray),
@@ -178,7 +194,7 @@ impl View for Tape {
             ]);
         }
         let count: u64 = heard.flows.iter().map(|flow| flow.count).sum();
-        if count > 0 {
+        if count > 0 && !self.book {
             let bought: f64 = heard.flows.iter().map(|flow| flow.bought).sum();
             let sold: f64 = heard.flows.iter().map(|flow| flow.sold).sum();
             top.push(shares(count, bought, sold));
@@ -197,7 +213,12 @@ impl View for Tape {
             (text.chars().count() as u16).div_ceil(area.width.max(1))
         });
         if lines.is_empty() && said.is_none() {
-            lines.push(Line::styled("No quote yet", gray));
+            let none = if self.book {
+                "No book yet"
+            } else {
+                "No quote yet"
+            };
+            lines.push(Line::styled(none, gray));
         }
         let [head, says, body] = Layout::vertical([
             Constraint::Length(lines.len() as u16),
@@ -210,6 +231,9 @@ impl View for Tape {
             let text = Paragraph::new(text).style(Style::new().fg(color));
             frame.render_widget(text.wrap(Wrap { trim: true }), says);
         }
+        if self.book {
+            return book::draw(frame, body, &heard);
+        }
         if heard.trades.is_empty() {
             if heard.connected && self.symbol.starts_with("oanda:") {
                 hint(frame, body, "OANDA streams its prices, not trades.");
@@ -218,42 +242,47 @@ impl View for Tape {
             }
             return;
         }
-
-        let shown = usize::from(body.height.saturating_sub(1));
-        let mut widest = (5, 4);
-        let rows: Vec<(Option<Side>, [String; 3])> = (heard.trades.iter().take(shown))
-            .map(|trade| {
-                let price = format_price(trade.price, prices);
-                let qty = format_price(trade.qty, sizes);
-                widest = (widest.0.max(price.len()), widest.1.max(qty.len()));
-                (trade.side, [clock(trade.ts), price, qty])
-            })
-            .collect();
-        let rows = rows
-            .into_iter()
-            .map(|(side, [time, price, qty])| {
-                let (mark, color) = match side {
-                    Some(Side::Buy) => ("▲", RISE),
-                    Some(Side::Sell) => ("▼", FALL),
-                    None => (" ", Color::Reset),
-                };
-                let colored = Style::new().fg(color);
-                vec![
-                    Cell::from(Span::styled(mark, colored)),
-                    right(Line::styled(price, colored)),
-                    right(qty),
-                    muted(time),
-                ]
-            })
-            .collect();
-        let columns = vec![
-            (Cell::from(""), Constraint::Length(1), 0),
-            (right("price"), Constraint::Length(widest.0 as u16), 0),
-            (right("size"), Constraint::Length(widest.1 as u16), 1),
-            (Cell::from("time UTC"), Constraint::Length(12), 2),
-        ];
-        frame.render_widget(ui::table(body.width, columns, rows), body);
+        trades(frame, body, &heard);
     }
+}
+
+/// `heard`'s trades in `area`, the newest first, each with its side.
+pub fn trades(frame: &mut Frame, area: Rect, heard: &Heard) {
+    let (prices, sizes) = heard.decimals;
+    let shown = usize::from(area.height.saturating_sub(1));
+    let mut widest = (5, 4);
+    let rows: Vec<(Option<Side>, [String; 3])> = (heard.trades.iter().take(shown))
+        .map(|trade| {
+            let price = format_price(trade.price, prices);
+            let qty = format_price(trade.qty, sizes);
+            widest = (widest.0.max(price.len()), widest.1.max(qty.len()));
+            (trade.side, [clock(trade.ts), price, qty])
+        })
+        .collect();
+    let rows = rows
+        .into_iter()
+        .map(|(side, [time, price, qty])| {
+            let (mark, color) = match side {
+                Some(Side::Buy) => ("▲", RISE),
+                Some(Side::Sell) => ("▼", FALL),
+                None => (" ", Color::Reset),
+            };
+            let colored = Style::new().fg(color);
+            vec![
+                Cell::from(Span::styled(mark, colored)),
+                right(Line::styled(price, colored)),
+                right(qty),
+                muted(time),
+            ]
+        })
+        .collect();
+    let columns = vec![
+        (Cell::from(""), Constraint::Length(1), 0),
+        (right("price"), Constraint::Length(widest.0 as u16), 0),
+        (right("size"), Constraint::Length(widest.1 as u16), 1),
+        (Cell::from("time UTC"), Constraint::Length(12), 2),
+    ];
+    frame.render_widget(ui::table(area.width, columns, rows), area);
 }
 
 /// The last minute's trades, and how much of what they traded was bought.
@@ -261,17 +290,21 @@ fn shares(count: u64, bought: f64, sold: f64) -> Line<'static> {
     let gray = Style::new().fg(MUTED);
     let mut line = vec![Span::styled(format!("last minute {count} trades  "), gray)];
     if bought + sold > 0.0 {
-        let share = bought / (bought + sold);
-        let filled = (share * f64::from(BAR)).round() as usize;
-        line.extend([
-            Span::styled(format!("▲ {:.0}% ", share * 100.0), Style::new().fg(RISE)),
-            Span::styled("━".repeat(filled), Style::new().fg(RISE)),
-            Span::styled("━".repeat(usize::from(BAR) - filled), Style::new().fg(FALL)),
-            Span::styled(
-                format!(" {:.0}% ▼", 100.0 - (share * 100.0).round()),
-                Style::new().fg(FALL),
-            ),
-        ]);
+        line.extend(split(bought / (bought + sold)));
     }
     Line::from(line)
+}
+
+/// A bar of `share`, rising, and the rest, falling, with both in percent.
+pub fn split(share: f64) -> [Span<'static>; 4] {
+    let filled = (share * f64::from(BAR)).round() as usize;
+    [
+        Span::styled(format!("▲ {:.0}% ", share * 100.0), Style::new().fg(RISE)),
+        Span::styled("━".repeat(filled), Style::new().fg(RISE)),
+        Span::styled("━".repeat(usize::from(BAR) - filled), Style::new().fg(FALL)),
+        Span::styled(
+            format!(" {:.0}% ▼", 100.0 - (share * 100.0).round()),
+            Style::new().fg(FALL),
+        ),
+    ]
 }

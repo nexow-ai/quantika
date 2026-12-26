@@ -186,6 +186,7 @@ const WHATSAPP: Place = Kind("whatsapp");
 const BROWSER: Place = Kind("browser");
 const KWAMI: Place = Kind("kwami");
 const TAPE: Place = Kind("tape");
+const BOOK: Place = Kind("book");
 const STRATEGIES: Place = Kind("strategies");
 
 #[rustfmt::skip] // A row each, to read as a table.
@@ -259,6 +260,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a country's page: warnings, markets, figures, odds and news", "country"),
     open("Open the signals: crosses, breakouts, spikes", "signals"),
     open("Open a tape: live quotes and trades", "tape"),
+    open("Open an order book: live bids, asks and trades", "book"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
     open("Open the strategies", "strategies"),
@@ -356,6 +358,10 @@ pub const COMMANDS: &[Command] = &[
     keys("Tape: pause it to read, or go on", "p", TAPE, &[(Char('p'), NONE)]),
     keys("Tape: chart its symbol", "c", TAPE, &[(Char('c'), NONE)]),
     keys("Tape: connect again", "r", TAPE, &[(Char('r'), NONE)]),
+    keys("Order book: another symbol", "Enter", BOOK, &[(Enter, NONE)]),
+    keys("Order book: pause it to read, or go on", "p", BOOK, &[(Char('p'), NONE)]),
+    keys("Order book: chart its symbol", "c", BOOK, &[(Char('c'), NONE)]),
+    keys("Order book: connect again", "r", BOOK, &[(Char('r'), NONE)]),
     keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
     keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
     keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),

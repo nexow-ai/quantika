@@ -1481,6 +1481,83 @@ fn tapes_of_one_symbol_share_its_feed_until_the_last_closes() {
 }
 
 #[test]
+fn an_order_book_shows_asks_over_bids_beside_the_trades_or_the_quote_alone() {
+    let mut rig = Rig::new("book");
+    let quantika = rig.root.join("bin/quantika-cli");
+    let book = json!({
+        "book": {"ts": 0, "bids": [["100.0", "1.0"], ["99.9", "2.0"]],
+            "asks": [["100.1", "1.5"], ["100.2", "2.5"]]},
+        "trades": [{"ts": 1_766_325_606_000_000_000_i64, "price": "100.1", "qty": "0.5",
+            "side": "buy"}],
+        "count": 1, "bought": 0.5, "sold": 0.0,
+    });
+    // The recent trades come after, and go behind the one heard live.
+    let history = json!({"history": {"step": 1, "bars": [], "trades": [
+        {"ts": 1_766_325_600_000_000_000_i64, "price": "99.9", "qty": "7", "side": "sell"}]}});
+    let quote = json!({"quote": {"bid": "500.1", "bid_qty": "3", "ask": "500.2", "ask_qty": "4"}});
+    let script = format!(
+        "#!/bin/sh\ncase \"$2\" in\n alpaca:*) echo '{quote}' ;;\n \
+         *) echo '{book}'; echo '{history}' ;;\nesac\nexec sleep 60\n"
+    );
+    stub(&quantika, &script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "book", "symbol": "binance:BTCUSDT"}));
+    assert_eq!(pane.title(&rig.shared), "binance:BTCUSDT book");
+    let screen = |rig: &mut Rig, pane: &mut Pane, width: u16| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, width, 16).join("\n")
+    };
+    until("both lines", || {
+        screen(&mut rig, &mut pane, 100).contains("7.0")
+    });
+    let shown = screen(&mut rig, &mut pane, 100);
+    // Within 10 bp of the middle, 1 bid against 1.5 asked.
+    for part in [
+        "mid 100.05",
+        "spread 0.1 (",
+        "±10 bp  bids ▲ 40%",
+        "60% ▼ asks",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    let ladder: Vec<Vec<&str>> = (shown.lines())
+        .filter(|row| row.contains('▆'))
+        .map(|row| row.split_whitespace().take(3).collect())
+        .collect();
+    let rows = [
+        ["100.2", "2.5", "4.0"],
+        ["100.1", "1.5", "1.5"],
+        ["100.0", "1.0", "1.0"],
+        ["99.9", "2.0", "3.0"],
+    ];
+    assert_eq!(ladder, rows.map(Vec::from), "{shown}");
+    let trades: Vec<String> = (shown.lines())
+        .filter_map(|row| row.split(['▲', '▼']).nth(1))
+        .filter(|row| row.contains("14:00:"))
+        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert!(trades[0].contains("100.1 0.5 14:00:06"), "{shown}");
+    assert!(trades[1].contains("99.9 7.0 14:00:00"), "{shown}");
+    // Narrow, the book alone.
+    assert!(!screen(&mut rig, &mut pane, 50).contains("14:00:"));
+    for (width, height) in [(1, 1), (18, 4), (30, 6), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+
+    let mut quoted = rig.open(json!({"pane": "book", "symbol": "alpaca:SPY"}));
+    until("quoted", || {
+        screen(&mut rig, &mut quoted, 100).contains("no book from its venue")
+    });
+    let shown = screen(&mut rig, &mut quoted, 100);
+    assert!(shown.contains("mid 500.15"), "{shown}");
+    let ladder: Vec<&str> = (shown.lines())
+        .filter(|row| row.contains('▆'))
+        .filter_map(|row| row.split_whitespace().next())
+        .collect();
+    assert_eq!(ladder, ["500.2", "500.1"], "{shown}");
+}
+
+#[test]
 fn a_flooded_tape_keeps_the_newest_and_wakes_the_app_once() {
     let mut rig = Rig::new("flood");
     let quantika = rig.root.join("bin/quantika-cli");

@@ -34,6 +34,9 @@ pub const MS: Ts = 1_000_000;
 const SETTLE: Ts = 2_000 * MS;
 /// The server drops a connection that has sent it nothing for a minute.
 const PING: Duration = Duration::from_secs(30);
+/// How often a book is asked for whole: its stream sends one only every 5 to 10 seconds. Each
+/// ask weighs 2 of the 1200 an address may spend a minute.
+const WHOLE: Duration = Duration::from_secs(1);
 
 /// Where info requests go, by HTTP.
 fn info_url(testnet: bool) -> &'static str {
@@ -415,8 +418,9 @@ async fn stream(
 }
 
 /// Sends `coin`'s book into `books` from a thread of its own, until `books`' receiver is gone:
-/// its 20 best levels a side, whole as Hyperliquid sends them, which is seconds apart, and in
-/// between with the best bid and ask it sends several times a second.
+/// its 20 best levels a side, whole as Hyperliquid's stream sends them seconds apart and as it's
+/// asked for every second, and in between with the best bid and ask the stream sends several
+/// times a second.
 ///
 /// ponytail: 20 levels a side, about 0.04% of BTC's price; `nSigFigs` would group wider ones.
 pub fn book(coin: &str, books: Sender<Book>) {
@@ -446,8 +450,25 @@ async fn keep_book(coin: &str, books: &Sender<Book>) {
         match connected.await {
             Ok(mut socket) => {
                 let (mut ping, mut heard) = (tokio::time::interval(PING), ws::Heard::default());
+                let (mut whole, mut asked) = (tokio::time::interval(WHOLE), None);
                 loop {
                     tokio::select! {
+                        _ = whole.tick(), if asked.is_none() => {
+                            let request = json!({"type": "l2Book", "coin": coin});
+                            asked = Some(tokio::task::spawn_blocking(move || info(false, &request)));
+                        }
+                        got = async { asked.as_mut().expect("asked").await }, if asked.is_some() => {
+                            asked = None;
+                            // One not got leaves the stream's, seconds older.
+                            if let Ok(Ok(data)) = got {
+                                let text = json!({"channel": "l2Book", "data": data}).to_string();
+                                if parse_book(&text, coin, &mut book)
+                                    && books.send(book.clone().unwrap_or_default()).is_err()
+                                {
+                                    return;
+                                }
+                            }
+                        }
                         message = socket.next() => match message {
                             Some(Ok(Message::Text(text))) => {
                                 heard.heard();
@@ -487,7 +508,8 @@ async fn keep_book(coin: &str, books: &Sender<Book>) {
 }
 
 /// Brings `book` up to a message of `coin`'s: a whole book, `l2Book`'s, its bids then its asks
-/// best first, or the best bid and ask, `bbo`'s, once there's a book. Whether it changed.
+/// best first, or the best bid and ask, `bbo`'s, once there's a book. A whole book older than the
+/// best bid and ask heard keeps them. Whether it changed.
 fn parse_book(text: &str, coin: &str, book: &mut Option<Book>) -> bool {
     let Ok(message) = serde_json::from_str::<Value>(text) else {
         return false;
@@ -504,7 +526,16 @@ fn parse_book(text: &str, coin: &str, book: &mut Option<Book>) -> bool {
             let (Some(bids), Some(asks)) = (side(0), side(1)) else {
                 return false;
             };
-            *book = Some(Book::of(ts, &bids, &asks));
+            let mut whole = Book::of(ts, &bids, &asks);
+            if let Some(newer) = book.as_ref().filter(|book| book.ts > ts) {
+                let best = |level: Option<(&Price, &Qty)>| level.map(|(price, qty)| (*price, *qty));
+                whole.top(
+                    newer.ts,
+                    best(newer.bids.last_key_value()),
+                    best(newer.asks.first_key_value()),
+                );
+            }
+            *book = Some(whole);
             true
         }
         // A side with no orders is null.
@@ -631,8 +662,20 @@ mod tests {
         // The best bid down to 99.5, crossing 100; no ask said, so the asks stay.
         assert!(parse_book(bbo, "BTC", &mut book));
         assert_eq!(
-            book.unwrap().json(5),
+            book.clone().unwrap().json(5),
             json!({"ts": 2 * MS, "bids": [["99.5", "7"], ["99", "2"]], "asks": [["101", "3"]]})
+        );
+        // A whole book from before that keeps the best bid and ask the book had since: 100.5
+        // was asked for before 101 was the best.
+        let older = r#"{"channel": "l2Book", "data": {"coin": "BTC", "time": 1,
+            "levels": [[{"px": "100", "sz": "1", "n": 1}, {"px": "98", "sz": "4", "n": 1}],
+            [{"px": "100.5", "sz": "5", "n": 1}, {"px": "102", "sz": "6", "n": 2}]]}}"#;
+        assert!(parse_book(older, "BTC", &mut book));
+        let asks = [["101", "3"], ["102", "6"]];
+        let bids = [["99.5", "7"], ["98", "4"]];
+        assert_eq!(
+            book.unwrap().json(5),
+            json!({"ts": 2 * MS, "bids": bids, "asks": asks})
         );
     }
 

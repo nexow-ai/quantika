@@ -182,6 +182,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `country` | Country | A country's warnings, markets, odds and news |
 | `signals` | Signals | Crosses, breakouts and spikes |
 | `tape` | Tape | A symbol's live quotes and trades |
+| `book` | Order Book | A symbol's live bids, asks and trades |
 | `correlation` | Correlation | How the watchlist moves together |
 | `strategies` | Strategies | Quantika's and yours, ready to backtest |
 | `data` | Data | The bars you have, and where more come from |
@@ -245,6 +246,13 @@ again. [Data](./data.md#what-moves-together) says how it's worked out.
 Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
 and `r` connects again. Panes of one symbol share one connection to its venue, which ends when the
 last of them closes.
+
+**Order Book** shows a symbol's asks over its bids, the best of each next to the other, with each
+level's size, the sizes up to it and a bar of them, and its trades beside them when the pane is
+wide. Above, the middle, the spread in basis points, and how the bids and asks within 10 basis
+points of the middle weigh against each other. Binance's spot and futures books show their 100
+best levels a side, Hyperliquid's 20; other venues send their best bid and ask alone. It takes
+the same keys as the Tape, and shares its connection.
 
 **Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what
 traders watch for: the 50-day average crossing the 200-day, the RSI at an extreme, a new 52-week
