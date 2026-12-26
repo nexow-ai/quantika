@@ -30,7 +30,7 @@ impl Book {
     }
 
     /// Sets each level's size to the one given: none removes it.
-    fn change(&mut self, bids: &[(Price, Qty)], asks: &[(Price, Qty)]) {
+    pub(crate) fn change(&mut self, bids: &[(Price, Qty)], asks: &[(Price, Qty)]) {
         for (side, levels) in [(&mut self.bids, bids), (&mut self.asks, asks)] {
             for &(price, qty) in levels {
                 match qty > Qty::default() {

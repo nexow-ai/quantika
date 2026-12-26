@@ -104,21 +104,24 @@ day.
 ### Watching live
 
 `quantika-cli tape SYMBOL` prints a symbol's trades as they happen, and the app's Tape pane shows
-them under its quote, with how much of the last minute's trading bought. It records nothing. Binance
-and Hyperliquid say whether whoever didn't wait bought or sold. Alpaca doesn't, so its sides are
+them under its quote, with how much of the last minute's trading bought. It records nothing. Binance,
+Hyperliquid and Deribit say whether whoever didn't wait bought or sold. Alpaca doesn't, so its sides are
 guessed: at the ask or over it a buy, at the bid or under it a sell, and between them by where the
 price came from. Take that as a rough guide: on Binance's BTCUSDT, where the truth is known, the same
 guess was right about two times in three. Tick files don't keep the side.
 
-With `--json` it also prints the order book of Binance's and Hyperliquid's symbols, its 100 best
-levels a side, each time it changes, and before anything else a line of what traded lately: Binance
-spot's last 1,000 seconds a second at a time, a futures market's last 30 minutes a minute at a time,
-each with how much was bought, and the last 500 trades; Hyperliquid's last 30 minutes, which don't
-say how much was bought. Binance's book starts from its 1,000 best levels and follows each change, a
+With `--json` it also prints the order book of Binance's, Hyperliquid's and Deribit's symbols, its
+100 best levels a side, each time it changes, and before anything else a line of what traded lately:
+Binance spot's last 1,000 seconds a second at a time, a futures market's last 30 minutes a minute at
+a time, each with how much was bought, and the last 500 trades; Hyperliquid's and Deribit's last 30
+minutes, which don't say how much was bought, and Deribit's last 500 trades too. Binance's book starts from its 1,000 best levels and follows each change, a
 tenth of a second apart, as Binance says to; after one is missed it starts again, at most every 5
 seconds. Hyperliquid's stream sends its 20 best levels a side whole only every 5 to 10 seconds, so
 the tape also asks for them every second, and the best bid and ask it streams several times a second
-keep the book's edge current in between. No source gives a book's past:
+keep the book's edge current in between. Deribit's book comes whole, every level, and follows each
+change, a tenth of a second apart, by the one each names as before it; after one is missed it
+starts again. Its sizes are Deribit's: in dollars for a future settled in its coin, like
+`deribit:BTC-PERPETUAL`, and in the coin for the others. No source gives a book's past:
 it starts when the tape does. Builder-deployed perpetuals, named as `hyperliquid:xyz:TSLA`, have
 their tape and book too.
 
