@@ -224,8 +224,8 @@ fn apple() -> crate::accounts::Asked {
 fn states() -> Vec<Value> {
     let mut states: Vec<Value> = KINDS.iter().map(|kind| json!({"pane": kind.key})).collect();
     states.extend([
-        json!({"pane": "chart", "symbol": "SPY", "timeframe": "4h", "candles": false, "lowpass": 20}),
-        json!({"pane": "chart", "symbol": "SPY", "timeframe": "1d", "candles": true, "lowpass": null}),
+        json!({"pane": "chart", "symbol": "SPY", "timeframe": "4h", "style": "area", "log": true, "lowpass": 20}),
+        json!({"pane": "chart", "symbol": "SPY", "timeframe": "1d", "style": "heikin-ashi", "log": false, "lowpass": null}),
         json!({"pane": "data", "venues": true}),
         json!({"pane": "backtest", "run": 1}),
         json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10 slow=50,100"}),
@@ -282,6 +282,21 @@ fn every_pane_draws_at_any_size() {
     assert!(
         rig.shared.terms.is_empty(),
         "closing a pane ends its program"
+    );
+}
+
+#[test]
+fn a_chart_saved_as_candles_or_not_opens_in_that_shape() {
+    let mut rig = Rig::new("candles");
+    let style = |rig: &mut Rig, saved| rig.open(saved).saved(&rig.shared)["style"].clone();
+    let line = style(
+        &mut rig,
+        json!({"pane": "chart", "symbol": "SPY", "candles": false}),
+    );
+    assert_eq!(line, "area", "a line with its area, as it was");
+    assert_eq!(
+        style(&mut rig, json!({"pane": "chart", "symbol": "SPY"})),
+        "candles"
     );
 }
 
