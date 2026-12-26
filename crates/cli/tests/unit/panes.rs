@@ -215,6 +215,7 @@ fn apple() -> crate::accounts::Asked {
         most: None,
         close: Some(Price::from_f64(340.0)),
         session: Some((now() - 4 * HOUR, now() + 2 * HOUR + 30 * SECOND)),
+        funding: None,
     };
     (found, vec![("AAPL".into(), look)])
 }

@@ -472,7 +472,7 @@ fn effect(draft: &Draft, held: &Held, width: u16) -> impl Iterator<Item = Line<'
 }
 
 /// What there is to know before it's sent, in words.
-fn says(draft: &Draft, held: &Held) -> Vec<String> {
+fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> {
     let Draft {
         product,
         order,
@@ -519,6 +519,16 @@ fn says(draft: &Draft, held: &Held) -> Vec<String> {
             lines.push("It moves to the next month by itself, at both months' prices.".to_owned());
         }
         _ => {}
+    }
+    if let Some((rate, hours)) = funding {
+        let (pays, gets) = match rate < 0.0 {
+            true => ("shorts", "longs"),
+            false => ("longs", "shorts"),
+        };
+        lines.push(format!(
+            "Funding: {pays} last paid {gets} {:.4}% of it for {hours} h.",
+            rate.abs() * 100.0
+        ));
     }
     let replaces = |stop: bool, new: Option<Price>| {
         new.is_some() && exit(&held.dealer, product.id, stop).is_some()
@@ -654,7 +664,8 @@ impl View for Ticket {
         let color = if side == Side::Buy { RISE } else { FALL };
         frame.render_widget(Line::styled(text, button_style().bg(color)), self.send);
         let rest = Rect { y: y + 3, ..area };
-        let text = Paragraph::new(says(draft, held).join("\n")).style(muted);
+        let funding = found.and_then(|found| found.funding);
+        let text = Paragraph::new(says(draft, held, funding).join("\n")).style(muted);
         frame.render_widget(text.wrap(Wrap { trim: true }), rest.intersection(area));
     }
 
