@@ -408,6 +408,9 @@ impl Face {
         }
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        if n == 0 {
+            sweep(&std::env::temp_dir());
+        }
         let dir = std::env::temp_dir().join(format!("quantika-kwami-{}-{n}", std::process::id()));
         let page = dir.join("face.html");
         let made = DirBuilder::new()
@@ -671,6 +674,31 @@ impl Drop for Face {
     }
 }
 
+/// Takes away the folders in `temp` of this user's faces whose Quantika has ended: one that ends
+/// right after its face does leaves its folder, its drop's thread ending with it.
+fn sweep(temp: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(me) = fs::metadata("/proc/self").map(|me| me.uid()) else {
+        return;
+    };
+    for entry in fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = (name.strip_prefix("quantika-kwami-"))
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(pid, _)| pid.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let ended = !Path::new(&format!("/proc/{pid}")).exists();
+        let mine = entry
+            .metadata()
+            .is_ok_and(|folder| folder.is_dir() && folder.uid() == me);
+        if ended && mine {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// The page: the bundle on a canvas, see-through.
 fn html() -> String {
     format!(
@@ -685,6 +713,29 @@ fn html() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_folders_of_faces_whose_quantika_ended_are_taken_away() {
+        let temp = std::env::temp_dir().join(format!("quantika-sweep-{}", std::process::id()));
+        let own = format!("quantika-kwami-{}-0", std::process::id());
+        // No process has a number past the kernel's highest.
+        let folders = [
+            own.as_str(),
+            "quantika-kwami-4294967295-0",
+            "quantika-kwami-x-0",
+            "other",
+        ];
+        for folder in folders {
+            fs::create_dir_all(temp.join(folder).join("profile")).unwrap();
+        }
+        sweep(&temp);
+        let left: Vec<bool> = folders
+            .iter()
+            .map(|folder| temp.join(folder).exists())
+            .collect();
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(left, [true, false, true, true]);
+    }
 
     #[test]
     fn its_settings_are_kept_and_v0_42_s_are_read() {
