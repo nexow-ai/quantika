@@ -4,6 +4,24 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.44.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.7...v0.44.0-dev.8) (2026-12-26)
+
+### Features
+
+* **broker:** try an order on an account before it's placed ([b1b3927](https://github.com/nexow-ai/quantika/commit/b1b3927931ac315e4731e2ed6459ad2f5a44761d))
+* **cli:** an order ticket, opened with b or F2 ([4851ad3](https://github.com/nexow-ai/quantika/commit/4851ad386683fdcf9f203f68fd34ee2bef8f8918))
+* **kwami:** a Soul tab: 26 souls, emotions, charter, brain and soul files ([6caf366](https://github.com/nexow-ai/quantika/commit/6caf366923e64ce19d1e2b1648340df36032e43f))
+* **run:** say when a market closes, or is expected to open ([7f934fc](https://github.com/nexow-ai/quantika/commit/7f934fc2a0f29efc3f6b55918862fcbbfef82ede))
+
+### Code Refactoring
+
+* **cli:** let a form's field be typed in and drawn on its own ([6753c95](https://github.com/nexow-ai/quantika/commit/6753c95c3edcfa8e8742df96589c9a2673763774))
+* **run:** build an order from its words apart from sending it ([57db7be](https://github.com/nexow-ai/quantika/commit/57db7be401a4c69b4bc850992b237b50da51931d))
+
+### Documentation
+
+* buying and selling from the order ticket ([28ba3a5](https://github.com/nexow-ai/quantika/commit/28ba3a5cfd2e5629de820485ab61f1bbfdb93853))
+
 ## [0.44.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.44.0-dev.6...v0.44.0-dev.7) (2026-12-26)
 
 ### Features
