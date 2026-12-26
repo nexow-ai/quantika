@@ -97,15 +97,21 @@ pub fn delivered(symbol: &str) -> Result<Option<f64>, String> {
     let (expiry, ..) =
         parse_name(symbol).ok_or_else(|| format!("Binance has no option {symbol}"))?;
     let coin = symbol.split('-').next().unwrap_or(symbol);
-    let ms = expiry / 1_000_000;
-    // All of a day's are at one price.
-    let json = binance::get(&format!(
-        "{REST}/exerciseHistory?underlying={coin}USDT&startTime={}&endTime={}&limit=1",
-        ms - 1,
-        ms + 1
-    ))?;
-    let of_day = rows(&json).iter().find(|row| row["expiryDate"] == ms);
-    Ok(of_day.and_then(|row| number(&row["realStrikePrice"])))
+    let json = binance::get(&format!("{REST}/exerciseHistory?{}", ended(coin, expiry)))?;
+    Ok(delivery(&json, expiry))
+}
+
+/// Asks for one of the options on `coin` that ended at `expiry`: all of a day's are at one price.
+/// It's asked for the day until the next ones end, as Binance finds none in the moment itself.
+fn ended(coin: &str, expiry: Ts) -> String {
+    let (from, to) = (expiry / 1_000_000, (expiry + DAY) / 1_000_000 - 1);
+    format!("underlying={coin}USDT&startTime={from}&endTime={to}&limit=1")
+}
+
+fn delivery(json: &Value, expiry: Ts) -> Option<f64> {
+    let mut found = rows(json).iter();
+    let row = found.find(|row| row["expiryDate"] == expiry / 1_000_000)?;
+    number(&row["realStrikePrice"])
 }
 
 /// The options on `underlying`, `BTCUSDT`, of every expiry, or of `expiry` with what's open of
@@ -200,6 +206,22 @@ mod tests {
         );
         assert_eq!(parse_name("XRP-261225-1.25-P"), Some((expiry, 1.25, false)));
         assert_eq!(parse_name("BTCUSDT"), None);
+    }
+
+    #[test]
+    fn an_option_ends_at_what_binance_says_of_its_day() {
+        let (expiry, ..) = parse_name("BTC-261226-49000-C").unwrap();
+        // It answers this with none: `startTime=1798271999999&endTime=1798272000001`.
+        assert_eq!(
+            ended("BTC", expiry),
+            "underlying=BTCUSDT&startTime=1798272000000&endTime=1798358399999&limit=1"
+        );
+        let json = json!([{"symbol": "BTC-261226-50000-P", "strikePrice": "50000",
+            "realStrikePrice": "49082.135", "expiryDate": 1_798_272_000_000_i64,
+            "strikeResult": "REALISTIC_VALUE_STRICKEN"}]);
+        assert_eq!(delivery(&json, expiry), Some(49_082.135));
+        assert_eq!(delivery(&json, expiry - DAY), None);
+        assert_eq!(delivery(&json!([]), expiry), None);
     }
 
     #[test]
