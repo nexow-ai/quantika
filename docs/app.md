@@ -218,7 +218,9 @@ in its row of actions, and in the Keys popover for the focused pane.
 over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
 again. It shows what your account of virtual money has there: what it holds and what that made, with
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
-`▲` and `▼` where it bought and sold.
+`▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
+chart, on the bar under it, with its price on the right and its time underneath; the line above the
+chart reads that bar.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
