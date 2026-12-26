@@ -275,6 +275,11 @@ impl Form {
                 Part::Option("--kind"),
                 vec!["margin", "cash", "challenge"],
             ),
+            Field::text(
+                "Starts",
+                Part::Option("--from"),
+                "now, or 2020-02-03 to trade the past",
+            ),
         ];
         fields[0].set(&name.unwrap_or_default());
         fields[1].set(home);
@@ -490,8 +495,9 @@ impl Form {
             Kind::Sweep => commands::sweep_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::MonteCarlo => commands::mc_spec(&words).and_then(|(spec, _)| stored(spec)),
             Kind::Live => commands::live_spec(&words).map(drop),
-            Kind::Account => account::opening(&words[2..]).and_then(|(name, ..)| {
-                match self.taken.iter().any(|one| one.eq_ignore_ascii_case(&name)) {
+            Kind::Account => account::opening(&words[2..]).and_then(|asked| {
+                let name = &asked.name;
+                match self.taken.iter().any(|one| one.eq_ignore_ascii_case(name)) {
                     true => Err(format!("there's an account called {name} already")),
                     false => Ok(()),
                 }
@@ -504,6 +510,7 @@ impl Form {
         let named = match self.kind {
             // Its choices can't be wrong, and a wrong name says so.
             Kind::Account if err.contains("name") || err.contains("called") => part(Part::Name),
+            Kind::Account if err.contains("--from") => part(Part::Option("--from")),
             Kind::Account => part(Part::Option("--cash")),
             _ if err.contains(" bars of ") => part(Part::Option("--symbols")),
             _ => (self.fields.iter())

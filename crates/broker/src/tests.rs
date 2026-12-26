@@ -520,7 +520,7 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir).unwrap();
     let open = |name: &str, currency: &str, cash: f64| {
-        store.open_account(name, currency, AccountKind::Margin, money(cash), 5)
+        store.open_account(name, currency, AccountKind::Margin, money(cash), (5, false))
     };
     let account = open("Main", "EUR", 100_000.0).unwrap();
     for (name, currency, cash, why) in [
@@ -564,7 +564,8 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
     old.execute_batch(
         "ALTER TABLE products DROP COLUMN size; ALTER TABLE products DROP COLUMN expires;
          ALTER TABLE products DROP COLUMN underlying;
-         ALTER TABLE accounts DROP COLUMN verdict; PRAGMA user_version = 1;",
+         ALTER TABLE accounts DROP COLUMN verdict;
+         ALTER TABLE accounts DROP COLUMN clock; PRAGMA user_version = 1;",
     )
     .unwrap();
     // Another window reads the same.

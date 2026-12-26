@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use quantika_core::num::SCALE;
-use quantika_core::time::{DAY, HOUR, MINUTE, fmt_date};
+use quantika_core::time::{DAY, HOUR, MINUTE, fmt_date, now};
 use quantika_core::{Bar, Money, Price, Qty, Side, Ts};
 use quantika_data::yahoo::Action;
 
@@ -46,9 +46,16 @@ pub struct World {
     pub marks: Marks,
     /// Each central bank's rate, in percent a year, by its currency.
     pub rates: HashMap<String, f64>,
+    /// When it is, if that's in the past.
+    pub clock: Option<Ts>,
 }
 
 impl World {
+    /// The time it is in it.
+    pub fn now(&self) -> Ts {
+        self.clock.unwrap_or_else(now)
+    }
+
     pub fn product(&self, id: i64) -> Result<&Product> {
         Ok((self.products.get(&id)).ok_or_else(|| format!("there's no product {id}"))?)
     }
@@ -1244,6 +1251,7 @@ impl Dealer {
             products,
             marks,
             rates,
+            ..
         } = world;
         for entry in margin::night(midnight, &self.book, products, marks, rates)? {
             self.post(store, &entry)?;

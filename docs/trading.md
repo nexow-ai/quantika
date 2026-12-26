@@ -200,6 +200,30 @@ A challenge is a margin account with a goal, as firms that fund traders set one:
 - **There's no deadline,** and nothing is paid in or taken out. Once it's over, another can be opened
   by the same name, and [the records](#performance) keep them all.
 
+## The past
+
+```sh
+quantika-cli account open Crash --from 2020-02-14
+quantika-cli buy AAPL 10% --sl 10% --account Crash
+quantika-cli account play Crash 1w      # or 5d, 3m, 1y, or until a day: 2020-03-16
+```
+
+An account can start on an old day and trade from there, not knowing what came after. Its clock only
+moves when you play it, a bar or a year at a time, in the [Replay pane](./app.md#research) or with
+`account play`:
+
+- **An order fills at the next bar's open.** Stops and limits look at each bar's high and low, and a
+  gap fills at the open. When one bar reaches both the stop loss and the target, the stop loss counts.
+- **Bars are of an hour** for the last two years and of a day before, as Yahoo keeps no shorter ones
+  for longer. A challenge's limits are looked at as each bar opens and closes.
+- **Prices are as they were:** a share that was split since costs what it did then, and is split on its
+  day. Dividends come on theirs, and interest is each night's official rate of the time.
+- **What trades:** shares, funds, indices and currencies, as far back as Yahoo has them, and coins,
+  Binance's too. What expires has no prices left from then, so there are no futures, options,
+  perpetuals or questions.
+- **It never goes back.** One account is in the past at a time: end it to start from another day. Its
+  records are kept apart from those of now, as you may remember what happened.
+
 ## Performance
 
 ```sh
@@ -252,6 +276,8 @@ yes is for virtual money only: real money [asks every time](./live.md).
 - Coins' futures with a date, as Binance's and Deribit's of March, can't be traded yet.
 - Futures' margins are a part of their value, from one day. Exchanges set an amount for each contract
   and raise it in rough markets.
+- The past only has what's still listed today. Those that went under since are missing, which makes
+  picking a winner then easier than it was.
 - A share that's no longer listed can't be sold. Ending the account, or starting it again, is the way
   out.
 - With one price for any size, thinly traded shares are easier to trade here than they are.

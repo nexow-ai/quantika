@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use quantika_broker::{AccountKind, Broker, Look, Order, offered};
-use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now, parse_date};
 use quantika_core::{AssetClass, Money, Price, Qty, Side, Ts};
 use serde_json::{Value, json};
 
@@ -70,6 +70,23 @@ impl Desk {
             "gmtOffSetMilliseconds": -18_000_000});
         let json = json!({"quoteResponse": {"result": [quote], "error": null}});
         fs::write(self.0.join("bin/quote.json"), json.to_string()).unwrap();
+    }
+
+    /// What Apple did: its bars, by their open, high, low and close, and half a dollar a share as
+    /// a dividend at `paid`.
+    fn trades(&self, bars: &[(Ts, [f64; 4])], paid: Ts) {
+        let column = |at: usize| bars.iter().map(|bar| bar.1[at]).collect::<Vec<_>>();
+        let chart = json!({"chart": {"error": null, "result": [{
+            "meta": {"currency": "USD", "instrumentType": "EQUITY", "priceHint": 2, "longName": "Apple Inc."},
+            "timestamp": bars.iter().map(|bar| bar.0 / SECOND).collect::<Vec<_>>(),
+            "events": {"dividends": {"1": {"amount": 0.5, "date": paid / SECOND}}},
+            "indicators": {
+                "quote": [{"open": column(0), "high": column(1), "low": column(2),
+                    "close": column(3), "volume": vec![1000; bars.len()]}],
+                "adjclose": [{"adjclose": column(3)}],
+            },
+        }]}});
+        fs::write(self.0.join("bin/chart-AAPL.json"), chart.to_string()).unwrap();
     }
 
     fn env(&self) -> [(&'static str, String); 6] {
@@ -294,25 +311,12 @@ fn an_account_left_alone_catches_up_on_all_that_happened_to_it() {
     drop(broker);
 
     // A dividend, and half an hour later a fall through the stop loss.
-    let at = |minutes: i64| (start + minutes * MINUTE) / SECOND;
+    let at = |minutes: i64| start + minutes * MINUTE;
     let bars = [
-        (10, 200.0, 201.0, 199.0, 200.5),
-        (60, 199.0, 199.0, 185.0, 186.0),
+        (at(10), [200.0, 201.0, 199.0, 200.5]),
+        (at(60), [199.0, 199.0, 185.0, 186.0]),
     ];
-    let column =
-        |pick: fn(&(i64, f64, f64, f64, f64)) -> f64| bars.iter().map(pick).collect::<Vec<_>>();
-    let closes = column(|bar| bar.4);
-    let chart = json!({"chart": {"error": null, "result": [{
-        "meta": {"currency": "USD", "instrumentType": "EQUITY", "priceHint": 2, "longName": "Apple Inc."},
-        "timestamp": bars.iter().map(|bar| at(bar.0)).collect::<Vec<_>>(),
-        "events": {"dividends": {"1": {"amount": 0.5, "date": at(30)}}},
-        "indicators": {
-            "quote": [{"open": column(|bar| bar.1), "high": column(|bar| bar.2),
-                "low": column(|bar| bar.3), "close": closes, "volume": [1000, 1000]}],
-            "adjclose": [{"adjclose": closes}],
-        },
-    }]}});
-    fs::write(desk.0.join("bin/chart-AAPL.json"), chart.to_string()).unwrap();
+    desk.trades(&bars, at(30));
 
     let account = desk.json(&["account"]);
     assert_eq!(
@@ -354,4 +358,61 @@ fn an_account_left_alone_catches_up_on_all_that_happened_to_it() {
         asked.contains("/chart/AAPL?") && asked.contains("interval=1m"),
         "{asked}"
     );
+}
+
+#[test]
+fn an_account_in_the_past_goes_on_when_told_to_and_knows_no_more() {
+    let desk = Desk::new("past");
+    desk.quotes(200.0, now());
+    let day = |date: &str| parse_date(date).unwrap() + 14 * HOUR + 30 * MINUTE;
+    let bars = [
+        (day("2020-02-13"), [320.0, 326.0, 318.0, 324.0]),
+        (day("2020-02-14"), [325.0, 330.0, 322.0, 328.0]),
+        (day("2020-02-18"), [326.0, 327.0, 320.0, 321.0]),
+        (day("2020-02-19"), [290.0, 312.0, 280.0, 285.0]),
+    ];
+    desk.trades(&bars, day("2020-02-18"));
+
+    let open = ["account", "open", "Then", "--currency", "USD", "--from"];
+    let past = [&open[..], &["2020-02-14"]].concat();
+    let refused = desk.cli(&past).unwrap_err();
+    assert!(refused.contains("yes"), "{refused}");
+    let (shown, opened) = desk.typed(&past, "yes");
+    assert!(opened && shown.contains("2020-02-14 00:00 UTC"), "{shown}");
+    let (shown, again) = desk.typed(&["account", "open", "B", "--from", "2020-01-01"], "yes");
+    assert!(!again && shown.contains("in the past already"), "{shown}");
+
+    // It fills at the next open, not at what was known, nor at today's price.
+    let then = ["--account", "Then"];
+    let buy = [&["buy", "AAPL", "10", "--sl", "300"], &then[..]].concat();
+    let sent = desk.cli(&buy).unwrap();
+    assert!(sent.contains("at the next price"), "{sent}");
+    assert_eq!(desk.json(&["account", "Then"])["positions"], json!([]));
+    let played = desk.cli(&["account", "play"]).unwrap();
+    assert!(
+        played.contains("2020-02-14  Bought 10 AAPL at 325.00"),
+        "{played}"
+    );
+    let account = desk.json(&["account", "Then"]);
+    assert_eq!(
+        (&account["clock"], &account["value"]),
+        (&json!("2020-02-15T00:00:00Z"), &json!(100_030.0))
+    );
+
+    // Its dividend, then a gap through its stop, which fills at that open.
+    let played = desk.cli(&["account", "play", "2020-02-20"]).unwrap();
+    for did in ["Dividend of AAPL", "2020-02-19  Sold 10 AAPL at 290.00"] {
+        assert!(played.contains(did), "{played}");
+    }
+    assert!(!played.contains("Interest"), "{played}");
+    assert_eq!(desk.json(&["account", "Then"])["value"], json!(99_655.0));
+    let back = desk.cli(&["account", "play", "2020-02-17"]).unwrap_err();
+    assert!(back.contains("2020-02-20"), "{back}");
+
+    // One of now comes first, and knows nothing of it.
+    assert_eq!(desk.json(&["account"])["account"], json!("Then"));
+    drop(desk.opened(now()));
+    assert_eq!(desk.json(&["account"])["account"], json!("Main"));
+    let list = desk.cli(&["account", "list"]).unwrap();
+    assert!(list.contains("In the past"), "{list}");
 }

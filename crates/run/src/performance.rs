@@ -8,7 +8,7 @@ use quantika_core::time::{DAY, civil_from_days, days_from_civil, now};
 use quantika_core::{Bar, Interval, Money, Qty, Ts};
 
 use crate::account::gain;
-use crate::commands;
+use crate::{commands, past};
 
 /// The S&P 500 with its dividends, which an account is measured against.
 pub const INDEX: &str = "^SP500TR";
@@ -76,7 +76,7 @@ impl Record {
 
     /// How many days it was open, or has been.
     pub fn open_for(&self) -> i64 {
-        let last = self.account.ended.unwrap_or_else(now);
+        let last = (self.account.ended.or(self.account.clock)).unwrap_or_else(now);
         last.div_euclid(DAY) - self.account.opened.div_euclid(DAY) + 1
     }
 }
@@ -158,12 +158,14 @@ pub fn performance(days: &[(Ts, Day)], level: impl Fn(Ts) -> Option<f64>) -> Per
     all
 }
 
-/// The level of the index in `currency` at the end of a day, by the daily `bars` of the markets
-/// it takes: the last close until then.
+/// The level of the index in the currency of `account` at the end of a day, by the daily `bars` of
+/// the markets it takes: the last close until then, and for one in the past, until it's then.
 pub fn level<'a>(
     bars: impl Fn(&str) -> Option<&'a [Bar]>,
-    currency: &str,
+    account: &Account,
 ) -> impl Fn(Ts) -> Option<f64> {
+    let currency = account.currency.as_str();
+    let bars = |symbol: &str| Some(past::over(symbol, bars(symbol)?, account.clock));
     let index = bars(INDEX);
     let rate = (currency != "USD").then(|| bars(&rate_symbol(currency).0));
     let at = |bars: Option<&[Bar]>, ts: Ts| {
@@ -224,8 +226,9 @@ pub fn closed<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> (usize, usize
 
 #[cfg(test)]
 mod tests {
+    use quantika_broker::AccountKind;
     use quantika_core::Price;
-    use quantika_core::time::parse_date;
+    use quantika_core::time::{HOUR, parse_date};
 
     use super::*;
 
@@ -334,11 +337,32 @@ mod tests {
             "EUR=X" => Some(&euro[..]),
             _ => None,
         };
-        let at = |currency: &str, day: &str| level(of, currency)(parse_date(day).unwrap());
+        let account = |currency: &str, clock: Option<Ts>| Account {
+            id: 1,
+            number: String::new(),
+            name: "Main".into(),
+            currency: currency.into(),
+            kind: AccountKind::Margin,
+            opened: 0,
+            night: 0,
+            agents: false,
+            ended: None,
+            verdict: None,
+            clock,
+        };
+        let day = |day: &str| parse_date(day).unwrap();
+        let at = |currency: &str, on: &str| level(of, &account(currency, None))(day(on));
         assert_eq!(at("USD", "2026-12-26"), Some(10_100.0), "shut, so the last");
         assert_eq!(at("EUR", "2026-12-26"), Some(8_080.0));
         assert_eq!(at("EUR", "2026-12-28"), Some(9_180.0));
         assert_eq!(at("USD", "2026-12-20"), None);
         assert_eq!(at("CHF", "2026-12-28"), None, "no rate yet");
+
+        // In the past, a day's close isn't known before it closed.
+        let then = |hour: i64| {
+            let clock = day("2026-12-28") + hour * HOUR;
+            level(of, &account("USD", Some(clock)))(day("2026-12-28"))
+        };
+        assert_eq!((then(8), then(9)), (Some(10_100.0), Some(10_200.0)));
     }
 }

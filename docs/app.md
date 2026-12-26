@@ -342,6 +342,11 @@ bar (`PgDn` and `PgUp` twenty, `End` and `Home` to the last and first), `f` goes
 fill, `+` and `-` change the speed, `s` goes to the run's next symbol, and `Enter` picks another
 run or series.
 
+It also plays [the past](./trading.md#the-past), for an account that started on an old day: a market
+up to that account's clock, with your position, stop loss, target and orders on it. `→` and `PgDn`
+move the clock on, and with it the whole account; there's no going back. `b` orders at the prices of
+then, `Enter` shows another market, and it pauses when an order fills.
+
 A new backtest, sweep, Monte Carlo or live run opens a form: a field for each part of its command
 line, with the rest under More options. `Enter` runs it once the command line's own parser takes
 it; a mistake shows under its field, and the form stays open. The Runs popover opens them, and its
@@ -363,7 +368,8 @@ commission and a broker's accounting. `Enter` opens your first, in a form that's
 name, one of 27 currencies, the cash it starts with, and its kind. A margin account borrows, sells
 short and trades futures, CFDs and currencies; a cash one pays in full, options too; and
 [a challenge](./trading.md#challenges) is a margin one that's won by making 10%, and lost by losing
-5% in a day or 10% in all. Accounts belong to the computer, so every project shows the same ones,
+5% in a day or 10% in all. With a day under Starts it trades [the past](./trading.md#the-past), which
+opens in the Replay pane. Accounts belong to the computer, so every project shows the same ones,
 and they go on while Quantika is closed: on opening, they catch up with all that happened meanwhile.
 
 Its head has what the account is worth, what it made today and in all, what the S&P 500 made over

@@ -32,12 +32,26 @@ pub struct Accounts {
     pub name: String,
     /// None until they're first looked at.
     pub seen: Option<Seen>,
+    /// Those in the past, where it's another day.
+    pub then: Option<Seen>,
     /// Has them looked at again now, once something changed one.
-    pub changed: Option<Sender<()>>,
+    pub changed: Changed,
     /// The markets of the tickets on screen, by the symbols they're asked for with.
     quotes: HashMap<String, Quoted>,
     /// Held by the one Quantika that shows the desktop's notices, of those open.
     herald: Option<File>,
+}
+
+/// Tells the threads that look at the accounts that something changed one.
+#[derive(Clone, Default)]
+pub struct Changed(pub Vec<Sender<()>>);
+
+impl Changed {
+    pub fn tell(&self) {
+        for one in &self.0 {
+            let _ = one.send(());
+        }
+    }
 }
 
 /// A market as a ticket sees it.
@@ -49,6 +63,8 @@ pub struct Quoted {
     /// Why it can't be traded, or its price can't be had now.
     pub why: Option<String>,
     currencies: Vec<String>,
+    /// When it was for the account it was asked for, if that's in the past.
+    clock: Option<Ts>,
     /// When it was last asked for, and whether that's still to be answered.
     asked: Option<Instant>,
     pending: bool,
@@ -130,6 +146,62 @@ impl Held {
     pub fn currency(&self) -> &str {
         &self.dealer.account.currency
     }
+
+    /// The time it is for it.
+    pub fn now(&self) -> Ts {
+        self.dealer.account.clock.unwrap_or_else(now)
+    }
+
+    /// What it has in the market `symbol`, for its chart. Prices are in the market's main currency,
+    /// as a chart's are: pounds, where the market quotes pence. A chart of the past is in pence.
+    pub fn on_chart(&self, symbol: &str, world: &World) -> OnChart {
+        let mut on = OnChart::default();
+        let on_it = |one: &&Product| one.symbol == symbol || one.market() == symbol;
+        for product in world.products.values().filter(on_it) {
+            let per = match world.clock {
+                None => yahoo::unit(&product.currency).1 as f64,
+                Some(_) => 1.0,
+            };
+            let price = |price: Price| price.to_f64() / per;
+            for order in self
+                .dealer
+                .orders
+                .iter()
+                .filter(|one| one.product == product.id)
+            {
+                let color = match (order.qty.is_none(), order.is_stop()) {
+                    (false, _) => theme::NOTE,
+                    (true, true) => theme::FALL,
+                    (true, false) => theme::RISE,
+                };
+                on.levels
+                    .extend(order.near().map(|near| (price(near), color)));
+            }
+            for (_, entry) in self
+                .entries
+                .iter()
+                .filter(|(_, one)| one.product == Some(product.id))
+            {
+                if let (What::Fill, Some(at)) = (entry.what, entry.price) {
+                    let buy = entry.postings.iter().any(|one| one.qty > Qty::ZERO);
+                    on.fills.push((entry.ts, price(at), buy));
+                }
+            }
+            if let Some(line) = self
+                .stands
+                .lines
+                .iter()
+                .find(|one| one.product == product.id)
+            {
+                let entry = product.average(self.dealer.book.position(product.id));
+                on.levels.push((price(entry), theme::accent()));
+                let title = product.title();
+                let what = if title == symbol { "held" } else { &title };
+                on.held.push((what.to_owned(), *line));
+            }
+        }
+        on
+    }
 }
 
 impl Accounts {
@@ -138,7 +210,8 @@ impl Accounts {
             dir,
             name: String::new(),
             seen: None,
-            changed: None,
+            then: None,
+            changed: Changed::default(),
             quotes: HashMap::new(),
             herald: None,
         }
@@ -160,8 +233,13 @@ impl Accounts {
 
     /// Asks for the market `symbol` if that's due, with what each of `currencies` is worth.
     pub fn quote(&mut self, symbol: &str, currencies: Vec<String>, tx: &SyncSender<Event>) {
+        let clock = self.current().and_then(|(_, world)| world.clock);
         let had = self.quotes.entry(symbol.to_owned()).or_default();
-        let new = !currencies.iter().all(|one| had.currencies.contains(one));
+        if had.clock.is_some() != clock.is_some() && !had.pending {
+            // What can be traded isn't the same there.
+            *had = Quoted::default();
+        }
+        let new = !currencies.iter().all(|one| had.currencies.contains(one)) || had.clock != clock;
         let pace = match &had.found {
             Some(found) if found.look.open && had.why.is_none() => PACE,
             _ => SLOW,
@@ -171,6 +249,7 @@ impl Accounts {
             return;
         }
         (had.pending, had.asked, had.currencies) = (true, Some(Instant::now()), currencies);
+        had.clock = clock;
         let (known, currencies) = (had.found.clone(), had.currencies.clone());
         // Of a future, the month that's held is the one meant.
         let held = self.current().and_then(|(held, world)| {
@@ -184,6 +263,7 @@ impl Accounts {
                 held.as_ref().unwrap_or(&symbol),
                 known.as_ref(),
                 &currencies,
+                clock,
             );
             let _ = tx.send(Event::Quoted(symbol, answer.map(Box::new)));
         });
@@ -201,62 +281,36 @@ impl Accounts {
         }
     }
 
+    /// Those of now, or those in the past, by which the one that the app shows is among.
+    pub fn place(&self) -> Option<&Seen> {
+        let all = || {
+            let all = self.seen.iter().chain(&self.then);
+            all.filter(|seen| !seen.held.is_empty())
+        };
+        let has = |seen: &&Seen| seen.held.iter().any(|one| one.name() == self.name);
+        all().find(has).or(all().next())
+    }
+
+    /// Every one that's open, those in the past last.
+    pub fn open(&self) -> impl Iterator<Item = &Held> {
+        let all = self.seen.iter().chain(&self.then);
+        all.flat_map(|seen| &seen.held)
+    }
+
     /// The one the app shows, if there's any, and the markets it's in.
     pub fn current(&self) -> Option<(&Held, &World)> {
-        let Seen { world, held, .. } = self.seen.as_ref()?;
+        let Seen { world, held, .. } = self.place()?;
         let named = held.iter().find(|one| one.name() == self.name);
         Some((named.or(held.first())?, world))
     }
 
-    /// What the account the app shows has in the market `symbol`, for its chart. Prices are in
-    /// the market's main currency, as a chart's are: pounds, where the market quotes pence.
+    /// What the account the app shows has in the market `symbol`, for its chart. One in the past
+    /// has nothing in a chart of now.
     pub fn on_chart(&self, symbol: &str) -> OnChart {
-        let mut on = OnChart::default();
-        let Some((held, world)) = self.current() else {
-            return on;
-        };
-        let on_it = |one: &&Product| one.symbol == symbol || one.market() == symbol;
-        for product in world.products.values().filter(on_it) {
-            let per = yahoo::unit(&product.currency).1 as f64;
-            let price = |price: Price| price.to_f64() / per;
-            for order in held
-                .dealer
-                .orders
-                .iter()
-                .filter(|one| one.product == product.id)
-            {
-                let color = match (order.qty.is_none(), order.is_stop()) {
-                    (false, _) => theme::NOTE,
-                    (true, true) => theme::FALL,
-                    (true, false) => theme::RISE,
-                };
-                on.levels
-                    .extend(order.near().map(|near| (price(near), color)));
-            }
-            for (_, entry) in held
-                .entries
-                .iter()
-                .filter(|(_, one)| one.product == Some(product.id))
-            {
-                if let (What::Fill, Some(at)) = (entry.what, entry.price) {
-                    let buy = entry.postings.iter().any(|one| one.qty > Qty::ZERO);
-                    on.fills.push((entry.ts, price(at), buy));
-                }
-            }
-            if let Some(line) = held
-                .stands
-                .lines
-                .iter()
-                .find(|one| one.product == product.id)
-            {
-                let entry = product.average(held.dealer.book.position(product.id));
-                on.levels.push((price(entry), theme::accent()));
-                let title = product.title();
-                let what = if title == symbol { "held" } else { &title };
-                on.held.push((what.to_owned(), *line));
-            }
-        }
-        on
+        let current = self.current().filter(|(_, world)| world.clock.is_none());
+        current.map_or_else(OnChart::default, |(held, world)| {
+            held.on_chart(symbol, world)
+        })
     }
 
     /// Whether there are some that nobody looked at yet.
@@ -314,7 +368,7 @@ pub fn look(broker: &Broker, missing: &[String], read: &mut Read) -> Seen {
             }
             let world = broker.world();
             let stands = dealer.standing(world)?;
-            let challenge = dealer.challenge(store, &stands, now())?;
+            let challenge = dealer.challenge(store, &stands, world.now())?;
             let least = challenge.map(|goes| goes.least(stands.equity));
             let closes = |(id, _)| {
                 let product = world.products.get(&id)?;

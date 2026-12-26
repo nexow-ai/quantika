@@ -1286,10 +1286,10 @@ fn walk_words(words: &[String]) -> Result<(Vec<String>, Span, Span), String> {
 }
 
 /// A span of time, in calendar months and days.
-type Span = (i64, i64);
+pub(crate) type Span = (i64, i64);
 
 /// A span: `30d`, `4w`, `6m` or `2y`.
-fn span(text: &str) -> Result<Span, String> {
+pub(crate) fn span(text: &str) -> Result<Span, String> {
     let (months, days) = match text.chars().last() {
         Some('d') => (0, 1),
         Some('w') => (0, 7),
@@ -1306,7 +1306,7 @@ fn span(text: &str) -> Result<Span, String> {
 }
 
 /// `ts` the span `(months, days)` later, the day of the month cut to the month's last.
-fn later(ts: Ts, (months, days): Span) -> Ts {
+pub(crate) fn later(ts: Ts, (months, days): Span) -> Ts {
     let (date, time) = (ts.div_euclid(DAY), ts.rem_euclid(DAY));
     let (year, month, day) = civil_from_days(date);
     let months = year * 12 + month as i64 - 1 + months;

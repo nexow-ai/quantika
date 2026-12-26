@@ -154,7 +154,7 @@ A pane shows one of these:
 | Strategies | Quantika's and the project's, ready to backtest |
 | Data | The bars in the catalog, and the venues they come from |
 | Backtest | A run's metrics, its prices with every fill, its equity, drawdown and fills |
-| Replay | A run, or a chart, unfolding bar by bar |
+| Replay | A run, a chart, or the past you trade in, unfolding bar by bar |
 | Sweep map | Every mix of two of a strategy's parameters, as a heat map or a surface in 3D |
 | Monte Carlo | How much of a backtest was luck: its trades redrawn into many paths |
 | Runs | Every backtest, to sort and compare |
@@ -274,7 +274,7 @@ Department's and Kalshi's. See
 | `walk NAME --symbols A,B [options] param=… --train 3y --test 1y [--by sharpe]` | Walk-forward: picks the best parameters over each training span, runs them over the span after it, and joins those into one out-of-sample result |
 | `mc NAME --symbols A,B [options] [--paths 10000] [--seed 1] [--json]` | Monte Carlo: backtests and keeps the run, then redraws its trades at random into many paths and shows how return and drawdown spread |
 | `live NAME --symbols binance:A [options] [--paper \| --mainnet]` | Trades a strategy live until Ctrl+C or SIGTERM: see [Live trading](./docs/live.md). `live BOT` runs one of the project's bots |
-| `account [NAME] [--json]`, `account open NAME [--currency EUR] [--cash 100000] [--kind margin\|cash\|challenge]` | Accounts of virtual money that trade every market with no commission: value, cash in each currency, margin, positions and orders. `account list\|performance\|records\|statement\|deposit\|withdraw\|convert\|reset\|end\|agents` do the rest |
+| `account [NAME] [--json]`, `account open NAME [--currency EUR] [--cash 100000] [--kind margin\|cash\|challenge] [--from YYYY-MM-DD]` | Accounts of virtual money that trade every market with no commission: value, cash in each currency, margin, positions and orders. With `--from` it trades the past, which `account play [NAME] [1d\|2w\|3m\|YYYY-MM-DD]` moves on. `account list\|performance\|records\|statement\|deposit\|withdraw\|convert\|reset\|end\|agents` do the rest |
 | `buy\|sell SYMBOL HOW-MANY [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY] [--as share\|future\|cfd]` | Trades a share, fund, index, future, perpetual, option (`AAPL 345C 2027-02-19`), currency, commodity, coin or question (`odds:KXFED-27DEC-T4.00`) in an account, at the price now or at a limit or stop: `25`, `5000 EUR`, `10%` or `risk 1%`, with a stop loss and take profit such as `--sl 3% --tp 2R` |
 | `orders [--all] [cancel ID \| change ID …]`, `close SYMBOL\|--all [--as cfd]` | An account's orders, cancelled or changed while they wait; closing a position or all of them |
 | `portfolio [--live] [--json]` | What the accounts the project connects hold, read only: balances, positions and totals per currency |

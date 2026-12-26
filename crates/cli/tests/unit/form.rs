@@ -141,6 +141,32 @@ fn a_mistake_stays_in_the_form_under_its_field() {
 }
 
 #[test]
+fn an_account_s_mistakes_show_under_their_fields() {
+    let (home, catalog) = catalog("account");
+    for (row, typed, why) in [
+        (0, "", "name"),
+        (2, "0", "0 isn't over 0"),
+        (4, "2020-13-45", "--from is a day in the past"),
+    ] {
+        let mut form = Form::account(Vec::new());
+        let label = form.fields[row].label;
+        form.click(row);
+        retype(&mut form, typed);
+        assert_eq!(form.check(&catalog), None);
+        let shown = screen(&form);
+        let mut under = shown.lines().skip_while(|line| !line.contains(label));
+        let under = under.nth(1).unwrap();
+        assert!(under.contains('✗') && under.contains(why), "{shown}");
+    }
+    let mut form = Form::account(Vec::new());
+    form.click(4);
+    retype(&mut form, "2020-02-14");
+    let words = form.check(&catalog).unwrap().join(" ");
+    assert!(words.ends_with("--from 2020-02-14"), "{words}");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn a_projects_strategies_show_their_parameters_once_built() {
     let info = |params| Info {
         name: "zscore",
