@@ -4,6 +4,22 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.47.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.47.0-dev.2...v0.47.0-dev.3) (2026-12-26)
+
+### Features
+
+* **broker:** accounts whose clock stands in the past ([d93b9ed](https://github.com/nexow-ai/quantika/commit/d93b9eda443eca9bbbcf05b753e7142182cbfce0))
+* **cli:** play the past in the Replay pane, with its account on the chart ([c0c95cd](https://github.com/nexow-ai/quantika/commit/c0c95cdc469c4a0fc0408f1560da71dd1d4f6f13))
+* **run:** trade the past from any day, a bar at a time ([4f0e159](https://github.com/nexow-ai/quantika/commit/4f0e159ca64c3d84f0badea8cbf13bc6c4c7afec))
+
+### Bug Fixes
+
+* **data:** read the central banks' rates from the file that's here ([b0b3f84](https://github.com/nexow-ai/quantika/commit/b0b3f844e1e1956f2ed780a29945bc3dba6f3255))
+
+### Documentation
+
+* how the past is traded ([2b9c37f](https://github.com/nexow-ai/quantika/commit/2b9c37fa86183a52272ffdee94b4524051a2a09a))
+
 ## [0.47.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.47.0-dev.1...v0.47.0-dev.2) (2026-12-26)
 
 ### Features
