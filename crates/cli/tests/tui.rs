@@ -66,6 +66,7 @@ echo "$url" >> "$here/asked"
 case "$url" in
   *finance.yahoo.com/v7/finance/spark*) cat "$here/spark.json" ;;
   *finance.yahoo.com/v8/finance/chart/*) cat "$here/chart.json" ;;
+  *cloudflare.com/cdn-cgi/trace) printf 'fl=1\nip=203.0.113.7\nloc=CH\n' ;;
   # A request in a config on stdin, as Kwami's to Claude: the replies next to it, in turn.
   -) turn=$(( $(cat "$here/turns" 2>/dev/null || echo 0) + 1 )); echo $turn > "$here/turns"
      cat > "$here/sent-$turn"; cat "$here/claude-$turn.sse" ;;
@@ -1125,6 +1126,32 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
         });
         tui.sees("sma_cross  SPY").sees("6,912.40");
     }
+    tui.quit();
+}
+
+#[test]
+fn the_vpn_pane_says_which_vpn_is_on_and_where_this_computer_is_seen_from() {
+    let desk = Desk::new("vpn");
+    // Proton is on, Windscribe off, and NetworkManager has none of the user's.
+    let said = "#!/bin/sh\n[ \"$1\" = status ] && echo 'Status: Connected'\n";
+    let quiet = "#!/bin/sh\n";
+    for (program, script) in [
+        ("protonvpn", said),
+        ("windscribe-cli", quiet),
+        ("nmcli", quiet),
+    ] {
+        let path = desk.bin().join(program);
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tui = desk.start();
+    tui.send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.send(&split(BELOW)).pick("VPN");
+    tui.sees("You're at 203.0.113.7, Switzerland")
+        .sees("through Proton VPN")
+        .sees("Windscribe");
+    // The question before a second one goes on.
+    tui.send("2").sees("Proton VPN is on already");
     tui.quit();
 }
 
