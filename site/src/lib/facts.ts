@@ -25,8 +25,8 @@ function load() {
   const claude = read('crates/cli/src/claude.rs');
   const agents = [
     { label: 'Terminal', program: '$SHELL', menu: '' },
-    { label: 'Claude Code', program: 'claude', menu: '' },
-    ...[...between(claude, 'pub static AGENTS').matchAll(/(?:agent_row\(\s*|label: )"([^"]+)",\s*(?:program: )?"([^"]+)"/g)].map(([, label, program], i) => ({ label, program, menu: '123456789ab'[i] })),
+    { label: 'Claude Code', program: 'claude', menu: '1' },
+    ...[...between(claude, 'pub static AGENTS').matchAll(/(?:agent_row\(\s*|label: )"([^"]+)",\s*(?:program: )?"([^"]+)"/g)].map(([, label, program], i) => ({ label, program, menu: '23456789abc'[i] })),
   ].map((a, i) => ({ ...a, key: '123456789abcdefgh'[i] }));
   const metrics = [...between(read('crates/engine/src/stats.rs'), 'vec![', '\n    ]').matchAll(/\(\s*"(\w+)",/g)].map((m) => m[1]);
   const strategies = readdirSync(join(REPO, 'crates/strategies/src'))

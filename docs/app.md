@@ -202,8 +202,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
 | `browser` | Browser | Any web page or app, signed in between runs |
 | `terminal` | Terminal | A shell in the project's folder |
-| `claude` | Claude Code | Anthropic's coding agent, on this project |
-| `agent` | Other agent | Codex, OpenCode and more coding agents |
+| `agent` | Agent | Claude Code, Codex and more coding agents: `claude` opens a Claude Code at once |
 | `widget` | Widget | Charts an agent makes for this project |
 | `system` | System | What the machine and Quantika are using |
 
@@ -467,12 +466,12 @@ them again.
 ### Terminals and coding agents
 
 **Terminal** is a shell in the project's folder; zsh and bash prompts there show the git branch
-after the directory. **Claude Code** starts with the model and effort the Claude popover says,
-told where a project's strategies go and how to drive the app, and a pane reopened later goes on
-with its conversation. **Other agent** asks which: Codex, Antigravity CLI, OpenCode, Copilot CLI,
-Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. One that isn't installed offers its
-official installer, which runs once you click Install or type `y`. A reopened pane picks up its
-last session there, where the agent can.
+after the directory. **Agent** asks which coding agent to run: Claude Code, Codex, Antigravity
+CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. One that
+isn't installed offers its official installer, which runs once you click Install or type `y`. A
+reopened pane picks up its last session there, where the agent can. Claude Code starts with the
+model and effort the footer's Agent popover says, told where a project's strategies go and how to
+drive the app, and its pane goes on with its own conversation when it's reopened.
 
 Each runs unmodified in its own pty, signed in with its own login: Quantika never sees those
 credentials. Its title shows what it's doing: ● working, ? waiting on you, ✓ done, ✗ failed.
@@ -579,7 +578,7 @@ The footer is the app's menu. Its buttons open popovers:
 | Project | Switching and opening projects: see [Projects](#projects) |
 | Keys | The keys of the focused pane |
 | Runs | A new backtest, a sweep or Monte Carlo of the last one, a walk-forward, a live run, every run to compare, and each past run with its return, Sharpe and drawdown |
-| Claude | A new terminal, Claude Code or other agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
+| Agent | A new terminal or agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
 | Skills | Every coding agent's skills: `Enter` types one in its agent's pane, and `Tab` or a click on its ✓ turns it on or off for that agent's new sessions, in the agent's own settings |
 | Layout | Splitting, zooming and moving panes, even sizes, the classic layout, the quotes, and in the window full screen and opacity |
 | Theme | The theme, the accent and, in the window, the background: see [Themes and backgrounds](#themes-and-backgrounds) |
