@@ -1,5 +1,5 @@
-//! The tape: one symbol's live quote and trades, as they happen. The order book and the order
-//! surface are its other kinds.
+//! The tape: one symbol's live quote and trades, as they happen. The order book, the order
+//! surface and the trade surface are its other kinds.
 
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::feed::{Feed, Heard};
 use super::pictures::Pictures;
-use super::{Action, Cmd, Shared, View, book, hint, liquidity, muted, right};
+use super::{Action, Cmd, Shared, View, book, footprint, hint, liquidity, muted, right};
 use crate::surface::Turning;
 use crate::theme::{FALL, MUTED, NOTE, RISE};
 use crate::ui;
@@ -34,6 +34,8 @@ enum Shows {
     Book,
     /// Where the book rested, second by second.
     Surface,
+    /// What traded at each price, bar by bar.
+    Trades,
 }
 
 #[derive(Default)]
@@ -79,6 +81,14 @@ impl Tape {
         }
     }
 
+    /// The Trade Surface pane.
+    pub fn trades(saved: &Value) -> Tape {
+        Tape {
+            shows: Shows::Trades,
+            ..Tape::open(saved)
+        }
+    }
+
     /// Follows another symbol, from the next time it's tended.
     pub fn set_symbol(&mut self, symbol: String) {
         *self = Tape {
@@ -100,6 +110,7 @@ impl View for Tape {
             Shows::Tape => "tape",
             Shows::Book => "book",
             Shows::Surface => "liquidity",
+            Shows::Trades => "footprint",
         }
     }
 
@@ -109,9 +120,11 @@ impl View for Tape {
             ("", Shows::Tape) => "Tape".into(),
             ("", Shows::Book) => "Order Book".into(),
             ("", Shows::Surface) => "Order Surface".into(),
+            ("", Shows::Trades) => "Trade Surface".into(),
             (symbol, Shows::Tape) => format!("{symbol} tape{paused}"),
             (symbol, Shows::Book) => format!("{symbol} book{paused}"),
             (symbol, Shows::Surface) => format!("{symbol} liquidity{paused}"),
+            (symbol, Shows::Trades) => format!("{symbol} footprint{paused}"),
         }
     }
 
@@ -265,7 +278,7 @@ impl View for Tape {
         let gray = Style::new().fg(MUTED);
         let (prices, sizes) = heard.decimals;
         let mut top = Vec::new();
-        if self.shows != Shows::Tape {
+        if matches!(self.shows, Shows::Book | Shows::Surface) {
             top = book::heading(&heard);
         } else if let Some([bid, bid_qty, ask, ask_qty]) = heard.quote {
             let side = |name: &'static str, price: f64, qty: f64, color: Color| {
@@ -290,7 +303,7 @@ impl View for Tape {
             ]);
         }
         let count: u64 = heard.flows.iter().map(|flow| flow.count).sum();
-        if count > 0 && self.shows == Shows::Tape {
+        if count > 0 && matches!(self.shows, Shows::Tape | Shows::Trades) {
             let bought: f64 = heard.flows.iter().map(|flow| flow.bought).sum();
             let sold: f64 = heard.flows.iter().map(|flow| flow.sold).sum();
             top.push(shares(count, bought, sold));
@@ -310,8 +323,8 @@ impl View for Tape {
         });
         if lines.is_empty() && said.is_none() {
             let none = match self.shows {
-                Shows::Tape => "No quote yet",
-                _ => "No book yet",
+                Shows::Tape | Shows::Trades => "No quote yet",
+                Shows::Book | Shows::Surface => "No book yet",
             };
             lines.push(Line::styled(none, gray));
         }
@@ -337,7 +350,15 @@ impl View for Tape {
                 let angle = self.three.then_some(self.turning.angle);
                 return liquidity::draw(frame, body, &heard, to, &mut self.pictures, angle);
             }
-            Shows::Tape => {}
+            Shows::Trades if !self.symbol.starts_with("oanda:") => {
+                // Paused, at the last second it heard of.
+                let to = match &self.paused {
+                    Some(paused) => paused.traded.back().map_or(0, |traded| traded.at),
+                    None => now() / SECOND,
+                };
+                return footprint::draw(frame, body, &heard, to, &mut self.pictures);
+            }
+            Shows::Tape | Shows::Trades => {}
         }
         if heard.trades.is_empty() {
             if heard.connected && self.symbol.starts_with("oanda:") {

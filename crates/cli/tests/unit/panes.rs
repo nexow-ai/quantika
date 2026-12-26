@@ -1680,6 +1680,52 @@ fn an_order_surface_maps_the_book_since_its_feed_began_flat_or_in_3d() {
 }
 
 #[test]
+fn a_trade_surface_counts_what_traded_live_and_before_once() {
+    let mut rig = Rig::new("footprint");
+    let quantika = rig.root.join("bin/quantika-cli");
+    // A trade live 2 seconds ago, then the history line: the same trade again, a sale before it,
+    // a bar of a second as that sale was, and one before.
+    let script = r#"#!/bin/sh
+now=$(date +%s)
+s() { echo "$((now - $1))000000000"; }
+echo "{\"trades\": [{\"ts\": $(s 2), \"price\": \"100.5\", \"qty\": \"3\", \"side\": \"buy\"}], \"count\": 1, \"bought\": 3.0, \"sold\": 0.0}"
+bar() { echo "{\"ts\": $(s $1), \"open\": \"$2\", \"high\": \"$2\", \"low\": \"$2\", \"close\": \"$2\", \"volume\": \"$3\", \"bought\": \"$4\"}"; }
+echo "{\"history\": {\"step\": 1000000000, \"bars\": [$(bar 30 99.0 5 1), $(bar 5 100.5 9 9)], \"trades\": [{\"ts\": $(s 5), \"price\": \"100.0\", \"qty\": \"2\", \"side\": \"sell\"}, {\"ts\": $(s 2), \"price\": \"100.5\", \"qty\": \"3\", \"side\": \"buy\"}]}}"
+exec sleep 60
+"#;
+    stub(&quantika, script);
+    rig.shared.quantika = quantika;
+    let mut pane = rig.open(json!({"pane": "footprint", "symbol": "binance:BTCUSDT"}));
+    assert_eq!(pane.title(&rig.shared), "binance:BTCUSDT footprint");
+    let screen = |rig: &mut Rig, pane: &mut Pane| {
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 26).join("\n")
+    };
+    until("both lines", || {
+        screen(&mut rig, &mut pane).contains("4.0×1.0")
+    });
+    let shown = screen(&mut rig, &mut pane);
+    // Sold × bought: the bar's 4 and 1 at 99, the sale of 2 at 100, the live 3 at 100.5, once.
+    for part in [
+        "traded since ",
+        "rows of 0.5",
+        "4.0×1.0",
+        "2.0×0",
+        "0×3.0",
+        "cumulative delta -2.0",
+        "100.5",
+        "99.0",
+        "▆",
+    ] {
+        assert!(shown.contains(part), "no {part:?}:\n{shown}");
+    }
+    assert!(!shown.contains("×9") && !shown.contains("×6"), "{shown}");
+    for (width, height) in [(1, 1), (18, 4), (30, 6), (200, 60)] {
+        rig.rows(&mut pane, width, height);
+    }
+}
+
+#[test]
 fn a_flooded_tape_keeps_the_newest_and_wakes_the_app_once() {
     let mut rig = Rig::new("flood");
     let quantika = rig.root.join("bin/quantika-cli");

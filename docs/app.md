@@ -185,6 +185,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `tape` | Tape | A symbol's live quotes and trades |
 | `book` | Order Book | A symbol's live bids, asks and trades |
 | `liquidity` | Order Surface | Where a symbol's book rested, second by second |
+| `footprint` | Trade Surface | What traded at each price, bar by bar |
 | `correlation` | Correlation | How the watchlist moves together |
 | `strategies` | Strategies | Quantika's and yours, ready to backtest |
 | `data` | Data | The bars you have, and where more come from |
@@ -267,6 +268,16 @@ doesn't leave the rest dark. `3` shows it in 3D, where the arrows, a drag and th
 tip and zoom it, and space spins it. No source gives a book's past, so it starts when the feed
 does: with an Order Book or a Tape of the symbol open already, it has their minutes too. It
 takes the Tape's other keys.
+
+**Trade Surface** shows what traded at each price over the last 15 minutes: its footprint, a
+cell for each bar and row of prices with how much was sold and bought there, `sold×bought`,
+green where more was bought and red where more was sold; beside it the volume profile, how much
+traded at each row in all, bought then sold; and under them the cumulative delta, how much more
+was bought than sold since the first second. Bars and rows are the shortest that fit the pane, and
+the last trade's cell is marked. It's full at once: before the trades it hears, it counts the
+recent ones the venue gives, and on Binance's spot markets their bars of a second, which say how
+much was bought, back about 16 minutes. A trade whose side nobody knows isn't counted. It takes
+the Tape's keys.
 
 **Signals** reads the watchlist's markets, or a library group's, from their daily bars, for what
 traders watch for: the 50-day average crossing the 200-day, the RSI at an extreme, a new 52-week
