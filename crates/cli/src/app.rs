@@ -120,6 +120,9 @@ const PROJECT_TAB_MENU: [(&str, &str); 5] = [
 const QUIT_ALL: &str = "Quit Quantika: all ";
 /// The Layout popover's row for Alt+Enter in the Quantika window.
 const FULL_SCREEN: &str = "Full screen, and back to the small window";
+/// Its setting: whether the window fills the whole screen, over the desktop's bars, or up to them.
+/// Saved as `full_screen`, on unless that's `false`.
+const OPEN_FULL: &str = "Full screen over the desktop's bars";
 /// The Runs popover's first rows, which open a form. After these, each starts with its run's
 /// `#id`.
 const NEW_BACKTEST: &str = "New backtest…";
@@ -1011,6 +1014,7 @@ impl App {
                 });
                 if self.in_window {
                     items.extend(keymap::named(FULL_SCREEN).map(Command::item));
+                    items.push(OPEN_FULL.to_owned());
                     items.extend(OPACITIES.map(|percent| match percent {
                         DEFAULT_OPACITY => format!("{OPACITY}{percent}% (default)"),
                         _ => format!("{OPACITY}{percent}%"),
@@ -1431,6 +1435,8 @@ impl App {
             Some(effort == self.shared.terms.effort)
         } else if item == SHOW_QUOTES {
             Some(self.show_quotes)
+        } else if item == OPEN_FULL {
+            Some(self.config["full_screen"] != false)
         } else if let Some(percent) = opacity_in(item) {
             Some(percent == self.opacity)
         } else if item.starts_with(ZOOM) {
@@ -1468,6 +1474,10 @@ impl App {
         } else if item == SHOW_QUOTES {
             self.show_quotes = !self.show_quotes;
             ("market_quotes", json!(self.show_quotes))
+        } else if item == OPEN_FULL {
+            // The window reads the setting when this reaches it, once `save_setting` has saved it.
+            self.ask_window("fill");
+            ("full_screen", json!(self.config["full_screen"] == false))
         } else if let Some(percent) = opacity_in(item) {
             self.set_opacity(percent);
             ("opacity", json!(percent))
@@ -6525,5 +6535,28 @@ mod tests {
             !rig.draw().contains("Background"),
             "no backgrounds outside the window"
         );
+    }
+
+    #[test]
+    fn full_screen_is_on_until_turned_off_and_the_window_hears_it() {
+        let mut rig = Rig::new("full");
+        rig.app.in_window = true;
+        rig.app.open_popover(Popover::Layout);
+        assert!(rig.draw().contains(OPEN_FULL));
+        assert_eq!(rig.app.is_set(OPEN_FULL), Some(true), "on by default");
+
+        rig.app.apply_setting(OPEN_FULL);
+        assert_eq!(rig.app.config["full_screen"], json!(false));
+        assert_eq!(rig.app.is_set(OPEN_FULL), Some(false));
+        let saved = session::load_config(&rig.app.config_path);
+        assert_eq!(saved["full_screen"], json!(false), "saved for the window");
+        assert!(
+            rig.app
+                .to_terminal
+                .contains(&theme::user_var("QUANTIKA_DO", "fill 1"))
+        );
+
+        rig.app.apply_setting(OPEN_FULL);
+        assert_eq!(rig.app.is_set(OPEN_FULL), Some(true));
     }
 }
