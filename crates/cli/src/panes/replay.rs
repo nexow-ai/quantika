@@ -860,7 +860,7 @@ impl View for Replay {
             draw_price(frame, (picture, axis), (range, pixels.1), level, &price);
         }
         let columns = usize::from(picture.width);
-        draw_times(frame, (times.x, times.y, picture.width), |column| {
+        draw_times(frame, (times.x, times.y, picture.width), 0..0, |column| {
             shown.get(column * room / columns).map(when)
         });
 

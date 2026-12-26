@@ -403,6 +403,59 @@ pub fn panels() -> Option<String> {
     Some(user_var("QUANTIKA_GLASS", &value))
 }
 
+/// This frame's lines over pictures, and what the window was last told of them.
+static LINES: Mutex<Vec<(Color, [u32; 4])>> = Mutex::new(Vec::new());
+static LINES_SENT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Has the Quantika window draw a line in `color` over the pictures this frame: its x, y, width
+/// and height, in pixels from the first cell's corner. Moving one draws no picture again.
+pub fn line(color: Color, rect: [u32; 4]) {
+    if glassy() {
+        LINES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((color, rect));
+    }
+}
+
+/// Takes this frame's lines away.
+pub fn clear_lines() {
+    LINES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+/// What to tell the window of this frame's lines, if that changed since the last. Called once a
+/// frame, after drawing it.
+pub fn lines() -> Option<String> {
+    let lines = std::mem::take(
+        &mut *LINES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let value = lines_said(&lines);
+    let mut sent = LINES_SENT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if sent.as_ref() == Some(&value) {
+        return None;
+    }
+    *sent = Some(value.clone());
+    Some(user_var("QUANTIKA_LINES", &value))
+}
+
+/// `lines` as the window hears them: by commas, each one's color, then its x, y, width and height.
+pub fn lines_said(lines: &[(Color, [u32; 4])]) -> String {
+    (lines.iter())
+        .map(|&(color, [x, y, wide, tall])| {
+            let [r, g, b] = pixel(color);
+            format!("#{r:02X}{g:02X}{b:02X} {x} {y} {wide} {tall}")
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The prefixes of the Theme popover's rows, before a theme, an accent or a background.
 pub const THEME_ROW: &str = "Theme: ";
 pub const ACCENT_ROW: &str = "Accent: ";

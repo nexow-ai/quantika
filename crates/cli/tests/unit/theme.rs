@@ -149,6 +149,20 @@ fn the_window_hears_of_popups_once_they_change() {
     assert_eq!(panels(), None);
 }
 
+#[test]
+fn the_window_hears_of_lines_over_pictures_once_they_change() {
+    assert_eq!(lines(), Some(user_var("QUANTIKA_LINES", "")));
+    assert_eq!(lines(), None);
+    let crosshair = [
+        (MUTED, [300, 40, 1, 200]),
+        (Color::Rgb(1, 2, 3), [0, 90, 640, 1]),
+    ];
+    assert_eq!(
+        lines_said(&crosshair),
+        "#8A90A2 300 40 1 200,#010203 0 90 640 1"
+    );
+}
+
 /// `color` as the themes' palette has it.
 fn hex(color: Color) -> String {
     let [r, g, b] = pixel(color);
