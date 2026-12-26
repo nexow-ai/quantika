@@ -238,6 +238,8 @@ fn states() -> Vec<Value> {
         json!({"pane": "account", "tab": "orders"}),
         json!({"pane": "account", "tab": "fills"}),
         json!({"pane": "account", "tab": "statement"}),
+        json!({"pane": "account", "tab": "performance"}),
+        json!({"pane": "account", "tab": "records"}),
         json!({"pane": "ticket", "symbol": "AAPL", "size": "risk 1%", "sl": "3%", "tp": "2R"}),
         json!({"pane": "terminal", "name": "logs"}),
         json!({"pane": "widget", "widget": "nowhere"}),
@@ -2995,6 +2997,34 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
         csv.lines().last().unwrap().ends_with("EUR,9500,100500"),
         "{csv}"
     );
+
+    // Its return next to the index's, by months, and then every account there was.
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let screen = rig.rows(&mut pane, 150, 40).join("\n");
+    for text in [
+        "Return +0.46%  S&P 500 +21.00%, 20.54 points behind it",
+        "━ this account  ━ S&P 500",
+        "Made, EUR",
+    ] {
+        assert!(screen.contains(text), "{text} in\n{screen}");
+    }
+    let mut old = {
+        let (held, _) = rig.shared.accounts.current().unwrap();
+        held.record()
+    };
+    old.account.name = "Before".into();
+    old.account.ended = Some(now() - DAY);
+    for (_, day) in &mut old.days {
+        day.equity += day.paid_in;
+    }
+    let seen = rig.shared.accounts.seen.as_mut().unwrap();
+    seen.past = std::sync::Arc::new(vec![old]);
+    rig.press(&mut pane, KeyCode::Char(']'));
+    let screen = rig.rows(&mut pane, 150, 40);
+    let at = |name: &str| screen.iter().position(|line| line.starts_with(name));
+    let (before, main) = (at("Before").unwrap(), at("Main").unwrap());
+    assert!(before < main, "the best first\n{}", screen.join("\n"));
+    assert!(screen[main].contains("open") && screen[main].contains("-20.54"));
 }
 
 #[test]

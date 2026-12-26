@@ -18,6 +18,7 @@ use quantika_data::{geo, yahoo};
 use serde_json::{Value, json};
 
 use crate::json_or_text;
+use crate::performance::{Performance, Record, index_bars, level, performance};
 use crate::prices::{Desk, Market, known_as, market};
 use crate::world::{options, weekday};
 
@@ -27,6 +28,9 @@ pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
     open NAME [--currency EUR] [--cash 100000] [--kind margin|cash]
          A cash account pays for what it buys in full; a margin one borrows and sells short.
     list | statement [NAME] [--from YYYY-MM-DD] [--to YYYY-MM-DD]
+    performance [NAME]          its return each month next to the S&P 500's, its deepest fall and
+                                the positions it closed. Paying in or taking out isn't a return.
+    records                     the same of every account there was, the best first
     deposit AMOUNT | withdraw AMOUNT | convert AMOUNT FROM TO [--account NAME]
     reset NAME | end NAME       ends it, its statement kept; reset opens another like it
     agents on|off [NAME]        lets commands and agents trade it, or no longer: the user types
@@ -214,6 +218,8 @@ impl Client<'_> {
                 }
             }
             "statement" => self.statement(rest),
+            "performance" => self.performance(rest),
+            "records" => self.records(),
             "reset" | "end" => {
                 let [name] = rest else {
                     return Err(format!("{verb} which account? account {verb} Main"));
@@ -339,6 +345,114 @@ impl Client<'_> {
         }
     }
 
+    /// The account called `name`, or numbered so: of two, the one that's open, or the last to have
+    /// ended.
+    fn find(&self, name: &str) -> Result<Account, String> {
+        let all = self.desk.broker.store().accounts().map_err(text)?;
+        (all.into_iter())
+            .find(|one| one.name.eq_ignore_ascii_case(name) || one.number == name)
+            .ok_or_else(|| format!("no account {name}: `account list` shows them all"))
+    }
+
+    fn performance(&mut self, words: &[String]) -> Result<String, String> {
+        let (names, [name]) = options(words, ["--account"], "performance")?;
+        self.desk.refresh(&[])?;
+        let account = match names.first().copied().or(name) {
+            Some(name) => self.find(name)?,
+            None => self.pick(None)?,
+        };
+        let record = Record::of(self.desk.broker.store(), account).map_err(text)?;
+        let (did, missing) = compared(vec![record]);
+        let Some((record, did)) = did.first() else {
+            return Ok(String::new());
+        };
+        if self.as_json {
+            return Ok(record_json(record, did).to_string());
+        }
+        let account = &record.account;
+        let (closed, won) = record.closed;
+        let mut rows = vec![["month", "made", "return", "S&P 500", "ahead"].map(str::to_owned)];
+        rows.extend(did.months.iter().rev().map(|month| {
+            let ahead = month.index.map(|index| month.grew - index);
+            [
+                fmt_date(month.start)[..7].to_owned(),
+                signed(month.made, &account.currency),
+                part(Some(month.grew)),
+                part(month.index),
+                ahead.map_or("–".to_owned(), |ahead| format!("{ahead:+.2}")),
+            ]
+        }));
+        let fall = did.fall.map_or("none".to_owned(), |fall| {
+            let (from, to) = (fmt_date(fall.from), fmt_date(fall.to));
+            format!("{}, from {from} to {to}", part(Some(fall.part)))
+        });
+        let mut said = format!(
+            "{}  {}  {}\nReturn        {}{}\nDeepest fall  {fall}\nClosed        \
+             {closed} positions, {won} with a gain\n\n{}",
+            account.name,
+            account.number,
+            days_text(record.open_for()),
+            part(Some(did.made())),
+            did.index_made().map_or(String::new(), |index| {
+                let ahead = did.made() - index;
+                format!("   S&P 500 {}, {}", part(Some(index)), ahead_text(ahead))
+            }),
+            table(&rows)
+        );
+        said += &missing.map_or(String::new(), |why| format!("\n\nNot compared: {why}"));
+        Ok(said)
+    }
+
+    /// Every account there was, the one that made the most first.
+    fn records(&mut self) -> Result<String, String> {
+        self.desk.refresh(&[])?;
+        let store = self.desk.broker.store();
+        let all = store.accounts().map_err(text)?.into_iter();
+        let all: Result<Vec<Record>, _> = all.map(|one| Record::of(store, one)).collect();
+        let (mut did, missing) = compared(all.map_err(text)?);
+        did.sort_by(|(_, a), (_, b)| b.made().total_cmp(&a.made()));
+        if self.as_json {
+            let rows = did.iter().map(|(record, did)| record_json(record, did));
+            return Ok(rows.collect::<Value>().to_string());
+        }
+        if did.is_empty() {
+            return Ok("No account yet: quantika-cli account open Main".into());
+        }
+        let columns = [
+            "account",
+            "number",
+            "days",
+            "return",
+            "S&P 500",
+            "ahead",
+            "deepest fall",
+            "closed",
+            "won",
+        ];
+        let mut rows = vec![columns.map(str::to_owned)];
+        rows.extend(did.iter().map(|(record, did)| {
+            let ahead = did.index_made().map(|index| did.made() - index);
+            let open = if record.account.ended.is_none() {
+                ", open"
+            } else {
+                ""
+            };
+            [
+                format!("{}{open}", record.account.name),
+                record.account.number.clone(),
+                record.open_for().to_string(),
+                part(Some(did.made())),
+                part(did.index_made()),
+                ahead.map_or("–".to_owned(), |ahead| format!("{ahead:+.2}")),
+                part(did.fall.map(|fall| fall.part)),
+                record.closed.0.to_string(),
+                record.closed.1.to_string(),
+            ]
+        }));
+        let missing = missing.map_or(String::new(), |why| format!("\n\nNot compared: {why}"));
+        Ok(table(&rows) + &missing)
+    }
+
     fn stands(&self, account: i64) -> Result<Standing, String> {
         let dealer = self.dealer(account)?;
         dealer.standing(self.desk.broker.world()).map_err(text)
@@ -433,10 +547,7 @@ impl Client<'_> {
         self.desk.refresh(&[])?;
         let store = self.desk.broker.store();
         let account = match names.first().copied().or(name) {
-            // Of two with a name, the one that's open, or the last to have ended.
-            Some(name) => (store.accounts().map_err(text)?.into_iter())
-                .find(|one| one.name.eq_ignore_ascii_case(name) || one.number == name)
-                .ok_or_else(|| format!("no account {name}: `account list` shows them all"))?,
+            Some(name) => self.find(name)?,
             None => self.pick(None)?,
         };
         let products = &self.desk.broker.world().products;
@@ -1382,6 +1493,11 @@ fn positions_text(dealer: &Dealer, world: &World, stands: &Standing) -> String {
             close_out(dealer, world, product).unwrap_or("–".into()),
         ]);
     }
+    table(&rows)
+}
+
+/// `rows` in columns, the first to the left and the others to the right.
+fn table<const N: usize>(rows: &[[String; N]]) -> String {
     let width = |at: usize| rows.iter().map(|row| row[at].chars().count()).max();
     let lines = rows.iter().map(|row| {
         let cells = row.iter().enumerate().map(|(at, cell)| {
@@ -1428,6 +1544,59 @@ fn positions_json(dealer: &Dealer, world: &World, stands: &Standing) -> Vec<Valu
             }))
         })
         .collect()
+}
+
+/// How each of `records` did, against the S&P 500 where its prices come, or why they didn't.
+fn compared(records: Vec<Record>) -> (Vec<(Record, Performance)>, Option<String>) {
+    let currencies: Vec<&str> = (records.iter())
+        .map(|one| one.account.currency.as_str())
+        .collect();
+    let first = records.iter().map(|one| one.account.opened).min();
+    let (bars, missing) = match first.map(|first| index_bars(&currencies, first)) {
+        Some(Ok(bars)) => (bars, None),
+        Some(Err(why)) => (Default::default(), Some(why)),
+        None => Default::default(),
+    };
+    let did = records.into_iter().map(|record| {
+        let level = level(
+            |symbol| bars.get(symbol).map(Vec::as_slice),
+            &record.account.currency,
+        );
+        let did = performance(&record.days, level);
+        (record, did)
+    });
+    (did.collect(), missing)
+}
+
+/// A return, `+1.37%`.
+pub fn part(percent: Option<f64>) -> String {
+    percent.map_or("–".to_owned(), |percent| format!("{percent:+.2}%"))
+}
+
+pub fn days_text(days: i64) -> String {
+    format!("{days} day{}", if days == 1 { "" } else { "s" })
+}
+
+/// How a return compares with the S&P 500's, `points` over it.
+pub fn ahead_text(points: f64) -> String {
+    let way = if points < 0.0 { "behind" } else { "ahead of" };
+    format!("{:.2} points {way} it", points.abs())
+}
+
+fn record_json(record: &Record, did: &Performance) -> Value {
+    let mut row = account_json(&record.account);
+    let months = did.months.iter().map(|month| {
+        json!({"month": fmt_date(month.start)[..7], "made": month.made.to_f64(),
+            "return": month.grew, "sp500": month.index})
+    });
+    row["return"] = json!(did.made());
+    row["sp500"] = json!(did.index_made());
+    row["fall"] = json!(did.fall.map(|fall| {
+        json!({"percent": fall.part, "from": fmt_date(fall.from), "to": fmt_date(fall.to)})
+    }));
+    (row["closed"], row["won"]) = (json!(record.closed.0), json!(record.closed.1));
+    row["months"] = months.collect();
+    row
 }
 
 fn account_json(account: &Account) -> Value {

@@ -2,7 +2,6 @@
 //! they are, and has them do what the user's keys ask and the commands that come from its
 //! terminals.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{self, SyncSender};
 use std::thread;
@@ -67,7 +66,7 @@ impl App {
         self.shared.accounts.changed = Some(tell);
         let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());
         thread::spawn(move || {
-            let mut had = HashMap::new();
+            let mut had = accounts::Read::default();
             prices::tend(&dir, &changed, |broker, missing| {
                 let seen = accounts::look(broker, missing, &mut had);
                 tx.send(Event::Accounts(Box::new(seen))).is_ok()

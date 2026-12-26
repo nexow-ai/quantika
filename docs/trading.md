@@ -183,6 +183,22 @@ wait to open something reserve theirs.
 - An account never owes anyone. If a gap takes it under zero, the broker bears the rest and the
   account is over.
 
+## Performance
+
+```sh
+quantika-cli account performance        # each month, next to the S&P 500
+quantika-cli account records            # every account you had, the best first
+```
+
+- **Return** is what each unit of the account's money made. Paying in or taking out isn't a gain or
+  a loss: what comes in counts from the start of its day, and what goes out until the end of it.
+- **The S&P 500** counts with its dividends, in the account's currency and over the same days, from
+  the close before it was opened.
+- **The deepest fall** is from the most it had been worth, as a day ended, to the least it was since,
+  at any moment.
+- **A position closed** counts once none of it is left, with its dividends, funding and nightly
+  settlements in what it made.
+
 ## Interest, dividends and splits
 
 - **Interest** comes at 00:00 UTC, weekends included, at each currency's official central bank

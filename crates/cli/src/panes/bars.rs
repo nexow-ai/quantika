@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use quantika_core::num::SCALE;
 use quantika_core::time::{fmt_date, now};
-use quantika_core::{Bar, Interval, Price};
+use quantika_core::{Bar, Interval, Price, Ts};
 use quantika_data::{Catalog, History};
 
 use crate::app::Event;
@@ -53,6 +53,8 @@ pub struct Cache {
     failed: HashMap<Key, (String, Instant)>,
     /// Those it looked for among the bars kept.
     looked: HashSet<Key>,
+    /// How far back those that must go further than most do.
+    reach: HashMap<Key, Ts>,
 }
 
 impl Cache {
@@ -86,6 +88,20 @@ impl Cache {
         }
     }
 
+    /// Has `key`'s bars go back to `from`, where they'd start later.
+    pub fn reach(&mut self, key: &Key, from: Ts) {
+        let far = self.reach.entry(key.clone()).or_insert(Ts::MAX);
+        if from >= *far {
+            return;
+        }
+        *far = from;
+        if let Some(had) = self.bars.get_mut(key)
+            && had.bars.first().is_none_or(|bar| bar.ts > from)
+        {
+            had.at = None;
+        }
+    }
+
     /// Fetches `key`'s bars when it has none or they're a bar old, unless they're on their way
     /// or just failed. Shows the catalog's meanwhile. Returns whether something changed.
     pub fn tend(&mut self, key: Key, catalog: &Catalog, tx: &SyncSender<Event>) -> bool {
@@ -109,12 +125,14 @@ impl Cache {
             return changed;
         }
         self.pending.insert(key.clone());
+        let reach = self.reach.get(&key).copied();
         let (tx, (symbol, interval), kept) = (tx.clone(), key, kept(catalog));
         // Enough for the widest timeframe made of these bars, 4h of 1h.
         let most = TIMEFRAMES.iter().filter(|t| t.1 == interval).map(|t| t.2);
         let span = BARS * most.max().unwrap_or(1) as i64 * interval.nanos();
+        let from = reach.unwrap_or(Ts::MAX).min(now() - span);
         thread::spawn(move || {
-            let result = commands::history(&symbol, interval, now() - span, now());
+            let result = commands::history(&symbol, interval, from, now());
             if let Ok(history) = &result {
                 keep(&kept, history, interval);
             }
