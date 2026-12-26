@@ -200,9 +200,6 @@ impl Broker {
     /// What happened while nobody looked, in the order it did, to every account. Of what's known
     /// already, nothing happens twice.
     pub fn advance(&mut self, events: &[(Ts, Event)]) -> Result<()> {
-        let Some((last, _)) = events.last() else {
-            return Ok(());
-        };
         self.act(|store, dealers, world| {
             for (ts, event) in events {
                 match event {
@@ -238,8 +235,11 @@ impl Broker {
             for (symbol, mark) in &world.marks.0 {
                 store.save_mark(symbol, mark)?;
             }
-            for dealer in dealers.values_mut() {
-                dealer.note_day(store, world, *last)?;
+            // Whatever came late, it's worth this on the day of the last price there is.
+            if let Some(last) = world.marks.0.values().map(|mark| mark.look.at).max() {
+                for dealer in dealers.values_mut() {
+                    dealer.note_day(store, world, last)?;
+                }
             }
             Ok(())
         })
