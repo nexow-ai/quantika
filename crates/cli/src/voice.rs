@@ -11,7 +11,7 @@ use std::time::Duration;
 use base64ct::{Base64, Encoding};
 use futures_util::{SinkExt, StreamExt};
 use quantika_data::ws::{self, Message, tungstenite};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -26,75 +26,359 @@ const API: &str = "wss://api.elevenlabs.io";
 const MODEL: &str = "eleven_v4_turbo";
 /// The default voice, for a key that names none: ElevenLabs' George.
 pub const VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
-/// The voices the Kwami pane offers: George, then LexDictum's Castilian ones (the kwami library's
-/// `ELEVEN_VOICES`), each with how it sounds.
-pub const VOICES: [(&str, &str, &str); 13] = [
-    ("George", VOICE, "English man: warm and steady"),
+/// The voices the Kwami pane offers, as kwami.io, LexDictum and Nexow do: ElevenLabs' own, the
+/// ones designed for Jarvis and Friday, and LexDictum's Castilian ones (the kwami library's
+/// `ELEVEN_VOICES`). Each with its gender, how it sounds and whose it is.
+pub const VOICES: [(&str, &str, char, &str, &str); 30] = [
+    (
+        "George",
+        VOICE,
+        'm',
+        "English man: warm, steady, unhurried",
+        "jarvis",
+    ),
+    (
+        "Cine",
+        "hJ8c5S51sAyQqz7QaCFy",
+        'm',
+        "Jarvis: deep, controlled, a cinematic butler",
+        "jarvis",
+    ),
+    (
+        "Grave",
+        "gPMMGH6RuQIzTEF7tPvh",
+        'm',
+        "Jarvis: deep, with more presence",
+        "jarvis",
+    ),
+    (
+        "Sobrio",
+        "qSukQ8DWG391NxzhQB8J",
+        'm',
+        "Jarvis: even and calm",
+        "jarvis",
+    ),
+    (
+        "Claro",
+        "TPiookPUZQ1R0cC2Enwe",
+        'm',
+        "Jarvis: a touch brighter",
+        "jarvis",
+    ),
+    (
+        "Británico",
+        "WHOJDqzCafRk2dAUIxxB",
+        'm',
+        "Jarvis: light and British",
+        "jarvis",
+    ),
+    (
+        "Seco",
+        "tjU8IXOtwi9SR61U8hgY",
+        'm',
+        "Jarvis: the briskest",
+        "jarvis",
+    ),
+    (
+        "Roger",
+        "CwhRBWXzGAHq8TQ4Fs17",
+        'm',
+        "American man: deep, flat, easy-going",
+        "jarvis",
+    ),
+    (
+        "Daniel",
+        "onwK4e9ZLuTAKqWW03F9",
+        'm',
+        "British man: formal and slow",
+        "jarvis",
+    ),
+    (
+        "Brian",
+        "nPczCjzI2devNBz1zQrb",
+        'm',
+        "American man: deep and resonant",
+        "jarvis",
+    ),
+    (
+        "Irlandesa",
+        "7DhuphZTKDjiMKbUjawV",
+        'f',
+        "Friday: soft, with a light Irish lilt",
+        "friday",
+    ),
+    (
+        "Serena",
+        "r38nWKEfEkdcb3l6HqyC",
+        'f',
+        "Friday: lower and flatter",
+        "friday",
+    ),
+    (
+        "Jessica",
+        "cgSgspJ2msm6clMCkdW9",
+        'f',
+        "Young woman: bright and warm",
+        "friday",
+    ),
+    (
+        "Alice",
+        "Xb7hH8MSUJpSbSDYk0k2",
+        'f',
+        "British woman: melodic and quick",
+        "friday",
+    ),
+    (
+        "Sarah",
+        "EXAVITQu4vr4xnSDxMaL",
+        'f',
+        "Young woman: bright and soft",
+        "friday",
+    ),
+    (
+        "Lily",
+        "pFZP5JQG7iQjIQuC4Bku",
+        'f',
+        "British woman: velvety",
+        "friday",
+    ),
+    (
+        "Rachel",
+        "21m00Tcm4TlvDq8ikWAM",
+        'f',
+        "American woman: calm and young",
+        "nexow",
+    ),
+    (
+        "Adam",
+        "pNInz6obpgDQGcFmaJgB",
+        'm',
+        "American man: deep",
+        "nexow",
+    ),
     (
         "Alex",
         "7ilYbYb99yBZGMUUKSaf",
+        'm',
         "Spanish man: neutral, clear and calm",
+        "lex",
     ),
     (
         "Gabriela",
         "ERYLdjEaddaiN9sDjaMX",
+        'f',
         "Spanish woman: bright and professional",
+        "lex",
     ),
     (
         "Emilio",
         "ZCh4e9eZSUf41K4cmCEL",
+        'm',
         "Spanish man: warm, firm and convincing",
+        "lex",
     ),
     (
         "Sara",
         "KHCvMklQZZo0O30ERnVn",
+        'f',
         "Spanish woman: kind and full of nuance",
+        "lex",
     ),
     (
         "Jesús",
         "5IDdqnXnlsZ1FCxoOFYg",
+        'm',
         "Spanish man: deep, firm and reassuring",
+        "lex",
     ),
     (
         "Lydia",
         "SDVJaMLoJa7wc3s2sn7d",
+        'f',
         "Spanish woman: warm, energetic and confident",
+        "lex",
     ),
     (
         "David",
         "y6WtESLj18d0diFRruBs",
+        'm',
         "Spanish young man: clear, calm and elegant",
+        "lex",
     ),
     (
         "Raquel",
         "1eHrpOW5l98cxiSRjbzJ",
+        'f',
         "Spanish young woman: bright and cheerful",
+        "lex",
     ),
     (
         "Jaime",
         "43h7ymOnaaYdWr3dRbsS",
+        'm',
         "Spanish man: confident, clear and warm",
+        "lex",
     ),
     (
         "Eva",
         "RgXx32WYOGrd7gFNifSf",
+        'f',
         "Spanish woman: warm, soft and convincing",
+        "lex",
     ),
     (
         "Carmelo",
         "5egO01tkUjEzu7xSSE8M",
+        'm',
         "Spanish older man: deep and unhurried",
+        "lex",
     ),
     (
         "Alegría",
         "9oWKy782oltLmeuOUdq7",
+        'f',
         "Spanish older woman: diplomatic and confident",
+        "lex",
     ),
 ];
+
+/// kwami.io's character voices: who they are and the voice each starts with.
+pub const PERSONAS: [(&str, &str, &str); 2] = [
+    ("jarvis", "Jarvis", "hJ8c5S51sAyQqz7QaCFy"),
+    ("friday", "Friday", "7DhuphZTKDjiMKbUjawV"),
+];
+
+/// What the Voice tab sets, each at its default: the voice's model and tuning (ElevenLabs' own
+/// defaults), when it speaks, and how it listens.
+pub fn defaults() -> Map<String, Value> {
+    let defaults = json!({
+        "persona": "", "show": "all", "model": MODEL, "speed": 1.0, "stability": 0.5,
+        "similarity": 0.75, "style": 0.0, "boost": true, "aloud": "spoken", "language": "",
+        "pause": PAUSE, "quiet": 20.0, "threshold": 0.4,
+    });
+    defaults.as_object().cloned().unwrap_or_default()
+}
+
+/// Whether `key` is one of the Voice tab's, kept with the voice and not the face.
+pub fn is_speech(key: &str) -> bool {
+    key == "voice" || defaults().contains_key(key)
+}
+
+/// The Voice tab, in the schema the controls read.
+pub fn tab() -> Value {
+    let range = |key: &str, label: &str, min: f64, max: f64, step: f64, unit: &str| {
+        json!({"key": key, "label": label, "kind": "range", "min": min, "max": max, "step": step,
+               "unit": unit, "random": false})
+    };
+    let choice = |key: &str, label: &str, options: Value| json!({"key": key, "label": label, "kind": "choice", "options": options, "random": false});
+    let voices: Vec<Value> = (VOICES.iter())
+        .map(|(name, id, ..)| json!([id, name]))
+        .collect();
+    json!([
+        {"title": "Voice", "fields": [
+            {"key": "voice", "label": "Voice", "kind": "choice", "listed": true, "options": voices,
+             "random": false},
+            choice("persona", "Character", json!([["", "None"], ["jarvis", "Jarvis"], ["friday", "Friday"]])),
+            choice("show", "The list shows", json!([
+                ["all", "Every voice"], ["f", "Women"], ["m", "Men"], ["jarvis", "Jarvis's"],
+                ["friday", "Friday's"], ["lex", "LexDictum's"], ["yours", "Your account's"],
+            ])),
+        ]},
+        {"title": "How it sounds", "fields": [
+            choice("model", "Model", json!([
+                [MODEL, "Eleven v4 Turbo: the most natural"],
+                ["eleven_flash_v2_5", "Flash v2.5: the quickest, tuned below"],
+                ["eleven_multilingual_v2", "Multilingual v2: tuned below"],
+            ])),
+            range("speed", "Speed", 0.7, 1.2, 0.05, "×"),
+            range("stability", "Stability", 0.0, 1.0, 0.05, ""),
+            range("similarity", "Similarity", 0.0, 1.0, 0.05, ""),
+            range("style", "Style", 0.0, 1.0, 0.05, ""),
+            {"key": "boost", "label": "Speaker boost", "kind": "toggle", "random": false},
+        ]},
+        {"title": "Conversation", "fields": [
+            choice("aloud", "Says its answers", json!([
+                ["spoken", "When I talk"], ["always", "Always"], ["never", "Never"],
+            ])),
+            choice("language", "Language", json!([
+                ["", "Any: it hears which"], ["es", "Spanish"], ["en", "English"], ["ca", "Catalan"],
+                ["fr", "French"], ["de", "German"], ["it", "Italian"], ["pt", "Portuguese"],
+                ["nl", "Dutch"], ["pl", "Polish"], ["sv", "Swedish"], ["ru", "Russian"],
+                ["tr", "Turkish"], ["ar", "Arabic"], ["hi", "Hindi"], ["ja", "Japanese"],
+                ["ko", "Korean"], ["zh", "Chinese"],
+            ])),
+            range("pause", "Pause ends my turn", 0.3, 3.0, 0.1, " s"),
+            range("quiet", "Silence hangs up", 5.0, 120.0, 5.0, " s"),
+            range("threshold", "Hears a voice above", 0.1, 0.9, 0.05, ""),
+        ]},
+    ])
+}
+
+/// How Kwami speaks and listens: the Voice tab's settings, each at its default unless kept.
+#[derive(Clone, Debug)]
+pub struct Speech(Map<String, Value>);
+
+impl Default for Speech {
+    fn default() -> Speech {
+        Speech::of(&Map::new())
+    }
+}
+
+impl Speech {
+    pub fn of(kept: &Map<String, Value>) -> Speech {
+        let mut all = defaults();
+        all.extend(kept.iter().map(|(key, value)| (key.clone(), value.clone())));
+        Speech(all)
+    }
+
+    pub fn values(&self) -> &Map<String, Value> {
+        &self.0
+    }
+
+    pub fn word(&self, key: &str) -> &str {
+        self.0.get(key).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    fn number(&self, key: &str, min: f64, max: f64) -> f64 {
+        let fallback = defaults()[key].as_f64().unwrap_or(min);
+        (self.0.get(key).and_then(Value::as_f64)).map_or(fallback, |value| value.clamp(min, max))
+    }
+
+    /// ElevenLabs' `language_code`, as a query's last part, unless it's to hear which.
+    fn language(&self) -> String {
+        match self.word("language") {
+            code if code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase()) => {
+                format!("&language_code={code}")
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Whether it speaks on the Text to Dialogue socket, which takes no tuning: else on the
+    /// text to speech one, which does.
+    fn dialogue(&self) -> bool {
+        !matches!(
+            self.word("model"),
+            "eleven_flash_v2_5" | "eleven_multilingual_v2"
+        )
+    }
+
+    /// Whether an answer is said aloud: `spoken` if the user spoke the question.
+    pub fn aloud(&self, spoken: bool) -> bool {
+        match self.word("aloud") {
+            "never" => false,
+            "always" => true,
+            _ => spoken,
+        }
+    }
+
+    fn quiet(&self) -> Duration {
+        Duration::from_secs_f64(self.number("quiet", 5.0, 120.0))
+    }
+}
+
 /// How long a pause ends what the user says: LEX's.
 const PAUSE: f64 = 1.3;
-/// How long it listens to nothing before it stops.
-const QUIET: Duration = Duration::from_secs(20);
 /// The microphone's rate and the voice's, of 16-bit mono samples.
 const HEARD: u32 = 16_000;
 const SPOKEN: u32 = 24_000;
@@ -114,6 +398,7 @@ pub struct Setup {
     pub api: String,
     pub key: String,
     pub voice: String,
+    pub speech: Speech,
     pub record: Vec<String>,
     pub play: Vec<String>,
 }
@@ -124,9 +409,6 @@ impl Setup {
         let (key, voice) = crate::keys::voice().ok_or(
             "Kwami needs an ElevenLabs key to talk: quantika-cli keys set voice --venue elevenlabs",
         )?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let have =
-            |program: &str| std::env::split_paths(&path).any(|dir| dir.join(program).is_file());
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
         let record = if have("parec") {
             words(&[
@@ -148,35 +430,48 @@ impl Setup {
         } else {
             return Err("Kwami hears through parec or pw-record: neither is installed".into());
         };
-        let play = if have("pacat") {
-            words(&[
-                "pacat",
-                "--raw",
-                "--format=s16le",
-                "--rate=24000",
-                "--channels=1",
-                "--latency-msec=100",
-            ])
-        } else if have("pw-play") {
-            words(&[
-                "pw-play",
-                "--format=s16",
-                "--rate=24000",
-                "--channels=1",
-                "--latency=100ms",
-                "-",
-            ])
-        } else {
-            return Err("Kwami speaks through pacat or pw-play: neither is installed".into());
-        };
         Ok(Setup {
             api: API.into(),
             key,
             voice,
+            speech: Speech::of(&crate::face::settings().speech),
             record,
-            play,
+            play: player()?,
         })
     }
+}
+
+/// Whether `program` is on the PATH.
+fn have(program: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+}
+
+/// What plays 24 kHz 16-bit mono sound from its input, or why nothing does.
+fn player() -> Result<Vec<String>, String> {
+    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+    let play = if have("pacat") {
+        words(&[
+            "pacat",
+            "--raw",
+            "--format=s16le",
+            "--rate=24000",
+            "--channels=1",
+            "--latency-msec=100",
+        ])
+    } else if have("pw-play") {
+        words(&[
+            "pw-play",
+            "--format=s16",
+            "--rate=24000",
+            "--channels=1",
+            "--latency=100ms",
+            "-",
+        ])
+    } else {
+        return Err("Kwami speaks through pacat or pw-play: neither is installed".into());
+    };
+    Ok(play)
 }
 
 fn lock(talk: &Mutex<Talk>) -> std::sync::MutexGuard<'_, Talk> {
@@ -233,6 +528,8 @@ enum Heard {
 pub struct Ears {
     heard: UnboundedReceiver<Heard>,
     muted: Arc<AtomicBool>,
+    /// How long it listens to nothing before it stops.
+    quiet: Duration,
     until: Instant,
     task: JoinHandle<()>,
 }
@@ -245,10 +542,14 @@ impl Drop for Ears {
 
 impl Ears {
     pub async fn open(setup: &Setup, talk: Arc<Mutex<Talk>>) -> Result<Ears, String> {
+        let speech = &setup.speech;
         let url = format!(
             "{}/v1/speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_{HEARD}\
-             &commit_strategy=vad&vad_silence_threshold_secs={PAUSE}&vad_threshold=0.4",
-            setup.api
+             &commit_strategy=vad&vad_silence_threshold_secs={}&vad_threshold={}{}",
+            setup.api,
+            speech.number("pause", 0.3, 3.0),
+            speech.number("threshold", 0.1, 0.9),
+            speech.language(),
         );
         let socket = ws::connect(request(&url, &setup.key)?).await?;
         let mut recorder = spawn(&setup.record, true)?;
@@ -268,17 +569,18 @@ impl Ears {
         Ok(Ears {
             heard,
             muted,
-            until: Instant::now() + QUIET,
+            quiet: speech.quiet(),
+            until: Instant::now() + speech.quiet(),
             task,
         })
     }
 
-    /// What the user said next, or None after [`QUIET`] of nothing.
+    /// What the user said next, or None after its quiet time of nothing.
     pub async fn next(&mut self) -> Result<Option<String>, String> {
         loop {
             tokio::select! {
                 heard = self.heard.recv() => match heard {
-                    Some(Heard::Partial) => self.until = Instant::now() + QUIET,
+                    Some(Heard::Partial) => self.until = Instant::now() + self.quiet,
                     Some(Heard::Said(text)) if !text.trim().is_empty() => return Ok(Some(text)),
                     Some(Heard::Said(_)) => {}
                     Some(Heard::Failed(why)) => return Err(why),
@@ -292,7 +594,7 @@ impl Ears {
     /// Closes the microphone, Scribe then hearing silence, or opens it again.
     pub fn mute(&mut self, muted: bool) {
         self.muted.store(muted, Ordering::Relaxed);
-        self.until = Instant::now() + QUIET;
+        self.until = Instant::now() + self.quiet;
     }
 }
 
@@ -486,17 +788,33 @@ async fn speak(
     mut said: UnboundedReceiver<Out>,
     talk: Arc<Mutex<Talk>>,
 ) -> Result<(), String> {
-    let url = format!(
-        "{}/v1/text-to-dialogue/stream-input?model_id={MODEL}&output_format=pcm_{SPOKEN}",
-        setup.api
-    );
+    let (speech, voice) = (&setup.speech, &setup.voice);
+    let (model, language) = (speech.word("model"), speech.language());
+    let dialogue = speech.dialogue();
+    // The dialogue socket takes no tuning; the text to speech one takes it all, once, first.
+    let (url, first) = match dialogue {
+        true => (
+            format!("/v1/text-to-dialogue/stream-input?model_id={model}"),
+            json!({"voices": [voice]}),
+        ),
+        false => (
+            format!(
+                "/v1/text-to-speech/{voice}/stream-input?model_id={model}&inactivity_timeout=180"
+            ),
+            json!({"text": " ", "voice_settings": {
+                "stability": speech.number("stability", 0.0, 1.0),
+                "similarity_boost": speech.number("similarity", 0.0, 1.0),
+                "style": speech.number("style", 0.0, 1.0),
+                "use_speaker_boost": speech.0.get("boost").and_then(Value::as_bool).unwrap_or(true),
+                "speed": speech.number("speed", 0.7, 1.2),
+            }}),
+        ),
+    };
+    let url = format!("{}{url}&output_format=pcm_{SPOKEN}{language}", setup.api);
     let mut socket = ws::connect(request(&url, &setup.key)?).await?;
     let send = |value: Value| Message::text(value.to_string());
     let failed = |err: tungstenite::Error| format!("ElevenLabs: {err}");
-    socket
-        .send(send(json!({"voices": [setup.voice]})))
-        .await
-        .map_err(failed)?;
+    socket.send(send(first)).await.map_err(failed)?;
     let mut player = spawn(&setup.play, false)?;
     let mut speaker = player.stdin.take().ok_or("the speaker takes nothing")?;
     let (mut ending, mut sent) = (false, Instant::now());
@@ -504,32 +822,41 @@ async fn speak(
     loop {
         tokio::select! {
             out = said.recv(), if !ending => {
-                let message = match out {
-                    Some(Out::Text(text)) => json!({"inputs": [{"text": text, "voice_id": setup.voice}]}),
-                    Some(Out::Flush) => json!({"flush": true}),
-                    Some(Out::End) | None => {
+                let message = match (out, dialogue) {
+                    (Some(Out::Text(text)), true) => json!({"inputs": [{"text": text, "voice_id": voice}]}),
+                    (Some(Out::Text(text)), false) => json!({"text": text}),
+                    (Some(Out::Flush), true) => json!({"flush": true}),
+                    (Some(Out::Flush), false) => json!({"text": " ", "flush": true}),
+                    (Some(Out::End) | None, _) => {
                         ending = true;
-                        json!({"close_socket": true})
+                        match dialogue {
+                            true => json!({"close_socket": true}),
+                            false => json!({"text": ""}),
+                        }
                     }
                 };
                 socket.send(send(message)).await.map_err(failed)?;
                 sent = Instant::now();
             }
             () = tokio::time::sleep_until(sent + KEEP_ALIVE), if !ending => {
-                socket.send(send(json!({"keep_alive": true}))).await.map_err(failed)?;
+                let alive = if dialogue { json!({"keep_alive": true}) } else { json!({"text": " "}) };
+                socket.send(send(alive)).await.map_err(failed)?;
                 sent = Instant::now();
             }
             message = socket.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     let message: Value = serde_json::from_str(&text).unwrap_or_default();
+                    // The dialogue socket says it with an underscore, the other in camel case.
+                    let last = message["is_final"] == true || message["isFinal"] == true;
                     if let Some(audio) = message["audio"].as_str() {
                         let pcm = Base64::decode_vec(audio).map_err(|_| "ElevenLabs sent no sound")?;
                         clock.play(&mut speaker, &pcm, &talk).await?;
-                    } else if message["is_final"] != true && message["is_final_audio_for_turn"] != true {
-                        let why = message["message"].as_str().or(message["error"].as_str());
-                        return Err(format!("ElevenLabs: {}", why.unwrap_or(&text)));
+                    } else if let Some(why) = message["message"].as_str().or(message["error"].as_str())
+                        && !last
+                    {
+                        return Err(format!("ElevenLabs: {why}"));
                     }
-                    if message["is_final"] == true {
+                    if last {
                         break;
                     }
                 }
@@ -575,6 +902,231 @@ impl Clock {
             (talk.mood, talk.level) = (Mood::Speaking, level(slice));
         }
         Ok(())
+    }
+}
+
+/// A voice in the user's ElevenLabs account: its id, name, gender (`m`, `f` or `?`), how it
+/// sounds, and where its free sample is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    pub gender: char,
+    pub sounds: String,
+    pub sample: String,
+}
+
+/// ElevenLabs' JSON at `path` of its API, asked with `key`: through curl, the key in its config
+/// on its input, never on a command line.
+fn ask(path: &str, key: &str) -> Result<Value, String> {
+    use std::io::Write;
+    let mut curl = std::process::Command::new("curl")
+        .args(["-sS", "-m", "30", "--proto", "=https", "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("couldn't run curl: {err}"))?;
+    let key = key.replace(['"', '\\', '\n'], "");
+    let config =
+        format!("url = \"https://api.elevenlabs.io{path}\"\nheader = \"xi-api-key: {key}\"\n");
+    if let Some(mut input) = curl.stdin.take() {
+        let _ = input.write_all(config.as_bytes());
+    }
+    let out = curl.wait_with_output().map_err(|err| err.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    let json: Value =
+        serde_json::from_slice(&out.stdout).map_err(|_| "ElevenLabs answered no JSON")?;
+    match json["detail"]["message"]
+        .as_str()
+        .or(json["detail"].as_str())
+    {
+        Some(why) => Err(format!("ElevenLabs: {why}")),
+        None => Ok(json),
+    }
+}
+
+/// The voices on a page of ElevenLabs' `/v2/voices`.
+fn listed(page: &Value) -> Vec<Listed> {
+    let mut voices = Vec::new();
+    for voice in page["voices"].as_array().into_iter().flatten() {
+        let labels = &voice["labels"];
+        let label = |key: &str| labels[key].as_str().unwrap_or_default();
+        let sounds = [
+            label("accent"),
+            label("age"),
+            label("descriptive"),
+            label("description"),
+        ]
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+        voices.push(Listed {
+            id: voice["voice_id"].as_str().unwrap_or_default().to_owned(),
+            name: voice["name"].as_str().unwrap_or_default().to_owned(),
+            gender: match label("gender") {
+                "male" => 'm',
+                "female" => 'f',
+                _ => '?',
+            },
+            sounds,
+            sample: voice["preview_url"].as_str().unwrap_or_default().to_owned(),
+        });
+    }
+    voices
+}
+
+/// The voices in the account `key` is of, all of them, a hundred at a time.
+pub fn account(key: &str) -> Result<Vec<Listed>, String> {
+    let mut voices = Vec::new();
+    let mut next = String::new();
+    loop {
+        let page = ask(
+            &format!("/v2/voices?page_size=100&include_total_count=false{next}"),
+            key,
+        )?;
+        voices.extend(listed(&page));
+        let token = page["next_page_token"]
+            .as_str()
+            .filter(|_| page["has_more"] == true);
+        match token {
+            // A page token is letters, digits and a few signs: the rest is escaped.
+            Some(token) if voices.len() < 1000 => {
+                let escaped: String = (token.bytes())
+                    .map(|byte| match byte {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                            char::from(byte).to_string()
+                        }
+                        _ => format!("%{byte:02X}"),
+                    })
+                    .collect();
+                next = format!("&next_page_token={escaped}");
+            }
+            _ => return Ok(voices),
+        }
+    }
+}
+
+/// A voice's free sample, playing: stopped as it drops.
+pub struct Sample {
+    /// What plays it; None once it's to stop.
+    running: Arc<Mutex<Option<Vec<std::process::Child>>>>,
+    why: Arc<Mutex<Option<String>>>,
+}
+
+impl Drop for Sample {
+    fn drop(&mut self) {
+        let running = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        for mut child in running.into_iter().flatten() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Sample {
+    /// Plays voice `id`'s sample, at `url` if known, else as ElevenLabs gives it: fetched by curl,
+    /// decoded by ffmpeg, to the speaker. Samples cost nothing.
+    pub fn play(key: String, id: String, url: String) -> Sample {
+        let running = Arc::new(Mutex::new(Some(Vec::new())));
+        let why = Arc::new(Mutex::new(None));
+        let sample = Sample {
+            running: running.clone(),
+            why: why.clone(),
+        };
+        std::thread::spawn(move || {
+            let played = (|| {
+                let url = match url.is_empty() {
+                    false => url,
+                    true => (ask(&format!("/v1/voices/{id}"), &key)?["preview_url"].as_str())
+                        .filter(|url| !url.is_empty())
+                        .ok_or("ElevenLabs has no sample of it")?
+                        .to_owned(),
+                };
+                if !url.starts_with("https://") {
+                    return Err("its sample isn't on https".to_owned());
+                }
+                if !have("ffmpeg") {
+                    return Err("hearing a sample takes ffmpeg, which isn't installed".to_owned());
+                }
+                let started = |err: std::io::Error| err.to_string();
+                let mut curl = std::process::Command::new("curl")
+                    .args([
+                        "-sS",
+                        "-m",
+                        "30",
+                        "--proto",
+                        "=https",
+                        "--proto-redir",
+                        "=https",
+                        "-L",
+                        &url,
+                    ])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(started)?;
+                let fetched = curl.stdout.take().ok_or("curl gave nothing")?;
+                let mut ffmpeg = std::process::Command::new("ffmpeg")
+                    .args([
+                        "-loglevel",
+                        "error",
+                        "-i",
+                        "pipe:0",
+                        "-f",
+                        "s16le",
+                        "-ac",
+                        "1",
+                    ])
+                    .args(["-ar", &SPOKEN.to_string(), "pipe:1"])
+                    .stdin(fetched)
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(started)?;
+                let decoded = ffmpeg.stdout.take().ok_or("ffmpeg gave nothing")?;
+                let play = player()?;
+                let (program, args) = play.split_first().ok_or("no player")?;
+                let player = std::process::Command::new(program)
+                    .args(args)
+                    .stdin(decoded)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(started)?;
+                let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
+                match running.as_mut() {
+                    Some(all) => all.extend([curl, ffmpeg, player]),
+                    // Stopped while it started.
+                    None => {
+                        for mut child in [curl, ffmpeg, player] {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(err) = played {
+                *why.lock().unwrap_or_else(PoisonError::into_inner) = Some(err);
+            }
+        });
+        sample
+    }
+
+    /// Why it couldn't play, once it couldn't.
+    pub fn why(&self) -> Option<String> {
+        self.why
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -671,9 +1223,68 @@ mod tests {
             api,
             key: "key-for-tests".into(),
             voice: "voice-1".into(),
+            speech: Speech::default(),
             record: shell(format!("cat {}; sleep 30", dir.join("heard.pcm").display())),
             play: shell(format!("cat >> {}", dir.join("played.pcm").display())),
         }
+    }
+
+    #[test]
+    fn the_account_s_voices_are_read_with_their_gender_how_they_sound_and_their_sample() {
+        let page = json!({"voices": [
+            {"voice_id": "a1", "name": "Ana", "preview_url": "https://x/a1.mp3",
+             "labels": {"gender": "female", "accent": "castilian", "age": "young"}},
+            {"voice_id": "b2", "name": "Bo", "labels": {"descriptive": "calm"}},
+        ], "has_more": false});
+        let voices = listed(&page);
+        assert_eq!(
+            voices[0],
+            Listed {
+                id: "a1".into(),
+                name: "Ana".into(),
+                gender: 'f',
+                sounds: "castilian, young".into(),
+                sample: "https://x/a1.mp3".into(),
+            }
+        );
+        assert_eq!(
+            (
+                voices[1].gender,
+                voices[1].sounds.as_str(),
+                voices[1].sample.as_str()
+            ),
+            ('?', "calm", "")
+        );
+    }
+
+    #[test]
+    fn answers_are_said_aloud_as_the_voice_tab_says_and_its_settings_keep_to_their_bounds() {
+        let speech = |kept: Value| Speech::of(kept.as_object().unwrap());
+        assert!(Speech::default().aloud(true) && !Speech::default().aloud(false));
+        assert!(speech(json!({"aloud": "always"})).aloud(false));
+        assert!(!speech(json!({"aloud": "never"})).aloud(true));
+        let odd = speech(json!({"speed": 9, "pause": "long", "language": "es&x=1"}));
+        assert_eq!(odd.number("speed", 0.7, 1.2), 1.2);
+        assert_eq!(
+            odd.number("pause", 0.3, 3.0),
+            PAUSE,
+            "not a number: the default"
+        );
+        assert_eq!(
+            odd.language(),
+            "",
+            "only a language's two letters go in an address"
+        );
+        assert!(
+            Speech::default().dialogue()
+                && !speech(json!({"model": "eleven_flash_v2_5"})).dialogue()
+        );
+        let tab = tab().to_string();
+        assert!(
+            defaults()
+                .keys()
+                .all(|key| key == "voice" || tab.contains(&format!("\"{key}\"")))
+        );
     }
 
     #[test]
@@ -700,7 +1311,7 @@ mod tests {
                         vec![json!({"message_type": "partial_transcript", "text": "how"}),
                              json!({"message_type": "committed_transcript", "text": "How's SPY?"})]
                     }
-                    () if message["close_socket"] == true => {
+                    () if message["close_socket"] == true || message["text"] == "" => {
                         vec![json!({"audio": SOUND.get().unwrap()}), json!({"is_final": true})]
                     }
                     () => vec![],
@@ -739,6 +1350,33 @@ mod tests {
                 sent,
                 [json!({"voices": ["voice-1"]}), say("It is at 731 dollars. "), json!({"flush": true}),
                  say("Up a "), say("bit "), json!({"flush": true}), json!({"close_socket": true})]
+            );
+
+            // Tuned, it speaks on the text to speech socket, with the tuning first.
+            std::fs::remove_file(dir.join("played.pcm")).unwrap();
+            let kept = json!({"model": "eleven_flash_v2_5", "speed": 1.1, "language": "es", "boost": false});
+            let tuned = Setup { speech: Speech::of(kept.as_object().unwrap()), ..setup.clone() };
+            let mut speaker = Speaker::start(&tuned, talk.clone());
+            speaker.write("Hola. ");
+            speaker.end().await.unwrap();
+            assert_eq!(std::fs::read(dir.join("played.pcm")).unwrap(), sound);
+            let mut sent = Vec::new();
+            while let Ok(line) = told.try_recv() {
+                sent.push(line);
+            }
+            assert!(
+                sent[0].starts_with("/v1/text-to-speech/voice-1/stream-input?model_id=eleven_flash_v2_5\
+                                     &inactivity_timeout=180&output_format=pcm_24000&language_code=es"),
+                "{sent:?}"
+            );
+            let sent: Vec<Value> = sent[1..].iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+            let tuning = json!({"stability": 0.5, "similarity_boost": 0.75, "style": 0.0,
+                                "use_speaker_boost": false, "speed": 1.1});
+            let flush = json!({"text": " ", "flush": true});
+            assert_eq!(
+                sent,
+                [json!({"text": " ", "voice_settings": tuning}), json!({"text": "Hola. "}), flush.clone(),
+                 flush, json!({"text": ""})]
             );
         });
         let _ = std::fs::remove_dir_all(&dir);

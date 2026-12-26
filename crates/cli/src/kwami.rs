@@ -24,7 +24,7 @@ use crate::app::Event;
 use crate::blob::Mood;
 use crate::control;
 use crate::session;
-use crate::voice::{self, Ears, Setup, Speaker};
+use crate::voice::{self, Ears, Setup, Speaker, Speech};
 
 const MODEL: &str = "claude-opus-5-6";
 const URL: &str = "https://api.anthropic.com/v1/messages";
@@ -286,13 +286,25 @@ fn work(ctx: Ctx, mut asked: UnboundedReceiver<Ask>) {
                 },
                 Ask::Say { text, spoken } => {
                     let mut speaker = None;
+                    // The voice and how it speaks as last set, though it was talking already.
+                    let kept = crate::face::settings();
+                    let speech = Speech::of(&kept.speech);
                     if let Some((setup, ears)) = voice.as_mut() {
                         // It never hears itself.
                         ears.mute(true);
                         ctx.show(|talk| talk.listening = false);
-                        if spoken {
+                        if speech.aloud(spoken) {
+                            setup.speech = speech;
+                            if let Some((_, chosen)) = crate::keys::voice() {
+                                setup.voice = chosen;
+                            }
                             speaker = Some(Speaker::start(setup, ctx.talk.clone()));
                         }
+                    } else if speech.aloud(spoken)
+                        && let Ok(setup) = Setup::find()
+                    {
+                        // Typed, it speaks only when told to always: it doesn't hear meanwhile.
+                        speaker = Some(Speaker::start(&setup, ctx.talk.clone()));
                     }
                     let answer = async {
                         turn(&ctx, &mut messages, &text, spoken, &mut speaker).await;
