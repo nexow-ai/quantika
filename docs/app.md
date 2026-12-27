@@ -239,7 +239,11 @@ the Quantika window as lines across it. It shows what your account of virtual mo
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
 `▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
 chart, on the bar under it, with its price on the right and its time underneath; the line above the
-chart reads that bar, and its indicators and the other markets there. Daily bars of markets that
+chart reads that bar, and its indicators and the other markets there. `h` draws a level, a price all
+across it, where the mouse is, or at the close of the bar under the cursor; `t` there starts a
+trend line and `t` again ends it (`Esc` drops it); `d` removes the level or line nearest. A chart
+keeps what's drawn on each market it shows, at every timeframe, and `!` asks for an alert at the
+level nearest, so a level becomes one with `Enter`. Right-clicking draws where it was clicked. Daily bars of markets that
 close at different hours line up by the American day they went with: Tokyo's Tuesday, from
 Monday's close there, sits on New York's Monday, as it does in the Correlation pane.
 
