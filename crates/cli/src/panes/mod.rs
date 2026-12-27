@@ -501,6 +501,8 @@ pub enum Cmd {
     AskLowPass(Option<usize>),
     /// Ask which indicator to turn on or off on the focused chart.
     AskIndicators,
+    /// Ask for a market to set beside the focused chart's.
+    AskCompare,
     /// Ask for a line for the focused pane: what to say it is, and the one now.
     AskLine(String, String),
     AskWatch,
