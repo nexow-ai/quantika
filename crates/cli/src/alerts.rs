@@ -5,6 +5,7 @@ use std::thread;
 
 use quantika_data::yahoo::{LastPrice, format_price};
 use quantika_data::{Alert, Catalog};
+use quantika_run::prices;
 
 /// What `text` asks for: `SPY 700` for when it gets there from either side, `SPY > 700` or
 /// `SPY < 650`. The symbol, whether it's from below, and the price.
@@ -31,7 +32,7 @@ pub fn parse(text: &str) -> Result<(String, Option<bool>, f64), String> {
         .ok_or_else(|| format!("{:?} isn't a price: {example}", price.trim()))?;
     match symbol {
         "" => Err(format!("of what? {example}")),
-        symbol => Ok((symbol.to_uppercase(), above, price)),
+        symbol => Ok((prices::known_as(symbol), above, price)),
     }
 }
 

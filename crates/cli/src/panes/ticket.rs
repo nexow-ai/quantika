@@ -14,7 +14,7 @@ use quantika_run::account::{
     Level, Size, Wanted, at_expiry, close_out, exit, order_text, signed, waits_for,
 };
 use quantika_run::basket;
-use quantika_run::prices::Market;
+use quantika_run::prices::{Market, known_as};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -98,7 +98,7 @@ impl Ticket {
                 field.set(value);
             }
         }
-        let symbol = fields[MARKET].value().to_owned();
+        let symbol = known_as(fields[MARKET].value());
         Ticket {
             focus: if symbol.is_empty() { MARKET } else { SIZE },
             symbol,
@@ -138,9 +138,9 @@ impl Ticket {
 
     /// Goes to the field `at`. The market is looked up once it's typed.
     fn go(&mut self, at: usize) {
-        let typed = self.fields[MARKET].value();
+        let typed = known_as(self.fields[MARKET].value());
         if self.focus == MARKET && typed != self.symbol {
-            self.symbol = typed.to_owned();
+            self.symbol = typed;
             for at in [STOP, LIMIT, TRAIL, SIZE, LOSS, TARGET] {
                 if !goes_with_any(self.fields[at].value()) {
                     self.fields[at].set("");

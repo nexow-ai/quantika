@@ -57,6 +57,8 @@ CFDs' and currencies' are what the EU lets retail brokers offer, and futures' ar
 2026. A share is yours; a CFD pays the difference in its price, so it ties up less and pays interest
 every night. A pair with any other currency than the 27 is paid in full.
 
+Write a pair as you like, `EURUSD`, `EUR/USD` or `eur usd`, and a coin's as `BTC-USD` or `BTC/USD`.
+
 Not everything on a chart can be bought. Economic figures, bond yields and indices of volatility such
 as the VIX are worked out, not traded, and India's exchanges forbid trading on their prices even with
 virtual money.

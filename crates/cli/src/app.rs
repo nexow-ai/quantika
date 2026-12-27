@@ -27,6 +27,7 @@ use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::basket;
+use quantika_run::prices;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::buffer::Buffer as ScreenBuffer;
@@ -507,8 +508,8 @@ fn run_in(item: &str) -> Option<i64> {
         .ok()
 }
 
-/// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, and
-/// `binance:btcusdt` is binance:BTCUSDT.
+/// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, `eur/usd` is
+/// EURUSD=X and `binance:btcusdt` is binance:BTCUSDT.
 fn symbol_text(text: &str) -> String {
     // Not all capitals: hyperliquid:kPEPE.
     let known =
@@ -522,7 +523,7 @@ fn symbol_text(text: &str) -> String {
             format!("{}:{}", basket::VENUE, name.to_lowercase())
         }
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
-        None => text.trim().to_uppercase(),
+        None => prices::known_as(text),
     }
 }
 
@@ -551,7 +552,14 @@ fn market_rows(then: &Then, typed: &str) -> Vec<String> {
         Then::Watch => !market.symbol.contains(':'),
         _ => true,
     };
-    let found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let mut found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let symbol = symbol_text(typed);
+    // It has `BTC/USD` by another name.
+    if !found.iter().any(|market| market.symbol == symbol)
+        && let Some(market) = library::find(&symbol).filter(takes)
+    {
+        found.insert(0, market);
+    }
     let mut rows: Vec<String> = (found.iter().take(MARKET_ROWS))
         .map(|market| {
             let (flag, region) = library::region(market.region);
@@ -565,7 +573,7 @@ fn market_rows(then: &Then, typed: &str) -> Vec<String> {
     let typed = typed.trim();
     let known = (found.iter()).any(|market| market.symbol.eq_ignore_ascii_case(typed));
     if !typed.is_empty() && !typed.contains(char::is_whitespace) && !known {
-        let row = format!("{}  as typed: the library hasn't it", symbol_text(typed));
+        let row = format!("{symbol}  as typed: the library hasn't it");
         match typed.contains(|c: char| !c.is_alphabetic()) {
             true => rows.insert(0, row),
             false => rows.push(row),
@@ -7301,6 +7309,18 @@ mod tests {
         assert_eq!(symbol_text(" spy "), "SPY");
         assert_eq!(symbol_text("Binance:btcusdt"), "binance:BTCUSDT");
         assert_eq!(symbol_text("hyperliquid:kpepe"), "hyperliquid:kPEPE");
+        // However a pair is written, its market comes first and is in the list once.
+        for (typed, symbol) in [
+            ("EUR/USD", "EURUSD=X"),
+            ("eur usd", "EURUSD=X"),
+            ("btc/usd", "BTC-USD"),
+            ("usdjpy", "JPY=X"),
+        ] {
+            let rows = market_rows(&Then::Chart, typed);
+            let is_it = |row: &&String| row.starts_with(&format!("{symbol} "));
+            assert!(is_it(&&rows[0]), "{typed}: {rows:?}");
+            assert_eq!(rows.iter().filter(is_it).count(), 1, "{typed}");
+        }
         assert_eq!(run_in("#12   sma_cross  +1.00%"), Some(12));
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);

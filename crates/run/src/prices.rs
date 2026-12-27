@@ -167,9 +167,9 @@ impl Market {
     }
 }
 
-/// `given` as its market is known by: Yahoo's symbols in capitals, a pair of currencies' without
-/// its `=X` too, and the dollar's by one of the two names they have. `AAPL 345C 2027-02-19` is an
-/// option.
+/// `given` as its market is known by: Yahoo's symbols in capitals, a pair of currencies' however
+/// it's written, as `EUR/USD`, `eur usd` or without its `=X`, a coin's as `BTC/USD` too, and the
+/// dollar's by one of the two names they have. `AAPL 345C 2027-02-19` is an option.
 pub fn known_as(given: &str) -> String {
     if let Some(symbol) = Terms::named(given) {
         return symbol;
@@ -177,9 +177,18 @@ pub fn known_as(given: &str) -> String {
     if given.contains(':') {
         return given.to_owned();
     }
-    let symbol = given.to_uppercase();
-    let pair = symbol.strip_suffix("=X").unwrap_or(&symbol);
     let known = |currency: &str| CURRENCIES.contains(&currency);
+    // Yahoo's have a dash where others have a slash.
+    let mut symbol = given.trim().to_uppercase().replace('/', "-");
+    if let Some((coin, currency)) = symbol.split_once(' ')
+        && known(currency)
+    {
+        symbol = format!("{coin}-{currency}");
+    }
+    let pair = symbol
+        .strip_suffix("=X")
+        .unwrap_or(&symbol)
+        .replace('-', "");
     match pair.split_at_checked(3) {
         Some(("USD", other)) if other.len() == 3 => format!("{other}=X"),
         Some((one, other)) if known(one) && known(other) => format!("{pair}=X"),
@@ -1140,7 +1149,28 @@ mod tests {
     fn a_market_is_known_by_one_name() {
         let pairs = ["eurusd", "EURUSD=X", "USDJPY=X", "usdsgd", "JPY=X"].map(known_as);
         assert_eq!(pairs, ["EURUSD=X", "EURUSD=X", "JPY=X", "SGD=X", "JPY=X"]);
-        let same = ["AAPL", "USDT-USD", "GOOGL", "^GSPC", "dex:solana:ab12"];
+        let written = [
+            "EUR/USD",
+            "eur-usd",
+            "eur usd",
+            " USD/JPY ",
+            "BTC/USD",
+            "btc eur",
+        ];
+        let known = [
+            "EURUSD=X", "EURUSD=X", "EURUSD=X", "JPY=X", "BTC-USD", "BTC-EUR",
+        ];
+        assert_eq!(written.map(known_as), known);
+        let same = [
+            "AAPL",
+            "USDT-USD",
+            "BTC-USD",
+            "BRK-B",
+            "GOOGL",
+            "^GSPC",
+            "S&P 500",
+            "dex:solana:ab12",
+        ];
         assert_eq!(same.map(known_as), same);
         assert_eq!(known_as("aapl 345c 2027-02-19"), "AAPL270219C00345000");
     }
