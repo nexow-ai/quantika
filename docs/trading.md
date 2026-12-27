@@ -159,7 +159,8 @@ quantika-cli sell odds:KXFED-27DEC-T4.00 100     # that it doesn't
 - **Where prices come late,** 15 minutes at most exchanges, an order fills once the feed gets to the
   moment you sent it, at that moment's price. Nobody buys at a price they know is old.
 - **Where a market is shut,** an order waits for the first price of its next session. If the market
-  opens past your stop or limit, it fills at that opening price.
+  opens past your stop or limit, it fills at that opening price. Until then it's in the Account pane's
+  Orders with when it should fill, such as `Fills Mon 14:30 UTC, in 21 h 50 min`.
 - **The stop loss and the take profit** belong to the position. There's one of each, for all of it, and
   when one fills the other is cancelled.
 - **Quantity** can be units (`25`), money (`5000 EUR`), a part of the account (`10%`), or what you'd
@@ -282,7 +283,8 @@ yes is for virtual money only: real money [asks every time](./live.md).
 ## Limits
 
 - An order on a late feed takes as long as the feed to fill, though at the right price.
-- When a shut market opens is a guess from its last session. It doesn't know holidays.
+- When a shut market opens is a guess, from its last session or, for currencies and futures, their
+  usual hours. It doesn't know holidays.
 - CFDs on indices get no dividends, as no free source has them. Those on shares do.
 - A future that expired while Quantika was closed settles at the last price it saw of it, as Yahoo
   drops those that are over.

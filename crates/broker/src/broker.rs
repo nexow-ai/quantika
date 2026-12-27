@@ -210,6 +210,11 @@ impl Broker {
         self.world.rates = rates;
     }
 
+    /// Notes that the market `symbol`, which is shut, opens next at `at`.
+    pub fn set_opens(&mut self, symbol: &str, at: Ts) {
+        self.world.opens.insert(symbol.to_owned(), at);
+    }
+
     /// Does `act` on what's there now, all of it or, if it fails, none.
     fn act<T>(
         &mut self,

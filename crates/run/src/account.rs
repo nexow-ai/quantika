@@ -8,11 +8,11 @@ use std::{env, thread};
 
 use quantika_broker::{
     Account, AccountKind, Broker, CURRENCIES, Challenge, Day, Dealer, Entry, Kind, Ledger, Look,
-    Mark, Marks, Order, Product, Standing, Status, Store, Verdict, What, World, amount_text,
+    Marks, Order, Product, Standing, Status, Store, Verdict, What, World, amount_text,
     opening_cash, price_text, qty_text, rate_symbol,
 };
 use quantika_core::time::{
-    DAY, HOUR, fmt_date, fmt_rfc3339, fmt_ts, now, parse_date, weekday,
+    DAY, HOUR, fmt_date, fmt_rfc3339, fmt_span, fmt_ts, now, parse_date, weekday,
 };
 use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_data::options::Terms as Contract;
@@ -887,13 +887,14 @@ impl Client<'_> {
     }
 
     /// What came of `orders`, just sent or changed, one after another.
-    fn said(&self, orders: &[Order]) -> Result<String, String> {
+    fn said(&mut self, orders: &[Order]) -> Result<String, String> {
         if let Some(order) = orders.iter().find(|one| one.status == Status::Rejected) {
             return Err(order.reason.clone());
         }
         if self.as_json {
             return self.lines(orders, "");
         }
+        self.desk.foresee();
         let world = self.desk.broker.world();
         let mut lines = Vec::new();
         for order in orders {
@@ -1509,18 +1510,7 @@ pub fn order_line(order: &Order, fill: Option<&Entry>, world: &World) -> String 
     };
     line += &match order.done {
         Some(done) => format!(". {status} {} UTC", fmt_ts(done)),
-        None => {
-            let mark = world.marks.0.get(&product.symbol).copied();
-            format!(
-                ". {}",
-                waits_for(
-                    order,
-                    &mark.unwrap_or_default(),
-                    world.now(),
-                    world.clock.is_some()
-                )
-            )
-        }
+        None => format!(". {}", waits_for(order, product, world)),
     };
     if !order.reason.is_empty() {
         line += &format!(": {}", order.reason);
@@ -1567,19 +1557,32 @@ pub fn order_text(order: &Order, product: &Product) -> String {
     text
 }
 
-/// What an order that isn't filled waits for, in a market last seen as `mark` says, by `now`,
-/// which may be in the `past`.
-pub fn waits_for(order: &Order, mark: &Mark, now: Ts, past: bool) -> String {
-    let look = &mark.look;
+/// What `order` for `product`, which isn't filled, waits for by now, or by when it is in `world`.
+pub fn waits_for(order: &Order, product: &Product, world: &World) -> String {
+    let look = (world.marks.0.get(&product.symbol)).map_or_else(Look::default, |mark| mark.look);
+    let (now, past) = (world.now(), world.clock.is_some());
     let clock = |ts: Ts| fmt_ts(ts)[11..].to_owned();
     let last = look.price.to_f64();
+    let opens = world.opens.get(&product.symbol).copied();
+    let at = |at: Ts| format!("{} {} UTC", weekday(at), clock(at));
     match (order.near(), look.open || past) {
         (Some(near), open) => {
             let away = (near.to_f64() - last).abs() / last.abs() * 100.0;
-            let shut = if open { "" } else { ", and its market is shut" };
+            let shut = match opens {
+                _ if open => String::new(),
+                Some(opens) if opens > now => format!(", shut until {}", at(opens)),
+                _ => ", and its market is shut".to_owned(),
+            };
             format!("{away:.2}% away{shut}")
         }
-        (None, false) => "Fills when its market opens".to_owned(),
+        (None, false) => match opens {
+            Some(opens) if opens > now => {
+                format!("Fills {}, in {}", at(opens), fmt_span(opens - now))
+            }
+            // Its prices take a while to come, or it's a holiday.
+            Some(_) => "Fills at its first price since it opened".to_owned(),
+            None => "Fills when its market opens".to_owned(),
+        },
         (None, true) if past => "Fills at the next bar's open".to_owned(),
         (None, true) if look.delay > 0 => format!(
             "Fills at the price of {}, known at about {} UTC",
@@ -1978,6 +1981,7 @@ fn currency_of(locale: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use quantika_broker::Mark;
     use quantika_core::AssetClass;
     use quantika_core::time::{MINUTE, parse_rfc3339};
 
@@ -2145,34 +2149,64 @@ mod tests {
         });
         assert!(both.ends_with("once it's at 350.00, at 352.00 or less"));
 
-        let mut mark = Mark {
-            look: Look {
-                price: p(343.76),
-                at: at("2026-12-28T15:48:00Z"),
-                delay: 15 * MINUTE,
-                open: true,
-                day: None,
-            },
-            ..Mark::default()
+        let ts = now();
+        let clock = |ts: Ts| fmt_ts(ts)[11..].to_owned();
+        let mut look = Look {
+            price: p(343.76),
+            at: ts - 15 * MINUTE,
+            delay: 15 * MINUTE,
+            open: true,
+            day: None,
         };
-        let now = at("2026-12-28T16:03:10Z");
+        let mut world = World::default();
+        let waits = |world: &mut World, look: Look, order: &Order| {
+            let mark = Mark {
+                look,
+                ..Mark::default()
+            };
+            world.marks.0.insert("AAPL".to_owned(), mark);
+            waits_for(order, &apple, world)
+        };
         let mut order = Order::new(Side::Buy, None, "you");
-        order.placed = now;
+        order.placed = ts;
+        let (sent, known) = (clock(ts), clock(ts + 15 * MINUTE));
         assert_eq!(
-            waits_for(&order, &mark, now, false),
-            "Fills at the price of 16:03, known at about 16:18 UTC"
+            waits(&mut world, look, &order),
+            format!("Fills at the price of {sent}, known at about {known} UTC")
         );
-        order.limit = Some(p(340.0));
-        assert_eq!(waits_for(&order, &mark, now, false), "1.09% away");
-        mark.look.open = false;
-        order.limit = None;
+        let limit = Order {
+            limit: Some(p(340.0)),
+            ..order.clone()
+        };
+        assert_eq!(waits(&mut world, look, &limit), "1.09% away");
+        // Shut, it says when it opens, if that's known and still to come.
+        look.open = false;
+        let shut = "Fills when its market opens";
+        assert_eq!(waits(&mut world, look, &order), shut);
         assert_eq!(
-            waits_for(&order, &mark, now, false),
-            "Fills when its market opens"
+            waits(&mut world, look, &limit),
+            "1.09% away, and its market is shut"
+        );
+        let opens = ts + 21 * HOUR + 50 * MINUTE + MINUTE / 2;
+        world.opens.insert("AAPL".to_owned(), opens);
+        let at = format!("{} {} UTC", weekday(opens), clock(opens));
+        assert_eq!(
+            waits(&mut world, look, &order),
+            format!("Fills {at}, in 21 h 50 min")
+        );
+        assert_eq!(
+            waits(&mut world, look, &limit),
+            format!("1.09% away, shut until {at}")
+        );
+        world.opens.insert("AAPL".to_owned(), ts);
+        assert_eq!(
+            waits(&mut world, look, &order),
+            "Fills at its first price since it opened"
         );
         // The past goes on when it's played, whatever the hour.
+        world.clock = Some(ts);
         assert_eq!(
-            waits_for(&order, &mark, now, true),
+            waits(&mut world, look, &order),
             "Fills at the next bar's open"
         );
     }

@@ -98,14 +98,42 @@ pub fn quoted(
         None => seen.push((product.symbol.clone(), found.look)),
     }
     let over = found.session.is_some_and(|(_, end)| end <= now());
-    let option = product.kind == Kind::Option && !product.on_coin();
-    let listed = product.is_share() || product.symbol.starts_with('^') || option;
-    if listed && (had.is_none() || found.look.open && over) {
+    if let Some(on) = listed(&product)
+        && (had.is_none() || found.look.open && over)
+    {
         // Without it, nothing says when it opens, and it trades the same.
-        let on = product.underlying.as_ref();
-        found.session = yahoo::hours(on.unwrap_or(&product.symbol)).ok();
+        let session = yahoo::hours(on).ok();
+        found.session = session.map(|(start, end, _)| (start, end));
     }
     Ok((found, seen))
+}
+
+/// The market whose sessions `product` trades in, if it's one of a stock exchange's: its own, or
+/// what an option is on.
+fn listed(product: &Product) -> Option<&String> {
+    let option = product.kind == Kind::Option && !product.on_coin();
+    let listed = product.is_share() || product.symbol.starts_with('^') || option;
+    listed.then(|| product.underlying.as_ref().unwrap_or(&product.symbol))
+}
+
+/// When the market of `product`, shut by `now`, opens next: a currency or a future as its hours
+/// say, past already if it hasn't traded since, and others at the time that their last `session`
+/// began, by a clock so far ahead of UTC, on the next day that isn't their weekend. Holidays aren't
+/// known.
+fn opens(product: &Product, now: Ts, session: impl FnOnce() -> Option<(Ts, Ts)>) -> Option<Ts> {
+    if let Some((start, _)) = yahoo::hours_at(&product.symbol, now) {
+        return Some(start);
+    }
+    let (mut start, zone) = session()?;
+    let ends = |list: &[&str]| list.iter().any(|end| product.symbol.ends_with(end));
+    let weekend = match ends(&[".SR", ".QA", ".KW", ".CA"]) {
+        true => ["Fri", "Sat"],
+        false => ["Sat", "Sun"],
+    };
+    while start <= now || weekend.contains(&weekday(start + zone)) {
+        start += DAY;
+    }
+    Some(start)
 }
 
 impl Market {
@@ -127,22 +155,15 @@ impl Market {
         })
     }
 
-    /// When it closes, if it's open, or opens next: at the time it last did, on the next day that
-    /// isn't its weekend. Its holidays aren't known.
+    /// When it closes, if it's open, or is expected to open next.
     pub fn turns(&self, now: Ts) -> Option<Ts> {
-        let (mut start, end) = self.session?;
-        if self.look.open {
-            return Some(end).filter(|end| *end > now);
-        }
-        let ends = |list: &[&str]| list.iter().any(|end| self.ways[0].symbol.ends_with(end));
-        let weekend = match ends(&[".SR", ".QA", ".KW", ".CA"]) {
-            true => ["Fri", "Sat"],
-            false => ["Sat", "Sun"],
+        let one = &self.ways[0];
+        let turns = match (self.look.open, self.session) {
+            (true, Some((_, end))) => Some(end),
+            (true, None) => yahoo::hours_at(&one.symbol, now).map(|(_, end)| end),
+            (false, session) => opens(one, now, || Some((session?.0, self.zone))),
         };
-        while start <= now || weekend.contains(&weekday(start + self.zone)) {
-            start += DAY;
-        }
-        Some(start)
+        turns.filter(|at| *at > now)
     }
 }
 
@@ -643,7 +664,10 @@ impl Desk {
                 return !self.waits(symbol, start);
             };
             let since = start - mark.looked;
-            let pace = match mark.look.open && !symbol.starts_with("dex:") {
+            // As it opens, what waited for that fills at once.
+            let opens = self.broker.world().opens.get(symbol);
+            let opening = opens.is_some_and(|at| (*at..*at + LATE).contains(&start));
+            let pace = match (mark.look.open || opening) && !symbol.starts_with("dex:") {
                 // A little before it's due rather than a whole beat after.
                 true => PACE.as_nanos() as Ts - SECOND / 2,
                 false => SLOW,
@@ -665,20 +689,54 @@ impl Desk {
         }
         // What a market is at now would hide what it did before.
         asked.retain(|symbol| !behind.contains(symbol));
-        if asked.is_empty() {
-            return Ok(said);
+        if !asked.is_empty() {
+            let mut seen = Vec::new();
+            for (symbol, look) in asked.iter().zip(looks(&asked)) {
+                match look {
+                    Ok(look) => seen.push(look),
+                    Err(why) => self.put_off(symbol, why, &mut said),
+                }
+            }
+            self.fund(&mut said)?;
+            self.open_sessions(&mut seen, &mut said)?;
+            self.broker.look(&seen, now()).map_err(text)?;
         }
-        let mut seen = Vec::new();
-        for (symbol, look) in asked.iter().zip(looks(&asked)) {
-            match look {
-                Ok(look) => seen.push(look),
-                Err(why) => self.put_off(symbol, why, &mut said),
+        self.foresee();
+        Ok(said)
+    }
+
+    /// Finds out when the shut markets that orders wait for open next, for what's said of those.
+    pub fn foresee(&mut self) {
+        let (now, world) = (now(), self.broker.world());
+        if world.clock.is_some() {
+            return;
+        }
+        let ordered = (self.broker.dealers()).flat_map(|one| &one.orders);
+        let ordered: BTreeSet<i64> = ordered.map(|order| order.product).collect();
+        let key = |one: &Product| format!("opens:{}", one.symbol);
+        let shut = |one: &&Product| {
+            let shut = |mark: Mark| !mark.look.open;
+            // Once it's past, the market takes a while to be seen open. If it isn't, it's a holiday.
+            let known = |at: &Ts| *at + LATE > now;
+            self.mark(&one.symbol).is_some_and(shut)
+                && !world.opens.get(&one.symbol).is_some_and(known)
+                && !self.waits(&key(one), now)
+        };
+        let products = ordered.iter().filter_map(|id| world.products.get(id));
+        let shut: Vec<Product> = products.filter(shut).cloned().collect();
+        let found = each(&shut, |one| {
+            opens(one, now, || {
+                let (start, _, zone) = yahoo::hours(listed(one)?).ok()?;
+                Some((start, zone))
+            })
+        });
+        for (one, at) in shut.iter().zip(found) {
+            match at {
+                Some(at) => self.broker.set_opens(&one.symbol, at),
+                // The order waits all the same.
+                None => drop(self.again.insert(key(one), now + HOUR)),
             }
         }
-        self.fund(&mut said)?;
-        self.open_sessions(&mut seen, &mut said)?;
-        self.broker.look(&seen, now()).map_err(text)?;
-        Ok(said)
     }
 
     /// The time it is for the accounts: now, or when that is for those in the past.

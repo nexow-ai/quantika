@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use quantika_broker::{AccountKind, Broker, Look, Order, offered};
-use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, now, parse_date};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, fmt_ts, now, parse_date};
 use quantika_core::{AssetClass, Money, Price, Qty, Side, Ts};
 use serde_json::{Value, json};
 
@@ -212,6 +212,33 @@ fn an_account_opens_once_yes_is_typed_and_never_without() {
     assert_eq!(
         twice,
         "quantika-cli: there's an account called Main already"
+    );
+}
+
+#[test]
+fn an_order_on_a_shut_market_says_when_that_opens() {
+    let desk = Desk::new("shut");
+    desk.opened(now());
+    // Apple's last session began three days and an hour ago.
+    let began = now() - 3 * DAY - HOUR;
+    desk.quotes(200.0, began + 6 * HOUR);
+    let quote = desk.0.join("bin/quote.json");
+    let shut = fs::read_to_string(&quote).unwrap();
+    fs::write(&quote, shut.replace("REGULAR", "CLOSED")).unwrap();
+    let session = json!({"start": began / SECOND, "end": (began + 6 * HOUR) / SECOND,
+        "gmtoffset": -18_000});
+    let chart = json!({"chart": {"error": null, "result": [
+        {"meta": {"currentTradingPeriod": {"regular": session}}},
+    ]}});
+    fs::write(desk.0.join("bin/chart-AAPL.json"), chart.to_string()).unwrap();
+    let said = desk.cli(&["buy", "AAPL", "10"]).unwrap();
+    let asked = "Order 1: buy 10 AAPL at the next price. Fills ";
+    let opens = format!(" {} UTC, in ", &fmt_ts(began)[11..]);
+    assert!(said.starts_with(asked) && said.contains(&opens), "{said}");
+    let waits = desk.cli(&["orders"]).unwrap();
+    assert!(
+        waits.starts_with(asked) && waits.contains(&opens),
+        "{waits}"
     );
 }
 

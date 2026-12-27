@@ -46,6 +46,8 @@ pub struct World {
     pub marks: Marks,
     /// Each central bank's rate, in percent a year, by its currency.
     pub rates: HashMap<String, f64>,
+    /// When the markets that are shut open next, by their symbols, of those that's known of.
+    pub opens: HashMap<String, Ts>,
     /// When it is, if that's in the past.
     pub clock: Option<Ts>,
 }

@@ -234,6 +234,8 @@ impl Ticket {
                 };
             }
         }
+        let opens = found.turns(looked).filter(|_| !found.look.open);
+        (world.opens).extend(opens.map(|at| (found.ways[0].symbol.clone(), at)));
         let words = self.words(held.name());
         let tried = Wanted::parse(self.side(), &words[1..], false)
             .and_then(|wanted| wanted.draft(found, &held.dealer, &world, "you"))
@@ -507,7 +509,7 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
     let what = order_text(order, product);
     let when = match (order.waits(), mark.is_live(order.placed)) {
         (false, true) => "Fills at once, at the price as you send it".to_owned(),
-        _ => waits_for(order, &mark, order.placed, world.clock.is_some()),
+        _ => waits_for(order, product, world),
     };
     let mut lines = vec![format!(
         "{}{}. {when}. Commission 0.00.",
