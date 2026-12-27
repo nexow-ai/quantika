@@ -26,6 +26,7 @@ use quantika_data::oanda::Env;
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
+use quantika_run::basket;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::buffer::Buffer as ScreenBuffer;
@@ -516,6 +517,10 @@ fn symbol_text(text: &str) -> String {
         return market.symbol.to_owned();
     }
     match text.trim().split_once(':') {
+        // A basket's name is a file's.
+        Some((venue, name)) if venue.eq_ignore_ascii_case(basket::VENUE) => {
+            format!("{}:{}", basket::VENUE, name.to_lowercase())
+        }
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
         None => text.trim().to_uppercase(),
     }
