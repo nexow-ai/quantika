@@ -206,6 +206,9 @@ Quantika has five, which a project's file of the same name replaces:
 | `all-weather` | 30% SPY, 40% TLT, 15% IEF, 7.5% GLD, 7.5% DBC, from 2007 | yearly |
 | `gold-silver` | Half GLD, half SLV, from 2007 | monthly |
 
+A backtest takes a basket as it does any symbol, `--symbols basket:all-weather`, and an account of
+virtual money [buys it as its members](./trading.md#baskets).
+
 ## The library
 
 `quantika-cli library` lists some 7,400 markets Quantika knows, in fourteen categories: indices,
