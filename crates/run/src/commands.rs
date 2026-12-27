@@ -26,9 +26,9 @@ use quantika_strategies::Entry;
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
-use crate::prices;
 use crate::project::Info;
 use crate::venue::Trader;
+use crate::{basket, prices};
 
 fn text<E: ToString>(err: E) -> String {
     err.to_string()
@@ -45,7 +45,7 @@ pub fn split_symbol(text: &str) -> Result<(&str, &str), String> {
     let mut venues: Vec<_> = Market::ALL.iter().map(|m| m.venue()).collect();
     venues.extend([binance_options::VENUE, hyperliquid::VENUE, deribit::VENUE]);
     venues.extend([dex::VENUE, alpaca::VENUE, oanda::VENUE, ibkr::VENUE]);
-    venues.extend([curves::VENUE, economy::VENUE, odds::VENUE]);
+    venues.extend([curves::VENUE, economy::VENUE, odds::VENUE, basket::VENUE]);
     match text.split_once(':') {
         None => Ok((yahoo::VENUE, text)),
         Some((venue, symbol)) if venues.contains(&venue) => Ok((venue, symbol)),
@@ -91,6 +91,7 @@ pub fn history(given: &str, interval: Interval, from: Ts, to: Ts) -> Result<Hist
         None if venue == curves::VENUE => curves::history(symbol, interval, from, to),
         None if venue == economy::VENUE => economy::history(symbol, interval, from, to),
         None if venue == odds::VENUE => odds::history(symbol, interval, from, to),
+        None if venue == basket::VENUE => basket::history(symbol, interval, from, to),
         None => yahoo::history(symbol, interval, from, to),
     }
 }
@@ -122,7 +123,9 @@ pub fn fetch(
 ) -> Result<String, String> {
     let (venue, symbol) = split_symbol(given)?;
     let yahoo = venue == yahoo::VENUE;
-    let whole = yahoo && matches!(interval, Interval::D1 | Interval::W1);
+    // A basket's are worked out again from its members', whose dividends change them all.
+    let whole =
+        (yahoo || venue == basket::VENUE) && matches!(interval, Interval::D1 | Interval::W1);
     let known = known(catalog, symbol, venue)?;
     let last = match &known {
         Some((id, _)) if !whole => catalog

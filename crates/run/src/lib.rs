@@ -3,6 +3,7 @@
 //! strategies are built into: see [`project`].
 
 pub mod account;
+pub mod basket;
 pub mod commands;
 pub mod country;
 pub mod library;

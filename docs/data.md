@@ -168,6 +168,43 @@ against 0.31 matched by date. Fewer than 20 days say nothing.
 | `econ:COUNTRY.FIGURE` | A country's figure, a value a bar | `econ:US.CPI`, `econ:JP.JOBLESS` |
 | `curve:COUNTRYMATURITY` | A government bond's yield, a value a bar | `curve:US10Y`, `curve:DE2Y` |
 | `odds:TICKER`, `odds:SLUG` | A prediction market's chance of Yes, in percent: Kalshi's by its ticker, Polymarket's by its slug | `odds:KXGREENLAND-29` |
+| `basket:NAME` | A weighted index of other symbols, [a basket](#baskets) | `basket:dollar`, `basket:big-tech` |
+
+### Baskets
+
+A basket is an index of up to 50 symbols, which charts, `bars`, `fetch` and backtests take like
+any other. A project's `baskets/NAME.json` says what's in one, its name in small letters:
+
+```json
+{
+  "name": "US and Japan",
+  "start": "2015-01-01",
+  "currency": "USD",
+  "rebalance": "monthly",
+  "members": {"SPY": 0.5, "^N225": 0.5}
+}
+```
+
+Only `members` is needed: each symbol's weight, a number other than 0, less than 0 for one it's
+short of. The basket starts at 100 on the first day all its members traded on, from `start` on.
+It holds each member's weight of its value, and as cash what the weights leave: 0.6 of SPY alone
+is 0.4 in cash. `rebalance` sets the weights back at the close of the first day of each `daily`,
+`weekly`, `monthly`, `quarterly` or `yearly` period; by default, `never`. A `"geometric": true`
+basket moves by each member's move to the power of its weight, as the US dollar index does. A
+member priced in another currency is turned into the basket's, `USD` by default, at each day's
+rate, also on the days only the rate moved; a pair of currencies goes in as it's quoted. Days line
+up as they do in Correlation, so Tokyo's goes with the American day before. A basket's weeks are
+its days', and its bars of less than a day start at its last daily level.
+
+Quantika has five, which a project's file of the same name replaces:
+
+| Basket | Members | Rebalance |
+|---|---|---|
+| `dollar` | The US dollar index's six currencies and weights, geometric: it stays 1.152 times ICE's, from 2004 | none |
+| `big-tech` | AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA and AVGO, an eighth each, from 2015 | quarterly |
+| `crypto` | Half BTC, 30% ETH, 10% SOL and 10% XRP, from 2021 | monthly |
+| `all-weather` | 30% SPY, 40% TLT, 15% IEF, 7.5% GLD, 7.5% DBC, from 2007 | yearly |
+| `gold-silver` | Half GLD, half SLV, from 2007 | monthly |
 
 ## The library
 
