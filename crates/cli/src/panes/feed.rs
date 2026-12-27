@@ -310,6 +310,20 @@ impl Feed {
         self.said.load(Ordering::Acquire)
     }
 
+    /// Its quote: the bid, its size, the ask and its size.
+    pub fn quote(&self) -> Option<[f64; 4]> {
+        self.heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .quote
+    }
+
+    /// Its trades, the newest first.
+    pub fn trades(&self) -> Vec<Trade> {
+        let heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.trades.iter().cloned().collect()
+    }
+
     pub fn heard(&self) -> Heard {
         let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
         heard.forget(Instant::now());
