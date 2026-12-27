@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.56.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.4...v0.56.0-dev.5) (2026-12-27)
+
+### Features
+
+* **cli:** a chart of Yahoo's forms its last bar from live prices ([48a3398](https://github.com/nexow-ai/quantika/commit/48a33983eaf83f4f074255d8a9ce5114b4b0c3c9))
+
+### Documentation
+
+* a Yahoo chart's last bar forms live ([9d7269a](https://github.com/nexow-ai/quantika/commit/9d7269a0a168f5ac4e0458abf3a3ede5460bdd80))
+
 ## [0.56.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.3...v0.56.0-dev.4) (2026-12-27)
 
 ### Features
