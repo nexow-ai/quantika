@@ -228,7 +228,9 @@ Yahoo's symbols.
 bars, a line and an area), `g` puts its prices on a log scale and back, `l` draws a low-pass filter
 over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
 again. Dragging it scrolls back in time and the wheel zooms where the pointer is; as you near its
-oldest bar, it fetches older ones. It shows what your account of virtual money has there: what it holds and what that made, with
+oldest bar, it fetches older ones. A market with live trades, Binance's, Hyperliquid's, Deribit's,
+Alpaca's or OANDA's, has its newest bar form as they come, and its bid and ask beside it, and in
+the Quantika window as lines across it. It shows what your account of virtual money has there: what it holds and what that made, with
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
 `▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
 chart, on the bar under it, with its price on the right and its time underneath; the line above the
