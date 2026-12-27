@@ -525,10 +525,10 @@ impl Welcome {
             Row::Folder(path, _) => return Break(Some(path.clone())),
             Row::New(path) => {
                 let started = start_project(path).and_then(|()| {
-                    // Not one empty pane: the markets, a chart and the news.
+                    // Not one empty pane: Home, and the desks to trade.
                     let root = path.canonicalize()?;
-                    let dashboard = examples::session_of(&root, examples::dashboard());
-                    session::save(&self.config, &root, &dashboard)
+                    let screens = examples::new_session(&root);
+                    session::save(&self.config, &root, &screens)
                 });
                 (path.clone(), started)
             }

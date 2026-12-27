@@ -226,6 +226,9 @@ impl App {
 
     /// Goes to the order ticket, for the market selected in the focused pane if there's one.
     pub(super) fn open_ticket(&mut self) {
+        if self.home_shown() {
+            return self.on_trade_desk(Cmd::Order);
+        }
         let market = self.pane().view.market(&self.shared);
         let ticket = self.show(json!({"pane": "ticket", "symbol": market}), true);
         let areas = self.layout.areas(self.main);
