@@ -225,8 +225,10 @@ Yahoo's symbols.
 **Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
 `Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
 `1h`, `4h`, `1d`, `1wk`), `c` goes through its styles (candles, hollow candles, Heikin-Ashi,
-bars, a line and an area), `g` puts its prices on a log scale and back, `l` draws a low-pass filter
-over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
+bars, a line and an area), `g` puts its prices on a log scale and back, `i` lists indicators to
+turn on or off (over the prices, Bollinger bands, a VWAP from each day's start, a Donchian
+channel, the supertrend and the volume profile of the bars shown, with its value area; under them,
+one at a time, MACD, a stochastic or the ADX), `l` draws a low-pass filter over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
 again. Dragging it scrolls back in time and the wheel zooms where the pointer is; as you near its
 oldest bar, it fetches older ones. A market with live trades, Binance's, Hyperliquid's, Deribit's,
 Alpaca's or OANDA's, has its newest bar form as they come, and its bid and ask beside it, and in
@@ -234,7 +236,7 @@ the Quantika window as lines across it. It shows what your account of virtual mo
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
 `▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
 chart, on the bar under it, with its price on the right and its time underneath; the line above the
-chart reads that bar.
+chart reads that bar, and its indicators there.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,

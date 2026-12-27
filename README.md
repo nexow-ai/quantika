@@ -139,7 +139,7 @@ A pane shows one of these:
 
 | Pane | What it shows |
 |---|---|
-| Chart | A symbol's price in candles, Heikin-Ashi, bars or a line, on a log scale if you like, 1-minute bars to weekly, in real pixels where the terminal draws pictures: `[`/`]` change the timeframe, `c` the style, `l` draws a low-pass filter, `!` sets an alert; drag it back in time and it fetches older bars |
+| Chart | A symbol's price in candles, Heikin-Ashi, bars or a line, on a log scale if you like, 1-minute bars to weekly, in real pixels where the terminal draws pictures: `[`/`]` change the timeframe, `c` the style, `i` adds indicators (Bollinger, VWAP, Donchian, supertrend, volume profile, MACD, stochastic, ADX), `l` draws a low-pass filter, `!` sets an alert; drag it back in time and it fetches older bars |
 | Watchlist | Live prices of the symbols you follow |
 | Markets | Every market in the library by category and region, with flags: a list with sparklines, a heat map of returns over a day to a year, or a map sized by market value or trading |
 | Surface | Implied volatility by strike and expiry, or a yield curve's history, in 3D: arrows turn it, space spins it |
