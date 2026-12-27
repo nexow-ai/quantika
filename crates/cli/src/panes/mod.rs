@@ -62,7 +62,7 @@ use quantika_data::yahoo::{LastPrice, Quote};
 use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
@@ -74,7 +74,7 @@ use crate::modal::Trades;
 use crate::oanda::{self, Act};
 use crate::term::{self, Terminals};
 use crate::theme::{self, MUTED};
-use crate::ui::{self, Column, TabHits, action_row};
+use crate::ui::{self, Column, TabHits};
 use crate::usage::Usage;
 
 pub use account::{Account, ask_cash};
@@ -879,6 +879,18 @@ impl Pane {
         self.actions.rect(index)
     }
 
+    /// The key and the name of the action that's drawn at `at`.
+    pub fn action_said(&self, at: Position) -> Option<String> {
+        let index = self.actions.at(at.x, at.y)?;
+        let title = self
+            .view
+            .actions()
+            .get(index)
+            .map_or("… The rest", |action| action.0);
+        let (key, name) = title.split_once(' ')?;
+        Some(format!("{name} ({key})"))
+    }
+
     /// The key of the action clicked, or `None` in it for the … that stands for the rest.
     pub fn action_at(&self, mouse: MouseEvent) -> Option<Option<KeyCode>> {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
@@ -902,11 +914,7 @@ impl Pane {
         let actions = self.view.actions();
         if !head.is_empty() && !actions.is_empty() {
             let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
-            let (line, mut hits) = action_row(&titles, head);
-            let aside = head.width.saturating_sub(line.width() as u16);
-            hits.0.iter_mut().for_each(|(_, rect)| rect.x += aside);
-            self.actions = hits;
-            frame.render_widget(line.right_aligned(), head);
+            self.actions = ui::draw_actions(frame, &titles, head);
         }
         if !area.is_empty() {
             self.view.draw(frame, area, focused, shared);
@@ -1060,7 +1068,7 @@ impl List {
             height: area.height.saturating_sub(1),
             ..area
         };
-        let table = ui::table(area.width, columns, rows);
+        let table = ui::table(area, columns, rows);
         frame.render_stateful_widget(table, area, &mut self.state);
         if let Some(at) = self.state.selected() {
             let down = at.saturating_sub(self.state.offset());

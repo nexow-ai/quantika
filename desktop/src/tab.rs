@@ -13,6 +13,8 @@
 //! | `QUANTIKA_WALLPAPER` | a PNG's path, or the name of ours (see `backdrop.rs`), or nothing |
 //! | `QUANTIKA_GLASS` | its popups this frame: the accent, then each one's column, row, width and height |
 //! | `QUANTIKA_PANES` | its panes, as its popups: the one with the keys first |
+//! | `QUANTIKA_TYPE` | its areas in the interface's type: how each is drawn, as `Area::heard` reads it, then its column, row, width and height |
+//! | `QUANTIKA_SHAPES` | what's behind that type, by commas: first how many of them are under the popups, then each one's kind, as `Shape::heard` reads it, color, column, row, width and height |
 //! | `QUANTIKA_LINES` | lines over its pictures, by commas: each one's color, then its x, y, width and height in pixels from the first cell's corner |
 //! | `QUANTIKA_DO` | something to do, see `App::ask`, then a count, so the same again is a change |
 //!
@@ -31,6 +33,7 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use winit::event_loop::EventLoopProxy;
 
 use crate::Event;
+use crate::paint::interface::{Area, Shape};
 
 pub type Rgb = [u8; 3];
 
@@ -84,7 +87,7 @@ impl Boxes {
 pub type Line = (Rgb, [u16; 4]);
 
 impl Default for Look {
-    /// Quantika Steel, as quantika-cli's `theme.rs` has it, until it says another.
+    /// Quantika Pro, as quantika-cli's `theme.rs` has it, until it says another.
     fn default() -> Look {
         let hex = |n: u32| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
         Look {
@@ -93,17 +96,13 @@ impl Default for Look {
                 0x31354A, 0xFF5B6E, 0x3FE0A0, 0xFAD988, 0x7FB8FF, 0xFA4DB1, 0x7DEBF7, 0xFFFFFF,
             ]
             .map(hex),
-            foreground: hex(0xC0C3C8),
-            background: hex(0x0E1116),
+            foreground: hex(0xD3D8E0),
+            background: hex(0x0B0D11),
             cursor: hex(0x5BE9F5),
-            gradient: Some([0x151A21, 0x0E1116, 0x07090C].map(hex)),
-            glows: vec![Glow {
-                color: hex(0x0A2A33),
-                at: (0.5, 1.0),
-                reach: 0.9,
-            }],
-            frost: 0.07,
-            wallpaper: "Quantika Glow Dark".to_owned(),
+            gradient: None,
+            glows: Vec::new(),
+            frost: 0.0,
+            wallpaper: String::new(),
         }
     }
 }
@@ -142,6 +141,10 @@ pub struct Said {
     pub opacity: Option<f32>,
     pub glass: Boxes,
     pub panes: Boxes,
+    pub areas: Vec<Area>,
+    /// The first `under` are under the popups.
+    pub shapes: Vec<Shape>,
+    pub under: usize,
     pub lines: Vec<Line>,
     pub pictures: HashMap<char, Picture>,
     drawn: u32,
@@ -196,6 +199,24 @@ impl Said {
             "QUANTIKA_WALLPAPER" => self.look.wallpaper = value,
             "QUANTIKA_GLASS" => self.glass = Boxes::heard(&value),
             "QUANTIKA_PANES" => self.panes = Boxes::heard(&value),
+            "QUANTIKA_TYPE" => {
+                let numbers: Vec<u16> =
+                    (value.split(' ').map_while(|word| word.parse().ok())).collect();
+                self.areas = (numbers.as_chunks::<5>().0.iter())
+                    .map(|&said| Area::heard(said))
+                    .collect();
+            }
+            "QUANTIKA_SHAPES" => {
+                let shape = |text: &str| {
+                    let mut words = text.split(' ');
+                    let (kind, color) = (words.next()?.parse().ok()?, color(words.next()?)?);
+                    let numbers: Vec<u16> = words.map_while(|word| word.parse().ok()).collect();
+                    Shape::heard(kind, color, numbers.try_into().ok()?)
+                };
+                let (under, all) = value.split_once(',').unwrap_or_default();
+                self.under = under.parse().unwrap_or(0);
+                self.shapes = all.split(',').filter_map(shape).collect();
+            }
             "QUANTIKA_LINES" => {
                 let line = |text: &str| {
                     let mut words = text.split(' ');
@@ -608,8 +629,28 @@ mod tests {
             "QUANTIKA_LINES",
             "#5BE9F5 300 40 1 200,#0A1430 0 90 640 1,#0A1430 1 2 3,nope",
         ));
+        say(variable(
+            "QUANTIKA_TYPE",
+            "1 0 0 80 24 0 3 4 30 10 18 1 2 20 2 9 9",
+        ));
+        say(variable(
+            "QUANTIKA_SHAPES",
+            "1,0 #010203 1 1 5 5,2 #040506 1 1 5 5,9 #040506 1 1 5 5,nope",
+        ));
         say("\x1b[?u\x1b[c\x1b]52;c;aG9sYQ==\x07".into());
         let said = parser.callbacks();
+        let areas = [[1, 0, 0, 80, 24], [0, 3, 4, 30, 10], [18, 1, 2, 20, 2]];
+        assert_eq!(
+            said.areas,
+            areas.map(Area::heard),
+            "what's cut off is left out"
+        );
+        assert_eq!(
+            (said.shapes.len(), said.under),
+            (2, 1),
+            "and what isn't a shape"
+        );
+        assert_eq!(said.shapes[1].at, [1, 1, 5, 5]);
         assert_eq!(
             (said.root.as_deref(), said.welcome),
             (Some("/code/á"), false)

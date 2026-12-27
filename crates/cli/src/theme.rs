@@ -4,16 +4,17 @@
 //! A theme changes the terminal's own colors with escape sequences most terminals understand
 //! (OSC 4, 10, 11 and 12), so everything on screen follows it, Claude Code and shells included.
 //! The Quantika window also draws a theme's gradient and glows behind the text, a wallpaper behind
-//! those, and glass behind popups. Quantika Steel, the brand's steel and cyan, is the one worn
-//! until another is picked.
+//! those, and glass behind popups. Quantika Pro, a neutral near-black with nothing behind the data,
+//! is the one worn until another is picked.
 
+use std::cell::RefCell;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::Value;
@@ -30,7 +31,7 @@ pub struct Theme {
     /// Soft lights the window draws over the gradient: each one's color at its middle, where that
     /// is across and down the window (0 to 1), and how far it reaches, in window heights.
     glows: &'static [(&'static str, f32, f32, f32)],
-    /// How milky popups' glass is in the window, from 0 to 1.
+    /// How milky popups' glass is in the window, from 0 to 1: with none they're cards.
     frost: f32,
 }
 
@@ -87,6 +88,7 @@ const fn glass(
 /// Every theme, as the Theme popover lists them: the default, glass, glow, gradient, then plain.
 #[rustfmt::skip]
 pub const THEMES: &[Theme] = &[
+    Theme { frost: 0.0, ..plain("Quantika Pro", "#0B0D11", "#D3D8E0", "#5BE9F5") },
     lit("Quantika Steel", ["#151A21", "#0E1116", "#07090C"], "#C0C3C8", "#5BE9F5", &[("#0A2A33", 0.5, 1.0, 0.9)]),
     glass("Frosted Aurora", ["#0B1E28", "#08131C", "#0E0A22"], "#E8FFFA", "#5CFFC8", &[("#072D26", 0.2, 0.12, 0.9), ("#27124F", 0.85, 0.88, 0.9)]),
     glass("Ice Glass", ["#101C30", "#0A1220", "#060A14"], "#EAF4FF", "#8FD3FF", &[("#112845", 0.75, 0.08, 1.0), ("#0D2A35", 0.1, 0.9, 0.8)]),
@@ -126,7 +128,7 @@ pub const THEMES: &[Theme] = &[
 ];
 
 /// The theme worn until another is picked.
-pub const DEFAULT: &str = "Quantika Steel";
+pub const DEFAULT: &str = "Quantika Pro";
 
 fn find(name: &str) -> Option<&'static Theme> {
     THEMES.iter().find(|theme| theme.name == name)
@@ -246,6 +248,11 @@ pub fn selected() -> Style {
     marked(None, SELECTED)
 }
 
+/// Whether popups are cards with no lines around: in the window, with a theme that says so.
+pub fn cards() -> bool {
+    glassy() && worn().is_some_and(|theme| theme.frost == 0.0)
+}
+
 /// How a popup's does.
 pub fn picked() -> Style {
     marked(Some(accent()), PICKED)
@@ -331,8 +338,8 @@ pub fn opacity(percent: u8) -> String {
     user_var("QUANTIKA_OPACITY", &percent.to_string())
 }
 
-/// The background the window draws unless another is picked: a wallpaper of its own, which it
-/// knows by this name.
+/// The background the window draws with the other themes unless another is picked: a wallpaper of
+/// its own, which it knows by this name.
 pub const BUILT_IN: &str = "Quantika Glow Dark";
 /// The choice of no wallpaper: the window lets the desktop through, at its opacity.
 pub const NO_BACKGROUND: &str = "None (see-through)";
@@ -398,10 +405,12 @@ fn picture_name(path: &Path) -> String {
     words.map(word).collect::<Vec<_>>().join(" ")
 }
 
-/// The background saved in `config`, as the window is told it: the built-in one until another
-/// is picked.
+/// The background saved in `config`, as the window is told it. Until one is picked, it's the
+/// built-in one, or none with the default theme.
 pub fn saved_background(config: &Value) -> String {
-    config["background"].as_str().unwrap_or(BUILT_IN).to_owned()
+    let theme = config["theme"].as_str().unwrap_or(DEFAULT);
+    let unless = if theme == DEFAULT { "" } else { BUILT_IN };
+    config["background"].as_str().unwrap_or(unless).to_owned()
 }
 
 /// Asks the Quantika window for `background`, a PNG's path, the built-in one, or nothing.
@@ -413,39 +422,149 @@ pub fn wallpaper(background: &str) -> String {
 /// solid, to stand out from the panes behind them.
 pub fn glassy() -> bool {
     static IN_WINDOW: LazyLock<bool> = LazyLock::new(|| env::var_os("QUANTIKA_APP").is_some());
-    !cfg!(test) && *IN_WINDOW
+    if cfg!(test) {
+        IN_TEST.get()
+    } else {
+        *IN_WINDOW
+    }
+}
+
+thread_local! {
+    /// Whether this thread's test draws as in the Quantika window.
+    pub static IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What the Quantika window draws around this frame's text.
+#[derive(Default)]
 struct Around {
     popups: Vec<Rect>,
     /// The one with the keys first.
     panes: Vec<Rect>,
     lines: Vec<(Color, [u32; 4])>,
+    areas: Vec<(Type, Rect)>,
+    /// The first `under` are under the popups.
+    shapes: Vec<(Shape, Color, Rect)>,
+    under: usize,
 }
 
-static AROUND: Mutex<Around> = Mutex::new(Around {
-    popups: Vec::new(),
-    panes: Vec::new(),
-    lines: Vec::new(),
-});
+/// How the window draws an area's text: in the interface's type, which side of its cells it keeps
+/// to, being narrower than they are, and its size. As the window's `Area::heard` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum Type {
+    /// On the grid, as a terminal's.
+    Grid = 0,
+    /// Words to the left, and a number that stands alone to the right, for columns to line up.
+    Text = 1,
+    Left = 2,
+    Right = 3,
+    Middle = 4,
+    SmallLeft = 10,
+    SmallRight = 11,
+    /// As high as the area, whose first row has the text.
+    Big = 18,
+}
+
+/// What the window draws behind an area's text, as its `Shape::heard` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
+pub enum Shape {
+    /// A button, all in its color.
+    Solid = 0,
+    /// A chip, or what the mouse is over.
+    Tint = 1,
+    /// Where text is typed, its edge in the color.
+    Field = 2,
+    /// A line along the bottom, as under the tab that's open.
+    Line = 4,
+    /// A thin bar across the middle.
+    Bar = 5,
+}
+
+/// Where the mouse is, and what was drawn this frame that shows it's over it.
+#[derive(Default)]
+struct Hover {
+    at: Option<Position>,
+    spots: Vec<Rect>,
+}
+
+impl Hover {
+    /// The last drawn there, as it's on the others.
+    fn spot(&self) -> Option<Rect> {
+        let at = self.at?;
+        self.spots
+            .iter()
+            .rev()
+            .find(|spot| spot.contains(at))
+            .copied()
+    }
+}
+
+// A frame is drawn on one thread, the main one, or its test's.
+thread_local! {
+    static AROUND: RefCell<Around> = RefCell::default();
+    static HOVER: RefCell<Hover> = RefCell::default();
+}
 /// What the window was last told of each, which nothing has been yet.
-static TOLD: Mutex<[Option<String>; 3]> = Mutex::new([None, None, None]);
+static TOLD: Mutex<[Option<String>; 5]> = Mutex::new([const { None }; 5]);
 
 /// Changes what the window draws around this frame. Other terminals draw nothing.
 fn around(change: impl FnOnce(&mut Around)) {
     if glassy() {
-        change(
-            &mut AROUND
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        );
+        AROUND.with_borrow_mut(change);
     }
 }
 
-/// Has the window draw glass behind a popup at `area` this frame.
+/// Starts a frame of `area`: its text is the interface's, but for what's said after.
+pub fn begin(area: Rect) {
+    HOVER.with_borrow_mut(|hover| hover.spots.clear());
+    typed(Type::Text, area);
+}
+
+/// Whether the mouse is over `area`, which is drawn again as it comes and goes.
+pub fn hovers(area: Rect) -> bool {
+    HOVER.with_borrow_mut(|hover| {
+        hover.spots.push(area);
+        hover.at.is_some_and(|at| area.contains(at))
+    })
+}
+
+/// Where the mouse is.
+pub fn pointer() -> Option<Position> {
+    HOVER.with_borrow(|hover| hover.at)
+}
+
+/// The mouse is at `at` now. Returns whether something shows that differently.
+pub fn point(at: Position) -> bool {
+    HOVER.with_borrow_mut(|hover| {
+        let before = hover.spot();
+        hover.at = Some(at);
+        hover.spot() != before
+    })
+}
+
+/// Has the window draw glass behind a popup at `area` this frame. What's drawn after it is on it:
+/// what was before doesn't show through.
 pub fn popup(area: Rect) {
-    around(|around| around.popups.push(area));
+    around(|around| {
+        around.popups.push(area);
+        around.areas.push((Type::Text, area));
+        around.under = around.shapes.len();
+    });
+}
+
+/// Has the window draw the text in `area` this frame as `how`, over what it was told of it before.
+pub fn typed(how: Type, area: Rect) {
+    if !area.is_empty() {
+        around(|around| around.areas.push((how, area)));
+    }
+}
+
+/// Has the window draw `shape` in `color` behind the text in `area` this frame.
+pub fn shape(shape: Shape, color: Color, area: Rect) {
+    if !area.is_empty() {
+        around(|around| around.shapes.push((shape, color, area)));
+    }
 }
 
 /// Has the window draw a flat panel behind the pane at `area` this frame, its first row lighter,
@@ -471,23 +590,48 @@ pub fn clear_lines() {
 /// What to tell the window of what's around this frame's text: only what changed since the last.
 /// Called once a frame, after drawing it.
 pub fn told() -> String {
-    let mut around = AROUND
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let around = AROUND.take();
     let now = [
         ("QUANTIKA_GLASS", boxes_said(&around.popups)),
         ("QUANTIKA_PANES", boxes_said(&around.panes)),
         ("QUANTIKA_LINES", lines_said(&around.lines)),
+        ("QUANTIKA_TYPE", areas_said(&around.areas)),
+        ("QUANTIKA_SHAPES", shapes_said(&around.shapes, around.under)),
     ];
-    around.popups.clear();
-    around.panes.clear();
-    around.lines.clear();
     let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let changed = (now.into_iter().zip(told.iter_mut())).filter_map(|((name, value), told)| {
         let new = told.as_ref() != Some(&value);
         new.then(|| user_var(name, told.insert(value)))
     });
     changed.collect()
+}
+
+/// `areas` as the window hears them: how each is drawn, then its column, row, width and height.
+fn areas_said(areas: &[(Type, Rect)]) -> String {
+    let each = |(how, at): &(Type, Rect)| {
+        format!(
+            "{} {} {} {} {}",
+            *how as u16, at.x, at.y, at.width, at.height
+        )
+    };
+    areas.iter().map(each).collect::<Vec<_>>().join(" ")
+}
+
+/// `shapes` as the window hears them, by commas: how many are under the popups, then each one's
+/// kind, color, column, row, width and height.
+fn shapes_said(shapes: &[(Shape, Color, Rect)], under: usize) -> String {
+    let each = |(shape, color, at): &(Shape, Color, Rect)| {
+        let [r, g, b] = pixel(*color);
+        let kind = *shape as u16;
+        format!(
+            ",{kind} #{r:02X}{g:02X}{b:02X} {} {} {} {}",
+            at.x, at.y, at.width, at.height
+        )
+    };
+    match shapes.is_empty() {
+        true => String::new(),
+        false => under.to_string() + &shapes.iter().map(each).collect::<String>(),
+    }
 }
 
 /// `boxes` as the window hears them: the accent, then each one's column, row, width and height.

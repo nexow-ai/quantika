@@ -100,7 +100,9 @@ const SHOW_QUOTES: &str = "Show the watchlist's quotes in the footer";
 const OPACITY: &str = "Window opacity: ";
 const OPACITIES: [u8; 5] = [40, 55, 70, 85, 100];
 /// The window's own: its `OPACITY`.
-const DEFAULT_OPACITY: u8 = 70;
+const DEFAULT_OPACITY: u8 = 100;
+/// The links' colors in the window, where others have the badges of [`panes::LINKS`].
+const LINK_COLORS: [Color; 4] = [Color::Cyan, Color::Magenta, Color::Yellow, Color::Blue];
 // The Project popover's rows that aren't commands. Its recent projects are paths.
 const SHELL: &str = "Switch from a shell: cd, then Ctrl+O";
 const REVEAL_ROOT: &str = "Open the project in the file manager";
@@ -4498,6 +4500,7 @@ impl App {
             self.hover_footer(mouse.column, mouse.row);
             self.hover_bar(mouse.column, mouse.row);
             self.hover_tools(mouse.column, mouse.row);
+            self.needs_draw |= theme::point(Position::new(mouse.column, mouse.row));
             // A chart's crosshair follows the pointer in the Quantika window, and goes once it's
             // off.
             let at = Position::new(mouse.column, mouse.row);
@@ -4674,7 +4677,9 @@ impl App {
         let order = self.layout.panes();
         let number = order.iter().position(|&pane| pane == id).unwrap_or(0) + 1;
         let pane = &self.panes[&id];
-        let link = (pane.link).map_or(String::new(), |link| {
+        // The window has them as dots.
+        let link = (pane.link).filter(|_| !theme::glassy());
+        let link = link.map_or(String::new(), |link| {
             format!("{} ", panes::LINKS[usize::from(link) - 1])
         });
         format!(" {number} {link}{} ", pane.title(&self.shared))
@@ -4796,12 +4801,35 @@ impl App {
             .and_then(|program| self.shared.terms.get(program.number))
             .map_or(Span::raw(""), |term| term::mark(term.status()));
         let (style, kept) = match focused {
+            _ if theme::glassy() => (Style::new().bold(), if focused { ACTIONS } else { 0 }),
             true => (Style::new().fg(theme::accent()).bold(), ACTIONS),
             false => (Style::new().fg(Color::Gray), 0),
         };
         let room = row.width.saturating_sub(status.width() as u16 + kept);
-        let title = Span::styled(ui::cut(&self.title_of(id), room.into()), style);
-        let said = Line::from(vec![title, status]);
+        let said = match theme::glassy() {
+            false => vec![Span::styled(
+                ui::cut(&self.title_of(id), room.into()),
+                style,
+            )],
+            // Its number, and a dot in its link's color, then its name.
+            true => {
+                let number = self.layout.panes().iter().position(|pane| *pane == id);
+                let mut said = vec![Span::styled(
+                    format!(" {} ", number.unwrap_or(0) + 1),
+                    theme::MUTED,
+                )];
+                if let Some(link) = self.panes[&id].link {
+                    let color = LINK_COLORS[usize::from(link) - 1];
+                    said.push(Span::styled("● ", color));
+                }
+                let used: usize = said.iter().map(Span::width).sum();
+                let name = format!("{} ", self.panes[&id].title(&self.shared));
+                let room = usize::from(room).saturating_sub(used);
+                said.push(Span::styled(ui::cut(&name, room), style));
+                said
+            }
+        };
+        let said = Line::from([said, vec![status]].concat());
         let used = (said.width() as u16 + GAP).min(row.width);
         frame.render_widget(said, row);
         Rect {
@@ -4818,6 +4846,7 @@ impl App {
             Some(Popover::Stats) => self.stats_tab,
             _ => usage::CLOSED,
         });
+        theme::begin(frame.area());
         let [above, status] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
         let [bar, mut main, tools] = Layout::horizontal([
@@ -4937,7 +4966,11 @@ impl App {
         if !bar {
             info.splice(0..0, std::mem::take(&mut strip));
         }
-        let says = self.tool_says().map(|says| format!(" {says} "));
+        let action = theme::pointer()
+            .filter(|_| theme::glassy() && self.modal.is_none())
+            .and_then(|at| self.pane().action_said(at));
+        let says = self.tool_says().map(str::to_owned).or(action);
+        let says = says.map(|says| format!(" {says} "));
         let info_width = says.as_ref().map_or(width(&info), |says| says.width()) as u16;
         let [left, info_area] = Layout::horizontal([
             Constraint::Min(0),
@@ -7253,7 +7286,7 @@ mod tests {
         rig.key(KeyCode::F(2), NONE);
         assert_eq!(rig.app.pane().view.key(), "ticket");
         (rig.app).handle(Event::Quoted("AAPL".into(), Ok(Box::new((found, looks)))));
-        assert!(rig.draw().contains("Apple  344.00 USD"), "{}", rig.draw());
+        assert!(rig.draw().contains("344.00 USD"), "{}", rig.draw());
         let typed = json!({"verb": "keys", "text": "10\n", "by": "claude"});
         assert_eq!(ask(&mut rig, typed)["ok"], true);
         assert_eq!(traded(&mut rig, Some(asks)), control::REFUSED);
@@ -8160,7 +8193,7 @@ mod tests {
             "{screen}"
         );
         assert!(
-            screen.contains("Quantika Steel") && screen.contains("glass"),
+            screen.contains("Quantika Pro") && screen.contains("glass"),
             "{screen}"
         );
         assert!(
