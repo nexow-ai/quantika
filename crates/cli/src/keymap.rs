@@ -175,6 +175,7 @@ const ACCOUNT: Place = Kind("account");
 const TICKET: Place = Kind("ticket");
 const MONTE_CARLO: Place = Kind("monte-carlo");
 const CORRELATION: Place = Kind("correlation");
+const BASKET: Place = Kind("basket");
 const MARKETS: Place = Kind("markets");
 const SURFACE: Place = Kind("surface");
 const OPTIONS: Place = Kind("options");
@@ -275,6 +276,7 @@ pub const COMMANDS: &[Command] = &[
     open("Open a trade surface: footprint, volume profile and cumulative delta", "footprint"),
     open("Open the price alerts", "alerts"),
     open("Open the watchlist's correlation", "correlation"),
+    open("Open a basket: its index and what each member did", "basket"),
     open("Open the strategies", "strategies"),
     open("Open the data and venues", "data"),
     open("Open a backtest", "backtest"),
@@ -421,6 +423,11 @@ pub const COMMANDS: &[Command] = &[
     keys("Correlation: chart the row's symbol", "Enter", CORRELATION, &[(Enter, NONE)]),
     keys("Correlation: over 60, 120 or 250 days", "d", CORRELATION, &[(Char('d'), NONE)]),
     keys("Correlation: get the bars again", "r", CORRELATION, &[(Char('r'), NONE)]),
+    keys("Basket: chart the row's member", "Enter", BASKET, &[(Enter, NONE)]),
+    keys("Basket: another basket", "o", BASKET, &[(Char('o'), NONE)]),
+    keys("Basket: over a month, three, a year or all its days", "d", BASKET, &[(Char('d'), NONE)]),
+    keys("Basket: its chart's next or previous timeframe", "] [", BASKET, &[(Char(']'), NONE), (Char('['), NONE)]),
+    keys("Basket: work it out again", "r", BASKET, &[(Char('r'), NONE)]),
     keys("Markets: buy or sell the one selected", "b", MARKETS, &[(Char('b'), NONE)]),
     keys("Markets: chart the one selected", "Enter", MARKETS, &[(Enter, NONE)]),
     keys("Markets: a list, a heat map of moves or a map", "v", MARKETS, &[(Char('v'), NONE)]),

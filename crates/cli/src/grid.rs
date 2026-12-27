@@ -56,6 +56,7 @@ const SECTIONS: [Section; 7] = [
             "liquidity",
             "footprint",
             "correlation",
+            "basket",
             "signals",
         ],
     },
@@ -763,19 +764,18 @@ mod tests {
         press(&mut grid, KeyCode::Up);
         press(&mut grid, KeyCode::Up);
         assert_eq!(grid.selected, 1, "the first row has none above");
-        // Markets' twelve cards fill four rows of three, and Crypto's one starts another.
+        // Markets' thirteen cards fill four rows of three and one of one, and Crypto's one
+        // starts another.
         press(&mut grid, KeyCode::Down);
         press(&mut grid, KeyCode::Down);
         assert_eq!(grid.selected, 7);
         press(&mut grid, KeyCode::Down);
         let name = |grid: &Grid| grid.items[grid.shown[grid.selected]].name().to_owned();
-        assert_eq!(name(&grid), "Signals");
+        assert_eq!(name(&grid), "Basket");
         press(&mut grid, KeyCode::Down);
-        assert_eq!(
-            name(&grid),
-            "Movers",
-            "onto the shorter row, as near as it has"
-        );
+        assert_eq!(grid.selected, 12, "onto the shorter row, as near as it has");
+        press(&mut grid, KeyCode::Down);
+        assert_eq!(name(&grid), "Movers");
         press(&mut grid, KeyCode::Down);
         assert_eq!(name(&grid), "Economy");
         press(&mut grid, KeyCode::End);
@@ -851,7 +851,7 @@ mod tests {
         let mut grid = Grid::new(1, true, Vec::new());
         let screen = drawn(&mut grid, 200, 60);
         for title in [
-            "MARKETS 12",
+            "MARKETS 13",
             "CRYPTO 1",
             "MACRO 6",
             "RESEARCH 7",

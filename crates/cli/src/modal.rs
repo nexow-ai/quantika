@@ -67,6 +67,8 @@ pub enum Then {
     LowPass,
     /// An indicator to turn on or off on the focused chart.
     Indicator,
+    /// A basket for the focused Basket pane.
+    Basket,
     /// The values of the focused pane's tool, as words.
     Line,
     /// `yes`, to start a live run that trades real money.

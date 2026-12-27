@@ -14,6 +14,7 @@ use std::thread;
 use quantika_core::time::{self, DAY, HOUR, Interval, civil_from_days, parse_date};
 use quantika_core::{AssetClass, Bar, Instrument, InstrumentId, Price, Qty, Ts};
 use quantika_data::History;
+use quantika_engine::stats;
 use serde_json::Value;
 
 use crate::commands::{self, split_symbol, symbol_like};
@@ -199,6 +200,12 @@ impl Basket {
 
     /// Its `interval` bars from `from` to `to`, at 100 on the first day all members traded on.
     fn index(&self, interval: Interval, from: Ts, to: Ts) -> Result<Vec<Bar>, String> {
+        let days = self.tallied(interval, from, to)?;
+        Ok(days.into_iter().map(|day| day.bar).collect())
+    }
+
+    /// The same, with what each member closed at and what was held of it.
+    fn tallied(&self, interval: Interval, from: Ts, to: Ts) -> Result<Vec<Day>, String> {
         // Each member's bars, all at once.
         let fetched: Vec<Result<History, String>> = thread::scope(|scope| {
             let fetches: Vec<_> = (self.members.iter())
@@ -231,7 +238,7 @@ impl Basket {
             members.push((*weight, keyed));
         }
         let start = key(interval, VENUE, self.start.max(from));
-        Ok(combine(self, interval, &members, start))
+        Ok(tally(self, interval, &members, start))
     }
 
     fn instrument(&self) -> Instrument {
@@ -247,6 +254,96 @@ impl Basket {
             name: self.title.clone(),
         }
     }
+}
+
+/// A day of a basket: its bar, and each member's close in the basket's currency and the units
+/// held of it through the day, none in a geometric one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Day {
+    pub bar: Bar,
+    pub closes: Vec<f64>,
+    pub units: Vec<f64>,
+}
+
+/// The basket `name` and its days, from its start to now.
+pub fn breakdown(name: &str) -> Result<(Basket, Vec<Day>), String> {
+    let basket = Basket::named(name)?;
+    let days = basket.tallied(Interval::D1, basket.start, time::now())?;
+    Ok((basket, days))
+}
+
+/// The baskets there are: the project's, then those Quantika has that it hasn't one of.
+pub fn names() -> Vec<String> {
+    let files = std::fs::read_dir("baskets").into_iter().flatten().flatten();
+    let mut names: Vec<String> = (files.map(|file| file.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_lowercase()))
+        .collect();
+    names.sort();
+    for (name, _) in BUILT_IN {
+        if !names.iter().any(|had| had == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+/// What a member did over some of a basket's days.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Member {
+    pub symbol: String,
+    pub weight: f64,
+    /// Its share of the basket at the last close, which drifts from its weight; NaN in a
+    /// geometric basket, which holds its weights.
+    pub now: f64,
+    /// How much it moved, in the basket's currency: 0.1 is 10%.
+    pub moved: f64,
+    /// How much of the basket's move it made, of its first level: all of them add up to it.
+    pub made: f64,
+    /// How much its moves went with the basket's, day by day: none for fewer than 20.
+    pub together: Option<f64>,
+}
+
+/// What each of `basket`'s members did over `days`, from the first's close.
+pub fn members(basket: &Basket, days: &[Day]) -> Vec<Member> {
+    let (Some(first), Some(last)) = (days.first(), days.last()) else {
+        return Vec::new();
+    };
+    let level = |day: &Day| day.bar.close.to_f64();
+    let mut made = vec![0.0; basket.members.len()];
+    let mut moves = vec![Vec::with_capacity(days.len()); basket.members.len()];
+    for pair in days.windows(2) {
+        let (was, day) = (&pair[0], &pair[1]);
+        let (gone, rose) = (level(day) - level(was), level(day) / level(was) - 1.0);
+        // Its share of the day's move: in a geometric basket, as its weight times its log move.
+        let logs: Vec<f64> = (basket.members.iter().enumerate())
+            .map(|(i, (_, weight))| weight * (day.closes[i] / was.closes[i]).ln())
+            .collect();
+        let all: f64 = logs.iter().sum();
+        for (i, made) in made.iter_mut().enumerate() {
+            *made += match basket.geometric {
+                false => day.units[i] * (day.closes[i] - was.closes[i]),
+                true if all != 0.0 => gone * logs[i] / all,
+                true => 0.0,
+            } / level(first);
+            moves[i].push((day.closes[i] / was.closes[i] - 1.0, rose));
+        }
+    }
+    (basket.members.iter().enumerate())
+        .map(|(i, (symbol, weight))| Member {
+            symbol: symbol.clone(),
+            weight: *weight,
+            now: match basket.geometric {
+                true => f64::NAN,
+                false => last.units[i] * last.closes[i] / level(last),
+            },
+            moved: last.closes[i] / first.closes[i] - 1.0,
+            made: made[i],
+            together: (moves[i].len() >= 20)
+                .then(|| stats::pearson(&moves[i]))
+                .flatten(),
+        })
+        .collect()
 }
 
 /// The basket `name`'s `interval` bars from `from` to `to`. Its weeks are its days' from Monday;
@@ -380,12 +477,12 @@ fn converted(bars: Vec<(i64, Bar)>, rates: &[(i64, Bar)]) -> Vec<(i64, Bar)> {
 }
 
 /// The index of `members`, each a weight and its bars by [`key`], from `start` on.
-fn combine(
+fn tally(
     basket: &Basket,
     interval: Interval,
     members: &[(f64, Vec<(i64, Bar)>)],
     start: i64,
-) -> Vec<Bar> {
+) -> Vec<Day> {
     let keys: BTreeSet<i64> = (members.iter())
         .flat_map(|(_, bars)| bars.iter().map(|(key, _)| *key))
         .filter(|key| *key >= start)
@@ -428,7 +525,13 @@ fn combine(
                 &closes,
                 level,
             );
-            index.push(bar(ts, [open, high, low, level]));
+            let bar = bar(ts, [open, high, low, level]);
+            let units = units.clone();
+            index.push(Day {
+                bar,
+                closes: closes.clone(),
+                units,
+            });
             period = Some(basket.rebalance.period(day));
             before = closes.into_iter().map(Some).collect();
             continue;
@@ -449,7 +552,12 @@ fn combine(
         if !prices.iter().all(|price| price.is_finite() && *price > 0.0) {
             continue;
         }
-        index.push(bar(ts, prices));
+        let (bar, through) = (bar(ts, prices), units.clone());
+        index.push(Day {
+            bar,
+            closes: closes.clone(),
+            units: through,
+        });
         level = prices[3];
         if !basket.geometric && basket.rebalance.period(day) != from {
             (units, cash) = held(&weights, &closes, level);
@@ -535,6 +643,16 @@ mod tests {
         }
     }
 
+    fn combine(
+        basket: &Basket,
+        interval: Interval,
+        members: &[(f64, Vec<(i64, Bar)>)],
+        start: i64,
+    ) -> Vec<Bar> {
+        let days = tally(basket, interval, members, start);
+        days.into_iter().map(|day| day.bar).collect()
+    }
+
     fn days(closes: &[(i64, f64)]) -> Vec<(i64, Bar)> {
         closes
             .iter()
@@ -590,6 +708,49 @@ mod tests {
         );
         let [high, low] = [short[1].high, short[1].low].map(|price| price.to_f64());
         assert_eq!((high, low), (120.0, 90.0), "cash 200, short 1 unit");
+    }
+
+    #[test]
+    fn what_each_member_made_adds_up_to_the_basket_s_move() {
+        let a = days(&[(0, 10.0), (1, 20.0), (2, 20.0)]);
+        let b = days(&[(0, 100.0), (1, 100.0), (2, 50.0)]);
+        let both = [(0.5, a), (0.5, b)];
+        let mut held = basket(Rebalance::Never, false);
+        held.members = vec![("A".into(), 0.5), ("B".into(), 0.5)];
+        // 100, 150, then 125: 5 units of a made 50 and half a unit of b lost 25.
+        let read = |members: Vec<Member>| {
+            let round = |value: f64| (value * 1e4).round() / 1e4;
+            (members.into_iter())
+                .map(|it| [it.now, it.moved, it.made].map(round))
+                .collect::<Vec<_>>()
+        };
+        let days = tally(&held, Interval::D1, &both, 0);
+        assert_eq!(
+            read(members(&held, &days)),
+            [[0.8, 1.0, 0.5], [0.2, -0.5, -0.25]]
+        );
+        // From the second day: 150 to 125.
+        let since = read(members(&held, &days[1..]));
+        assert_eq!(since, [[0.8, 0.0, 0.0], [0.2, -0.5, -0.1667]]);
+        // A geometric one's moves are split by weight times log move: a's doubling, then b's
+        // halving.
+        let mut geometric = held.clone();
+        geometric.geometric = true;
+        let days = tally(&geometric, Interval::D1, &both, 0);
+        let made = read(members(&geometric, &days));
+        assert!(made[0][0].is_nan(), "it holds its weights");
+        assert_eq!(
+            made.iter().map(|it| it[2]).collect::<Vec<_>>(),
+            [0.4142, -0.4142]
+        );
+        // A member alone moves as the basket does; fewer than 20 days say nothing.
+        let alone: Vec<(i64, f64)> = (0..30).map(|day| (day, 10.0 + (day % 3) as f64)).collect();
+        let mut one = basket(Rebalance::Never, false);
+        one.members = vec![("A".into(), 1.0)];
+        let days = tally(&one, Interval::D1, &[(1.0, self::days(&alone))], 0);
+        let together = |days: &[Day]| members(&one, days)[0].together;
+        assert!((together(&days).unwrap() - 1.0).abs() < 1e-9);
+        assert_eq!(together(&days[..20]), None);
     }
 
     #[test]

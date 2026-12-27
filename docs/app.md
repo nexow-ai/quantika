@@ -276,6 +276,13 @@ surface, `/` asks for another symbol, and `r` asks again.
 by day, over 60, 120 or 250 days (`d`). `Enter` charts the row's symbol and `r` fetches the bars
 again. [Data](./data.md#what-moves-together) says how it's worked out.
 
+**Basket** shows a [basket](./data.md#baskets), Quantika's or a project's `baskets/NAME.json`
+(`o` picks another): its chart, whose timeframe `]` and `[` change, then each member's weight,
+how far it drifted from it since the basket last set it back, how much it moved, how much of
+the basket's move it made, which add up to the basket's, and how closely its days went with the
+basket's. `d` tells of the last month, three, a year or all its days, `Enter` charts the row's
+member and `r` works it all out again.
+
 **Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid,
 Deribit or Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
 and `r` connects again. Panes of one symbol share one connection to its venue, which ends when the

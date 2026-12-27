@@ -233,6 +233,7 @@ fn states() -> Vec<Value> {
         json!({"pane": "monte-carlo", "spec": "sma_cross --symbols SPY --paths 500"}),
         json!({"pane": "replay", "run": 1, "at": 60}),
         json!({"pane": "correlation", "days": 250}),
+        json!({"pane": "basket", "basket": "dollar", "window": "all"}),
         json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "account", "tab": "orders"}),
@@ -394,9 +395,10 @@ fn every_action_a_pane_names_does_something() {
             let told = !matches!(cmd, Cmd::None);
             // Enter on the first venue, Yahoo, opens no account: only OANDA's rows do. A replay
             // opened with nothing named starts at the newest run's first bar, before which
-            // there's none to go back to. Kwami, asked nothing, has nothing to send or stop, and a
-            // blank ticket nothing to clear.
+            // there's none to go back to. Kwami, asked nothing, has nothing to send or stop, a
+            // blank ticket nothing to clear, and a basket, offline, nothing to work out again.
             let quiet = (state["venues"] == true && code == KeyCode::Enter)
+                || (state["pane"] == "basket" && code == KeyCode::Char('r'))
                 || (state == json!({"pane": "replay"}) && code == KeyCode::Left)
                 || (state == json!({"pane": "ticket"}) && code == KeyCode::Esc)
                 || state == json!({"pane": "kwami"});
@@ -3702,4 +3704,70 @@ fn the_portfolio_lists_accounts_of_virtual_money_with_the_venues() {
     let mut live = rig.open(json!({"pane": "portfolio", "live": true}));
     let screen = rig.rows(&mut live, 80, 30).join("\n");
     assert!(!screen.contains("virtual money"), "{screen}");
+}
+
+#[test]
+fn a_basket_shows_what_each_member_did() {
+    use quantika_run::basket::{Basket, Day, Rebalance};
+    let mut rig = Rig::new("basket");
+    let mut pane = rig.open(json!({"pane": "basket", "basket": "test"}));
+    // 5 units of A and half a unit of B: 100, 150, then 125.
+    let day = |at: i64, level: f64, closes: [f64; 2]| Day {
+        bar: Bar {
+            ts: at * DAY,
+            open: Price::from_f64(level),
+            high: Price::from_f64(level),
+            low: Price::from_f64(level),
+            close: Price::from_f64(level),
+            volume: Qty::default(),
+        },
+        closes: closes.to_vec(),
+        units: vec![5.0, 0.5],
+    };
+    let basket = Basket {
+        name: "test".into(),
+        title: "Test basket".into(),
+        start: 0,
+        currency: "USD".into(),
+        rebalance: Rebalance::Never,
+        geometric: false,
+        members: vec![("A".into(), 0.5), ("B".into(), 0.5)],
+    };
+    let days = vec![
+        day(0, 100.0, [10.0, 100.0]),
+        day(1, 150.0, [20.0, 100.0]),
+        day(2, 125.0, [20.0, 50.0]),
+    ];
+    pane.is_mut::<BasketPane>()
+        .unwrap()
+        .worked(Ok((basket, days)));
+    let shown = rig.rows(&mut pane, 100, 30).join("\n");
+    assert!(
+        shown.contains("Test basket · USD · rebalanced never · +25.00% since 1970-01-01"),
+        "{shown}"
+    );
+    let row = |name: &str| {
+        let line = shown
+            .lines()
+            .find(|line| line.starts_with(&format!("{name} ")));
+        line.unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Its weight, its drift to 80% of the basket, its move and what it made of the basket's 25%.
+    assert!(
+        row("A").starts_with("A 50.0% +30.00% +100.00% +50.00%"),
+        "{shown}"
+    );
+    assert!(
+        row("B").starts_with("B 50.0% -30.00% -50.00% -25.00%"),
+        "{shown}"
+    );
+    assert!(
+        matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::Chart(symbol, None, true) if symbol == "A")
+    );
+    rig.press(&mut pane, KeyCode::Char('d'));
+    assert_eq!(pane.saved(&rig.shared)["window"], "all");
+    assert_eq!(pane.saved(&rig.shared)["chart"]["symbol"], "basket:test");
 }

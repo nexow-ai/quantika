@@ -5,6 +5,7 @@
 mod account;
 mod alerts;
 mod bars;
+mod basket;
 mod book;
 mod browser;
 mod calendar;
@@ -74,6 +75,7 @@ use crate::usage::Usage;
 
 pub use account::{Account, ask_cash};
 pub use bars::TIMEFRAMES;
+pub use basket::BasketPane;
 pub use chart::{Chart, Study};
 pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
@@ -230,6 +232,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><path d="M12 6.800a6 6 0 0 1 0 10.400a6 6 0 0 1 0-10.400z" fill="currentColor"/>"#,
         glyph: "≈",
         open: |_, saved| Ok(Box::new(correlation::Correlation::open(saved))),
+    },
+    Kind {
+        key: "basket",
+        name: "Basket",
+        about: "A basket's index and what each member did",
+        icon: r#"<path d="M3 10h18l-2 10H5z"/><path d="M8 10l4-6 4 6"/><path d="M9 14v3M12 14v3M15 14v3"/>"#,
+        glyph: "◫",
+        open: |_, saved| Ok(Box::new(basket::BasketPane::open(saved))),
     },
     Kind {
         key: "strategies",
@@ -501,6 +511,8 @@ pub enum Cmd {
     AskLowPass(Option<usize>),
     /// Ask which indicator to turn on or off on the focused chart.
     AskIndicators,
+    /// Ask which basket the focused Basket pane shows.
+    AskBasket,
     /// Ask for a market to set beside the focused chart's.
     AskCompare,
     /// Ask for a line for the focused pane: what to say it is, and the one now.
