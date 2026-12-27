@@ -523,7 +523,7 @@ fn symbol_text(text: &str) -> String {
 
 /// Whether `then` asks for a market: its list is the library's markets for what's typed.
 fn finds_markets(then: &Then) -> bool {
-    matches!(then, Then::Chart | Then::Tape | Then::Watch)
+    matches!(then, Then::Chart | Then::Compare | Then::Tape | Then::Watch)
 }
 
 /// The rows a list shows for `filter`: for a market, the library's found again; else the items
@@ -2934,6 +2934,11 @@ impl App {
                 let period = period.unwrap_or(20).to_string();
                 self.modal = Some(Modal::input(title, &period, Then::LowPass));
             }
+            Cmd::AskCompare => {
+                let title = "Compare with a market: its name or a symbol; one there already goes";
+                let rows = market_rows(&Then::Compare, "");
+                self.modal = Some(Modal::pick(title, rows, Then::Compare));
+            }
             Cmd::AskIndicators => {
                 let on =
                     (self.pane().is::<Chart>()).map_or(Vec::new(), |chart| chart.studies.clone());
@@ -4238,6 +4243,16 @@ impl App {
                     match self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
                         Some(chart) => chart.set_symbol(symbol),
                         None => self.run(Cmd::Chart(symbol, None, true)),
+                    }
+                }
+            }
+            Then::Compare => {
+                let symbol = symbol_text(value);
+                if !symbol.is_empty() {
+                    commands::split_symbol(&symbol)?;
+                    let id = self.focus;
+                    if let Some(chart) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
+                        chart.compare(symbol);
                     }
                 }
             }
@@ -6016,6 +6031,28 @@ mod tests {
             "SPY 1d",
             "an empty name gives it back its own"
         );
+    }
+
+    #[test]
+    fn a_chart_compares_markets_picked_by_name_and_takes_one_off_picked_again() {
+        let mut rig = Rig::new("compare");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let compared = |rig: &mut Rig| rig.app.pane().is::<Chart>().unwrap().compare.clone();
+        let pick = |rig: &mut Rig, typed: &str| {
+            rig.key(KeyCode::Char('a'), NONE);
+            typed.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        pick(&mut rig, "nikkei 225");
+        pick(&mut rig, "qqq");
+        assert_eq!(compared(&mut rig), ["^N225", "QQQ"]);
+        pick(&mut rig, "nikkei 225");
+        assert_eq!(compared(&mut rig), ["QQQ"], "picked again, it goes");
+        pick(&mut rig, "spy");
+        assert_eq!(compared(&mut rig), ["QQQ"], "not its own");
+        rig.key(KeyCode::Char('x'), NONE);
+        assert!(compared(&mut rig).is_empty());
     }
 
     #[test]

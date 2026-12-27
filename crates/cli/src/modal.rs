@@ -57,6 +57,8 @@ pub enum Then {
     Fetch,
     /// A symbol for the focused chart, or for a chart to open.
     Chart,
+    /// A market to set beside the focused chart's, or to take off it.
+    Compare,
     /// The same, for a tape.
     Tape,
     /// `#12`, a run, or `SYMBOL [interval]`, a stored series, to replay.

@@ -2,7 +2,7 @@
 //! library group's, such as Japan's stocks.
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
-use quantika_core::time::{DAY, HOUR};
+use quantika_core::time;
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::Watch;
 use quantika_data::library::{self, Category};
@@ -41,16 +41,12 @@ struct Pair {
     days: usize,
 }
 
-/// The day a daily bar that opened at `ts` is of. Many open before that day begins in UTC:
-/// currencies at 23:00 in summer, and New Zealand's stocks at 21:00 or 22:00.
-fn day(ts: Ts) -> i64 {
-    (ts + 3 * HOUR).div_euclid(DAY)
-}
-
-fn closes(bars: &[Bar]) -> Closes {
+/// The closes of the market `symbol`'s daily `bars`, each on the day [`time::day`] says, so a
+/// move of Tokyo's is set beside the one of New York's it happened with.
+fn closes(symbol: &str, bars: &[Bar]) -> Closes {
     let mut closes: Closes = Vec::with_capacity(bars.len());
     for bar in bars.iter().filter(|bar| bar.close.0 > 0) {
-        let close = (day(bar.ts), bar.close.to_f64());
+        let close = (time::day(symbol, bar.ts), bar.close.to_f64());
         match closes.last_mut() {
             Some(last) if last.0 == close.0 => *last = close,
             _ => closes.push(close),
@@ -173,7 +169,7 @@ impl Correlation {
             return;
         }
         let closes: Vec<Closes> = (self.watch.iter())
-            .map(|watch| closes(bars(watch).unwrap_or_default()))
+            .map(|watch| closes(&watch.symbol, bars(watch).unwrap_or_default()))
             .collect();
         self.pairs = (closes.iter())
             .flat_map(|down| closes.iter().map(move |across| (across, down)))
@@ -425,6 +421,7 @@ fn tell(correlation: f64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use quantika_core::time::{DAY, HOUR};
     use quantika_core::{Price, Qty};
 
     /// Closes on the days from `from`, one after another but for those `closed`.
@@ -509,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_that_opens_the_evening_before_is_of_the_next_day() {
+    fn a_bar_counts_as_the_american_day_it_overlaps_the_most() {
         let bar = |hour: i64, close: f64| Bar {
             ts: 10 * DAY + hour * HOUR,
             open: Price::from_f64(1.0),
@@ -518,13 +515,24 @@ mod tests {
             close: Price::from_f64(close),
             volume: Qty::from_f64(1.0),
         };
-        // New York's stocks, Tokyo's and bitcoin; then summer's currencies and Auckland's stocks.
-        for (hour, expected) in [(14, 10), (0, 10), (20, 10), (21, 11), (23, 11), (-1, 10)] {
-            assert_eq!(closes(&[bar(hour, 1.0)]), [(expected, 1.0)], "{hour}:00");
+        // New York's stocks, Frankfurt's and bitcoin are of their own day; summer's currencies,
+        // from 23:00, of the next; Tokyo's and Auckland's, over before New York opens, of the one
+        // before.
+        let opens = [
+            ("SPY", 14, 10),
+            ("^GDAXI", 7, 10),
+            ("BTC-USD", 0, 10),
+            ("EURUSD=X", -1, 10),
+            ("^N225", 0, 9),
+            ("^NZ50", -3, 9),
+        ];
+        for (symbol, hour, expected) in opens {
+            let closes = closes(symbol, &[bar(hour, 1.0)]);
+            assert_eq!(closes, [(expected, 1.0)], "{symbol} at {hour}:00");
         }
         // Two of a day are its last, and a price of nothing isn't one.
         let bars = [bar(1, 1.0), bar(9, 2.0), bar(30, 0.0)];
-        assert_eq!(closes(&bars), [(10, 2.0)]);
+        assert_eq!(closes("BTC-USD", &bars), [(10, 2.0)]);
     }
 
     #[test]

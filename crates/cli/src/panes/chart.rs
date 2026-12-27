@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::num::compact;
-use quantika_core::time::{fmt_date, fmt_ts, now};
+use quantika_core::time::{self, fmt_date, fmt_ts, now};
 use quantika_core::{Bar, Interval, Price, Qty, Ts, resample};
 use quantika_data::yahoo::format_price;
 use quantika_engine::indicators::{
@@ -34,6 +34,143 @@ const FEWEST: usize = 10;
 
 /// An indicator's lines, a value a bar, each with its color.
 type Lines = Vec<(Vec<f64>, Color)>;
+
+/// The colors of the other markets on a chart, in turn.
+const OTHERS: [Color; 5] = [
+    Color::LightBlue,
+    Color::LightMagenta,
+    Color::LightCyan,
+    Color::White,
+    Color::LightYellow,
+];
+
+/// How the other markets on a chart are set beside its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Versus {
+    /// Each by how much it moved from the first bar shown.
+    #[default]
+    Percent,
+    /// Each on a scale of its own, from its lowest to its highest shown.
+    Scales,
+    /// Its own divided by the first other's.
+    Ratio,
+    /// Its own less the first other's.
+    Spread,
+}
+
+impl Versus {
+    const ALL: [Versus; 4] = [
+        Versus::Percent,
+        Versus::Scales,
+        Versus::Ratio,
+        Versus::Spread,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Versus::Percent => "percent",
+            Versus::Scales => "scales",
+            Versus::Ratio => "ratio",
+            Versus::Spread => "spread",
+        }
+    }
+
+    fn named(name: &str) -> Option<Versus> {
+        Versus::ALL.into_iter().find(|versus| versus.name() == name)
+    }
+
+    fn next(self) -> Versus {
+        let at = Versus::ALL
+            .iter()
+            .position(|&versus| versus == self)
+            .unwrap_or(0);
+        Versus::ALL[(at + 1) % Versus::ALL.len()]
+    }
+}
+
+/// `other`'s closes at each of `bars` of `symbol`: its last at or before each, by the day
+/// [`time::day`] says for daily bars, so Tokyo's sits on the American day it went with; NaN
+/// before its first.
+fn aligned(symbol: &str, bars: &[Bar], other: &str, theirs: &[Bar], daily: bool) -> Vec<f64> {
+    let key = |symbol: &str, ts: Ts| if daily { time::day(symbol, ts) } else { ts };
+    let (mut next, mut close) = (0, f64::NAN);
+    (bars.iter())
+        .map(|bar| {
+            let until = key(symbol, bar.ts);
+            while let Some(theirs) = theirs.get(next).filter(|it| key(other, it.ts) <= until) {
+                (close, next) = (theirs.close.to_f64(), next + 1);
+            }
+            close
+        })
+        .collect()
+}
+
+/// `bars` as `versus` sets them beside the `others`' closes at each, with the `over` lines over
+/// them made the same, and the others' lines to draw: rebased to how much each moved from the
+/// first, the others on `range` from their lowest to their highest, or divided by or less the
+/// first other's. None till the first other has a close.
+fn beside(
+    versus: Versus,
+    bars: &[Bar],
+    over: &mut Lines,
+    others: &Lines,
+    range: (f64, f64),
+) -> Option<(Vec<Bar>, Lines)> {
+    let first = |values: &[f64]| values.iter().copied().find(|value| value.is_finite());
+    let theirs = &others.first()?.0;
+    let from = first(theirs)?;
+    let base = bars.first()?.close.to_f64();
+    // ponytail: rebased on the first bar shown, so scrolling moves every line; pin it to a date
+    // if that confuses.
+    let moved = |value: f64, base: f64| (value / base - 1.0) * 100.0;
+    let made = |at: usize, value: f64| {
+        let theirs = if theirs[at].is_finite() {
+            theirs[at]
+        } else {
+            from
+        };
+        match versus {
+            Versus::Percent => moved(value, base),
+            Versus::Scales => value,
+            Versus::Ratio => value / theirs,
+            Versus::Spread => value - theirs,
+        }
+    };
+    let price = |at: usize, price: Price| Price::from_f64(made(at, price.to_f64()));
+    let bars = (bars.iter().enumerate())
+        .map(|(at, bar)| Bar {
+            open: price(at, bar.open),
+            high: price(at, bar.high),
+            low: price(at, bar.low),
+            close: price(at, bar.close),
+            ..*bar
+        })
+        .collect();
+    for (line, _) in over.iter_mut() {
+        line.iter_mut()
+            .enumerate()
+            .for_each(|(at, value)| *value = made(at, *value));
+    }
+    let lines = (others.iter())
+        .filter_map(|(values, color)| {
+            let from = first(values)?;
+            let (least, most) = (values.iter().copied().filter(|value| value.is_finite())).fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |(least, most), value| (least.min(value), most.max(value)),
+            );
+            let (low, high) = range;
+            let line = values.iter().map(|&value| match versus {
+                Versus::Percent => moved(value, from),
+                Versus::Scales if most > least => {
+                    low + (value - least) / (most - least) * (high - low)
+                }
+                _ => f64::NAN,
+            });
+            Some((line.collect(), *color))
+        })
+        .collect();
+    Some((bars, lines))
+}
 
 /// What a chart can draw over its prices, or under them for an oscillator, of which it has one
 /// at a time.
@@ -272,6 +409,9 @@ pub struct Chart {
     lowpass: Option<usize>,
     /// The indicators it draws, in the order they were turned on.
     pub studies: Vec<Study>,
+    /// Other markets on it, and how they're set beside its own.
+    pub compare: Vec<String>,
+    versus: Versus,
     window: Window,
     pictures: Pictures,
     /// Where its bars were drawn, the first shown and how many, for clicks; and how many it has
@@ -313,12 +453,20 @@ impl Chart {
             studies: (saved["indicators"].as_array().into_iter().flatten())
                 .filter_map(|name| Study::named(name.as_str()?))
                 .collect(),
+            compare: (saved["compare"].as_array().into_iter().flatten())
+                .filter_map(|symbol| Some(symbol.as_str()?.to_owned()))
+                .collect(),
+            versus: saved["versus"]
+                .as_str()
+                .and_then(Versus::named)
+                .unwrap_or_default(),
             ..Chart::default()
         }
     }
 
     /// Charts another symbol, at the same timeframe.
     pub fn set_symbol(&mut self, symbol: String) {
+        self.compare.retain(|other| *other != symbol);
         self.symbol = symbol;
         self.window = Window::default();
         (self.feed, self.said, self.trades) = (None, 0, None);
@@ -340,6 +488,15 @@ impl Chart {
     /// Draws a low-pass filter of `period` bars over it, or none.
     pub fn set_lowpass(&mut self, period: Option<usize>) {
         self.lowpass = period;
+    }
+
+    /// Sets the market `other` beside its own, or takes it off if it was.
+    pub fn compare(&mut self, other: String) {
+        match self.compare.contains(&other) {
+            true => self.compare.retain(|had| *had != other),
+            false if other != self.symbol => self.compare.push(other),
+            false => {}
+        }
     }
 
     /// Turns `study` on, or off: an oscillator on turns the one it had off.
@@ -388,6 +545,7 @@ impl View for Chart {
                 ("c Style", Char('c')),
                 ("g Log scale", Char('g')),
                 ("i Indicators", Char('i')),
+                ("a Compare", Char('a')),
                 ("l Low-pass", Char('l')),
                 ("+ Zoom in", Char('+')),
                 ("- Zoom out", Char('-')),
@@ -420,6 +578,9 @@ impl View for Chart {
             KeyCode::Char('g') => self.log = !self.log,
             KeyCode::Char('l') => return Cmd::AskLowPass(self.lowpass),
             KeyCode::Char('i') => return Cmd::AskIndicators,
+            KeyCode::Char('a') => return Cmd::AskCompare,
+            KeyCode::Char('v') => self.versus = self.versus.next(),
+            KeyCode::Char('x') => self.compare.clear(),
             KeyCode::Char('!') => return Cmd::AskAlert(Some(self.symbol.clone())),
             KeyCode::Char('b') => return Cmd::Order,
             KeyCode::Char('r') => shared.bars.refresh(&self.bars()),
@@ -476,6 +637,11 @@ impl View for Chart {
             return false;
         }
         let mut changed = (shared.bars).tend(self.bars(), &shared.catalog, &shared.tx);
+        let interval = TIMEFRAMES[self.timeframe].1;
+        for other in &self.compare {
+            let key = (other.clone(), interval);
+            changed |= (shared.bars).tend(key, &shared.catalog, &shared.tx);
+        }
         if self.feed.is_none() && quantika_run::tape::check(&self.symbol).is_ok() {
             self.feed = Some(shared.feed(&self.symbol));
         }
@@ -494,6 +660,8 @@ impl View for Chart {
             "log": self.log,
             "lowpass": self.lowpass,
             "indicators": self.studies.iter().map(|study| study.name()).collect::<Vec<_>>(),
+            "compare": self.compare,
+            "versus": self.versus.name(),
         })
     }
 
@@ -553,7 +721,10 @@ impl View for Chart {
         let price = |value: f64| format_price(value, decimals);
         // Room on the right for the widest price.
         let (low, high) = chart::range(&bars);
-        let wide = (price(high).len().max(price(low).len()) + 1) as u16;
+        let mut wide = (price(high).len().max(price(low).len()) + 1) as u16;
+        if !self.compare.is_empty() {
+            wide = wide.max(9); // +123.45%
+        }
         let picture = Rect {
             width: plot.width.saturating_sub(wide),
             ..plot
@@ -566,7 +737,23 @@ impl View for Chart {
         // Older bars, as the view nears the oldest.
         if start < count / 2 {
             shared.bars.older(&key, factor);
+            for other in &self.compare {
+                shared.bars.older(&(other.clone(), interval), factor);
+            }
         }
+        // Other markets' closes, at each of its bars.
+        let daily = interval == Interval::D1 && factor == 1;
+        let others: Vec<(&str, Vec<f64>, Color)> = (self.compare.iter().zip(OTHERS.iter().cycle()))
+            .filter_map(|(other, &color)| {
+                let theirs = &shared.bars.get(&(other.clone(), interval))?.bars;
+                let theirs = match factor {
+                    1 => theirs.clone(),
+                    _ => resample(theirs, interval.nanos() * factor as i64),
+                };
+                let closes = aligned(symbol, &bars, other, &theirs, daily);
+                Some((other.as_str(), closes, color))
+            })
+            .collect();
         // In the Quantika window, a crosshair follows the pointer over the picture, on the bar
         // under it: drawn by the window, so a move draws the picture no more.
         let cell = media::cell_size();
@@ -590,9 +777,14 @@ impl View for Chart {
 
         let arrow = if change >= 0.0 { "▲" } else { "▼" };
         // Its shape, but for candles, and its scale, but for linear.
+        let versus = (!others.is_empty()).then(|| {
+            let names: Vec<&str> = others.iter().map(|(other, ..)| *other).collect();
+            format!("vs {} · {}", names.join(", "), self.versus.name())
+        });
         let shown_as = [
             (shape != Shape::Candles).then(|| shape.title()),
             log.then_some("log"),
+            versus.as_deref(),
         ];
         let shown_as: String = shown_as
             .iter()
@@ -688,11 +880,17 @@ impl View for Chart {
                 values.push(Span::styled(text, Style::new().fg(*color)));
             }
         }
+        for (other, closes, color) in &others {
+            if let Some(close) = closes.get(at).filter(|close| close.is_finite()) {
+                values.push(Span::styled(format!("  {other} "), muted));
+                values.push(Span::styled(price(*close), Style::new().fg(*color)));
+            }
+        }
         frame.render_widget(Paragraph::new(Line::from(values)), info);
 
         // The picture, drawn again only when what it shows changed.
-        let smooth;
-        let painted: &[Bar] = match shape {
+        let (smooth, set_beside);
+        let mut painted: &[Bar] = match shape {
             Shape::HeikinAshi => {
                 smooth = chart::heikin_ashi(&bars);
                 &smooth[start..start + count]
@@ -743,11 +941,34 @@ impl View for Chart {
                 range,
             }
         });
+        // The other markets beside it: its own, and what's over it, look as they make them look.
+        let theirs: Lines = (others.iter())
+            .map(|(_, closes, color)| (closes[start..start + count].to_vec(), *color))
+            .collect();
+        let versus = self.versus;
+        let made = beside(versus, painted, &mut over, &theirs, chart::range(painted));
+        let compared = made.is_some();
+        if let Some((bars, lines)) = made {
+            set_beside = bars;
+            painted = &set_beside;
+            over.extend(lines);
+        }
+        // Prices of its own only mean anything on a scale of its own.
+        let own = !compared || versus == Versus::Scales;
+        let levels: &[(f64, Color)] = if own { &mine.levels } else { &[] };
+        let quote = quote.filter(|_| own);
+        let percent = |value: f64| format!("{value:+.2}%");
+        let ratio = |value: f64| format!("{value:.4}");
+        let label: &dyn Fn(f64) -> String = match (compared, versus) {
+            (true, Versus::Percent) => &percent,
+            (true, Versus::Ratio) => &ratio,
+            _ => &price,
+        };
         let profile = (studies.contains(&Study::Profile))
-            .then(|| indicators::profile(shown, 24))
+            .then(|| indicators::profile(if compared { painted } else { shown }, 24))
             .flatten();
         // Room for the indicators over the prices too.
-        let mut reach = mine.levels.clone();
+        let mut reach = levels.to_vec();
         let over_values = over.iter().flat_map(|(line, _)| line).copied();
         let (least, most) = (over_values.filter(|value| value.is_finite())).fold(
             (f64::INFINITY, f64::NEG_INFINITY),
@@ -762,7 +983,7 @@ impl View for Chart {
         let (tall, _) = chart::heights(pixels.1, panel.is_some());
         let after = bars.get(start + count).map_or(Ts::MAX, |bar| bar.ts);
         let marks: Vec<Mark> = (mine.fills.iter())
-            .filter(|(ts, ..)| (first.ts..after).contains(ts))
+            .filter(|(ts, ..)| own && (first.ts..after).contains(ts))
             .map(|&(ts, y, buy)| Mark {
                 x: (shown.partition_point(|bar| bar.ts <= ts) - 1) as f64,
                 y,
@@ -770,9 +991,12 @@ impl View for Chart {
             })
             .collect();
         let drawn = format!(
-            "chart {key:?} {shape:?} {log} {lowpass:?} {studies:?} {last:?} {start} {count} {cursor:?} {:?} {}",
-            mine.levels,
-            marks.len()
+            "chart {key:?} {shape:?} {log} {lowpass:?} {studies:?} {last:?} {start} {count} {cursor:?} {levels:?} {} {versus:?} {:?}",
+            marks.len(),
+            theirs
+                .iter()
+                .map(|(closes, _)| closes.last())
+                .collect::<Vec<_>>(),
         );
         let candles = Plot {
             bars: painted,
@@ -783,7 +1007,7 @@ impl View for Chart {
             cursor: cursor.map(|at| at - start),
             axis,
             marks: &marks,
-            levels: &mine.levels,
+            levels,
             room: 0,
         };
         // ponytail: draws and sends the whole picture again on each change; keep a picture
@@ -791,10 +1015,15 @@ impl View for Chart {
         let render = |width, height| chart::render(&candles, width, height);
         (self.pictures).picture(frame, picture, (0, drawn), render);
         self.plot = Some((picture, start, count));
-        let last = (last.close.to_f64(), ui::direction_color(change));
-        draw_prices(frame, (picture, wide), (axis, tall), last, &price);
-        for &level in &mine.levels {
-            draw_price(frame, (picture, wide), (axis, tall), level, &price);
+        // Its last price, or what the others make of it.
+        let close = match own {
+            true => last.close.to_f64(),
+            false => painted.last().map_or(0.0, |bar| bar.close.to_f64()),
+        };
+        let last = (close, ui::direction_color(change));
+        draw_prices(frame, (picture, wide), (axis, tall), last, label);
+        for &level in levels {
+            draw_price(frame, (picture, wide), (axis, tall), level, label);
         }
         // The live bid and ask: lines the window draws over the picture, so a tick draws no
         // picture again, and their prices beside it, the last price over them where they meet.
@@ -805,9 +1034,9 @@ impl View for Chart {
                 if shared.covered.is_empty() && (0.0..prices).contains(&y) {
                     theme::line(color, [corner.0, corner.1 + y as u32, pixels.0, 1]);
                 }
-                draw_price(frame, (picture, wide), (axis, tall), (value, color), &price);
+                draw_price(frame, (picture, wide), (axis, tall), (value, color), label);
             }
-            draw_price(frame, (picture, wide), (axis, tall), last, &price);
+            draw_price(frame, (picture, wide), (axis, tall), last, label);
         }
         // The crosshair, and its price and time on the axes.
         let crossed = pointer.zip(hovered).map(|((_, y), at)| {
@@ -817,7 +1046,7 @@ impl View for Chart {
             let prices = f64::from(tall);
             if f64::from(y) < prices {
                 let value = axis.price(f64::from(y) / prices);
-                draw_price(frame, (picture, wide), (axis, tall), (value, MUTED), &price);
+                draw_price(frame, (picture, wide), (axis, tall), (value, MUTED), label);
             }
             let text = when(&bars[start + at]);
             let wide = (text.len() as u16).min(picture.width);
@@ -997,6 +1226,67 @@ mod tests {
         key(&mut view, Esc);
         assert_eq!(view.cursor, None);
         assert!(!Window::default().on_key(Char('+'), 0, 40), "no bars yet");
+    }
+
+    #[test]
+    fn other_markets_line_up_by_the_day_they_went_with_and_are_set_beside_it() {
+        use quantika_core::time::{DAY, HOUR};
+        let bar = |ts: Ts, close: f64| Bar {
+            ts,
+            open: Price::from_f64(close),
+            high: Price::from_f64(close),
+            low: Price::from_f64(close),
+            close: Price::from_f64(close),
+            volume: Qty::default(),
+        };
+        // New York's Monday to Wednesday, and Tokyo's Tuesday to Thursday: each Tokyo day goes
+        // with New York's the day before.
+        let spy: Vec<Bar> = (0..3)
+            .map(|day| bar(day * DAY + 14 * HOUR, 100.0 + day as f64))
+            .collect();
+        let nikkei: Vec<Bar> = (1..4)
+            .map(|day| bar(day * DAY, 10.0 * day as f64))
+            .collect();
+        assert_eq!(
+            aligned("SPY", &spy, "^N225", &nikkei, true),
+            [10.0, 20.0, 30.0]
+        );
+        // By the hour, the last at or before; none before the first.
+        let hours = aligned("SPY", &spy, "^N225", &nikkei, false);
+        assert!(hours[0].is_nan() && hours[1..] == [10.0, 20.0], "{hours:?}");
+
+        let theirs: Lines = vec![(vec![f64::NAN, 50.0, 25.0], Color::Cyan)];
+        let mut over: Lines = vec![(vec![100.0, 101.0, 102.0], Color::Yellow)];
+        let (bars, lines) = beside(Versus::Percent, &spy, &mut over, &theirs, (0.0, 1.0)).unwrap();
+        let closes = |bars: &[Bar]| {
+            bars.iter()
+                .map(|bar| bar.close.to_f64())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(closes(&bars), [0.0, 1.0, 2.0], "percent from the first");
+        let near = (over[0].0.iter().zip([0.0, 1.0, 2.0])).all(|(a, b)| (a - b).abs() < 1e-9);
+        assert!(near, "and what's over it: {over:?}");
+        assert!(
+            lines[0].0[0].is_nan() && lines[0].0[1..] == [0.0, -50.0],
+            "{lines:?}"
+        );
+        let mut none = Lines::new();
+        let (bars, _) = beside(Versus::Ratio, &spy, &mut none, &theirs, (0.0, 1.0)).unwrap();
+        assert_eq!(
+            closes(&bars),
+            [2.0, 2.02, 4.08],
+            "its first close before theirs"
+        );
+        let (bars, _) = beside(Versus::Spread, &spy, &mut none, &theirs, (0.0, 1.0)).unwrap();
+        assert_eq!(closes(&bars), [50.0, 51.0, 77.0]);
+        let (bars, lines) =
+            beside(Versus::Scales, &spy, &mut none, &theirs, (100.0, 102.0)).unwrap();
+        assert_eq!(
+            (closes(&bars), &lines[0].0[1..]),
+            (vec![100.0, 101.0, 102.0], &[102.0, 100.0][..])
+        );
+        let nothing: Lines = vec![(vec![f64::NAN; 3], Color::Cyan)];
+        assert!(beside(Versus::Percent, &spy, &mut none, &nothing, (0.0, 1.0)).is_none());
     }
 
     #[test]
