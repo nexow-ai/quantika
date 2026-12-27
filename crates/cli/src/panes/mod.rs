@@ -441,7 +441,7 @@ pub trait View: Any {
         kind(self.key()).map_or_else(String::new, |kind| kind.name.to_owned())
     }
 
-    /// Its keys' names, for the row under its title. None for no row.
+    /// Its keys' names, for its header, if it has any.
     fn actions(&self) -> &'static [Action] {
         &[]
     }
@@ -866,28 +866,28 @@ impl Pane {
         Some(self.view.actions().get(index).map(|action| action.1))
     }
 
-    /// Draws it in `area`, inside its border.
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
+    /// Draws what it shows in `area`, and its actions at the right of `head`, what its header has
+    /// left for them: nothing, unless it has the keys.
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame,
+        head: Rect,
+        area: Rect,
+        focused: bool,
+        shared: &mut Shared,
+    ) {
         self.actions = TabHits::default();
-        if area.is_empty() {
-            return;
-        }
         let actions = self.view.actions();
-        if actions.is_empty() {
-            return self.view.draw(frame, area, focused, shared);
+        if !head.is_empty() && !actions.is_empty() {
+            let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
+            let (line, mut hits) = action_row(&titles, head);
+            let aside = head.width.saturating_sub(line.width() as u16);
+            hits.0.iter_mut().for_each(|(_, rect)| rect.x += aside);
+            self.actions = hits;
+            frame.render_widget(line.right_aligned(), head);
         }
-        let row = Rect { height: 1, ..area };
-        let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
-        let (line, hits) = action_row(&titles, row);
-        self.actions = hits;
-        frame.render_widget(Paragraph::new(line), row);
-        let body = Rect {
-            y: area.y + 1,
-            height: area.height - 1,
-            ..area
-        };
-        if !body.is_empty() {
-            self.view.draw(frame, body, focused, shared);
+        if !area.is_empty() {
+            self.view.draw(frame, area, focused, shared);
         }
     }
 }

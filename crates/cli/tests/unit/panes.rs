@@ -7,6 +7,8 @@ use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout};
 
 use super::replay::{Tape, What};
 use super::*;
@@ -111,23 +113,26 @@ impl Rig {
         Pane::open(&mut self.shared, &saved).unwrap()
     }
 
-    /// The screen after drawing `pane` alone on one of `width` by `height`.
-    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+    /// The screen after drawing `pane`, which has the keys, alone on one of `width` by `height`:
+    /// its header is the first row.
+    fn screen(&mut self, pane: &mut Pane, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
-            .unwrap();
-        // Its colors too, as a selection or a line moves without a word changing.
-        format!("{:?}", terminal.backend().buffer())
+        let drawn = terminal.draw(|frame| {
+            let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]);
+            let [head, area] = rows.areas(frame.area());
+            pane.draw(frame, head, area, true, &mut self.shared);
+        });
+        drawn.unwrap().buffer.clone()
+    }
+
+    /// The same, as text: its colors too, as a selection or a line moves without a word changing.
+    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+        format!("{:?}", self.screen(pane, width, height))
     }
 
     /// The same, as its rows of text.
     fn rows(&mut self, pane: &mut Pane, width: u16, height: u16) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
+        let buffer = self.screen(pane, width, height);
         (0..height)
             .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
             .collect()

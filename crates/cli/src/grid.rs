@@ -595,7 +595,10 @@ impl Grid {
         self.columns = 1;
         let block = (Block::new().borders(Borders::LEFT)).border_style(Color::DarkGray);
         let inner = block.inner(area);
-        frame.render_widget(block, area);
+        match theme::glassy() {
+            true => theme::pane(area, false),
+            false => frame.render_widget(block, area),
+        }
         if inner.height < 2 {
             return;
         }
@@ -795,7 +798,7 @@ fn draw_card(frame: &mut Frame, area: Rect, card: &Card, icon: &mut Option<Shown
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if selected && area.width > 1 && area.height > 1 {
-        theme::panel(area);
+        theme::popup(area);
     }
     let inner = Rect {
         x: inner.x + 1,

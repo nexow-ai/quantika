@@ -657,7 +657,7 @@ pub(crate) fn popup_block(title: &str) -> Block<'static> {
 pub(crate) fn draw_frame(frame: &mut Frame, block: Block, area: Rect) {
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
-    theme::panel(area);
+    theme::popup(area);
 }
 
 /// The Project popover's shell, by the button at `anchor`, with the folder it is in, `cwd`, on a

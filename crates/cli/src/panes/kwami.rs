@@ -1075,7 +1075,7 @@ impl View for Kwami {
         }
         // The conversation on a card, over glass in the Quantika window, with where to write
         // at its foot.
-        theme::panel(chat);
+        theme::popup(chat);
         let edge = Style::new().fg(if focused { theme::accent() } else { MUTED });
         let card = Block::bordered()
             .border_type(BorderType::Rounded)

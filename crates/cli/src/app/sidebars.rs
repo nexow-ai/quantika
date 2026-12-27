@@ -66,6 +66,11 @@ impl Bar {
         self.hover.is_some()
     }
 
+    /// Whether it was last drawn with the projects' whole names.
+    pub(super) fn names(&self) -> bool {
+        self.area.width > THIN
+    }
+
     /// The columns it takes of a screen of `width`: none of a narrow one.
     pub(super) fn width(&self, width: u16) -> u16 {
         match self.wide {
@@ -130,7 +135,7 @@ impl App {
         if area.height <= BELOW || area.width == 0 {
             return;
         }
-        let wide = area.width > THIN;
+        let wide = self.bar.names();
         let width = usize::from(area.width);
         let hover = self.bar.hover;
         let style = |spot: Spot, color: Color| {

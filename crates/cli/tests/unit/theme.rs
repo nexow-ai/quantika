@@ -143,16 +143,15 @@ fn backgrounds_are_none_the_built_in_one_and_the_wallpapers_folder() {
 }
 
 #[test]
-fn the_window_hears_of_popups_once_they_change() {
-    // Outside the window there's no glass: only the first frame says so.
-    assert_eq!(panels(), Some(user_var("QUANTIKA_GLASS", "")));
-    assert_eq!(panels(), None);
-}
-
-#[test]
-fn the_window_hears_of_lines_over_pictures_once_they_change() {
-    assert_eq!(lines(), Some(user_var("QUANTIKA_LINES", "")));
-    assert_eq!(lines(), None);
+fn the_window_hears_of_what_it_draws_around_the_text_once_that_changes() {
+    // Outside the window that's nothing: only the first frame says so.
+    let nothing = ["GLASS", "PANES", "LINES"].map(|name| user_var(&format!("QUANTIKA_{name}"), ""));
+    assert_eq!(told(), nothing.concat());
+    assert_eq!(told(), "");
+    let boxes = [Rect::new(3, 4, 30, 10), Rect::new(1, 1, 5, 5)];
+    let [r, g, b] = pixel(accent());
+    let accent = format!("#{r:02X}{g:02X}{b:02X}");
+    assert_eq!(boxes_said(&boxes), format!("{accent} 3 4 30 10 1 1 5 5"));
     let crosshair = [
         (MUTED, [300, 40, 1, 200]),
         (Color::Rgb(1, 2, 3), [0, 90, 640, 1]),
