@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::num::compact;
 use quantika_core::time::{DAY, HOUR, civil_from_days, days_from_civil};
-use quantika_core::{Bar, Interval};
+use quantika_core::{Bar, Interval, Ts};
 use quantika_data::Watch;
 use quantika_data::library::{self, Category, Market};
 use quantika_data::yahoo::{self, format_price};
@@ -27,7 +27,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::bars::Key;
 use super::job::Wait;
-use super::{Action, Cmd, List, Shared, View, keep, kept, kept_line, muted, right};
+use super::{Action, Cmd, Flashes, List, Shared, View, keep, kept, kept_line, muted, right};
 use crate::app::Event;
 use crate::heat::{Grid, Placed, Scale, legend};
 use crate::theme::{self, MUTED};
@@ -51,6 +51,21 @@ const SPANS: [(&str, Option<i64>); 6] = [
     ("3m", Some(91)),
     ("YTD", None),
     ("1y", Some(365)),
+];
+/// What its keys do.
+pub(super) const ACTIONS: [Action; 12] = [
+    ("↵ Chart", KeyCode::Enter),
+    ("b Buy or sell", KeyCode::Char('b')),
+    ("v View", KeyCode::Char('v')),
+    ("] Category", KeyCode::Char(']')),
+    ("→ Region", KeyCode::Right),
+    ("/ Find", KeyCode::Char('/')),
+    ("a Watch", KeyCode::Char('a')),
+    ("f Fetch", KeyCode::Char('f')),
+    ("F Fetch all", KeyCode::Char('F')),
+    ("c Correlation", KeyCode::Char('c')),
+    ("s Signals", KeyCode::Char('s')),
+    ("g Charts", KeyCode::Char('g')),
 ];
 /// A sparkline's levels.
 const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -77,44 +92,50 @@ impl Show {
 
 /// What's known of a market now.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Seen {
-    price: f64,
-    decimals: usize,
+pub(super) struct Seen {
+    pub price: f64,
+    pub decimals: usize,
     /// Since the day before, in percent: for a country's figures, since a year before.
-    change: f64,
+    pub change: f64,
     /// What all its shares are worth, and what it trades in a day, in its currency.
-    cap: Option<f64>,
-    traded: Option<f64>,
+    pub cap: Option<f64>,
+    pub traded: Option<f64>,
     /// Its prices of late, the oldest first.
-    spark: Vec<f64>,
+    pub spark: Vec<f64>,
+    /// Whether it trades now, and its session, as [`yahoo::hours`] has it.
+    pub open: bool,
+    pub hours: Option<(Ts, Ts, Ts)>,
 }
 
 impl Seen {
     /// Takes what `new` knows, and keeps what only this one does.
-    fn update(&mut self, new: Seen) {
+    pub fn update(&mut self, new: Seen) {
         let old = std::mem::replace(self, new);
         if self.spark.is_empty() {
             self.spark = old.spark;
         }
         self.cap = self.cap.or(old.cap);
         self.traded = self.traded.or(old.traded);
+        self.hours = self.hours.or(old.hours);
     }
 }
 
 /// What was seen of a market, as it's kept.
-fn to_json(seen: &Seen) -> Value {
+pub(super) fn to_json(seen: &Seen) -> Value {
     json!([
         seen.price,
         seen.decimals,
         seen.change,
         seen.cap,
         seen.traded,
-        seen.spark
+        seen.spark,
+        seen.open,
+        seen.hours
     ])
 }
 
 /// What [`to_json`] kept, if it reads.
-fn from_json(kept: &Value) -> Option<Seen> {
+pub(super) fn from_json(kept: &Value) -> Option<Seen> {
     let spark = kept[5].as_array()?.iter().map(Value::as_f64);
     Some(Seen {
         price: kept[0].as_f64()?,
@@ -123,6 +144,8 @@ fn from_json(kept: &Value) -> Option<Seen> {
         cap: kept[3].as_f64(),
         traded: kept[4].as_f64(),
         spark: spark.collect::<Option<_>>()?,
+        open: kept[6].as_bool().unwrap_or(true),
+        hours: serde_json::from_value(kept[7].clone()).unwrap_or_default(),
     })
 }
 
@@ -138,6 +161,7 @@ pub struct Markets {
     /// The map's tile selected, by rank.
     tile: usize,
     seen: HashMap<&'static str, Seen>,
+    flashes: Flashes,
     /// The tab it last looked for what was kept of, and when what's shown was kept, until more
     /// comes.
     looked: Option<(Category, &'static str)>,
@@ -174,6 +198,7 @@ impl Markets {
             list: List::default(),
             tile: 0,
             seen: HashMap::new(),
+            flashes: Flashes::default(),
             looked: None,
             kept: None,
             asked: HashMap::new(),
@@ -222,7 +247,6 @@ impl Markets {
         }
     }
 
-    /// What it lists: the category's in the region, or what the search finds.
     /// What it lists: the category's in the region, or what the search finds in the library, or
     /// else on Yahoo.
     fn markets(&self) -> Vec<&'static Market> {
@@ -300,6 +324,11 @@ impl Markets {
         tiled
     }
 
+    /// Whether it's searched, which Esc leaves first.
+    pub fn searches(&self) -> bool {
+        self.typing || !self.find.is_empty()
+    }
+
     /// The market selected.
     fn selected(&self) -> Option<&'static Market> {
         let markets = self.markets();
@@ -330,12 +359,7 @@ impl Markets {
                 Cmd::Chart(self.find.trim().to_uppercase(), None, go)
             }
             (KeyCode::Char('b'), Some(_)) => Cmd::Order,
-            (KeyCode::Char('a'), Some(m)) if m.symbol.contains(':') => Cmd::Say(format!(
-                "The watchlist takes Yahoo's symbols: {} is {}'s",
-                m.label,
-                m.symbol.split(':').next().unwrap_or_default()
-            )),
-            (KeyCode::Char('a'), Some(m)) => Cmd::Watch(watch(m)),
+            (KeyCode::Char('a'), Some(m)) => add(m),
             (KeyCode::Char('f'), Some(m)) => Cmd::Fetch(m.symbol.to_owned(), Interval::D1),
             (KeyCode::Char('F'), _) if whole && self.fetching.is_running() => {
                 self.fetching.stop();
@@ -417,21 +441,7 @@ impl View for Markets {
     }
 
     fn actions(&self) -> &'static [Action] {
-        use KeyCode::{Char, Enter, Right};
-        &[
-            ("↵ Chart", Enter),
-            ("b Buy or sell", Char('b')),
-            ("v View", Char('v')),
-            ("] Category", Char(']')),
-            ("→ Region", Right),
-            ("/ Find", Char('/')),
-            ("a Watch", Char('a')),
-            ("f Fetch", Char('f')),
-            ("F Fetch all", Char('F')),
-            ("c Correlation", Char('c')),
-            ("s Signals", Char('s')),
-            ("g Charts", Char('g')),
-        ]
+        &ACTIONS
     }
 
     fn hints(&self, _: &Shared) -> Option<&'static str> {
@@ -544,7 +554,7 @@ impl View for Markets {
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
         let came = self.take();
-        let mut changed = came;
+        let mut changed = came | self.flashes.end();
         // What a tab of the library had is kept, to open on.
         let tab = (self.find.trim().is_empty()).then_some((self.category, self.region));
         let name =
@@ -707,7 +717,14 @@ impl Markets {
                     true => format!("{} {}", flag(m), m.label),
                     false => m.label.to_owned(),
                 };
-                let price = seen.map_or("·".to_owned(), |s| format_price(s.price, s.decimals));
+                let price = seen.map_or(Span::raw("·"), |s| {
+                    // What was kept from before isn't a move of now.
+                    let style = match self.kept {
+                        Some(_) => Style::new(),
+                        None => self.flashes.style(m.symbol, s.price),
+                    };
+                    Span::styled(format_price(s.price, s.decimals), style)
+                });
                 let change = seen.map_or(Line::raw(""), |s| {
                     Line::styled(change_text(s.change, in_points(m)), tint(s.change))
                 });
@@ -920,7 +937,7 @@ fn key(market: &Market) -> Key {
 }
 
 /// The flag of a market's country, or as much room for one where it has none.
-fn flag(market: &Market) -> String {
+pub(super) fn flag(market: &Market) -> String {
     let icon = library::region(market.region).0;
     match icon.width() {
         2 => icon,
@@ -929,13 +946,13 @@ fn flag(market: &Market) -> String {
 }
 
 /// The color of a change: none for one that shows as 0.00%.
-fn tint(change: f64) -> Style {
+pub(super) fn tint(change: f64) -> Style {
     let change = if change.abs() < 0.005 { 0.0 } else { change };
     Style::new().fg(ui::direction_color(change))
 }
 
 /// The change with an arrow, as a minus is easy to miss in thin fonts: `▲0.15%`, or in points.
-fn change_text(change: f64, points: bool) -> String {
+pub(super) fn change_text(change: f64, points: bool) -> String {
     let unit = if points { "" } else { "%" };
     match change {
         c if c >= 0.005 => format!("▲{c:.2}{unit}"),
@@ -946,12 +963,12 @@ fn change_text(change: f64, points: bool) -> String {
 
 /// Whether `symbol` is a yield's or a country's figure, mostly percents themselves, which move
 /// by points: inflation from 3.0 to 3.7 is up 0.7, not 23%.
-fn in_points(market: &Market) -> bool {
+pub(super) fn in_points(market: &Market) -> bool {
     market.sector == "yield" || market.symbol.starts_with("econ:")
 }
 
 /// `prices` in `width` blocks from the least to the most, the newest at the right.
-fn sparkline(prices: &[f64], width: usize) -> String {
+pub(super) fn sparkline(prices: &[f64], width: usize) -> String {
     let prices: Vec<f64> = prices.iter().copied().filter(|p| p.is_finite()).collect();
     if prices.len() < 2 {
         return String::new();
@@ -1073,8 +1090,12 @@ fn tiles(weights: &[f64], area: Rect) -> Vec<Rect> {
 
 /// Sends the prices of `markets` now, a source's at a time as each answers, the slowest last, until
 /// `send` fails: Yahoo's 20 a request, and each venue's in one. With `sizes`, Yahoo's quotes
-/// instead, for what each is worth, without their sparklines.
-fn ask(markets: &[&'static Market], sizes: bool, send: &dyn Fn(Vec<(&'static str, Seen)>) -> bool) {
+/// instead, all in one, for what each is worth, without their sparklines and their hours.
+pub(super) fn ask(
+    markets: &[&'static Market],
+    sizes: bool,
+    send: &dyn Fn(Vec<(&'static str, Seen)>) -> bool,
+) {
     let ours = |symbol: &str| {
         markets
             .iter()
@@ -1111,6 +1132,8 @@ fn ask(markets: &[&'static Market], sizes: bool, send: &dyn Fn(Vec<(&'static str
                 cap: quote.market_cap,
                 traded,
                 spark: Vec::new(),
+                open: quote.open,
+                hours: None,
             };
             found.push((symbol, seen));
         }
@@ -1128,6 +1151,8 @@ fn ask(markets: &[&'static Market], sizes: bool, send: &dyn Fn(Vec<(&'static str
                 cap: None,
                 traded: None,
                 spark: quote.chart.iter().map(|point| point.1).collect(),
+                open: quote.open,
+                hours: quote.hours,
             };
             found.push((symbol, seen));
         }
@@ -1151,13 +1176,25 @@ fn ask(markets: &[&'static Market], sizes: bool, send: &dyn Fn(Vec<(&'static str
                 change: ticker.change,
                 cap: None,
                 traded: Some(ticker.turnover).filter(|t| *t > 0.0),
-                spark: Vec::new(),
+                open: true,
+                ..Seen::default()
             };
             found.push((symbol, seen));
         }
         if !send(std::mem::take(&mut found)) {
             return;
         }
+    }
+}
+
+/// `a`: puts `market` on the watchlist.
+pub(super) fn add(market: &Market) -> Cmd {
+    match market.symbol.split_once(':') {
+        Some((venue, _)) => Cmd::Say(format!(
+            "The watchlist takes Yahoo's symbols: {} is {venue}'s",
+            market.label
+        )),
+        None => Cmd::Watch(watch(market)),
     }
 }
 

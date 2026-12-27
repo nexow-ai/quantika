@@ -113,14 +113,16 @@ fn an_arrow_moves_the_border_on_its_side_or_else_the_one_opposite() {
 }
 
 #[test]
-fn a_border_drags_from_either_of_its_two_lines() {
+fn a_border_drags_from_the_gap_beside_it_or_the_header_under_it() {
     let mut tree = three();
     for column in [79, 80] {
         assert_eq!(tree.border_at(SCREEN, column, 3), Some(vec![]));
     }
-    assert_eq!(tree.border_at(SCREEN, 100, 19), Some(vec![true]));
     assert_eq!(tree.border_at(SCREEN, 100, 20), Some(vec![true]));
-    assert_eq!(tree.border_at(SCREEN, 100, 10), None);
+    for row in [10, 19] {
+        let over = "what the pane over it shows";
+        assert_eq!(tree.border_at(SCREEN, 100, row), None, "{over}");
+    }
     assert_eq!(
         tree.border_at(SCREEN, 40, 20),
         None,

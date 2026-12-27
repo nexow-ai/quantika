@@ -283,6 +283,7 @@ pub const COMMANDS: &[Command] = &[
 
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
+    open("Open the world board: every kind of market at once", "world"),
     open("Open the markets: every one, by kind and country", "markets"),
     open("Open a surface: volatility or yields in 3D", "surface"),
     open("Open an options chain, with its greeks and smile", "options"),

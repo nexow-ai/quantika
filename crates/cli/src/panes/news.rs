@@ -13,7 +13,7 @@ use quantika_data::library;
 use quantika_data::news::{self, About, Story};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ use super::{Action, Cmd, Shared, View, hint, keep, kept, kept_line};
 use crate::app::Event;
 use crate::term;
 use crate::theme::{self, MUTED};
-use crate::ui::{TabHits, tab_line};
+use crate::ui::{self, TabHits, tab_line};
 
 /// What it has a tab for: the world's business, countries', and the coins'.
 const TOPICS: [&str; 13] = [
@@ -323,7 +323,7 @@ impl View for News {
         saved["topic"].as_str().unwrap_or(TOPICS[0]) == self.topic
     }
 
-    fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, shared: &mut Shared) {
+    fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
         (self.tabs, self.list) = (TabHits::default(), Rect::default());
         if area.height < 3 {
             return;
@@ -380,27 +380,24 @@ impl View for News {
             .min(self.row)
             .max((self.row + 1).saturating_sub(visible));
         let today = now();
-        let lines: Vec<Line> = (stories.iter().enumerate().skip(self.top).take(visible))
-            .map(|(index, story)| {
+        let lines: Vec<Line> = (stories.iter().skip(self.top).take(visible))
+            .map(|story| {
                 let fresh = self.new.contains(&story.link);
                 let mark = Span::styled(
                     if fresh { "• " } else { "  " },
                     Style::new().fg(theme::accent()),
                 );
                 let when = ago(((today - story.at).max(0) / SECOND) as f64);
-                let mut title = Style::new();
-                if index == self.row {
-                    title = title.add_modifier(Modifier::REVERSED);
-                }
                 Line::from(vec![
                     mark,
                     Span::styled(format!("{when:>7}  "), muted),
-                    Span::styled(story.title.clone(), title),
+                    Span::raw(story.title.clone()),
                     Span::styled(format!("  {}", story.source), muted),
                 ])
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+        ui::select(frame.buffer_mut(), body, self.row - self.top, focused);
         self.list = body;
     }
 }

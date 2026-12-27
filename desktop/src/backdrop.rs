@@ -1,5 +1,5 @@
 //! What the window draws behind the cells: its theme's gradient and glows, a wallpaper under them,
-//! and glass behind quantika-cli's popups.
+//! flat panels behind quantika-cli's panes, and glass behind its popups.
 
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -8,7 +8,7 @@ use image::RgbImage;
 use winit::event_loop::EventLoopProxy;
 
 use crate::Event;
-use crate::tab::{Glass, Look};
+use crate::tab::{Boxes, Look};
 
 /// The wallpaper of our own, by the name quantika-cli's `theme::BUILT_IN` gives it.
 const BUILT_IN: &str = "Quantika Glow Dark";
@@ -268,6 +268,77 @@ pub fn base(
     pixels
 }
 
+/// How much of what's behind a pane its panel covers in a see-through window, and in a solid one,
+/// and how much of a wallpaper is dimmed around them, for none of it to shine in the gaps.
+const COVER: [f32; 2] = [0.78, 0.97];
+const DIM: f32 = 0.5;
+/// How far a panel's color is from the theme's background to its text, and its header's.
+const BODY: f32 = 0.03;
+const HEADER: f32 = 0.11;
+
+/// Draws a flat panel over `pixels` (`base`'s, `width` wide) behind each of `panes`, a thin gap
+/// between them: in `look`'s background, which covers more the higher the window's `opacity`, its
+/// first row a lighter band, with a line in the accent over the first one, which has the keys.
+/// Around them a `wallpaper` is dimmed. The cells are at `grid`: the first one's top left, and a
+/// cell's size.
+pub fn panes(
+    pixels: &mut [[u8; 4]],
+    width: usize,
+    panes: &Boxes,
+    look: &Look,
+    opacity: f32,
+    (grid, cell): ((u32, u32), (u32, u32)),
+    wallpaper: bool,
+) {
+    let height = pixels.len() / width.max(1);
+    let (background, text) = (float(look.background), float(look.foreground));
+    let solid = |[r, g, b]: Color| [r, g, b, 255.0];
+    if wallpaper && !panes.all.is_empty() {
+        let dark = solid(background.map(|channel| channel / 2.0));
+        by_rows(pixels, width, |_, row| {
+            for pixel in row {
+                *pixel = byte(lerp(float(*pixel), dark, DIM));
+            }
+        });
+    }
+    let [body, header] = [BODY, HEADER].map(|part| solid(lerp(background, text, part)));
+    let accent = solid(float(panes.accent));
+    let cover = COVER[0] + (COVER[1] - COVER[0]) * opacity;
+    // Half the gap, and the line: they grow with the text.
+    let gap = cell.0.div_ceil(5) as usize;
+    let radius = 2.0 * gap as f32;
+    for (at, &[column, row, across, down]) in panes.all.iter().enumerate() {
+        let span = |from: u32, cell: u32, start: u16, cells: u16, most: usize| {
+            let start = from as usize + cell as usize * usize::from(start);
+            let end = (start + cell as usize * usize::from(cells)).min(most);
+            start + gap..end.saturating_sub(gap)
+        };
+        let xs = span(grid.0, cell.0, column, across, width);
+        let ys = span(grid.1, cell.1, row, down, height);
+        if xs.len() < 2 * cell.0 as usize || ys.is_empty() {
+            continue;
+        }
+        let tall = ys.len();
+        by_rows(
+            &mut pixels[ys.start * width..ys.end * width],
+            width,
+            |y, row| {
+                let (color, cover) = match y {
+                    _ if at == 0 && y < gap => (accent, 1.0),
+                    _ if y + gap < cell.1 as usize => (header, cover),
+                    _ => (body, cover),
+                };
+                // Its corners are round.
+                let up = (radius - y.min(tall - 1 - y) as f32 - 0.5).max(0.0);
+                let cut = (radius - (radius * radius - up * up).sqrt()).round() as usize;
+                for pixel in &mut row[xs.start + cut..xs.end - cut] {
+                    *pixel = byte(lerp(float(*pixel), color, cover));
+                }
+            },
+        );
+    }
+}
+
 /// Draws glass over `pixels` (`base`'s, `width` wide) behind each of `glass`'s popups: what's
 /// behind it, blurred when `blur`, darkened to read on and frosted with `look`'s text color, with
 /// a sheen at the top, and its edge glowing in `glass`'s accent. The cells are at `grid`: the first
@@ -275,7 +346,7 @@ pub fn base(
 pub fn glass(
     pixels: &mut [[u8; 4]],
     width: usize,
-    glass: &Glass,
+    glass: &Boxes,
     look: &Look,
     (grid, cell): ((u32, u32), (u32, u32)),
     blur: bool,
@@ -283,8 +354,8 @@ pub fn glass(
     let height = pixels.len() / width.max(1);
     let (cw, ch) = (cell.0 as f32, cell.1 as f32);
     let (background, text) = (float(look.background), float(look.foreground));
-    let glow = float(glass.glow);
-    for &[column, row, across, down] in &glass.panels {
+    let glow = float(glass.accent);
+    for &[column, row, across, down] in &glass.all {
         if across < 2 || down < 2 {
             continue;
         }
@@ -528,9 +599,9 @@ mod tests {
         let look = look();
         let pixels = base((width, height), &look, 1.0, None);
         let mut frosted = pixels.clone();
-        let glass = Glass {
-            glow: [0, 255, 255],
-            panels: vec![[5, 2, 10, 5]],
+        let glass = Boxes {
+            accent: [0, 255, 255],
+            all: vec![[5, 2, 10, 5]],
         };
         super::glass(&mut frosted, width, &glass, &look, ((0, 0), cell), true);
         let at = |x: usize, y: usize| y * width + x;
@@ -543,6 +614,44 @@ mod tests {
         );
         assert_eq!(frosted[away], pixels[away], "nothing far from it");
         assert_eq!(frosted[inside][3], 255);
+    }
+
+    #[test]
+    fn panes_are_flat_panels_with_a_header_a_gap_and_a_line_on_the_one_with_the_keys() {
+        let (cell, width) = ((10, 20), 200);
+        let white = vec![[255; 3]; width * 200];
+        let look = look();
+        let pixels = base((width, 200), &look, 0.4, Some(&white));
+        let panes = Boxes {
+            accent: [0, 255, 255],
+            all: vec![[10, 0, 10, 10], [0, 0, 10, 10]],
+        };
+        let mut drawn = pixels.clone();
+        super::panes(&mut drawn, width, &panes, &look, 0.4, ((0, 0), cell), true);
+        let at = |x: usize, y: usize| drawn[y * width + x];
+        let light = |[r, g, b, _]: [u8; 4]| u32::from(r) + u32::from(g) + u32::from(b);
+        let (body, header, behind) = (at(50, 100), at(50, 10), pixels[100 * width + 50]);
+        assert!(light(body) < light(header), "{body:?} {header:?}");
+        assert!(light(header) < light(behind) / 2, "it covers the wallpaper");
+        assert_eq!(at(120, 100), body, "each pane alike");
+        // The gap, and the round corner beside it.
+        for x in [99, 100, 102] {
+            assert!(light(at(x, 2)) > light(header), "it shows at {x}");
+            assert!(light(at(x, 2)) < light(behind), "but dimmed");
+        }
+        assert_eq!(at(150, 2), [0, 255, 255, 255], "the first has the keys");
+        assert_eq!(at(50, 2), header);
+        // One pushed off the window's edge, while it's resized, draws what fits.
+        let off = Boxes {
+            all: vec![[15, 5, 40, 40], [90, 90, 5, 5]],
+            ..panes
+        };
+        super::panes(&mut drawn, width, &off, &look, 0.4, ((0, 0), cell), true);
+        // With no wallpaper it's as see-through as before around them.
+        let mut clear = base((width, 200), &look, 0.4, None);
+        let before = clear.clone();
+        super::panes(&mut clear, width, &panes, &look, 0.4, ((0, 0), cell), false);
+        assert_eq!(clear[2 * width + 100], before[2 * width + 100]);
     }
 
     #[test]

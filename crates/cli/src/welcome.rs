@@ -117,9 +117,7 @@ pub fn run(terminal: &mut DefaultTerminal, config: &Path) -> io::Result<Option<P
     let mut welcome = Welcome::new(home(), config.to_owned(), folder);
     loop {
         terminal.draw(|frame| welcome.draw(frame))?;
-        if let Some(glass) = theme::panels() {
-            execute!(io::stdout(), Print(glass))?;
-        }
+        execute!(io::stdout(), Print(theme::told()))?;
         // Drawn again each second for the clock.
         if !event::poll(Duration::from_secs(1))? {
             continue;
@@ -527,10 +525,10 @@ impl Welcome {
             Row::Folder(path, _) => return Break(Some(path.clone())),
             Row::New(path) => {
                 let started = start_project(path).and_then(|()| {
-                    // Not one empty pane: the markets, a chart and the news.
+                    // Not one empty pane: Home, and the desks to trade.
                     let root = path.canonicalize()?;
-                    let dashboard = examples::session_of(&root, examples::dashboard());
-                    session::save(&self.config, &root, &dashboard)
+                    let screens = examples::new_session(&root);
+                    session::save(&self.config, &root, &screens)
                 });
                 (path.clone(), started)
             }
@@ -586,7 +584,7 @@ impl Welcome {
             .padding(Padding::horizontal(2));
         let area = block.inner(card);
         frame.render_widget(block, card);
-        theme::panel(card);
+        theme::popup(card);
         let [title, field, list, footer] = Layout::vertical([
             Constraint::Length(heading),
             Constraint::Length(2),
@@ -627,7 +625,7 @@ impl Welcome {
         };
         let lines = vec![
             Line::default(),
-            reading("SYS", "● ONLINE".to_owned(), Style::new().fg(theme::RISE)),
+            reading("SYS", "● ONLINE".to_owned(), accent),
             reading(
                 "LINK",
                 format!("{} recent · {} projects", count("recent"), count("project")),
@@ -744,7 +742,7 @@ impl Welcome {
         let color = match right {
             "recent" => theme::accent(),
             "git" => theme::BRANCH,
-            "new" => theme::RISE,
+            "new" => Color::Gray,
             "example" => theme::NOTE,
             _ => theme::MUTED,
         };

@@ -32,7 +32,7 @@ use crate::accounts::Held;
 use crate::app::Event;
 use crate::chart::{Fill, Series};
 use crate::oanda;
-use crate::theme::{FALL, MUTED, NOTE, RISE};
+use crate::theme::{self, FALL, MUTED, NOTE, RISE};
 use crate::ui::{Column, TabHits, pack, tab_line};
 
 const TABS: [&str; 6] = [
@@ -794,7 +794,7 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
         let style = Style::new().fg(match part {
             _ if part >= 1.0 => FALL,
             _ if part >= 0.75 => NOTE,
-            _ => RISE,
+            _ => theme::accent(),
         });
         let full = ((part * BAR as f64).ceil() as usize).min(BAR);
         margin.push(Line::from(vec![
@@ -871,7 +871,7 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
 /// The dot of a market that trades now, or doesn't.
 pub fn dot(open: bool) -> Span<'static> {
     match open {
-        true => Span::styled("● ", Style::new().fg(RISE)),
+        true => Span::raw("● "),
         false => Span::styled("○ ", Style::new().fg(MUTED)),
     }
 }

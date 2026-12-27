@@ -7,6 +7,9 @@ use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout};
+use ratatui::style::Color;
 
 use super::replay::{Tape, What};
 use super::*;
@@ -70,6 +73,7 @@ impl Rig {
                 decimals: 2,
                 change: 1.0,
                 open: true,
+                hours: None,
                 chart: Vec::new(),
             })
             .to_vec();
@@ -111,23 +115,26 @@ impl Rig {
         Pane::open(&mut self.shared, &saved).unwrap()
     }
 
-    /// The screen after drawing `pane` alone on one of `width` by `height`.
-    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+    /// The screen after drawing `pane`, which has the keys, alone on one of `width` by `height`:
+    /// its header is the first row.
+    fn screen(&mut self, pane: &mut Pane, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
-            .unwrap();
-        // Its colors too, as a selection or a line moves without a word changing.
-        format!("{:?}", terminal.backend().buffer())
+        let drawn = terminal.draw(|frame| {
+            let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]);
+            let [head, area] = rows.areas(frame.area());
+            pane.draw(frame, head, area, true, &mut self.shared);
+        });
+        drawn.unwrap().buffer.clone()
+    }
+
+    /// The same, as text: its colors too, as a selection or a line moves without a word changing.
+    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+        format!("{:?}", self.screen(pane, width, height))
     }
 
     /// The same, as its rows of text.
     fn rows(&mut self, pane: &mut Pane, width: u16, height: u16) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
+        let buffer = self.screen(pane, width, height);
         (0..height)
             .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
             .collect()
@@ -412,6 +419,37 @@ fn every_action_a_pane_names_does_something() {
             }
         }
     }
+}
+
+#[test]
+fn a_price_that_changes_flashes_which_way_it_went_and_then_stops() {
+    let mut rig = Rig::new("flash");
+    let mut pane = rig.open(json!({"pane": "watchlist"}));
+    // What's under the first digit of BTC's price, whose row isn't the selected one.
+    let ground = |rig: &mut Rig, pane: &mut Pane, price: f64| {
+        let quote = (rig.shared.quotes.iter_mut()).find(|quote| quote.symbol == "BTC-USD");
+        quote.unwrap().price = price;
+        let screen = rig.screen(pane, 60, 20);
+        let text = format!("{price:.2}");
+        let (x, y) = (0..20)
+            .flat_map(|y| (0..60).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                (text.chars().zip(x..60)).all(|(c, x)| screen[(x, y)].symbol() == c.to_string())
+            })
+            .unwrap_or_else(|| panic!("no {text} in {screen:?}"));
+        screen[(x, y)].bg
+    };
+    let still = ground(&mut rig, &mut pane, 200.0);
+    assert_eq!(still, Color::Reset, "the first price is no move");
+    let up = ground(&mut rig, &mut pane, 201.0);
+    assert_ne!(up, still);
+    assert_eq!(ground(&mut rig, &mut pane, 201.0), up, "for a moment");
+    let down = ground(&mut rig, &mut pane, 199.0);
+    assert!(down != up && down != still);
+    thread::sleep(Flashes::LAST);
+    assert!(pane.view.tend(&mut rig.shared), "it's drawn again");
+    assert_eq!(ground(&mut rig, &mut pane, 199.0), still);
+    assert!(!pane.view.tend(&mut rig.shared));
 }
 
 #[test]
@@ -3826,4 +3864,103 @@ fn a_grid_charts_a_basket_s_index_then_its_members() {
         shown.contains("Nothing to chart: no basket nothing"),
         "{shown}"
     );
+}
+
+#[test]
+fn the_world_board_shows_every_kind_of_market_and_trades_charts_and_lists_them() {
+    let mut rig = Rig::new("world");
+    rig.shared.offline = true;
+    let seen = |price: f64, change: f64, open| {
+        json!([
+            price,
+            2,
+            change,
+            null,
+            null,
+            [price * 0.99, price],
+            open,
+            null
+        ])
+    };
+    let kept = json!({"^GSPC": seen(6912.4, 0.41, true), "^N225": seen(50123.0, -0.61, false),
+        "ETH-USD": seen(2987.65, -1.72, true)});
+    keep(&rig.shared, "world", kept);
+    let mut pane = rig.open(json!({"pane": "world"}));
+    assert!(pane.view.tend(&mut rig.shared));
+    let buffer = rig.screen(&mut pane, 160, 40);
+    let rows: Vec<String> = (0..40)
+        .map(|y| (0..160).map(|x| buffer[(x, y)].symbol()).collect())
+        .collect();
+    let shown = rows.join("\n");
+    let title = pane.view.title(&rig.shared);
+    assert!(title.starts_with("World board · Kept from"), "{title}");
+    for says in [
+        "Tokyo",
+        "New York",
+        "Americas ›",
+        "Agriculture ›",
+        "SP500",
+        "6,912.40",
+        "▲0.41%",
+        "50,123.00",
+        "2,987.65",
+        "▼1.72%",
+    ] {
+        assert!(shown.contains(says), "{says}:\n{shown}");
+    }
+    // The shut market's price is dimmed, the open one's isn't.
+    let cell = |text: &str| {
+        let y = rows.iter().position(|row| row.contains(text)).unwrap();
+        let cells: Vec<&str> = (0..160).map(|x| buffer[(x, y as u16)].symbol()).collect();
+        let x = (0..cells.len()).find(|&x| cells[x..].concat().starts_with(text));
+        (x.unwrap() as u16, y as u16)
+    };
+    let fg = |text: &str| buffer[cell(text)].fg;
+    assert_eq!(fg("50,123.00"), crate::theme::MUTED);
+    assert_ne!(fg("6,912.40"), crate::theme::MUTED);
+
+    // The arrows go from market to market and block to block; a title has none.
+    let market = |rig: &Rig, pane: &Pane| pane.view.market(&rig.shared);
+    assert_eq!(market(&rig, &pane).as_deref(), Some("^GSPC"));
+    rig.press(&mut pane, KeyCode::Down);
+    rig.press(&mut pane, KeyCode::Right);
+    assert_eq!(market(&rig, &pane).as_deref(), Some("^GDAXI"));
+    let cmd = rig.press(&mut pane, KeyCode::Char('c'));
+    assert!(matches!(cmd, Cmd::Chart(symbol, None, true) if symbol == "^GDAXI"));
+    assert!(matches!(rig.press(&mut pane, KeyCode::Enter), Cmd::Order));
+    rig.press(&mut pane, KeyCode::Up);
+    rig.press(&mut pane, KeyCode::Up);
+    assert_eq!(market(&rig, &pane), None);
+
+    // A title opens its kind's list in the board's place, and Esc goes back.
+    rig.press(&mut pane, KeyCode::Enter);
+    let listed = rig.rows(&mut pane, 160, 40).join("\n");
+    assert!(
+        listed.contains("Indices") && !listed.contains("Agriculture ›"),
+        "{listed}"
+    );
+    rig.press(&mut pane, KeyCode::Esc);
+    assert!(
+        rig.rows(&mut pane, 160, 40)
+            .join("\n")
+            .contains("Agriculture ›")
+    );
+
+    // A click selects a market, and a second one trades it.
+    let (x, y) = cell("ETH ");
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x,
+        row: y,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    assert!(matches!(
+        pane.view.on_mouse(click, &mut rig.shared),
+        Cmd::None
+    ));
+    assert_eq!(market(&rig, &pane).as_deref(), Some("ETH-USD"));
+    assert!(matches!(
+        pane.view.on_mouse(click, &mut rig.shared),
+        Cmd::Order
+    ));
 }

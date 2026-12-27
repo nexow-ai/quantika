@@ -1,0 +1,65 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problem? [Report it privately](https://github.com/nexow-ai/quantika/security/advisories/new) instead.
+        Remove API keys, account numbers and balances from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact command, or the keys pressed in the app.
+      placeholder: |
+        1. quantika-cli backtest ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Terminal app
+        - Backtest or tick replay
+        - Data or market library
+        - Live, paper or virtual account trading
+        - Agents, widgets or Kwami
+        - Install or update
+        - Website or docs
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `quantika-cli --version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution, CPU, and X11 or Wayland if it's about the app's window.
+    validations:
+      required: true
+  - type: input
+    id: venue
+    attributes:
+      label: Venue
+      description: If one is involved, and whether it was testnet, paper or mainnet.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or logs
+      render: text

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::Value;
 
@@ -133,6 +133,14 @@ fn find(name: &str) -> Option<&'static Theme> {
 }
 
 impl Theme {
+    /// Its background `part` of the way to `color`, or to its text for `None`, for text to be on.
+    fn ground(&self, color: Option<Color>, part: f32) -> Color {
+        let from = bytes(self.background).map(f32::from);
+        let to = color.map_or_else(|| bytes(self.foreground), pixel);
+        let [r, g, b] = [0, 1, 2].map(|i| (from[i] + (f32::from(to[i]) - from[i]) * part) as u8);
+        Color::Rgb(r, g, b)
+    }
+
     /// Its gradient from the top, if it has one.
     fn colors(&self) -> Option<[&'static str; 3]> {
         let (top, bottom) = self.gradient?;
@@ -150,10 +158,11 @@ impl Theme {
     }
 }
 
-/// The sixteen ANSI colors all the themes share.
+/// The sixteen ANSI colors all the themes share. The cyan is the brand's, far from the green a
+/// price that goes up is in.
 const PALETTE: [&str; 16] = [
-    "#1B1D27", "#FF2E63", "#08F7BE", "#F9ED69", "#05D9E8", "#F70A8D", "#01FFC3", "#E0E5EC",
-    "#31354A", "#FF4A7A", "#2EFC8F", "#FCE588", "#4BEAFA", "#FA4DB1", "#4AFADD", "#FFFFFF",
+    "#1B1D27", "#F23F55", "#0ECB81", "#F5C451", "#4C9BFF", "#F70A8D", "#38D6EA", "#E0E5EC",
+    "#31354A", "#FF5B6E", "#3FE0A0", "#FAD988", "#7FB8FF", "#FA4DB1", "#7DEBF7", "#FFFFFF",
 ];
 
 /// The choice that gives the terminal back its own colors.
@@ -180,7 +189,8 @@ pub const ACCENTS: [(&str, Color); 6] = [
 // dark gray doesn't: it is barely lighter than most backgrounds.
 /// Text that matters less, like labels. A mid gray, so it reads on a light terminal too.
 pub const MUTED: Color = Color::Rgb(0x8A, 0x90, 0xA2);
-/// A price that went up, or down.
+/// A price that went up, or down, and so what buys and what sells. The first is for nothing else,
+/// and the second only for what failed too.
 pub const RISE: Color = Color::Green;
 pub const FALL: Color = Color::LightRed;
 /// The branch.
@@ -209,8 +219,48 @@ pub fn pixel(color: Color) -> [u8; 3] {
         Color::White => 15,
         _ => 7,
     };
-    let byte = |at: usize| u8::from_str_radix(&PALETTE[index][at..at + 2], 16).unwrap_or(0);
+    bytes(PALETTE[index])
+}
+
+/// `#AEE2FF` as its red, green and blue.
+fn bytes(hex: &str) -> [u8; 3] {
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0);
     [byte(1), byte(3), byte(5)]
+}
+
+/// The theme the terminal wears, by its place in [`THEMES`]: past them for its own colors.
+static WORN: AtomicUsize = AtomicUsize::new(0);
+
+/// How far what a selected row is on is from the theme's background: to its text in a pane, and to
+/// the accent in a popup, whose glass is lighter.
+const SELECTED: f32 = 0.12;
+const PICKED: f32 = 0.25;
+
+fn worn() -> Option<&'static Theme> {
+    THEMES.get(WORN.load(Ordering::Relaxed))
+}
+
+/// How a pane's selected row shows: every color of ours reads on it. In the terminal's own colors,
+/// which can't be asked, it's inverted.
+pub fn selected() -> Style {
+    marked(None, SELECTED)
+}
+
+/// How a popup's does.
+pub fn picked() -> Style {
+    marked(Some(accent()), PICKED)
+}
+
+fn marked(color: Option<Color>, part: f32) -> Style {
+    match worn() {
+        Some(theme) => Style::new().bg(theme.ground(color, part)),
+        None => Style::new().add_modifier(Modifier::REVERSED),
+    }
+}
+
+/// The worn theme's [`Theme::ground`]: dark gray in the terminal's own colors.
+pub fn ground(color: Option<Color>, part: f32) -> Color {
+    worn().map_or(Color::DarkGray, |theme| theme.ground(color, part))
 }
 
 static ACCENT: AtomicUsize = AtomicUsize::new(0);
@@ -235,13 +285,15 @@ fn rgb(hex: &str) -> String {
     format!("rgb:{}/{}/{}", &hex[0..2], &hex[2..4], &hex[4..6])
 }
 
-/// What to write to the terminal for theme `name`, or `None` if there's no such theme. The
-/// Quantika window is told its gradient too, from the top, or none, its glows and its frost.
+/// What to write to the terminal for it to wear theme `name`, or `None` if there's no such theme.
+/// The Quantika window is told its gradient too, from the top, or none, its glows and its frost.
 pub fn sequence(name: &str) -> Option<String> {
-    let theme = find(name);
-    if theme.is_none() && name != OWN {
+    let at = THEMES.iter().position(|theme| theme.name == name);
+    if at.is_none() && name != OWN {
         return None;
     }
+    WORN.store(at.unwrap_or(usize::MAX), Ordering::Relaxed);
+    let theme = at.map(|at| &THEMES[at]);
     let gradient = theme
         .and_then(Theme::colors)
         .map_or(String::new(), |colors| colors.join(" "));
@@ -364,85 +416,88 @@ pub fn glassy() -> bool {
     !cfg!(test) && *IN_WINDOW
 }
 
-/// This frame's popups, and what the window was last told of them, which nothing has been yet.
-static PANELS: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
-static SENT: Mutex<Option<String>> = Mutex::new(None);
+/// What the Quantika window draws around this frame's text.
+struct Around {
+    popups: Vec<Rect>,
+    /// The one with the keys first.
+    panes: Vec<Rect>,
+    lines: Vec<(Color, [u32; 4])>,
+}
+
+static AROUND: Mutex<Around> = Mutex::new(Around {
+    popups: Vec::new(),
+    panes: Vec::new(),
+    lines: Vec::new(),
+});
+/// What the window was last told of each, which nothing has been yet.
+static TOLD: Mutex<[Option<String>; 3]> = Mutex::new([None, None, None]);
+
+/// Changes what the window draws around this frame. Other terminals draw nothing.
+fn around(change: impl FnOnce(&mut Around)) {
+    if glassy() {
+        change(
+            &mut AROUND
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+    }
+}
 
 /// Has the window draw glass behind a popup at `area` this frame.
-pub fn panel(area: Rect) {
-    if glassy() {
-        PANELS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(area);
-    }
+pub fn popup(area: Rect) {
+    around(|around| around.popups.push(area));
 }
 
-/// What to tell the window of this frame's popups, if that changed since the last: the accent
-/// their edges glow in, then each one's column, row, width and height. Called once a frame, after
-/// drawing it.
-pub fn panels() -> Option<String> {
-    let rects = std::mem::take(
-        &mut *PANELS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
-    let mut value = String::new();
-    if !rects.is_empty() {
-        let [r, g, b] = pixel(accent());
-        value = format!("#{r:02X}{g:02X}{b:02X}");
-        for rect in rects {
-            value += &format!(" {} {} {} {}", rect.x, rect.y, rect.width, rect.height);
-        }
-    }
-    let mut sent = SENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if sent.as_ref() == Some(&value) {
-        return None;
-    }
-    *sent = Some(value.clone());
-    Some(user_var("QUANTIKA_GLASS", &value))
+/// Has the window draw a flat panel behind the pane at `area` this frame, its first row lighter,
+/// with a line in the accent over it when it has the keys.
+pub fn pane(area: Rect, focused: bool) {
+    around(|around| match focused {
+        true => around.panes.insert(0, area),
+        false => around.panes.push(area),
+    });
 }
 
-/// This frame's lines over pictures, and what the window was last told of them.
-static LINES: Mutex<Vec<(Color, [u32; 4])>> = Mutex::new(Vec::new());
-static LINES_SENT: Mutex<Option<String>> = Mutex::new(None);
-
-/// Has the Quantika window draw a line in `color` over the pictures this frame: its x, y, width
-/// and height, in pixels from the first cell's corner. Moving one draws no picture again.
+/// Has the window draw a line in `color` over the pictures this frame: its x, y, width and height,
+/// in pixels from the first cell's corner. Moving one draws no picture again.
 pub fn line(color: Color, rect: [u32; 4]) {
-    if glassy() {
-        LINES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push((color, rect));
-    }
+    around(|around| around.lines.push((color, rect)));
 }
 
 /// Takes this frame's lines away.
 pub fn clear_lines() {
-    LINES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
+    around(|around| around.lines.clear());
 }
 
-/// What to tell the window of this frame's lines, if that changed since the last. Called once a
-/// frame, after drawing it.
-pub fn lines() -> Option<String> {
-    let lines = std::mem::take(
-        &mut *LINES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    );
-    let value = lines_said(&lines);
-    let mut sent = LINES_SENT
+/// What to tell the window of what's around this frame's text: only what changed since the last.
+/// Called once a frame, after drawing it.
+pub fn told() -> String {
+    let mut around = AROUND
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if sent.as_ref() == Some(&value) {
-        return None;
+    let now = [
+        ("QUANTIKA_GLASS", boxes_said(&around.popups)),
+        ("QUANTIKA_PANES", boxes_said(&around.panes)),
+        ("QUANTIKA_LINES", lines_said(&around.lines)),
+    ];
+    around.popups.clear();
+    around.panes.clear();
+    around.lines.clear();
+    let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let changed = (now.into_iter().zip(told.iter_mut())).filter_map(|((name, value), told)| {
+        let new = told.as_ref() != Some(&value);
+        new.then(|| user_var(name, told.insert(value)))
+    });
+    changed.collect()
+}
+
+/// `boxes` as the window hears them: the accent, then each one's column, row, width and height.
+fn boxes_said(boxes: &[Rect]) -> String {
+    if boxes.is_empty() {
+        return String::new();
     }
-    *sent = Some(value.clone());
-    Some(user_var("QUANTIKA_LINES", &value))
+    let [r, g, b] = pixel(accent());
+    let each = |rect: &Rect| format!(" {} {} {} {}", rect.x, rect.y, rect.width, rect.height);
+    format!("#{r:02X}{g:02X}{b:02X}") + &boxes.iter().map(each).collect::<String>()
 }
 
 /// `lines` as the window hears them: by commas, each one's color, then its x, y, width and height.
@@ -471,8 +526,8 @@ pub fn decor(item: &str) -> Option<(Vec<Span<'static>>, &str, &'static str)> {
             return Some((vec![Span::raw("        ")], name, "terminal"));
         };
         let color = |hex: &str| {
-            let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0);
-            Color::Rgb(byte(1), byte(3), byte(5))
+            let [r, g, b] = bytes(hex);
+            Color::Rgb(r, g, b)
         };
         let [top, middle, bottom] = theme.colors().unwrap_or([theme.background; 3]);
         let (fg, bg) = (color(theme.foreground), color(middle));

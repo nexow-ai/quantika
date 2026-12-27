@@ -66,6 +66,11 @@ impl Bar {
         self.hover.is_some()
     }
 
+    /// Whether it was last drawn with the projects' whole names.
+    pub(super) fn names(&self) -> bool {
+        self.area.width > THIN
+    }
+
     /// The columns it takes of a screen of `width`: none of a narrow one.
     pub(super) fn width(&self, width: u16) -> u16 {
         match self.wide {
@@ -130,7 +135,7 @@ impl App {
         if area.height <= BELOW || area.width == 0 {
             return;
         }
-        let wide = area.width > THIN;
+        let wide = self.bar.names();
         let width = usize::from(area.width);
         let hover = self.bar.hover;
         let style = |spot: Spot, color: Color| {
@@ -141,12 +146,9 @@ impl App {
             };
             Style::new().fg(lit)
         };
-        // A row with `mark` at its end, all of it in `style`, but for a mark that shows on it.
+        // A row with `mark` at its end, all of it in `style`.
         let row = |text: String, mark: Span<'static>, style: Style| {
-            let mark_style = match style.bg.is_some() && mark.style.bg.is_none() {
-                true => style,
-                false => style.patch(mark.style),
-            };
+            let mark_style = style.patch(mark.style);
             let room = width.saturating_sub(mark.width() + 1);
             Line::from(vec![
                 Span::styled(format!("{text:<room$}"), style),
@@ -166,7 +168,7 @@ impl App {
                 false => tab.agents,
             });
             let style = match this {
-                true => Style::new().fg(Color::Black).bg(theme::accent()),
+                true => (theme::selected().fg(theme::accent())).bold(),
                 false => style(spot, Color::Gray),
             };
             if wide {

@@ -10,17 +10,19 @@ use std::path::{Path, PathBuf};
 use crossterm::event::MouseButton;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::Span;
-use ratatui::widgets::Paragraph;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 use serde_json::{Value, json};
+use unicode_width::UnicodeWidthStr;
 
-use super::{App, agents_mark, bare, tabs_and_plus};
-use crate::examples;
+use super::{App, HOME_KEY, agents_mark, bare, tabs_and_plus};
+use crate::examples::{self, HOME};
 use crate::keymap::Popover;
 use crate::layout::{PaneId, Tree};
 use crate::modal::{Modal, Then};
-use crate::panes::{Pane, Program};
+use crate::panes::{Cmd, Pane, Program};
 use crate::session;
+use crate::theme::MUTED;
 
 /// How many closed screens can be reopened.
 const CLOSED: usize = 10;
@@ -29,6 +31,8 @@ const DESK: &str = "  · a desk to add";
 const TEMPLATE: &str = "  · your template";
 const EMPTY: &str = "+ An empty screen";
 const IMPORT: &str = "↧ Open a screen's file";
+/// What's said of what Home can't do.
+pub(super) const STAYS: &str = "Home stays first in every project: + adds a screen of your own";
 
 /// A screen not shown.
 pub(super) enum Parked {
@@ -88,6 +92,45 @@ impl App {
         names
     }
 
+    /// What Home asks for that it has no pane for, a chart or an order, goes to the Trade desk, on
+    /// the market asked for: Home stays as it is, for every project.
+    pub(super) fn on_trade_desk(&mut self, cmd: Cmd) {
+        let (kind, symbol) = match &cmd {
+            Cmd::Chart(symbol, ..) => ("chart", Some(symbol.clone())),
+            _ => ("ticket", self.pane().view.market(&self.shared)),
+        };
+        if let Err(err) = self.show_screen("Trade", false) {
+            return self.message = Some(err);
+        }
+        let mine = |(id, pane): (&PaneId, &Pane)| (pane.view.key() == kind).then_some(*id);
+        let Some(id) = self.panes.iter().find_map(mine) else {
+            // A Trade of the user's without one: it opens there.
+            return match cmd {
+                Cmd::Order => self.open_ticket(),
+                cmd => self.run(cmd),
+            };
+        };
+        self.set_focus(id);
+        let Some(symbol) = symbol else {
+            return;
+        };
+        let mut saved = self.panes[&id].saved(&self.shared);
+        if saved["symbol"] != symbol.as_str() {
+            saved["symbol"] = json!(symbol);
+            match Pane::open(&mut self.shared, &saved) {
+                Ok(pane) => drop(self.panes.insert(id, pane)),
+                Err(err) => self.message = Some(err),
+            }
+        }
+        // And what's on its link.
+        self.follow_link(&symbol);
+    }
+
+    /// Whether Home is shown.
+    pub(super) fn home_shown(&self) -> bool {
+        self.place == 0 && self.screen == HOME && self.has_home()
+    }
+
     /// The panes of the screen at `at`, once it's been shown.
     fn panes_of(&self, at: usize) -> Option<&BTreeMap<PaneId, Pane>> {
         if at == self.place {
@@ -105,7 +148,8 @@ impl App {
         (0..=self.parked.len()).find(|&at| self.panes_of(at).is_some_and(has))
     }
 
-    /// Takes up the screens that `saved` has, but for what the one it shows has in it.
+    /// Takes up the screens that `saved` has, but for what the one it shows has in it, with Home
+    /// first, as it's kept for every project.
     pub(super) fn restore_screens(&mut self, saved: &Value) {
         self.screen = saved["dashboard"].as_str().unwrap_or(super::MAIN).into();
         self.parked = (saved["dashboards"].as_array().into_iter().flatten())
@@ -115,10 +159,126 @@ impl App {
             })
             .collect();
         // The one shown was always first before they had places.
-        let place = saved["place"].as_u64().unwrap_or(0) as usize;
-        self.place = place.min(self.parked.len());
-        let closed = saved["closed_dashboards"].as_array();
-        self.closed_screens = closed.cloned().unwrap_or_default();
+        let mut place = saved["place"].as_u64().unwrap_or(0) as usize;
+        let mut closed = saved["closed_dashboards"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if saved[HOME_KEY] != true {
+            // From before Home, which goes before them all: one of the user's by its name is
+            // another now.
+            place += 1;
+            for one in &mut closed {
+                one["place"] = json!(one["place"].as_u64().unwrap_or(0) + 1);
+            }
+            let taken: Vec<String> = self.screens();
+            let free = (2..)
+                .map(|n| format!("{HOME} {n}"))
+                .find(|name| !taken.iter().any(|had| had.eq_ignore_ascii_case(name)))
+                .expect("they aren't endless");
+            let names = (self.parked.iter_mut().map(|(name, _)| name)).chain([&mut self.screen]);
+            for name in names.filter(|name| name.eq_ignore_ascii_case(HOME)) {
+                name.clone_from(&free);
+            }
+        }
+        self.home_seen = self.read_home();
+        self.place = match self.screen == HOME {
+            true => 0,
+            false => {
+                let home = Parked::Saved(self.home_seen.clone());
+                self.parked.insert(0, (HOME.to_owned(), home));
+                place.clamp(1, self.parked.len())
+            }
+        };
+        self.closed_screens = closed;
+    }
+
+    /// Whether the project has Home: it has once its session is restored.
+    fn has_home(&self) -> bool {
+        self.screens().first().is_some_and(|first| first == HOME)
+    }
+
+    /// Where Home is kept for every project: with the user's templates, as one of them.
+    fn home_file(&self) -> PathBuf {
+        self.templates_folder().join(format!("{HOME}.json"))
+    }
+
+    /// Home as the last project to change it left it, or as it is until one does.
+    fn read_home(&self) -> Value {
+        let read = fs::read(self.home_file()).ok();
+        let read = read.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        match read.filter(|read| read["quantika"] == "dashboard" && read["layout"].is_object()) {
+            Some(read) => json!({"layout": bare(&read["layout"]), "focus": read["focus"]}),
+            None => json!({"layout": examples::home(), "focus": 0}),
+        }
+    }
+
+    /// Takes Home's layout as it opened from its file, as each of its panes keeps it.
+    pub(super) fn opened_home(&mut self) {
+        if self.home_shown() {
+            self.home_was = bare(&self.screen_saved()["layout"]);
+        }
+    }
+
+    /// Keeps Home for every project, if its layout changed here since it opened.
+    pub(super) fn keep_home(&mut self) {
+        let now = match (self.has_home(), self.place, self.parked.first()) {
+            (false, ..) => return,
+            (true, 0, _) => self.screen_saved(),
+            (true, _, Some((_, Parked::Left(left)))) => {
+                saved(&left.layout, left.focus, &mut |id| {
+                    left.panes[&id].saved(&self.shared)
+                })
+            }
+            // Not shown since it was read.
+            _ => return,
+        };
+        let layout = bare(&now["layout"]);
+        if self.home_was.is_null() || layout == self.home_was {
+            return;
+        }
+        let now = json!({"layout": layout, "focus": now["focus"]});
+        let shared = json!({"quantika": "dashboard", "name": HOME, "layout": now["layout"],
+            "focus": now["focus"]});
+        let path = self.home_file();
+        let written = (path.parent().map_or(Ok(()), fs::create_dir_all))
+            .and_then(|()| session::write_atomic(&path, shared.to_string().as_bytes()));
+        if let Err(err) = written {
+            self.message = Some(format!("Can't keep Home: {err}"));
+        }
+        // Tried once until it changes again.
+        self.home_was = now["layout"].clone();
+        self.home_seen = now;
+    }
+
+    /// Takes Home as another project left it, unless this one's runs a program, which it would
+    /// end.
+    pub(super) fn reread_home(&mut self) {
+        if !self.has_home() {
+            return;
+        }
+        let read = self.read_home();
+        let program =
+            |panes: &BTreeMap<PaneId, Pane>| panes.values().any(|p| p.is::<Program>().is_some());
+        // ponytail: a Home with a program of its own keeps it, and not the other's; asking first
+        // if anyone puts one on Home.
+        if read == self.home_seen || self.panes_of(0).is_some_and(program) {
+            return;
+        }
+        (self.home_seen, self.home_was) = (read.clone(), Value::Null);
+        let shown = self.place == 0;
+        if shown {
+            self.park();
+        }
+        let old = std::mem::replace(&mut self.parked[0].1, Parked::Saved(read));
+        if let Parked::Left(mut left) = old {
+            for pane in left.panes.values_mut() {
+                pane.close(&mut self.shared);
+            }
+        }
+        if shown {
+            self.unpark(0);
+        }
     }
 
     /// The screen shown, as a session saves it.
@@ -127,12 +287,18 @@ impl App {
         saved(&self.layout, self.focus, pane)
     }
 
-    /// Adds to a session, `now`, the screens that aren't shown.
+    /// Adds to a session, `now`, the screens that aren't shown, but Home, which is kept for every
+    /// project.
     pub(super) fn save_screens(&self, now: &mut Value) {
-        if self.screen != super::MAIN || !self.parked.is_empty() {
+        let home = self.has_home();
+        if home {
+            now[HOME_KEY] = json!(true);
+        }
+        if home || self.screen != super::MAIN || !self.parked.is_empty() {
             now["dashboard"] = json!(self.screen);
             now["place"] = json!(self.place);
             now["dashboards"] = (self.parked.iter())
+                .filter(|(name, _)| !home || name != HOME)
                 .map(|(name, parked)| {
                     let mut saved = match parked {
                         Parked::Saved(saved) => saved.clone(),
@@ -179,7 +345,14 @@ impl App {
                 (self.recent, self.zoom) = (left.recent, left.zoom);
                 self.set_focus(left.focus);
             }
-            Parked::Saved(saved) => self.restore_layout(&saved),
+            Parked::Saved(saved) => {
+                // Not put back as it was, which changes it.
+                let home = at == 0 && saved == self.home_seen;
+                self.restore_layout(&saved);
+                if home {
+                    self.opened_home();
+                }
+            }
         }
         (self.needs_draw, self.needs_clear) = (true, true);
     }
@@ -200,9 +373,10 @@ impl App {
     }
 
     /// Adds a screen at `at`, or after them all, and shows it: by `name`, or one like it that no
-    /// other has. One of an empty pane asks what to show in it.
+    /// other has, and after Home. One of an empty pane asks what to show in it.
     fn add_screen(&mut self, name: &str, saved: Value, at: usize) {
         let name = self.unlike(name);
+        let at = at.max(usize::from(self.has_home()));
         self.park();
         let at = at.min(self.parked.len());
         self.parked.insert(at, (name, Parked::Saved(saved)));
@@ -227,10 +401,13 @@ impl App {
             .expect("they aren't endless")
     }
 
-    /// The gallery's desk, or else the user's template, of this name: what a screen of that name
-    /// starts as.
+    /// Home, the gallery's desk, or else the user's template, of this name: what a screen of that
+    /// name starts as.
     fn starts_as(&self, name: &str) -> Option<(String, Value)> {
         let same = |had: &str| had.eq_ignore_ascii_case(name);
+        if same(HOME) {
+            return Some((HOME.to_owned(), json!({"layout": examples::home()})));
+        }
         let desk = (examples::DESKS.iter())
             .find(|(desk, _)| same(desk))
             .map(|(desk, layout)| ((*desk).to_owned(), json!({"layout": layout()})));
@@ -314,12 +491,18 @@ impl App {
 
     /// Asks the new name of the screen shown.
     pub(super) fn ask_screen_name(&mut self) {
+        if self.home_shown() {
+            return self.message = Some(STAYS.into());
+        }
         let ask = Modal::input("Rename the screen to", &self.screen, Then::RenameScreen);
         self.modal = Some(ask);
     }
 
     pub(super) fn rename_screen(&mut self, name: &str) -> Result<(), String> {
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if self.home_shown() {
+            return Err(STAYS.into());
+        }
         if name.is_empty() {
             return Ok(());
         }
@@ -337,8 +520,11 @@ impl App {
         self.add_screen(&self.screen.clone(), copy, self.place + 1);
     }
 
-    /// Moves the screen at `from` to `to`.
+    /// Moves the screen at `from` to `to`, but Home, and none before it.
     pub(super) fn move_screen(&mut self, from: usize, to: usize) {
+        if self.has_home() && from.min(to) == 0 {
+            return self.message = Some(STAYS.into());
+        }
         let shown = self.screen.clone();
         self.park();
         let one = self.parked.remove(from);
@@ -363,9 +549,12 @@ impl App {
         programs
     }
 
-    /// Closes the screen at `at`, asking first if it runs a program. A project keeps one.
+    /// Closes the screen at `at`, asking first if it runs a program. A project keeps one, and
+    /// Home.
     pub(super) fn close_screen(&mut self, at: usize) {
-        if self.parked.is_empty() {
+        if self.has_home() && at == 0 {
+            self.message = Some(STAYS.into());
+        } else if self.parked.is_empty() {
             self.message = Some("A project keeps a screen: + adds another".into());
         } else if at <= self.parked.len() && !self.asks_first(at, "Close", Then::CloseScreen) {
             self.end_screen(at);
@@ -456,6 +645,8 @@ impl App {
                 let saved: Value = serde_json::from_slice(&fs::read(file.path()).ok()?).ok()?;
                 Some((saved["name"].as_str()?.to_owned(), saved))
             })
+            // Every project has it.
+            .filter(|(name, _)| name != HOME)
             .collect();
         found.sort_by(|a, b| a.0.cmp(&b.0));
         found
@@ -528,7 +719,13 @@ impl App {
             })
             .collect();
         let (line, hits) = tabs_and_plus(&titles, &marks, self.place, area);
-        frame.render_widget(Paragraph::new(line), area);
+        // The project's name at the right, if there's room and the bar beside hasn't got it whole.
+        let name = format!("{} ", self.project_name());
+        if !self.bar.names() && line.width() + name.width() < area.width.into() {
+            let name = Line::styled(name, Style::new().fg(MUTED));
+            frame.render_widget(name.right_aligned(), area);
+        }
+        frame.render_widget(line, area);
         self.screen_hits = hits;
     }
 

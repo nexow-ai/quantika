@@ -123,11 +123,11 @@ quantika                                                     # the same, in a wi
 
 `quantika-cli` opens a project folder on one pane, which you split as you like: `Alt+Shift+` an
 arrow splits the focused pane that way, and asks what the new one shows. `Alt+T` asks again for the
-pane you're on. Drag a border to resize, or use `Ctrl+Shift+` an arrow; `Alt+` an arrow, `Alt+1…9`
-or a click goes to another pane; `Alt+Z` zooms one; `Alt+W` closes it and `Alt+Shift+T` reopens it.
-`Alt+M` moves the focused pane: each arrow swaps it with the one on that side, and `R` turns its
-split between side by side and stacked. Dragging a pane's title onto another swaps the two. The
-layout is kept with the project and comes back when you reopen it.
+pane you're on. Drag the gap between two to resize, or use `Ctrl+Shift+` an arrow; `Alt+` an arrow,
+`Alt+1…9` or a click goes to another pane; `Alt+Z` zooms one; `Alt+W` closes it and `Alt+Shift+T`
+reopens it. `Alt+M` moves the focused pane: each arrow swaps it with the one on that side, and `R`
+turns its split between side by side and stacked. Dragging a pane's title onto another swaps the
+two. The layout is kept with the project and comes back when you reopen it.
 
 A project has as many of these screens as you like, by name on the top row: `+` or `Ctrl+Shift+T`
 adds a ready-made one (Trade, Crypto, Rates & Macro, Quant Lab…) or an empty one, `Ctrl+Tab` and
