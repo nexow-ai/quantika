@@ -7427,7 +7427,7 @@ mod tests {
         let book = rig.find("Order Book");
         rig.click(book);
         assert_eq!(rig.kinds(), ["watchlist", "book"]);
-        assert!(rig.app.modal.is_none() && rig.draw().contains("MARKETS 14"));
+        assert!(rig.app.modal.is_none() && rig.draw().contains("MARKETS 15"));
         // On the field, keys go to it, until a click on a pane.
         let field = rig.find("Find one");
         rig.click(field);

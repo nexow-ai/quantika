@@ -44,6 +44,7 @@ mod vpn;
 mod watchlist;
 mod whatsapp;
 mod widget;
+mod world;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -115,6 +116,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M7 3v4M7 15v5M17 5v3M17 16v3"/><rect x="4.5" y="7" width="5" height="8" rx="1"/><rect x="14.5" y="8" width="5" height="8" rx="1" fill="currentColor"/>"#,
         glyph: "▟",
         open: |_, saved| Ok(Box::new(Chart::open(saved))),
+    },
+    Kind {
+        key: "world",
+        name: "World board",
+        about: "Every kind of market at once, all over the world",
+        icon: r#"<circle cx="12" cy="12" r="9"/><path d="M6.500 14.500l3.500-3.500 2.500 2.500 5-5.500"/><path d="M14 8h3.500v3.500"/>"#,
+        glyph: "⊙",
+        open: |_, _| Ok(Box::<world::Board>::default()),
     },
     Kind {
         key: "watchlist",

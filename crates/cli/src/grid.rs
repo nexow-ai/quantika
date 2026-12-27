@@ -66,6 +66,7 @@ pub const SECTIONS: [Section; 7] = [
             "basket",
             "charts",
             "signals",
+            "world",
         ],
     },
     Section {
@@ -963,7 +964,7 @@ mod tests {
         };
         let screen = draw(&mut grid);
         assert!(screen.starts_with("│ Opens here"), "{screen}");
-        assert!(at_of(&screen, "MARKETS 14") < at_of(&screen, "Watchlist"));
+        assert!(at_of(&screen, "MARKETS 15") < at_of(&screen, "Watchlist"));
         // To a section, its title is the first row under the field.
         grid.go_to(3);
         let screen = draw(&mut grid);
@@ -1071,8 +1072,7 @@ mod tests {
         press(&mut grid, KeyCode::Up);
         press(&mut grid, KeyCode::Up);
         assert_eq!(grid.selected, 1, "the first row has none above");
-        // Markets' fourteen cards fill four rows of three and one of two, and Crypto's one
-        // starts another.
+        // Markets' fifteen cards fill five rows of three, and Crypto's one starts another.
         press(&mut grid, KeyCode::Down);
         press(&mut grid, KeyCode::Down);
         assert_eq!(grid.selected, 7);
@@ -1169,7 +1169,7 @@ mod tests {
         let mut grid = Grid::new(Vec::new());
         let screen = drawn(&mut grid, 200, 60);
         for title in [
-            "MARKETS 14",
+            "MARKETS 15",
             "CRYPTO 1",
             "MACRO 6",
             "RESEARCH 7",
