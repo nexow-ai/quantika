@@ -1,5 +1,6 @@
 //! A chart: one symbol at a timeframe of the row above it, as candles, bars or a line.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,7 @@ use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
 use super::feed::{Feed, Trade};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
-use crate::chart::{self, Axis, Mark, Panel, Plot, Shape};
+use crate::chart::{self, Axis, Mark, Panel, Plot, Segment, Shape};
 use crate::media;
 use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui::{self, TabHits, tab_line};
@@ -327,6 +328,50 @@ impl Study {
     }
 }
 
+/// The color of what's drawn on a chart: orange, as no candle or indicator is.
+const DRAWN: Color = Color::Rgb(255, 150, 50);
+
+/// What's drawn on a market's chart, by time and price, so it stays where it was put at every
+/// timeframe: a level, a price all across, or a line from one point to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drawing {
+    Level(f64),
+    Line([(Ts, f64); 2]),
+}
+
+impl Drawing {
+    /// Its price at `ts`: a line's, on it or on as it goes on past its ends.
+    fn at(self, ts: Ts) -> f64 {
+        match self {
+            Drawing::Level(price) => price,
+            Drawing::Line([(t0, p0), (t1, p1)]) if t1 != t0 => {
+                p0 + (p1 - p0) * (ts - t0) as f64 / (t1 - t0) as f64
+            }
+            Drawing::Line([(_, price), _]) => price,
+        }
+    }
+
+    /// As a layout saves it: `{"level": 700}`, or `{"line": [[ts, price], [ts, price]]}`.
+    fn saved(self) -> Value {
+        match self {
+            Drawing::Level(price) => json!({ "level": price }),
+            Drawing::Line(ends) => json!({ "line": ends }),
+        }
+    }
+
+    /// The one a layout saved, if it's one.
+    fn read(saved: &Value) -> Option<Drawing> {
+        if let Some(price) = saved["level"].as_f64() {
+            return Some(Drawing::Level(price));
+        }
+        let end = |at: usize| {
+            let end = &saved["line"][at];
+            Some((end[0].as_i64()?, end[1].as_f64()?))
+        };
+        Some(Drawing::Line([end(0)?, end(1)?]))
+    }
+}
+
 /// What part of a chart shows: how many bars, a column each until zoomed, how many of the newest
 /// are scrolled off to the right, and the bar the cursor is on, counted from the oldest.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -430,6 +475,13 @@ pub struct Chart {
     /// The feed's trades as of when they were last taken: once a second, so the forming bar draws
     /// the picture again no more often than that.
     trades: Option<(Instant, Vec<Trade>)>,
+    /// What's drawn on each market it has charted.
+    drawings: BTreeMap<String, Vec<Drawing>>,
+    /// The time and price a drawing goes at: under the pointer, else the close of the bar the line
+    /// above it reads. None while what it shows aren't its prices.
+    aim: Option<(Ts, f64)>,
+    /// Where a line being drawn starts.
+    from: Option<(Ts, f64)>,
 }
 
 impl Chart {
@@ -460,6 +512,13 @@ impl Chart {
                 .as_str()
                 .and_then(Versus::named)
                 .unwrap_or_default(),
+            drawings: (saved["drawings"].as_object().into_iter().flatten())
+                .map(|(symbol, drawn)| {
+                    let drawn = drawn.as_array().into_iter().flatten();
+                    (symbol.clone(), drawn.filter_map(Drawing::read).collect())
+                })
+                .filter(|(_, drawn): &(String, Vec<Drawing>)| !drawn.is_empty())
+                .collect(),
             ..Chart::default()
         }
     }
@@ -470,6 +529,54 @@ impl Chart {
         self.symbol = symbol;
         self.window = Window::default();
         (self.feed, self.said, self.trades) = (None, 0, None);
+        (self.aim, self.from) = (None, None);
+    }
+
+    /// What's drawn on the market it shows.
+    fn drawn(&mut self) -> &mut Vec<Drawing> {
+        self.drawings.entry(self.symbol.clone()).or_default()
+    }
+
+    /// Takes off what's drawn nearest the price aimed at, at its time, or says there's none.
+    fn rub_out(&mut self) -> Cmd {
+        let (Some((ts, price)), Some(drawn)) = (self.aim, self.drawings.get_mut(&self.symbol))
+        else {
+            let text = format!(
+                "Nothing's drawn on {}: h draws a level, t a line",
+                self.symbol
+            );
+            return Cmd::Say(text);
+        };
+        let far = |drawing: &Drawing| (drawing.at(ts) - price).abs();
+        let nearest = (0..drawn.len()).min_by(|&a, &b| far(&drawn[a]).total_cmp(&far(&drawn[b])));
+        if let Some(at) = nearest {
+            drawn.remove(at);
+        }
+        if drawn.is_empty() {
+            self.drawings.remove(&self.symbol);
+        }
+        Cmd::None
+    }
+
+    /// What an alert is asked for with: its market, and the level nearest the price aimed at, by
+    /// which side of the last close it's on, if it has one.
+    fn alert(&self, shared: &Shared) -> String {
+        let levels =
+            (self.drawings.get(&self.symbol).into_iter().flatten()).filter_map(|drawing| {
+                match drawing {
+                    Drawing::Level(price) => Some(*price),
+                    Drawing::Line(_) => None,
+                }
+            });
+        let far = |price: f64| self.aim.map_or(0.0, |(_, aim)| (price - aim).abs());
+        let nearest = levels.min_by(|&a, &b| far(a).total_cmp(&far(b)));
+        let fetched = shared.bars.get(&self.bars());
+        let (Some(level), Some(Bars { bars, decimals, .. })) = (nearest, fetched) else {
+            return self.symbol.clone();
+        };
+        let last = bars.last().map_or(level, |bar| bar.close.to_f64());
+        let side = if level > last { '>' } else { '<' };
+        format!("{} {side} {}", self.symbol, format_price(level, *decimals))
     }
 
     /// The live feed's quote, and its trades, the newest first, as of a second ago at most.
@@ -551,6 +658,9 @@ impl View for Chart {
                 ("- Zoom out", Char('-')),
                 ("r Refresh", Char('r')),
                 ("! Alert", Char('!')),
+                ("h Level", Char('h')),
+                ("t Trend line", Char('t')),
+                ("d Remove drawing", Char('d')),
                 ("↵ Symbol", Enter),
             ],
         }
@@ -571,6 +681,7 @@ impl View for Chart {
         match key.code {
             KeyCode::Enter => return Cmd::AskChart,
             _ if self.symbol.is_empty() => {}
+            KeyCode::Esc if self.from.is_some() => self.from = None,
             code if self.window.on_key(code, self.size.0, self.size.1) => {}
             KeyCode::Char('[') => self.set_timeframe(self.timeframe.saturating_sub(1)),
             KeyCode::Char(']') => self.set_timeframe(self.timeframe + 1),
@@ -581,7 +692,24 @@ impl View for Chart {
             KeyCode::Char('a') => return Cmd::AskCompare,
             KeyCode::Char('v') => self.versus = self.versus.next(),
             KeyCode::Char('x') => self.compare.clear(),
-            KeyCode::Char('!') => return Cmd::AskAlert(Some(self.symbol.clone())),
+            KeyCode::Char('!') => return Cmd::AskAlert(Some(self.alert(shared))),
+            KeyCode::Char('h') => {
+                if let Some((_, price)) = self.aim {
+                    self.drawn().push(Drawing::Level(price));
+                }
+            }
+            KeyCode::Char('t') => match (self.from.take(), self.aim) {
+                (None, Some(aim)) => {
+                    self.from = Some(aim);
+                    let text = "A line from here: t again where it ends, Esc drops it";
+                    return Cmd::Say(text.into());
+                }
+                (Some(from), Some(to)) if from.0 != to.0 => {
+                    self.drawn().push(Drawing::Line([from, to]));
+                }
+                _ => {} // Again on the bar it began: none.
+            },
+            KeyCode::Char('d') | KeyCode::Delete | KeyCode::Backspace => return self.rub_out(),
             KeyCode::Char('b') => return Cmd::Order,
             KeyCode::Char('r') => shared.bars.refresh(&self.bars()),
             _ => {}
@@ -662,6 +790,12 @@ impl View for Chart {
             "indicators": self.studies.iter().map(|study| study.name()).collect::<Vec<_>>(),
             "compare": self.compare,
             "versus": self.versus.name(),
+            "drawings": (self.drawings.iter())
+                .map(|(symbol, drawn)| {
+                    let drawn = drawn.iter().map(|drawing| drawing.saved());
+                    (symbol.clone(), drawn.collect::<Value>())
+                })
+                .collect::<serde_json::Map<_, _>>(),
         })
     }
 
@@ -955,7 +1089,26 @@ impl View for Chart {
         }
         // Prices of its own only mean anything on a scale of its own.
         let own = !compared || versus == Versus::Scales;
-        let levels: &[(f64, Color)] = if own { &mine.levels } else { &[] };
+        let drawn = (self.drawings.get(symbol)).map_or(&[][..], Vec::as_slice);
+        let mut levels = Vec::new();
+        if own {
+            levels.extend_from_slice(&mine.levels);
+            levels.extend(drawn.iter().filter_map(|drawing| match drawing {
+                Drawing::Level(price) => Some((*price, DRAWN)),
+                Drawing::Line(_) => None,
+            }));
+        }
+        let levels = &levels[..];
+        // The lines drawn on it, from the bars their ends are in.
+        let index = |ts: Ts| bars.partition_point(|bar| bar.ts <= ts) as f64 - 1.0 - start as f64;
+        let segments: Vec<Segment> = (drawn.iter().filter(|_| own))
+            .filter_map(|drawing| match *drawing {
+                Drawing::Line([(t0, p0), (t1, p1)]) => {
+                    Some(([index(t0), p0], [index(t1), p1], DRAWN))
+                }
+                Drawing::Level(_) => None,
+            })
+            .collect();
         let quote = quote.filter(|_| own);
         let percent = |value: f64| format!("{value:+.2}%");
         let ratio = |value: f64| format!("{value:.4}");
@@ -981,6 +1134,19 @@ impl View for Chart {
         );
         let axis = Axis::new(chart::reach(chart::range(painted), &reach), log);
         let (tall, _) = chart::heights(pixels.1, panel.is_some());
+        // Where a drawing goes: under the pointer, else on the close of the bar the line above
+        // reads; kept while a popup covers it, so a right-click's menu draws where it was opened.
+        let close = |at: usize| (bars[at].ts, bars[at].close.to_f64());
+        let prices = f64::from(tall);
+        self.aim = match pointer.zip(hovered) {
+            _ if !own => None,
+            Some(((_, y), at)) if f64::from(y) < prices => {
+                Some((bars[start + at].ts, axis.price(f64::from(y) / prices)))
+            }
+            Some((_, at)) => Some(close(start + at)),
+            None if !shared.covered.is_empty() => self.aim,
+            None => Some(close(read.unwrap_or(start + count - 1))),
+        };
         let after = bars.get(start + count).map_or(Ts::MAX, |bar| bar.ts);
         let marks: Vec<Mark> = (mine.fills.iter())
             .filter(|(ts, ..)| own && (first.ts..after).contains(ts))
@@ -991,7 +1157,7 @@ impl View for Chart {
             })
             .collect();
         let drawn = format!(
-            "chart {key:?} {shape:?} {log} {lowpass:?} {studies:?} {last:?} {start} {count} {cursor:?} {levels:?} {} {versus:?} {:?}",
+            "chart {key:?} {shape:?} {log} {lowpass:?} {studies:?} {last:?} {start} {count} {cursor:?} {levels:?} {segments:?} {} {versus:?} {:?}",
             marks.len(),
             theirs
                 .iter()
@@ -1008,6 +1174,7 @@ impl View for Chart {
             axis,
             marks: &marks,
             levels,
+            segments: &segments,
             room: 0,
         };
         // ponytail: draws and sends the whole picture again on each change; keep a picture
@@ -1053,6 +1220,15 @@ impl View for Chart {
             let x = (picture.x + (middle / cell.0) as u16).saturating_sub(wide / 2);
             (x.min(picture.right().saturating_sub(wide)), wide, text)
         });
+        // Where a line being drawn starts, as a dot the window draws.
+        if let Some((ts, price)) = self.from.filter(|_| own && shared.covered.is_empty()) {
+            let x = (index(ts) + 0.5) * f64::from(step);
+            let y = axis.down(price) * f64::from(tall);
+            if (0.0..f64::from(pixels.0)).contains(&x) && (0.0..f64::from(tall)).contains(&y) {
+                let (x, y) = (corner.0 + x as u32, corner.1 + y as u32);
+                theme::line(DRAWN, [x.saturating_sub(2), y.saturating_sub(2), 5, 5]);
+            }
+        }
         // The times along the bottom, but where the crosshair's is.
         let clear = crossed
             .as_ref()

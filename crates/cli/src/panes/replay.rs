@@ -844,6 +844,7 @@ impl View for Replay {
             axis,
             marks: &marks,
             levels: &levels,
+            segments: &[],
             room,
         };
         let of = (last.ts, seen.fills.len(), &levels);

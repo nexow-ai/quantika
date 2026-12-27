@@ -35,6 +35,7 @@ fn candles_rise_and_fall_where_their_prices_are() {
         cursor: None,
         marks: &[],
         levels: &[],
+        segments: &[],
         room: 0,
         axis: Axis::new((10.0, 20.0), false),
     };
@@ -47,6 +48,49 @@ fn candles_rise_and_fall_where_their_prices_are() {
     // Clear beside the bodies, between the two candles, over the volume.
     assert_eq!(image.get_pixel(50, middle).0[3], 0, "transparent there");
     assert!(image.get_pixel(25, 99).0[3] > 0, "volume at the bottom");
+}
+
+#[test]
+fn a_line_drawn_goes_through_its_points_and_stops_where_the_volume_starts() {
+    assert_eq!(
+        between(((0.0, -10.0), (10.0, 10.0)), 0.0, 5.0),
+        Some(((5.0, 0.0), (7.5, 5.0)))
+    );
+    let inside = ((0.0, 1.0), (10.0, 2.0));
+    assert_eq!(between(inside, 0.0, 5.0), Some(inside));
+    assert_eq!(between(((0.0, 7.0), (10.0, 7.0)), 0.0, 5.0), None);
+
+    // Ten bars at 11 on prices from 10 to 20, and a line from the first bar at 15 down past the
+    // prices' bottom to 0 at the last.
+    let bars = vec![bar(11.0, 11.0); 10];
+    let orange = Color::Rgb(255, 150, 50);
+    let segments = [([0.0, 15.0], [9.0, 0.0], orange)];
+    let plot = Plot {
+        bars: &bars,
+        shape: Shape::Candles,
+        lines: &[],
+        panel: None,
+        profile: None,
+        cursor: None,
+        marks: &[],
+        levels: &[],
+        segments: &segments,
+        room: 0,
+        axis: Axis::new((10.0, 20.0), false),
+    };
+    let image = render(&plot, 100, 100).unwrap();
+    // At the second bar, x 15, it's at 13.33: 6.67/10 of the way down the prices.
+    let y = (prices_height(100) * 6.67 / 10.0) as u32;
+    let [r, g, b] = at(&image, 15, y);
+    assert!(
+        r > 245 && (145..156).contains(&g) && b < 56,
+        "{:?}",
+        [r, g, b]
+    );
+    // At bar 3.5, x 40, between two bars' volume, it would be under the prices: it isn't drawn.
+    let y = (prices_height(100) * (20.0 - 9.17) / 10.0) as u32;
+    assert!(y > prices_height(100) as u32);
+    assert_eq!(image.get_pixel(40, y).0[3], 0);
 }
 
 #[test]
@@ -98,6 +142,7 @@ fn an_indicator_s_line_is_drawn_at_its_values() {
         cursor: None,
         marks: &[],
         levels: &[],
+        segments: &[],
         room: 0,
         axis: Axis::new((10.0, 20.0), false),
     };
@@ -140,6 +185,7 @@ fn bars_still_to_come_leave_their_room_empty_and_fills_are_marked_on_theirs() {
         axis: Axis::new((10.0, 20.0), false),
         marks: &[buy],
         levels: &[],
+        segments: &[],
         room: 4,
     };
     let image = render(&plot, 200, 100).unwrap();
@@ -223,6 +269,7 @@ fn each_shape_draws_its_own_way() {
             cursor: None,
             marks: &[],
             levels: &[],
+            segments: &[],
             room: 0,
             axis: Axis::new((10.0, 20.0), false),
         };
@@ -277,6 +324,7 @@ fn an_oscillator_goes_under_the_prices_and_a_profile_along_their_right() {
         cursor: None,
         marks: &[],
         levels: &[],
+        segments: &[],
         room: 0,
         axis: Axis::new((10.0, 20.0), false),
     };

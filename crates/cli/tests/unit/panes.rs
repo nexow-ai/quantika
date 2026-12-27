@@ -3604,6 +3604,82 @@ fn a_chart_reads_the_bar_under_the_pointer_and_marks_its_price_and_time() {
 }
 
 #[test]
+fn a_chart_keeps_levels_and_lines_drawn_on_each_market_and_a_level_becomes_an_alert() {
+    let mut rig = Rig::new("drawings");
+    let mut series = bars(300, Interval::D1);
+    for (k, bar) in series.iter_mut().enumerate() {
+        let close = Price::from_f64(100.0 + k as f64);
+        (bar.open, bar.high, bar.low, bar.close) = (close, close, close, close);
+    }
+    let ts = |k: usize| series[k].ts;
+    rig.shared
+        .bars
+        .on_bars(("AAPL".to_owned(), Interval::D1), Ok((series.clone(), 2)));
+    let mut pane = rig.open(json!({"pane": "chart", "symbol": "AAPL", "timeframe": "1d"}));
+    // Each key goes where the chart was last drawn aiming: here, at the cursor's close.
+    let key = |rig: &mut Rig, pane: &mut Pane, code| {
+        let cmd = rig.press(pane, code);
+        rig.rows(pane, 100, 40);
+        cmd
+    };
+    let drawn = |rig: &Rig, pane: &Pane| pane.view.saved(&rig.shared)["drawings"].clone();
+    rig.rows(&mut pane, 100, 40);
+    for _ in 0..10 {
+        key(&mut rig, &mut pane, KeyCode::Left);
+    }
+    key(&mut rig, &mut pane, KeyCode::Char('h'));
+    assert_eq!(drawn(&rig, &pane), json!({"AAPL": [{"level": 389.0}]}));
+    // A line from bar 284 to 287.
+    for _ in 0..5 {
+        key(&mut rig, &mut pane, KeyCode::Left);
+    }
+    let said = key(&mut rig, &mut pane, KeyCode::Char('t'));
+    assert!(matches!(said, Cmd::Say(_)), "it says how to end it");
+    for _ in 0..3 {
+        key(&mut rig, &mut pane, KeyCode::Right);
+    }
+    key(&mut rig, &mut pane, KeyCode::Char('t'));
+    let line = json!({"line": [[ts(284), 384.0], [ts(287), 387.0]]});
+    assert_eq!(
+        drawn(&rig, &pane),
+        json!({"AAPL": [{"level": 389.0}, line]})
+    );
+    // Its level, the nearest, as an alert: under the last close.
+    assert!(matches!(
+        key(&mut rig, &mut pane, KeyCode::Char('!')),
+        Cmd::AskAlert(Some(text)) if text == "AAPL < 389.00"
+    ));
+    // Kept with the layout, and drawn: the level's price on the right, over what's drawn there.
+    let saved = pane.view.saved(&rig.shared);
+    let mut layout = saved.clone();
+    layout["pane"] = json!("chart");
+    let mut again = rig.open(layout);
+    assert_eq!(again.view.saved(&rig.shared), saved);
+    let screen = rig.rows(&mut again, 100, 40).join("\n");
+    assert!(screen.contains("389.00"), "{screen}");
+
+    // `d` takes off the nearest, at the cursor's bar: the line, on it, then the level.
+    key(&mut rig, &mut pane, KeyCode::Char('d'));
+    assert_eq!(drawn(&rig, &pane), json!({"AAPL": [{"level": 389.0}]}));
+    key(&mut rig, &mut pane, KeyCode::Char('d'));
+    assert_eq!(drawn(&rig, &pane), json!({}));
+    // With no level, an alert is asked for of its market alone.
+    assert!(matches!(
+        key(&mut rig, &mut pane, KeyCode::Char('!')),
+        Cmd::AskAlert(Some(text)) if text == "AAPL"
+    ));
+    // A line begun and ended on one bar is none, and Esc drops one begun.
+    key(&mut rig, &mut pane, KeyCode::Char('t'));
+    key(&mut rig, &mut pane, KeyCode::Char('t'));
+    key(&mut rig, &mut pane, KeyCode::Char('t'));
+    key(&mut rig, &mut pane, KeyCode::Esc);
+    key(&mut rig, &mut pane, KeyCode::Left);
+    key(&mut rig, &mut pane, KeyCode::Char('t'));
+    key(&mut rig, &mut pane, KeyCode::Char('t'));
+    assert_eq!(drawn(&rig, &pane), json!({}));
+}
+
+#[test]
 fn the_portfolio_lists_accounts_of_virtual_money_with_the_venues() {
     let mut rig = Rig::new("owned");
     let read = crate::portfolio::owned(rig.shared.accounts.seen.as_ref().unwrap());

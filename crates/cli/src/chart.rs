@@ -158,8 +158,14 @@ pub struct Plot<'a> {
     pub marks: &'a [Mark],
     /// Prices with a dashed line all across, each in its color.
     pub levels: &'a [(f64, Color)],
+    /// Lines drawn on it, each from one point to another, at a bar's index and a price.
+    pub segments: &'a [Segment],
     pub room: usize,
 }
+
+/// A line from a point to another, each at a bar's index, from the first one shown, and a price,
+/// in its color.
+pub type Segment = ([f64; 2], [f64; 2], Color);
 
 /// An oscillator's lines, a value a bar, on a scale of its own under the prices.
 pub struct Panel<'a> {
@@ -510,6 +516,13 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
                 line(&mut pixmap, (0.0, at), (w, at), color, 220, true);
             }
         }
+        for &([x0, p0], [x1, p1], color) in plot.segments {
+            let at = |x: f64| (x as f32 + 0.5) * step;
+            let ends = ((at(x0), y(p0)), (at(x1), y(p1)));
+            if let Some((from, to)) = between(ends, 0.0, prices) {
+                line(&mut pixmap, from, to, color, 255, false);
+            }
+        }
         let last_y = y(last.close.to_f64());
         line(&mut pixmap, (0.0, last_y), (w, last_y), MUTED, 170, true);
         if let Some(cursor) = plot.cursor.filter(|&cursor| cursor < bars.len()) {
@@ -524,6 +537,26 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
         }
     }
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take_demultiplied())
+}
+
+/// The part of the line from `a` to `b` that's from `top` down to `bottom`, if any: so one drawn on
+/// the prices crosses no volume when they've moved away from it.
+pub fn between(
+    (a, b): ((f32, f32), (f32, f32)),
+    top: f32,
+    bottom: f32,
+) -> Option<((f32, f32), (f32, f32))> {
+    let at = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    let (mut from, mut to) = (0.0_f32, 1.0_f32);
+    if a.1 == b.1 {
+        if !(top..=bottom).contains(&a.1) {
+            return None;
+        }
+    } else {
+        let (t0, t1) = ((top - a.1) / (b.1 - a.1), (bottom - a.1) / (b.1 - a.1));
+        (from, to) = (from.max(t0.min(t1)), to.min(t0.max(t1)));
+    }
+    (from <= to).then(|| (at(from), at(to)))
 }
 
 /// `values`, one a bar at `x`, as a line in `color` at their `y`, broken where one isn't finite.
