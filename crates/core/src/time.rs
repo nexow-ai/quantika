@@ -12,6 +12,21 @@ pub const DAY: Ts = 24 * HOUR;
 /// A Julian year, for annualizing.
 pub const YEAR: Ts = DAY * 36525 / 100;
 
+/// How long after it began a day's bar of the market `symbol` is over: that of one session, which
+/// no exchange has longer than this, but for what trades day and night.
+pub fn session(symbol: &str) -> Ts {
+    let nonstop = symbol.contains(':') || symbol.ends_with("=X") || symbol.contains("-USD");
+    if nonstop { DAY } else { 9 * HOUR }
+}
+
+/// The day a daily bar of the market `symbol` that began at `ts` counts as, to line markets up:
+/// the one it's over in, counted from noon UTC. Asia's and the Pacific's, over before noon, count
+/// as the American day before, whose hours their move overlaps the most: Tokyo's Tuesday, from
+/// Monday's close there, is mostly New York's Monday.
+pub fn day(symbol: &str, ts: Ts) -> i64 {
+    (ts + session(symbol) - 12 * HOUR).div_euclid(DAY)
+}
+
 pub fn now() -> Ts {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
