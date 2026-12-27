@@ -1030,6 +1030,7 @@ impl Drawing<'_, '_> {
             axis: Axis::new(chart::range(bars), false),
             marks: &[],
             levels: &[],
+            segments: &[],
             room: bars.len(),
         };
         let key = (0, self.key.clone());
