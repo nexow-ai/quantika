@@ -4,6 +4,24 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.56.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.55.0...v0.56.0-dev.1) (2026-12-27)
+
+### Features
+
+* **cli:** run vpn-cli in the VPN pane ([eec3661](https://github.com/nexow-ai/quantika/commit/eec3661361ec6645e12474a9e422e2c348cb52c4))
+
+### Bug Fixes
+
+* **cli:** draw the flags a program prints whole ([23e8fe1](https://github.com/nexow-ai/quantika/commit/23e8fe1ed6b0ccaeb699a9591317a79d62ff497e))
+
+### Documentation
+
+* the VPN pane is vpn-cli ([0d19e8d](https://github.com/nexow-ai/quantika/commit/0d19e8ddbc0ceb68c01fbae0caf0ad2f857fe0f7))
+
+### Chores
+
+* merge main into dev ([0a9596a](https://github.com/nexow-ai/quantika/commit/0a9596a0a804a0b3e732a1b99313988b4499acd1))
+
 ## [0.55.0](https://github.com/nexow-ai/quantika/compare/v0.54.0...v0.55.0) (2026-12-27)
 
 ### Features
