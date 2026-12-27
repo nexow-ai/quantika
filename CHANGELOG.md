@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.1...v0.52.0-dev.2) (2026-12-27)
+
+### Features
+
+* **cli:** chart styles and a log scale, on one axis ([1a2b9bc](https://github.com/nexow-ai/quantika/commit/1a2b9bc1a102490a03f62fa1a2fc2bb02cadf719))
+* **cli:** drag a chart back in time, zoom at the pointer, and fetch older bars ([a6c22a7](https://github.com/nexow-ai/quantika/commit/a6c22a7b074207e5869e5e2bc6752b0b0deec54d))
+
+### Documentation
+
+* chart styles, the log scale, dragging and older bars ([cf7c6a8](https://github.com/nexow-ai/quantika/commit/cf7c6a8bf8553a9e42381891a19e22486f9ff9e0))
+
 ## [0.52.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.51.0...v0.52.0-dev.1) (2026-12-26)
 
 ### Features
