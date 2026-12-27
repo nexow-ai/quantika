@@ -911,9 +911,6 @@ impl App {
     /// Applies the settings chosen in an earlier session.
     fn with_saved_settings(mut self) -> App {
         let config = &self.config;
-        if let Some(accent) = config["accent"].as_str() {
-            theme::set_accent(accent);
-        }
         if let Some(model) = config["claude_model"].as_str() {
             self.shared.terms.model = model.to_owned();
         }
@@ -927,18 +924,19 @@ impl App {
             .unwrap_or(yahoo::D1);
         self.timeframe.store(timeframe, Ordering::Relaxed);
         self.shared.timeframe = timeframe;
-        let theme = config["theme"]
-            .as_str()
-            .unwrap_or(theme::DEFAULT)
-            .to_owned();
-        let opacity = theme::saved_opacity(config);
-        let background = theme::saved_background(config);
-        self.set_theme(&theme);
-        if let Some(percent) = opacity {
+        self.wear_saved();
+        self
+    }
+
+    /// Puts on the saved accent, theme, background and opacity.
+    fn wear_saved(&mut self) {
+        let saved = |key: &str, or: &str| self.config[key].as_str().unwrap_or(or).to_owned();
+        theme::set_accent(&saved("accent", theme::ACCENTS[0].0));
+        self.set_theme(&saved("theme", theme::DEFAULT));
+        if let Some(percent) = theme::saved_opacity(&self.config) {
             self.set_opacity(percent);
         }
-        self.to_terminal += &theme::wallpaper(&background);
-        self
+        self.to_terminal += &theme::wallpaper(&theme::saved_background(&self.config));
     }
 
     /// Starts asking Yahoo for the watchlist's quotes, now and every [`QUOTES_EVERY`].
@@ -1661,17 +1659,7 @@ impl App {
     fn close_modal(&mut self) {
         self.modal = None;
         if std::mem::take(&mut self.previewing) {
-            theme::set_accent(
-                self.config["accent"]
-                    .as_str()
-                    .unwrap_or(theme::ACCENTS[0].0),
-            );
-            let name = self.config["theme"]
-                .as_str()
-                .unwrap_or(theme::DEFAULT)
-                .to_owned();
-            self.set_theme(&name);
-            self.to_terminal += &theme::wallpaper(&theme::saved_background(&self.config));
+            self.wear_saved();
         }
     }
 
@@ -2042,6 +2030,7 @@ impl App {
     fn come_back(&mut self) {
         self.resting = false;
         self.read_bars();
+        self.wear_saved(); // Another project may have changed them meanwhile.
         self.watchlist_changed();
         self.tend();
         self.needs_draw = true;
