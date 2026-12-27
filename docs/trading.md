@@ -169,6 +169,27 @@ Quantika looks at the prices every five seconds while it's open. Closed, it miss
 opening, it goes through each market's bars since, minute by minute for the last four weeks, and
 says what filled while you were away.
 
+## Baskets
+
+```sh
+quantika-cli buy basket:crypto 10000 USD   # 5,000 dollars of BTC-USD, 3,000 of ETH-USD, …
+quantika-cli sell basket:dollar 10%        # a tenth of the account against the US dollar index
+quantika-cli close basket:crypto
+```
+
+A [basket](./data.md#baskets) is bought as its members, each at its own market, in its own currency
+and in the usual way to hold it, with an order of its own. Each gets its weight of the money or of the
+part of the account: 0.5 of 10,000 dollars is 5,000 dollars of it, in euros if it's priced in them.
+One the basket is short of is sold as the basket is bought, and bought back as it's sold. What the
+weights leave stays in cash.
+
+- **At the price now:** a basket's order has no limit, stop, stop loss or take profit.
+- **All or none are sent:** each order is worked out first, so one that can't be stops them all. One
+  that's refused once sent, for want of margin, leaves those before it, and Quantika says which.
+- **`close basket:NAME`** closes each member's whole position, as much of it as is held, whether or not
+  it came with the basket.
+- **In the order ticket,** a basket's symbol sends the order as it's typed, with no preview.
+
 ## Margin
 
 What an account can lose is what it's worth: its cash, what it owns and its contracts' results.
