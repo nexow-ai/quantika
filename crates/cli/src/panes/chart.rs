@@ -1,9 +1,12 @@
 //! A chart: one symbol at a timeframe of the row above it, as candles, bars or a line.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::num::compact;
-use quantika_core::time::{fmt_date, fmt_ts};
-use quantika_core::{Bar, Interval, Ts, resample};
+use quantika_core::time::{fmt_date, fmt_ts, now};
+use quantika_core::{Bar, Interval, Price, Qty, Ts, resample};
 use quantika_data::yahoo::format_price;
 use quantika_engine::indicators::LowPass;
 use quantika_run::account::signed;
@@ -16,11 +19,12 @@ use serde_json::{Value, json};
 
 use super::account::{color, qty_signed};
 use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
+use super::feed::{Feed, Trade};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
 use crate::chart::{self, Axis, Mark, Plot, Shape};
 use crate::media;
-use crate::theme::{self, MUTED};
+use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui::{self, TabHits, tab_line};
 
 /// The fewest bars a chart zooms in to.
@@ -117,6 +121,13 @@ pub struct Chart {
     /// While its bars are dragged, the column the mouse went down on and how many bars were
     /// scrolled off then.
     dragging: Option<(u16, usize)>,
+    /// Its symbol's live feed, where a venue has one, or why it couldn't start: none until tried.
+    feed: Option<Result<Arc<Feed>, String>>,
+    /// How many times the feed had said something when it was last looked at.
+    said: u64,
+    /// The feed's trades as of when they were last taken: once a second, so the forming bar draws
+    /// the picture again no more often than that.
+    trades: Option<(Instant, Vec<Trade>)>,
 }
 
 impl Chart {
@@ -145,6 +156,20 @@ impl Chart {
     pub fn set_symbol(&mut self, symbol: String) {
         self.symbol = symbol;
         self.window = Window::default();
+        (self.feed, self.said, self.trades) = (None, 0, None);
+    }
+
+    /// The live feed's quote, and its trades, the newest first, as of a second ago at most.
+    fn heard(&mut self) -> (Option<[f64; 4]>, Vec<Trade>) {
+        let Some(Ok(feed)) = &self.feed else {
+            return (None, Vec::new());
+        };
+        let stale = |(at, _): &(Instant, _)| at.elapsed() >= Duration::from_secs(1);
+        if self.trades.as_ref().is_none_or(stale) {
+            self.trades = Some((Instant::now(), feed.trades()));
+        }
+        let trades = self.trades.as_ref().map(|(_, trades)| trades.clone());
+        (feed.quote(), trades.unwrap_or_default())
     }
 
     /// Draws a low-pass filter of `period` bars over it, or none.
@@ -267,8 +292,20 @@ impl View for Chart {
         Cmd::None
     }
 
+    /// Fetches its bars, and follows its symbol live where a venue has a feed of it.
     fn tend(&mut self, shared: &mut Shared) -> bool {
-        !self.symbol.is_empty() && (shared.bars).tend(self.bars(), &shared.catalog, &shared.tx)
+        if self.symbol.is_empty() {
+            return false;
+        }
+        let mut changed = (shared.bars).tend(self.bars(), &shared.catalog, &shared.tx);
+        if self.feed.is_none() && quantika_run::tape::check(&self.symbol).is_ok() {
+            self.feed = Some(shared.feed(&self.symbol));
+        }
+        if let Some(Ok(feed)) = &self.feed {
+            let said = feed.said();
+            changed |= std::mem::replace(&mut self.said, said) != said;
+        }
+        changed
     }
 
     fn saved(&self, _: &Shared) -> Value {
@@ -289,6 +326,7 @@ impl View for Chart {
     /// prices on its right and times under it.
     fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, shared: &mut Shared) {
         (self.frames, self.plot) = (TabHits::default(), None);
+        let (quote, trades) = self.heard();
         if self.symbol.is_empty() {
             return hint(
                 frame,
@@ -323,9 +361,11 @@ impl View for Chart {
             return;
         };
         let (decimals, fetched) = (*decimals, at.is_some());
+        let mut bars = bars.clone();
+        forming(&mut bars, interval.nanos(), &trades, quote, now());
         let bars = match factor {
-            1 => bars.clone(),
-            _ => resample(bars, interval.nanos() * factor as i64),
+            1 => bars,
+            _ => resample(&bars, interval.nanos() * factor as i64),
         };
         if bars.is_empty() || plot.height == 0 {
             return;
@@ -427,6 +467,12 @@ impl View for Chart {
         }
         values.push(Span::styled("  V ", muted));
         values.push(Span::raw(compact(under.volume.to_f64())));
+        if let Some([bid, _, ask, _]) = quote {
+            values.push(Span::styled("  Bid ", muted));
+            values.push(Span::styled(price(bid), Style::new().fg(RISE)));
+            values.push(Span::styled("  Ask ", muted));
+            values.push(Span::styled(price(ask), Style::new().fg(FALL)));
+        }
         // Over every bar, so the filter has settled by the first one shown.
         let filtered: Vec<f64> = lowpass.map_or_else(Vec::new, |period| {
             let mut filter = LowPass::new(period);
@@ -488,6 +534,25 @@ impl View for Chart {
         for &level in &mine.levels {
             draw_price(frame, (picture, wide), (axis, pixels.1), level, &price);
         }
+        // The live bid and ask: lines the window draws over the picture, so a tick draws no
+        // picture again, and their prices beside it, the last price over them where they meet.
+        if let Some([bid, _, ask, _]) = quote {
+            let prices = f64::from(chart::prices_height(pixels.1));
+            for (value, color) in [(bid, RISE), (ask, FALL)] {
+                let y = axis.down(value) * prices;
+                if shared.covered.is_empty() && (0.0..prices).contains(&y) {
+                    theme::line(color, [corner.0, corner.1 + y as u32, pixels.0, 1]);
+                }
+                draw_price(
+                    frame,
+                    (picture, wide),
+                    (axis, pixels.1),
+                    (value, color),
+                    &price,
+                );
+            }
+            draw_price(frame, (picture, wide), (axis, pixels.1), last, &price);
+        }
         // The crosshair, and its price and time on the axes.
         let crossed = pointer.zip(hovered).map(|((_, y), at)| {
             let middle = ((at as f32 + 0.5) * step) as u32;
@@ -523,6 +588,51 @@ impl View for Chart {
                 Paragraph::new(text).style(style),
                 Rect::new(x, times.y, wide, 1),
             );
+        }
+    }
+}
+
+/// Has `bars`, each `span` long, take the trades heard live, the newest first: the newest bar
+/// while they're in it, then new ones after it on its grid. With no trades, as from OANDA, the
+/// quote's middle is the price now.
+// ponytail: volume counts only in the bars the trades began, as a fetched one has the rest.
+fn forming(bars: &mut Vec<Bar>, span: Ts, trades: &[Trade], quote: Option<[f64; 4]>, now: Ts) {
+    let fetched = bars.len();
+    let middle = (quote.filter(|_| trades.is_empty())).map(|[bid, _, ask, _]| Trade {
+        ts: now,
+        price: (bid + ask) / 2.0,
+        qty: 0.0,
+        side: None,
+    });
+    for trade in trades.iter().rev().chain(&middle) {
+        let Some(last) = bars.last_mut() else {
+            return;
+        };
+        if trade.ts < last.ts || !trade.price.is_finite() {
+            continue;
+        }
+        let price = Price::from_f64(trade.price);
+        if trade.ts < last.ts + span {
+            last.high = last.high.max(price);
+            last.low = last.low.min(price);
+            last.close = price;
+        } else {
+            let ts = last.ts + (trade.ts - last.ts) / span * span;
+            let volume = Qty::default();
+            let (open, high, low, close) = (price, price, price, price);
+            bars.push(Bar {
+                ts,
+                open,
+                high,
+                low,
+                close,
+                volume,
+            });
+        }
+        if bars.len() > fetched
+            && let Some(last) = bars.last_mut()
+        {
+            last.volume += Qty::from_f64(trade.qty);
         }
     }
 }
@@ -637,6 +747,52 @@ mod tests {
         key(&mut view, Esc);
         assert_eq!(view.cursor, None);
         assert!(!Window::default().on_key(Char('+'), 0, 40), "no bars yet");
+    }
+
+    #[test]
+    fn live_trades_make_the_newest_bar_and_the_ones_after_it() {
+        let price = Price::from_f64;
+        let bar = |ts, close: f64| Bar {
+            ts,
+            open: price(close),
+            high: price(close),
+            low: price(close),
+            close: price(close),
+            volume: Qty::from_f64(5.0),
+        };
+        let trade = |ts, price: f64| Trade {
+            ts,
+            price,
+            qty: 1.0,
+            side: None,
+        };
+        // Bars a minute long at 0 and 60; trades, the newest first, from before them to after.
+        let mut bars = vec![bar(0, 10.0), bar(60, 11.0)];
+        let trades = [
+            trade(150, 9.0),
+            trade(130, 13.0),
+            trade(70, 12.0),
+            trade(30, 99.0),
+        ];
+        forming(&mut bars, 60, &trades, None, 200);
+        assert_eq!(bars[0], bar(0, 10.0), "one already over stays as fetched");
+        let [_, newest, after] = &bars[..] else {
+            panic!("{bars:?}");
+        };
+        assert_eq!(
+            (newest.high, newest.close, newest.volume),
+            (price(12.0), price(12.0), Qty::from_f64(5.0))
+        );
+        assert_eq!(after.ts, 120, "on the bars' grid");
+        let ohlc = [after.open, after.high, after.low, after.close];
+        assert_eq!(
+            (ohlc, after.volume),
+            ([13.0, 13.0, 9.0, 9.0].map(price), Qty::from_f64(2.0))
+        );
+        // No trades: the quote's middle, now.
+        let mut bars = vec![bar(0, 10.0)];
+        forming(&mut bars, 60, &[], Some([1.0, 0.0, 1.2, 0.0]), 90);
+        assert_eq!((bars.len(), bars[1].ts, bars[1].close), (2, 60, price(1.1)));
     }
 
     #[test]
