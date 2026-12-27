@@ -2944,6 +2944,16 @@ impl App {
                 let rows = market_rows(&Then::Compare, "");
                 self.modal = Some(Modal::pick(title, rows, Then::Compare));
             }
+            Cmd::AskCharts => {
+                let mut rows = vec!["Watchlist".to_owned()];
+                rows.extend(
+                    basket::names()
+                        .into_iter()
+                        .map(|name| format!("Basket {name}")),
+                );
+                let title = "Charts of: the watchlist, or a basket";
+                self.modal = Some(Modal::pick(title, rows, Then::Charts));
+            }
             Cmd::AskBasket => {
                 let title = "Basket: Quantika's, or a project's baskets/NAME.json";
                 self.modal = Some(Modal::pick(title, basket::names(), Then::Basket));
@@ -4331,6 +4341,20 @@ impl App {
                         ));
                     }
                     self.run(Cmd::ReplayBars(symbol, interval));
+                }
+            }
+            Then::Charts => {
+                let of = match value.trim().strip_prefix("Basket ") {
+                    Some(name) => panes::Of::Basket(name.to_owned()),
+                    None => panes::Of::Watchlist,
+                };
+                let id = self.focus;
+                if let Some(pane) = self
+                    .panes
+                    .get_mut(&id)
+                    .and_then(Pane::is_mut::<panes::Charts>)
+                {
+                    pane.set_of(of);
                 }
             }
             Then::Basket => {
@@ -6098,6 +6122,35 @@ mod tests {
         assert_eq!(rig.titles(), ["Basket gold-silver"]);
         let saved = rig.app.pane().saved(&rig.app.shared);
         assert_eq!(saved["chart"]["symbol"], "basket:gold-silver");
+    }
+
+    #[test]
+    fn a_grid_of_charts_is_of_the_watchlist_or_a_basket_picked() {
+        let mut rig = Rig::new("charts-pick");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "charts"}));
+        assert_eq!(rig.titles(), ["Charts of the watchlist · 1d"]);
+        rig.key(KeyCode::Char('o'), NONE);
+        "crypto"
+            .chars()
+            .for_each(|c| rig.key(KeyCode::Char(c), NONE));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.titles(), ["Charts of basket crypto · 1d"]);
+        rig.key(KeyCode::Char('o'), NONE);
+        "watch"
+            .chars()
+            .for_each(|c| rig.key(KeyCode::Char(c), NONE));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.titles(), ["Charts of the watchlist · 1d"]);
+        // The Markets pane's g shows its kind and country in it, a basket's grid too.
+        rig.show(json!({"pane": "charts", "basket": "crypto"}));
+        rig.show(json!({"pane": "markets", "category": "indices", "region": "world"}));
+        rig.key(KeyCode::Char('g'), NONE);
+        let titles = rig.titles();
+        assert!(
+            titles.contains(&"Charts, ∑ Indices, 🌐 World · 1d".to_owned()),
+            "{titles:?}"
+        );
     }
 
     #[test]

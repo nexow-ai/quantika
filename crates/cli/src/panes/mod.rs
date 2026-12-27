@@ -10,6 +10,7 @@ mod book;
 mod browser;
 mod calendar;
 mod chart;
+mod charts;
 mod correlation;
 mod country;
 mod data;
@@ -77,6 +78,7 @@ pub use account::{Account, ask_cash};
 pub use bars::TIMEFRAMES;
 pub use basket::BasketPane;
 pub use chart::{Chart, Study};
+pub use charts::{Charts, Of};
 pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
 pub use program::Program;
@@ -240,6 +242,14 @@ pub const KINDS: &[Kind] = &[
         icon: r#"<path d="M3 10h18l-2 10H5z"/><path d="M8 10l4-6 4 6"/><path d="M9 14v3M12 14v3M15 14v3"/>"#,
         glyph: "◫",
         open: |_, saved| Ok(Box::new(basket::BasketPane::open(saved))),
+    },
+    Kind {
+        key: "charts",
+        name: "Charts",
+        about: "A grid of charts of a watchlist, basket or group",
+        icon: r#"<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="M4.500 9l2-2.500 1.500 1.500 2-3M14.500 19l2-3 1.500 1 2-2.500"/>"#,
+        glyph: "▦",
+        open: |_, saved| Ok(Box::new(charts::Charts::open(saved))),
     },
     Kind {
         key: "strategies",
@@ -513,6 +523,8 @@ pub enum Cmd {
     AskIndicators,
     /// Ask which basket the focused Basket pane shows.
     AskBasket,
+    /// Ask what the focused grid of charts shows.
+    AskCharts,
     /// Ask for a market to set beside the focused chart's.
     AskCompare,
     /// Ask for a line for the focused pane: what to say it is, and the one now.

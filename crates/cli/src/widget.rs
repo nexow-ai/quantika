@@ -229,7 +229,7 @@ pub enum Open {
 
 /// The panes a frame may open: those that only show data. What runs programs, trades, types or
 /// signs in, such as a terminal, a live run or the browser, is never opened from a frame.
-pub const OPENS: [&str; 16] = [
+pub const OPENS: [&str; 17] = [
     "chart",
     "markets",
     "surface",
@@ -240,6 +240,7 @@ pub const OPENS: [&str; 16] = [
     "footprint",
     "correlation",
     "basket",
+    "charts",
     "signals",
     "economy",
     "calendar",
