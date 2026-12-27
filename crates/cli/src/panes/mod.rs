@@ -56,6 +56,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::time::{SECOND, now};
 use quantika_core::{Interval, Ts};
+use quantika_data::live::Tick;
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{LastPrice, Quote};
 use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
@@ -483,6 +484,12 @@ pub trait View: Any {
         false
     }
 
+    /// The symbols whose prices it shows, which come live while it's on screen, to
+    /// [`Shared::live_prices`].
+    fn follows(&self, _: &Shared) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The keys of a mode it's in, for the footer.
     fn hints(&self, _: &Shared) -> Option<&'static str> {
         None
@@ -636,6 +643,9 @@ pub struct Shared {
     pub quotes: Vec<Quote>,
     /// The last price of each symbol of the watchlist's and the alerts' that Yahoo has one for.
     pub prices: HashMap<String, LastPrice>,
+    /// The prices that came live since the panes were last tended, the newest of each symbol:
+    /// of the watchlist's, and of what the panes on screen follow.
+    pub live_prices: HashMap<String, Tick>,
     pub timeframe: usize,
     pub offline: bool,
     pub bars: bars::Cache,
@@ -690,6 +700,7 @@ impl Shared {
             strategies: Vec::new(),
             quotes: Vec::new(),
             prices: HashMap::new(),
+            live_prices: HashMap::new(),
             timeframe: quantika_data::yahoo::D1,
             offline: false,
             bars: bars::Cache::default(),

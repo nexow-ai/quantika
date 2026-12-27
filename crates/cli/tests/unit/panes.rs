@@ -3964,3 +3964,41 @@ fn the_world_board_shows_every_kind_of_market_and_trades_charts_and_lists_them()
         Cmd::Order
     ));
 }
+
+#[test]
+fn the_world_board_moves_with_prices_that_come_live_in_their_sessions() {
+    let mut rig = Rig::new("world-live");
+    rig.shared.offline = true;
+    let seen = |price: f64, change: f64| json!([price, 2, change, null, null, [price], true, null]);
+    let kept = json!({"^GSPC": seen(6912.4, 0.41), "^N225": seen(50123.0, -0.61)});
+    keep(&rig.shared, "world", kept);
+    let mut pane = rig.open(json!({"pane": "world"}));
+    pane.view.tend(&mut rig.shared);
+    let follows = pane.view.follows(&rig.shared);
+    assert!(follows.contains(&"^GSPC".to_owned()) && follows.contains(&"BTC-USD".to_owned()));
+    let tick = |symbol: &str, price, regular| {
+        let tick = quantika_data::live::Tick {
+            symbol: symbol.to_owned(),
+            price,
+            at: 0,
+            regular,
+            change: None,
+        };
+        (symbol.to_owned(), tick)
+    };
+    // Up from 6,912.40 at +0.41%: from the same close, 6,950 is +0.96%. After hours, none moves.
+    rig.shared.live_prices = [tick("^GSPC", 6950.0, true), tick("^N225", 49000.0, false)].into();
+    assert!(pane.view.tend(&mut rig.shared));
+    let buffer = rig.screen(&mut pane, 160, 40);
+    let shown: String = (0..40)
+        .map(|y| {
+            (0..160)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect();
+    for says in ["6,950.00", "▲0.96%", "50,123.00", "▼0.61%"] {
+        assert!(shown.contains(says), "{says}:\n{shown}");
+    }
+}
