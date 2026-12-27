@@ -41,6 +41,11 @@ pub struct Vpn {
     pub off: &'static str,
     /// What signs in, if there's anything to.
     pub sign_in: &'static str,
+    /// What succeeds only while it's signed out, so that turning it on signs in first; none where
+    /// that can't be told.
+    pub signed_out: &'static str,
+    /// How the address starts that its sign-in prints to finish in a browser, opened as it shows.
+    pub browser: &'static str,
     /// What lists its places, and what goes to the one typed, `$1`; none where it picks itself.
     pub places: &'static str,
     pub to: &'static str,
@@ -61,6 +66,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "protonvpn connect",
         off: "protonvpn disconnect",
         sign_in: "printf 'Proton username: ' && read -r user && protonvpn signin \"$user\"",
+        signed_out: "protonvpn info 2>/dev/null | grep -q \"Account: 'None'\"",
+        browser: "",
         places: "protonvpn countries",
         to: "protonvpn connect --country \"$1\"",
         status: "protonvpn status",
@@ -76,6 +83,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "windscribe-cli connect",
         off: "windscribe-cli disconnect",
         sign_in: "windscribe-cli login",
+        signed_out: "windscribe-cli status 2>/dev/null | grep -q 'Logged out'",
+        browser: "",
         places: "windscribe-cli locations",
         to: "windscribe-cli connect \"$1\"",
         status: "windscribe-cli status",
@@ -91,6 +100,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "adguardvpn-cli connect",
         off: "adguardvpn-cli disconnect",
         sign_in: "adguardvpn-cli login",
+        signed_out: "",
+        browser: "",
         places: "adguardvpn-cli list-locations",
         to: "adguardvpn-cli connect -l \"$1\"",
         status: "adguardvpn-cli status",
@@ -106,6 +117,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "warp-cli registration show >/dev/null 2>&1 || warp-cli registration new; warp-cli connect",
         off: "warp-cli disconnect",
         sign_in: "",
+        signed_out: "",
+        browser: "",
         places: "",
         to: "",
         status: "warp-cli status",
@@ -121,9 +134,10 @@ pub const VPNS: [Vpn; 10] = [
         on: "",
         off: "tailscale set --exit-node= 2>/dev/null || sudo tailscale set --exit-node=",
         sign_in: "sudo tailscale up",
-        places: "tailscale status >/dev/null 2>&1 || { printf 'Tailscale is off. Press s to turn it \
-                 on, then Enter to choose an exit node.\\n\\nPress Enter to go back.'; read -r _; exit 0; }\n\
-                 tailscale exit-node list",
+        // Stopped or signed out.
+        signed_out: "! tailscale status >/dev/null 2>&1",
+        browser: "https://login.tailscale.com/",
+        places: "tailscale exit-node list",
         to: "tailscale set --exit-node=\"$1\" --exit-node-allow-lan-access 2>/dev/null || sudo tailscale set --exit-node=\"$1\" --exit-node-allow-lan-access",
         status: "tailscale status --json",
         on_line: "\"ExitNodeStatus\": {",
@@ -135,10 +149,12 @@ pub const VPNS: [Vpn; 10] = [
         program: "mullvad",
         install: "sudo curl -fsSLo /usr/share/keyrings/mullvad-keyring.asc https://repository.mullvad.net/deb/mullvad-keyring.asc && echo \"deb [signed-by=/usr/share/keyrings/mullvad-keyring.asc arch=$(dpkg --print-architecture)] https://repository.mullvad.net/deb/stable stable main\" | sudo tee /etc/apt/sources.list.d/mullvad.list >/dev/null && sudo apt-get update && sudo apt-get install -y mullvad-vpn",
         page: "https://mullvad.net/download/vpn/linux",
-        // Connected while signed out, Mullvad blocks every connection until it's turned off.
-        on: "mullvad account get | grep -q 'account:' || { echo 'Sign in first: s signs in.'; exit 1; }; mullvad connect",
+        on: "mullvad connect",
         off: "mullvad disconnect",
         sign_in: "mullvad account login",
+        // Connected while signed out, Mullvad blocks every connection until it's turned off.
+        signed_out: "! mullvad account get 2>/dev/null | grep -q 'account:'",
+        browser: "",
         places: "mullvad relay list",
         to: "mullvad relay set location \"$1\" && mullvad connect",
         status: "mullvad status",
@@ -154,6 +170,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "ivpn connect -fastest",
         off: "ivpn disconnect",
         sign_in: "printf 'IVPN account ID: ' && read -r id && ivpn login \"$id\"",
+        signed_out: "",
+        browser: "",
         places: "ivpn servers",
         to: "ivpn connect -any -cc \"$1\"",
         status: "ivpn status",
@@ -169,6 +187,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "nordvpn connect",
         off: "nordvpn disconnect",
         sign_in: "nordvpn login",
+        signed_out: "",
+        browser: "",
         places: "nordvpn countries",
         to: "nordvpn connect \"$1\"",
         status: "nordvpn status",
@@ -184,6 +204,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "expressvpnctl background enable >/dev/null 2>&1; expressvpnctl connect",
         off: "expressvpnctl disconnect",
         sign_in: "",
+        signed_out: "",
+        browser: "",
         places: "expressvpnctl get regions",
         to: "expressvpnctl connect \"$1\"",
         status: "expressvpnctl get connectionstate",
@@ -199,6 +221,8 @@ pub const VPNS: [Vpn; 10] = [
         on: "piactl background enable && piactl connect",
         off: "piactl disconnect",
         sign_in: "",
+        signed_out: "",
+        browser: "",
         places: "piactl get regions",
         to: "piactl set region \"$1\" && piactl connect",
         status: "piactl get connectionstate",
@@ -226,6 +250,18 @@ shift
 sh -c "$script" sh "$@" && exit
 printf '\nThat failed. Press Enter to go back.\n'
 read -r _"#;
+
+/// `script`, after signing in where `vpn` says it's signed out. A sign-in that fails goes no
+/// further.
+fn signed(vpn: &Vpn, script: &str) -> String {
+    if vpn.signed_out.is_empty() || vpn.sign_in.is_empty() {
+        return script.to_owned();
+    }
+    format!(
+        "if {}; then\nprintf '{} needs you signed in first.\\n\\n'\n{} || exit\nfi\n{script}",
+        vpn.signed_out, vpn.name, vpn.sign_in
+    )
+}
 
 /// Adds a WireGuard or OpenVPN file of the user's to NetworkManager, off until they turn it on.
 const ADD: &str = r#"printf 'A WireGuard .conf or OpenVPN .ovpn file to add, or just Enter to go back: '
@@ -278,6 +314,9 @@ pub struct Vpns {
     running: Option<u64>,
     /// What Enter or y does now, and the question that says so.
     asked: Option<(Then, String)>,
+    /// How the address starts that the program running may print to sign in, and those opened.
+    browser: &'static str,
+    opened: Vec<String>,
 }
 
 impl Vpns {
@@ -406,7 +445,8 @@ impl Vpns {
             Some(false) if vpn.on.is_empty() => self.place(at, shared),
             Some(false) => {
                 let caution = self.caution(shared, vpn.name, true);
-                self.act(Then::Run(vpn.on.into(), Vec::new()), caution, shared)
+                self.browser = vpn.browser;
+                self.act(Then::Run(signed(vpn, vpn.on), Vec::new()), caution, shared)
             }
         }
     }
@@ -431,7 +471,8 @@ impl Vpns {
             vpn.places, vpn.to
         );
         let caution = self.caution(shared, vpn.name, true);
-        self.act(Then::Run(script, Vec::new()), caution, shared)
+        self.browser = vpn.browser;
+        self.act(Then::Run(signed(vpn, &script), Vec::new()), caution, shared)
     }
 
     fn sign_in(&mut self, at: usize, shared: &mut Shared) -> Cmd {
@@ -445,7 +486,10 @@ impl Vpns {
                 "{} has nothing to sign in to here: see {}",
                 vpn.name, vpn.page
             )),
-            Some(Some(_)) => self.go(Then::Run(vpn.sign_in.into(), Vec::new()), shared),
+            Some(Some(_)) => {
+                self.browser = vpn.browser;
+                self.go(Then::Run(vpn.sign_in.into(), Vec::new()), shared)
+            }
         }
     }
 
@@ -582,11 +626,26 @@ impl View for Vpns {
     /// Takes what a check found, and starts the next when it's due and no command runs.
     fn tend(&mut self, shared: &mut Shared) -> bool {
         let mut changed = false;
+        let running = self.running.and_then(|number| shared.terms.get(number));
+        if let Some(term) = running.filter(|_| !self.browser.is_empty()) {
+            let text = term.contents();
+            for url in text
+                .split_whitespace()
+                .filter(|word| word.starts_with(self.browser))
+            {
+                if !self.opened.iter().any(|opened| opened == url) {
+                    // Where it can't, the address is still there to click.
+                    let _ = crate::term::open_url(url);
+                    self.opened.push(url.to_owned());
+                }
+            }
+        }
         if self
             .running
             .is_some_and(|number| shared.terms.get(number).is_none())
         {
             self.running = None;
+            (self.browser, self.opened) = ("", Vec::new());
             self.due = Some(Instant::now() + SETTLE);
             changed = true;
         }

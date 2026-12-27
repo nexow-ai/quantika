@@ -245,7 +245,9 @@ fn a_typed_place_goes_to_the_vpn_as_text_and_is_never_run() {
         rig.said().contains(asked)
     });
     assert!(
-        rig.said().starts_with("protonvpn [countries]\n"),
+        // Whether it's signed in, first.
+        rig.said()
+            .starts_with("protonvpn [info]\nprotonvpn [countries]\n"),
         "{}",
         rig.said()
     );
@@ -253,17 +255,34 @@ fn a_typed_place_goes_to_the_vpn_as_text_and_is_never_run() {
 }
 
 #[test]
-fn a_stopped_tailscale_says_how_to_turn_it_on_and_asks_for_no_exit_node() {
+fn a_stopped_tailscale_signs_in_first_and_its_login_page_opens_in_the_browser() {
     let mut rig = Rig::new("stopped");
-    fs::write(rig.root.join("bin/tailscale.fails"), "").unwrap();
+    let bin = rig.root.join("bin");
+    fs::write(bin.join("tailscale.fails"), "").unwrap();
+    let login = "https://login.tailscale.com/a/1f2e3d4c";
+    fs::write(
+        bin.join("tailscale.says"),
+        format!("To authenticate, visit:\n\n\t{login}\n"),
+    )
+    .unwrap();
+    // sudo, as asked for nothing.
+    fs::write(bin.join("sudo"), "#!/bin/sh\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(bin.join("sudo"), fs::Permissions::from_mode(0o755)).unwrap();
     let mut vpns = checked(&[]);
     rig.press(&mut vpns, KeyCode::Char('5'));
     let number = vpns.running.expect("it runs in the pane");
-    until("it says Tailscale is off", || {
+    until("its login page opens", || {
         rig.pump();
-        let term = rig.shared.terms.get(number);
-        term.is_some_and(|term| term.contents().contains("Tailscale is off. Press s"))
+        vpns.tend(&mut rig.shared);
+        vpns.opened == [login]
     });
+    let term = rig.shared.terms.get(number).unwrap();
+    assert!(
+        term.contents()
+            .contains("Tailscale needs you signed in first")
+    );
+    assert!(rig.said().contains("tailscale [up]"), "{}", rig.said());
+    // Its sign-in failed: no exit node is asked for.
     assert!(!rig.said().contains("exit-node"), "{}", rig.said());
     rig.press(&mut vpns, KeyCode::Enter);
     until("the list comes back", || {
@@ -271,7 +290,48 @@ fn a_stopped_tailscale_says_how_to_turn_it_on_and_asks_for_no_exit_node() {
         vpns.tend(&mut rig.shared);
         vpns.running.is_none()
     });
-    assert!(!rig.said().contains("exit-node"), "{}", rig.said());
+    assert!(vpns.opened.is_empty() && vpns.browser.is_empty());
+}
+
+#[test]
+fn enter_signs_a_signed_out_vpn_in_first_then_turns_it_on() {
+    let mut rig = Rig::new("signed-out");
+    fs::write(rig.root.join("bin/protonvpn.says"), "Account: 'None'\n").unwrap();
+    let mut vpns = checked(&[]);
+    rig.press(&mut vpns, KeyCode::Enter);
+    let number = vpns.running.expect("it runs in the pane");
+    until("it asks who", || {
+        rig.pump();
+        let term = rig.shared.terms.get(number);
+        term.is_some_and(|term| term.contents().contains("Proton username: "))
+    });
+    for c in "alice\r".chars() {
+        let code = if c == '\r' {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char(c)
+        };
+        rig.press(&mut vpns, code);
+    }
+    until("Proton connects", || {
+        rig.said().contains("protonvpn [connect]")
+    });
+    let said = rig.said();
+    let signed = said.find("protonvpn [signin] [alice]").expect(&said);
+    assert!(signed < said.find("protonvpn [connect]").unwrap(), "{said}");
+    // Signed in, it just connects.
+    fs::write(rig.root.join("bin/protonvpn.says"), "Account: 'alice'\n").unwrap();
+    until("the list comes back", || {
+        rig.pump();
+        vpns.tend(&mut rig.shared);
+        vpns.running.is_none()
+    });
+    fs::remove_file(rig.root.join("bin/said")).unwrap();
+    rig.press(&mut vpns, KeyCode::Enter);
+    until("Proton connects again", || {
+        rig.said().contains("protonvpn [connect]")
+    });
+    assert!(!rig.said().contains("signin"), "{}", rig.said());
 }
 
 #[test]
