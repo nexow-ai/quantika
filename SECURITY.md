@@ -74,6 +74,10 @@ The VPN pane runs [vpn-cli](https://github.com/alexcolls/vpn-cli), and its insta
 yes. vpn-cli drives each VPN's own official program; what they ask, `sudo`'s password among it, goes
 to them in the pane's terminal, and Quantika keeps none of it. Only your keys turn a VPN on or off:
 `quantika-cli app` can open the pane but can't type into it, and a widget's frame can't open it.
+`quantika-cli vpn connect` and `disconnect`, for agents and Kwami, only open a pane that shows the
+command and runs it once you press `y` there. A Claude pane can't see the folders where vpn-cli and
+[email-cli](https://github.com/alexcolls/email-cli) keep private keys. The other coding agents have no
+such sandbox: like anything you run in a shell, they could run `vpn` themselves, without that question.
 
 A project's widgets run its programs, and a cloned project's could be anyone's: the first time a
 project's widgets would run, the app asks you, and keeps your answer outside the project.

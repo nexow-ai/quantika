@@ -713,6 +713,11 @@ orders. Only your own keys work here: an agent's or Kwami's are refused, and a w
 opens the pane. A VPN changes where you appear to be, not what an exchange's terms allow you to do
 from where you are.
 
+Agents, Kwami and commands use it with `quantika-cli vpn`. `list`, `status`, `stats` and `check` answer
+at once. `connect` and `disconnect` open a new pane that shows the exact command, and only `y`, typed
+by you there, runs it. They're told it waits, and `vpn status` says later what came of it. One question
+waits at a time, and the rest of vpn-cli, such as its kill switch, is yours alone.
+
 ## The menus and the footer
 
 The menus are icons on [the bar on the right](#the-bar-on-the-right), and on a screen too narrow

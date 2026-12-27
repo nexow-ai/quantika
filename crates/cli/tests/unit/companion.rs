@@ -16,7 +16,7 @@ name=$(basename "$0")
 [ "$1" = --version ] && exec cat "$here/$name.version"
 { printf '%s' "$name"; for arg; do printf ' [%s]' "$arg"; done; echo; } >> "$here/said"
 cat "$here/$name.says" 2>/dev/null
-read -r _
+read -r _ || :
 "#;
 
 /// Shared state of its own, with only the programs a test puts on its PATH. Its folder goes with
@@ -213,6 +213,112 @@ fn an_agents_keys_clicks_and_yes_do_nothing() {
         assert!(matches!(rig.press(&mut pane, code), Cmd::Say(_)));
     }
     assert!(asks(&pane) && rig.shared.terms.is_empty());
+}
+
+fn words(args: &[&str]) -> Vec<String> {
+    args.iter().map(|&arg| arg.to_owned()).collect()
+}
+
+#[test]
+fn agents_have_it_read_at_once_ask_for_a_vpn_and_nothing_else() {
+    for reads in [
+        &["status"][..],
+        &["list", "Proton VPN", "--json"],
+        &["stats", "--json"],
+    ] {
+        assert_eq!(VPN.waits(&words(reads)), Ok(false), "{reads:?}");
+    }
+    for asks in [
+        &["connect"][..],
+        &["connect", "--country", "CH"],
+        &["disconnect"],
+    ] {
+        assert_eq!(VPN.waits(&words(asks)), Ok(true), "{asks:?}");
+    }
+    let long = "x".repeat(ASKED);
+    for never in [
+        &[][..],
+        &["stats", "--forget"], // Deletes them.
+        &["--json", "connect"],
+        &["c"],
+        &["run", "sh"],
+        &["lock", "off"],
+        &["install", "Mullvad"],
+        &["connect", &long],
+    ] {
+        assert!(VPN.waits(&words(never)).is_err(), "{never:?}");
+        assert!(Companion::open(&VPN, &json!({ "ask": never })).is_err());
+    }
+    // What only reads has no pane, and a saved pane that isn't asked anything opens as ever.
+    assert!(Companion::open(&VPN, &json!({"ask": ["status"]})).is_err());
+    assert!(Companion::open(&VPN, &json!({"ask": "connect"})).is_err());
+    assert!(!Companion::open(&VPN, &Value::Null).unwrap().asks());
+
+    let rig = Rig::new("reads");
+    let path = rig.shared.terms.env[0].1.clone();
+    let args = words(&["list", "Proton VPN"]);
+    assert!(VPN.read(&args, &path).unwrap_err().contains("isn't here"));
+    rig.install("vpn", "vpn-cli 3.0.0");
+    rig.write("vpn.says", "two places\n");
+    assert_eq!(VPN.read(&args, &path).as_deref(), Ok("two places"));
+    assert_eq!(rig.said(), "vpn [list] [Proton VPN]\n");
+}
+
+#[test]
+fn what_an_agent_asks_for_runs_as_shown_once_the_user_presses_y() {
+    let mut rig = Rig::new("asked");
+    rig.install("vpn", "vpn-cli 3.0.0");
+    let ask = json!({"ask": ["connect", "a\u{1b}[2J\u{202e}b", "--country", "CH"]});
+    let shown = r#"vpn connect "a\u{1b}[2J\u{202e}b" --country CH"#;
+    for (key, ran) in [
+        (KeyCode::Char('n'), false),
+        (KeyCode::Char('x'), false),
+        (KeyCode::Esc, false),
+        (KeyCode::Char('y'), true),
+    ] {
+        let mut pane = Companion::open(&VPN, &ask).unwrap();
+        rig.until(&mut pane, "it asks", asks);
+        assert!(pane.asks() && pane.title(&rig.shared).ends_with("asks you"));
+        let Now::Asks(_, question) = &pane.now else {
+            unreachable!()
+        };
+        assert!(question.contains(shown), "{question}");
+        assert!(!question.contains(['\u{1b}', '\u{202e}']), "{question:?}");
+
+        // Enter may have been meant for another pane, and an agent has no say.
+        rig.press(&mut pane, KeyCode::Enter);
+        rig.shared.from_socket = true;
+        rig.press(&mut pane, KeyCode::Char('y'));
+        rig.shared.from_socket = false;
+        assert!(asks(&pane) && rig.said().is_empty());
+
+        rig.press(&mut pane, key);
+        assert!(!pane.asks());
+        if ran {
+            rig.until(&mut pane, "it runs", |pane| {
+                matches!(pane.now, Now::Runs(_, Then::Run(..)))
+            });
+            // It reads a key itself, then what it said stays until Enter.
+            rig.press(&mut pane, KeyCode::Enter);
+            rig.press(&mut pane, KeyCode::Enter);
+        }
+        rig.until(&mut pane, "it rests", rests);
+        let said = "vpn [connect] [a\u{1b}[2J\u{202e}b] [--country] [CH]\n";
+        assert_eq!(rig.said(), if ran { said } else { "" });
+    }
+}
+
+#[test]
+fn a_live_run_is_said_before_what_an_agent_asks_even_one_that_starts_later() {
+    let mut rig = Rig::new("asked-live");
+    rig.install("vpn", "vpn-cli 3.0.0");
+    let mut pane = Companion::open(&VPN, &json!({"ask": ["disconnect"]})).unwrap();
+    rig.until(&mut pane, "it asks", asks);
+    rig.shared.live.run = Some(Run::new(rig.shared.live.spec.clone()));
+    rig.until(&mut pane, "it says so", |pane| {
+        matches!(&pane.now, Now::Asks(Then::Run(..), question)
+            if question.starts_with(LIVE) && question.contains("vpn disconnect"))
+    });
 }
 
 #[test]
