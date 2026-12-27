@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, RenderDirection, Sparkline};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -631,8 +632,12 @@ pub(crate) fn popup_block(title: &str) -> Block<'static> {
     } else {
         Color::Black
     };
+    let edge = match theme::cards() {
+        true => border::EMPTY,
+        false => border::ROUNDED,
+    };
     Block::bordered()
-        .border_type(BorderType::Rounded)
+        .border_set(edge)
         .border_style(Style::new().fg(theme::accent()))
         .style(Style::new().bg(background))
         .title(Span::styled(

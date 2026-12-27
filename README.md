@@ -187,8 +187,8 @@ accounts of virtual money) and the rest under More options. Enter runs it once t
 own parser takes it, and a mistake stays in the form, under the field it's about.
 
 Under them on that bar are the menus: Keys, Runs (new backtest, live run, all runs to compare, every
-past run), Agent (the model and effort new Claude Code panes start with), Skills, Layout, Theme (36
-themes, Quantika Steel until another is picked) and Stats (what the project's data holds on disk,
+past run), Agent (the model and effort new Claude Code panes start with), Skills, Layout, Theme (37
+themes, Quantika Pro until another is picked) and Stats (what the project's data holds on disk,
 ticks included, and what the machine and Quantika use). The footer has how your account stands, the
 watchlist's quotes, and the project's git branch and changes. `F1` lists every command and its keys.
 Terminal panes show the git branch after the directory in zsh and bash prompts. [The

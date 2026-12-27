@@ -535,6 +535,7 @@ impl Term {
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         self.resize(area.height, area.width);
         self.origin = (area.x, area.y);
+        crate::theme::typed(crate::theme::Type::Grid, area);
         let screen = self.parser.screen();
         // The widget draws its own cursor block. The real one looks right in every terminal.
         let mut hidden = Cursor::default();

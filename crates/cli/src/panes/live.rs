@@ -245,7 +245,7 @@ impl View for Live {
             (right("mark"), Constraint::Length(12), 3),
             (right("P&L"), Constraint::Length(11), 1),
         ];
-        let table = ui::table(account.width.saturating_sub(2), columns, rows.collect());
+        let table = ui::table(ui::block("").inner(account), columns, rows.collect());
         let table = table.block(ui::block(title));
         frame.render_widget(table, account);
 
@@ -269,7 +269,7 @@ impl View for Live {
             (right("quantity"), Constraint::Length(12), 2),
             (Cell::from("type"), Constraint::Length(20), 4),
         ];
-        let table = ui::table(orders.width.saturating_sub(2), columns, rows.collect());
+        let table = ui::table(ui::block("").inner(orders), columns, rows.collect());
         let table = table.block(ui::block(format!(" Open orders · {} ", open.len())));
         frame.render_widget(table, orders);
 

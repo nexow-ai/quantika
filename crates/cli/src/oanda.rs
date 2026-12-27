@@ -297,7 +297,7 @@ impl View {
             .fg(ratatui::style::Color::Black)
             .bg(theme::accent())
             .add_modifier(Modifier::BOLD);
-        let table = ui::table(body.width, columns, rows.collect()).row_highlight_style(highlight);
+        let table = ui::table(body, columns, rows.collect()).row_highlight_style(highlight);
         frame.render_stateful_widget(table, body, &mut self.table);
     }
 }

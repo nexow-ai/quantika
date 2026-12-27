@@ -207,7 +207,10 @@ The Layout menu has the splits, zoom and move, and two layouts with no keys: eve
 sizes for every pane, and classic three panes, with the lists, the programs and the rest in
 columns. In the window it also has full screen, whether full screen covers the desktop's bars
 (on by default; off, the window fills the screen up to them), and the window's opacity, from 40%
-to 100% (70% by default).
+to 100% (the default). The window draws the theme picked in the Theme menu, Quantika Pro until then:
+solid, with no wallpaper. Its text is in Inter, with figures that line up, and terminals and
+programs keep their own type. A pane's actions are buttons in its header, and the footer says the
+key of the one under the mouse; in any other terminal their keys show beside their names.
 
 ### Saved per project
 
@@ -733,10 +736,10 @@ show. The Layout menu's `Show the watchlist's quotes in the footer` turns them o
 The Theme menu has three tabs, which `←` and `→` switch: Theme, Accent and, in the Quantika
 window, Background. Moving through a tab shows each choice as you go, and `Enter` keeps it.
 
-There are 36 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
-themes have glows over their gradient, and glass themes milkier glass behind popups. Quantika
-Steel, the brand's steel and cyan, is worn until you pick another; `Terminal's own` gives the
-terminal its own colors back. A theme sets the terminal's colors, so everything in it follows,
+There are 37 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
+themes have glows over their gradient, and glass themes milkier glass behind popups. Quantika Pro,
+a neutral near-black whose popups are plain cards, is worn until you pick another; `Terminal's own`
+gives the terminal its own colors back. A theme sets the terminal's colors, so everything in it follows,
 shells and Claude Code included, and quitting puts the terminal's own back. The accent, which
 marks the focused pane and the selection, is cyan, magenta, green, yellow, blue or red.
 
@@ -746,9 +749,9 @@ failed. In the watchlist and Markets, a price that changes flashes in one or the
 The Quantika window draws more behind the text: the theme's gradient and glows, a background
 picture under them, a flat panel behind each pane, which covers more of them the higher the
 window's opacity, and glass behind popups, which elsewhere are solid. The Background tab offers
-none (`None (see-through)`, which lets the desktop through at the window's opacity), Quantika Glow
-Dark, the window's own and the one it starts with, your own pictures, and every PNG and JPEG in
-`~/Pictures/wallpapers` and its folders. `Your own picture…` asks for the path of a PNG or JPEG and
+none (`None (see-through)`, which lets the desktop through at the window's opacity, and is what
+Quantika Pro starts with), Quantika Glow Dark, the window's own and the one the other themes start
+with, your own pictures, and every PNG and JPEG in `~/Pictures/wallpapers` and its folders. `Your own picture…` asks for the path of a PNG or JPEG and
 adds it to the list.
 
 ## Alerts and notices

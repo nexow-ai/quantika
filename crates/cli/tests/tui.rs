@@ -1268,8 +1268,8 @@ fn the_mouse_picks_drags_and_clicks() {
     // A double click on a title renames the pane.
     tui.click("2 BTC-USD").click("2 BTC-USD").sees("Rename");
     tui.send(ESC).loses("Rename");
-    tui.click(" ◐").sees("Quantika Steel").send(ESC);
-    tui.loses("Quantika Steel");
+    tui.click(" ◐").sees("Quantika Pro").send(ESC);
+    tui.loses("Quantika Pro");
     tui.quit();
 }
 

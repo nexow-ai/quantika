@@ -22,8 +22,8 @@ fn themes_become_terminal_colors_and_accents_switch() {
     assert!(
         sequence(DEFAULT)
             .unwrap()
-            .contains("\x1b]11;rgb:0e/11/16\x07"),
-        "Quantika Steel is a gradient theme of its own"
+            .contains("\x1b]11;rgb:0b/0d/11\x07"),
+        "Quantika Pro is a solid theme of its own"
     );
     // The window gets a gradient's colors from the top, its glows and its frost.
     let lights = sequence("Northern Lights").unwrap();
@@ -138,14 +138,17 @@ fn backgrounds_are_none_the_built_in_one_and_the_wallpapers_folder() {
     fs::remove_dir_all(&home).unwrap();
     assert!(is_picture(Path::new("a.JPEG")) && !is_picture(Path::new("a.gif")));
 
-    assert_eq!(saved_background(&serde_json::json!({})), BUILT_IN);
+    assert_eq!(saved_background(&serde_json::json!({})), "");
+    let steel = serde_json::json!({"theme": "Quantika Steel"});
+    assert_eq!(saved_background(&steel), BUILT_IN);
     assert_eq!(saved_background(&serde_json::json!({"background": ""})), "");
 }
 
 #[test]
 fn the_window_hears_of_what_it_draws_around_the_text_once_that_changes() {
     // Outside the window that's nothing: only the first frame says so.
-    let nothing = ["GLASS", "PANES", "LINES"].map(|name| user_var(&format!("QUANTIKA_{name}"), ""));
+    let names = ["GLASS", "PANES", "LINES", "TYPE", "SHAPES"];
+    let nothing = names.map(|name| user_var(&format!("QUANTIKA_{name}"), ""));
     assert_eq!(told(), nothing.concat());
     assert_eq!(told(), "");
     let boxes = [Rect::new(3, 4, 30, 10), Rect::new(1, 1, 5, 5)];
@@ -160,6 +163,27 @@ fn the_window_hears_of_what_it_draws_around_the_text_once_that_changes() {
         lines_said(&crosshair),
         "#8A90A2 300 40 1 200,#010203 0 90 640 1"
     );
+    // In it, a popup's text is the interface's, and what's under it is told apart.
+    IN_TEST.set(true);
+    begin(Rect::new(0, 0, 80, 24));
+    typed(Type::Grid, boxes[0]);
+    shape(Shape::Solid, Color::Rgb(1, 2, 3), boxes[1]);
+    popup(boxes[0]);
+    shape(Shape::Field, Color::Rgb(4, 5, 6), boxes[1]);
+    let said = told();
+    let typed = "1 0 0 80 24 0 3 4 30 10 1 3 4 30 10";
+    assert!(said.contains(&user_var("QUANTIKA_TYPE", typed)), "{said}");
+    let shapes = "1,0 #010203 1 1 5 5,2 #040506 1 1 5 5";
+    assert!(
+        said.contains(&user_var("QUANTIKA_SHAPES", shapes)),
+        "{said}"
+    );
+    // What the mouse comes over or leaves is drawn again, and nothing else.
+    begin(Rect::default());
+    assert!(!hovers(boxes[1]));
+    assert!(point(Position::new(2, 2)) && hovers(boxes[1]));
+    assert!(!point(Position::new(3, 3)) && point(Position::new(40, 2)));
+    IN_TEST.set(false);
 }
 
 /// `color` as the themes' palette has it.

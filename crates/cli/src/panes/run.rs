@@ -265,7 +265,7 @@ impl View for RunPane {
             (right("quantity"), Constraint::Length(10), 4),
             (right("price"), Constraint::Length(11), 2),
         ];
-        let table = ui::table(fills.width, columns, rows.collect());
+        let table = ui::table(fills, columns, rows.collect());
         frame.render_widget(table, fills);
 
         // The prices, if the catalog has them, then the equity and the drawdown.

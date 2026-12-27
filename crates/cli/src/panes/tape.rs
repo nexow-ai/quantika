@@ -408,7 +408,7 @@ pub fn trades(frame: &mut Frame, area: Rect, heard: &Heard) {
         (right("size"), Constraint::Length(widest.1 as u16), 1),
         (Cell::from("time UTC"), Constraint::Length(12), 2),
     ];
-    frame.render_widget(ui::table(area.width, columns, rows), area);
+    frame.render_widget(ui::table(area, columns, rows), area);
 }
 
 /// The last minute's trades, and how much of what they traded was bought.
