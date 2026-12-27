@@ -128,6 +128,26 @@ pub fn metrics(equity: &[(Ts, f64)], activity: &Activity) -> Vec<(&'static str, 
     ]
 }
 
+/// Pearson's correlation of `moves`, unless one side never moved.
+pub fn pearson(moves: &[(f64, f64)]) -> Option<f64> {
+    let count = moves.len() as f64;
+    let sum = moves
+        .iter()
+        .fold((0.0, 0.0), |sum, m| (sum.0 + m.0, sum.1 + m.1));
+    let mean = (sum.0 / count, sum.1 / count);
+    let (mut both, mut left, mut right) = (0.0, 0.0, 0.0);
+    for &(x, y) in moves {
+        let (x, y) = (x - mean.0, y - mean.1);
+        both += x * y;
+        left += x * x;
+        right += y * y;
+    }
+    let correlation = both / (left * right).sqrt();
+    correlation
+        .is_finite()
+        .then(|| correlation.clamp(-1.0, 1.0))
+}
+
 /// `value` as metric `name` reads best: `12.34%`, `1.52`, `231 d`, `4,210`.
 pub fn format(name: &str, value: f64) -> String {
     if !value.is_finite() {
