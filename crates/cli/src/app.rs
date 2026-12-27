@@ -2,15 +2,15 @@
 //! footer, popovers and themes. From kalipso's app.rs, adapted: no editor or files, and a layout
 //! that splits in place of its three panes.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use quantika_broker::amount_text;
 use quantika_core::time::{fmt_date, fmt_ts, parse_date};
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::library::{self, Market};
+use quantika_data::live::{Following, Tick};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
@@ -196,6 +197,8 @@ const ALARM: Duration = Duration::from_secs(30);
 const QUOTES_STALE: Duration = Duration::from_secs(3 * 60);
 /// How often the watchlist's quotes refresh.
 const QUOTES_EVERY: Duration = Duration::from_secs(60);
+/// How often prices that come live wake the app, at most.
+const LIVE_WAKE: Duration = Duration::from_millis(100);
 /// Seconds between checks of the project's git status, for the footer.
 const GIT_CHECK_EVERY: u32 = 2;
 /// The longest branch name the footer shows whole.
@@ -742,6 +745,11 @@ pub struct App {
     timeframe: Arc<AtomicUsize>,
     watcher: Option<Thread>,
     quotes_at: Option<Instant>,
+    /// The prices followed live once [`App::watch_live`] has started, those that came since
+    /// the panes were last tended, and what's followed.
+    live: Option<Following>,
+    came_live: Arc<Mutex<HashMap<String, Tick>>>,
+    followed: Vec<String>,
     /// Whether the footer shows the watchlist's quotes.
     show_quotes: bool,
     /// Where the mouse is over a footer item, to light it up.
@@ -863,6 +871,9 @@ impl App {
             timeframe: Arc::new(AtomicUsize::new(yahoo::D1)),
             watcher: None,
             quotes_at: None,
+            live: None,
+            came_live: Arc::default(),
+            followed: Vec::new(),
             show_quotes: true,
             hover: None,
             opacity: DEFAULT_OPACITY,
@@ -965,6 +976,65 @@ impl App {
             }
         });
         self.watcher = Some(watcher.thread().clone());
+    }
+
+    /// Starts following live the prices of the watchlist and of the panes on screen, which
+    /// wake the app ten times a second at most.
+    pub fn watch_live(&mut self) {
+        let (came, tx) = (Arc::clone(&self.came_live), self.shared.tx.clone());
+        let mut woke: Option<Instant> = None;
+        self.live = Some(quantika_data::live::follow(&[], move |tick| {
+            let mut all = came.lock().unwrap_or_else(PoisonError::into_inner);
+            all.insert(tick.symbol.clone(), tick);
+            if woke.is_some_and(|at| at.elapsed() < LIVE_WAKE) {
+                return true; // The next wake, or tick, takes it.
+            }
+            woke = Some(Instant::now());
+            !matches!(tx.try_send(Event::Wake), Err(TrySendError::Disconnected(_)))
+        }));
+        self.followed.clear();
+        self.follow_live();
+    }
+
+    /// Follows the prices of the watchlist and of the panes on screen, or none while the
+    /// window shows another project.
+    fn follow_live(&mut self) {
+        let mut symbols = Vec::new();
+        if !self.resting {
+            symbols.extend(self.shared.quotes.iter().map(|quote| quote.symbol.clone()));
+            for id in self.on_screen() {
+                if let Some(pane) = self.panes.get(&id) {
+                    symbols.extend(pane.view.follows(&self.shared));
+                }
+            }
+            symbols.sort_unstable();
+            symbols.dedup();
+        }
+        if symbols != self.followed {
+            if let Some(following) = &self.live {
+                following.set(&symbols);
+            }
+            self.followed = symbols;
+        }
+    }
+
+    /// Takes the prices that came live: the watchlist's quotes move to them, and the panes on
+    /// screen get them as they're tended.
+    fn take_live(&mut self) {
+        let came = std::mem::take(
+            &mut *self
+                .came_live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for quote in &mut self.shared.quotes {
+            let tick = came.get(&quote.symbol).filter(|tick| tick.regular);
+            if let Some(tick) = tick.filter(|tick| tick.price != quote.price) {
+                quote.heard(tick.price);
+                self.needs_draw = true;
+            }
+        }
+        self.shared.live_prices = came;
     }
 
     fn refresh_quotes(&self) {
@@ -1840,6 +1910,7 @@ impl App {
             Event::Tick => {
                 self.save_session();
                 self.read_window();
+                self.follow_live();
                 if self.ticks.is_multiple_of(GIT_CHECK_EVERY) {
                     self.check_git();
                 }
@@ -2028,6 +2099,7 @@ impl App {
 
     /// Has the panes on screen get what they show, if it's due.
     fn tend(&mut self) {
+        self.take_live();
         for id in self.on_screen() {
             if let Some(pane) = self.panes.get_mut(&id)
                 && (!self.resting || pane.view.restless())
@@ -3600,6 +3672,7 @@ impl App {
             } else if !front {
                 self.resting = true;
                 self.watch_what_is_needed();
+                self.follow_live();
             }
         }
     }
@@ -6538,6 +6611,48 @@ mod tests {
         // On its title, a press is a click.
         rig.mouse(MouseEventKind::Down(Left), below.x + 3, below.y + 6);
         assert!(rig.app.resizing.is_none());
+        rig.check();
+    }
+
+    #[test]
+    fn the_watchlist_and_the_panes_on_screen_move_live_but_not_while_another_project_shows() {
+        let mut rig = Rig::new("live");
+        rig.show(json!({"pane": "world"}));
+        rig.app.shared.quotes = vec![Quote {
+            label: "SPY".into(),
+            symbol: "SPY".into(),
+            name: "SPY".into(),
+            price: 100.0,
+            decimals: 2,
+            change: 1.0,
+            open: true,
+            hours: None,
+            chart: vec![(0.0, 99.0), (1.0, 100.0)],
+        }];
+        rig.app.handle(Event::Tick);
+        let followed = |rig: &Rig, symbol: &str| rig.app.followed.iter().any(|one| one == symbol);
+        assert!(followed(&rig, "SPY") && followed(&rig, "^GSPC"));
+        let came = |rig: &mut Rig, price, regular| {
+            let tick = Tick {
+                symbol: "SPY".into(),
+                price,
+                at: 0,
+                regular,
+                change: None,
+            };
+            rig.app.came_live.lock().unwrap().insert("SPY".into(), tick);
+            rig.app.handle(Event::Wake);
+            rig.app.shared.quotes[0].clone()
+        };
+        // Up 1% from the same close: 101 is up 2.01%. After its session, a price moves nothing.
+        let quote = came(&mut rig, 101.0, true);
+        assert_eq!((quote.price, quote.chart[1].1), (101.0, 101.0));
+        assert!((quote.change - 2.01).abs() < 1e-9, "{}", quote.change);
+        assert!(rig.app.shared.live_prices.contains_key("SPY"));
+        assert_eq!(came(&mut rig, 90.0, false).price, 101.0);
+        rig.app.resting = true;
+        rig.app.handle(Event::Tick);
+        assert!(rig.app.followed.is_empty());
         rig.check();
     }
 

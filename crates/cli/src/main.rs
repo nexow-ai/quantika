@@ -637,6 +637,7 @@ fn event_loop(
     usage::watch(tx, app.in_window);
     app.watch_quotes();
     app.watch_accounts();
+    app.watch_live();
     app.restore_session();
     app.message = app.message.take().or(made);
     let mut drawn: Option<Instant> = None;
