@@ -152,6 +152,7 @@ A pane shows one of these:
 | Signals | What a group's markets did lately, from their daily bars: moving-average crosses, RSI extremes, 52-week highs and lows, stretches, volume spikes and turns |
 | Tape | A symbol's live quotes and trades |
 | Correlation | How the watchlist's symbols, or a library group's, moved together |
+| Basket | A basket's index, and each member's weight, drift, move, share of the move and correlation |
 | Strategies | Quantika's and the project's, ready to backtest |
 | Data | The bars in the catalog, and the venues they come from |
 | Backtest | A run's metrics, its prices with every fill, its equity, drawdown and fills |
