@@ -321,7 +321,8 @@ shut are dimmed. The arrows go from market to market and block to block, `Enter`
 buys or sells the one selected, `c` charts it, `a` watches it and `f` fetches its daily bars. A
 block's title, or `l`, opens the library's whole list of its kind in the board's place, as Markets
 shows it, and `Esc` goes back. Its prices come from Yahoo in one request every 5 seconds while it's
-on screen, its charts and sessions every 5 minutes, and it opens on the last ones it had.
+on screen, and live in between, its charts and sessions every 5 minutes, and it opens on the last
+ones it had.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
@@ -334,7 +335,11 @@ month, three months, the year so far and a year, or a map of tiles sized by what
 trades. `v` goes through the three, `]` and `[` through the kinds, `→` and `←` through the
 countries, and `/` searches the whole library. `Enter` charts the market selected, `a` adds it to
 the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation,
-`s` their signals and `g` a grid of their charts.
+`s` their signals and `g` a grid of their charts. The prices of those on screen come live.
+
+Live, a price comes as it trades: Yahoo's every one to five seconds, one to three seconds late,
+and a `binance:` one's at once. A stock's moves only in its session. Futures, and venues other than
+Binance, don't come live and are asked for as before.
 
 **Surface** draws in 3D the volatility options imply by strike and expiry, or a country's
 government bond yields by maturity over two years. The arrows turn and tip it, a drag does too,
@@ -743,7 +748,7 @@ and the work in the background the Runs menu.
 
 The quotes are the watchlist's: each symbol's price and its change over the watchlist's timeframe,
 green or red. Those of closed markets are gray, and all of them are when they're over three
-minutes old. They come from Yahoo every minute, take turns every three seconds when they don't all
+minutes old. They come from Yahoo every minute, and live in between, take turns every three seconds when they don't all
 fit, and a click on them opens the watchlist. Messages and alerts take their place while they
 show. The Layout menu's `Show the watchlist's quotes in the footer` turns them off and on.
 
