@@ -99,6 +99,7 @@ pub fn moved(config: &Path, from: &Path, to: &Path, copy: bool) -> io::Result<()
                 dashboard["layout"] = crate::app::bare(&dashboard["layout"]);
             }
             saved["closed"] = json!([]);
+            saved["closed_dashboards"] = json!([]);
         }
         write(write_to, &saved)?;
     }
