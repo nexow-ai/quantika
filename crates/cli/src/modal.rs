@@ -69,6 +69,8 @@ pub enum Then {
     Indicator,
     /// A basket for the focused Basket pane.
     Basket,
+    /// The watchlist or a basket for the focused grid of charts.
+    Charts,
     /// The values of the focused pane's tool, as words.
     Line,
     /// `yes`, to start a live run that trades real money.

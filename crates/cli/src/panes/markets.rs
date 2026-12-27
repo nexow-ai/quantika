@@ -358,7 +358,12 @@ impl Markets {
             (KeyCode::Char('s'), _) if whole => Cmd::Show(json!({
                 "pane": "signals", "category": self.category.key(), "region": self.region
             })),
-            (KeyCode::Char('c' | 'F' | 's'), _) => {
+            // A grid already showing a basket takes these over its own: the basket goes.
+            (KeyCode::Char('g'), _) if whole => Cmd::Show(json!({
+                "pane": "charts", "category": self.category.key(), "region": self.region,
+                "basket": null
+            })),
+            (KeyCode::Char('c' | 'F' | 's' | 'g'), _) => {
                 Cmd::Say("That takes a kind of a country's markets: Esc leaves the search".into())
             }
             _ => Cmd::None,
@@ -425,6 +430,7 @@ impl View for Markets {
             ("F Fetch all", Char('F')),
             ("c Correlation", Char('c')),
             ("s Signals", Char('s')),
+            ("g Charts", Char('g')),
         ]
     }
 

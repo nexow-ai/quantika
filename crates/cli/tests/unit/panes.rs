@@ -234,6 +234,8 @@ fn states() -> Vec<Value> {
         json!({"pane": "replay", "run": 1, "at": 60}),
         json!({"pane": "correlation", "days": 250}),
         json!({"pane": "basket", "basket": "dollar", "window": "all"}),
+        json!({"pane": "charts", "basket": "dollar", "timeframe": "1wk"}),
+        json!({"pane": "charts", "category": "indices", "region": "US", "timeframe": "1h"}),
         json!({"pane": "replay", "symbol": "SPY", "interval": "1d", "at": 3}),
         json!({"pane": "account", "env": "live"}),
         json!({"pane": "account", "tab": "orders"}),
@@ -3770,4 +3772,44 @@ fn a_basket_shows_what_each_member_did() {
     rig.press(&mut pane, KeyCode::Char('d'));
     assert_eq!(pane.saved(&rig.shared)["window"], "all");
     assert_eq!(pane.saved(&rig.shared)["chart"]["symbol"], "basket:test");
+}
+
+#[test]
+fn a_grid_charts_a_basket_s_index_then_its_members() {
+    let mut rig = Rig::new("charts");
+    let mut pane = rig.open(json!({"pane": "charts", "basket": "gold-silver"}));
+    for (symbol, by) in [("basket:gold-silver", 1.0), ("GLD", 2.0), ("SLV", 0.5)] {
+        let bars: Vec<Bar> = (bars(200, Interval::D1).into_iter())
+            .map(|bar| Bar {
+                close: Price::from_f64(bar.close.to_f64() * by),
+                ..bar
+            })
+            .collect();
+        rig.shared
+            .bars
+            .on_bars((symbol.into(), Interval::D1), Ok((bars, 2)));
+    }
+    let shown = rig.rows(&mut pane, 100, 20).join("\n");
+    for symbol in ["basket:gold-silver", "GLD", "SLV"] {
+        assert!(shown.contains(&format!("{symbol} ")), "{symbol}:\n{shown}");
+    }
+    assert!(shown.contains('▲') || shown.contains('▼'), "{shown}");
+    // Arrows pick one, Enter charts it at the grid's timeframe, and ] [ skip what's made of
+    // shorter bars.
+    rig.press(&mut pane, KeyCode::Right);
+    let cmd = rig.press(&mut pane, KeyCode::Enter);
+    assert!(matches!(&cmd, Cmd::Chart(symbol, Some(6), true) if symbol == "GLD"));
+    assert_eq!(pane.view.market(&rig.shared).as_deref(), Some("GLD"));
+    rig.press(&mut pane, KeyCode::Char('['));
+    assert_eq!(pane.saved(&rig.shared)["timeframe"], "1h");
+    rig.press(&mut pane, KeyCode::Char(']'));
+    rig.press(&mut pane, KeyCode::Char(']'));
+    assert_eq!(pane.saved(&rig.shared)["timeframe"], "1wk");
+    // One that can't be read says why.
+    let mut none = rig.open(json!({"pane": "charts", "basket": "nothing"}));
+    let shown = rig.rows(&mut none, 100, 10).join("\n");
+    assert!(
+        shown.contains("Nothing to chart: no basket nothing"),
+        "{shown}"
+    );
 }
