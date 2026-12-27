@@ -29,6 +29,7 @@ use crate::app::Event;
 use crate::media::{self, Shown};
 use crate::modal::LineInput;
 use crate::theme::{self, FALL, MUTED};
+use crate::ui;
 
 const BRIDGE: &str = include_str!("whatsapp.mjs");
 
@@ -826,7 +827,7 @@ impl WhatsApp {
         let listed = self.listed();
         let width = usize::from(rows.width);
         let mut lines = Vec::new();
-        for (index, row) in listed.iter().enumerate().skip(self.first).take(shown) {
+        for row in listed.iter().skip(self.first).take(shown) {
             let (name, when, last, unread) = match row {
                 Row::Chat(chat) => (
                     chat.name.as_str(),
@@ -841,14 +842,10 @@ impl WhatsApp {
                     0,
                 ),
             };
-            let picked = index == at && !self.writing;
             let open = matches!(row, Row::Chat(chat) if Some(&chat.id) == self.open.as_ref());
             let mut style = Style::new();
             if unread > 0 || open {
                 style = style.add_modifier(Modifier::BOLD);
-            }
-            if picked {
-                style = style.add_modifier(Modifier::REVERSED);
             }
             let when_style = match unread {
                 0 => muted,
@@ -888,6 +885,11 @@ impl WhatsApp {
             ]));
         }
         frame.render_widget(Paragraph::new(lines), rows);
+        let picking = focused && !self.writing;
+        for line in [0, 1] {
+            let down = 2 * (at - self.first) + line;
+            ui::select(frame.buffer_mut(), rows, down, picking);
+        }
     }
 
     fn draw_chat(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
@@ -943,9 +945,8 @@ impl WhatsApp {
         self.pictures.retain(|file, _| kept.contains(file.as_str()));
         let mut shown: Vec<Line> = drawn.lines[first..end].to_vec();
         if let Some(&(start, stop)) = self.picked.and_then(|at| drawn.spans.get(at)) {
-            let picked = Style::new().add_modifier(Modifier::REVERSED);
             for line in &mut shown[start.max(first) - first..stop.min(end).max(first) - first] {
-                *line = std::mem::take(line).patch_style(picked);
+                *line = std::mem::take(line).patch_style(theme::selected());
             }
         }
         if drawn.lines.is_empty() {

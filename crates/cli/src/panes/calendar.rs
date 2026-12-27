@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::app::Event;
 use crate::theme::{self, MUTED, NOTE};
-use crate::ui::{TabHits, tab_line};
+use crate::ui::{self, TabHits, tab_line};
 
 /// The regions it has a tab for, after all of them, if their releases are this week's.
 const REGIONS: [&str; 10] = [
@@ -286,7 +286,7 @@ impl View for Calendar {
         saved["region"].as_str().unwrap_or("all") == self.region
     }
 
-    fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, shared: &mut Shared) {
+    fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
         (self.tabs, self.list) = (TabHits::default(), Rect::default());
         if area.height < 4 {
             return;
@@ -377,10 +377,7 @@ impl View for Calendar {
                 last_day = Some(on);
             }
             let past = release.at < today;
-            let mut text = if past { muted } else { Style::new() };
-            if index == self.row {
-                text = text.add_modifier(Modifier::REVERSED);
-            }
+            let text = if past { muted } else { Style::new() };
             let flag = library::region(release.region).0;
             let title: String = release.title.chars().take(title_room).collect();
             let mut spans = vec![
@@ -415,6 +412,7 @@ impl View for Calendar {
             .map(|(_, line)| line)
             .collect();
         frame.render_widget(Paragraph::new(shown), body);
+        ui::select(frame.buffer_mut(), body, at - self.top, focused);
         self.list = body;
     }
 }

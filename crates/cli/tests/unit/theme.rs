@@ -221,6 +221,29 @@ fn footer_colors_read_on_every_themes_background() {
             );
         }
     }
+    // A selected row's prices, whose own colors stay, and its text: 3 is the least for a mark.
+    for theme in THEMES {
+        let selected = hex(theme.ground(None, SELECTED));
+        for color in [MUTED, RISE, FALL, NOTE] {
+            let ratio = contrast(&hex(color), &selected);
+            assert!(
+                ratio >= 3.0,
+                "{color:?} selected on {}: {ratio:.2}",
+                theme.name
+            );
+        }
+        let ratio = contrast(theme.foreground, &selected);
+        assert!(
+            ratio >= 4.5,
+            "{}'s own text selected: {ratio:.2}",
+            theme.name
+        );
+        for (name, accent) in ACCENTS {
+            let picked = hex(theme.ground(Some(accent), PICKED));
+            let ratio = contrast(theme.foreground, &picked);
+            assert!(ratio >= 3.0, "{}'s on {name}: {ratio:.2}", theme.name);
+        }
+    }
     // Chips: black text on the accent, and the palette's black.
     for (name, accent) in ACCENTS {
         let ratio = contrast(&hex(Color::Black), &hex(accent));

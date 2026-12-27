@@ -60,7 +60,7 @@ use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
 use serde_json::{Value, json};
@@ -1038,12 +1038,12 @@ impl List {
             height: area.height.saturating_sub(1),
             ..area
         };
-        let highlight = match focused {
-            true => Style::new().fg(Color::Black).bg(theme::accent()),
-            false => Style::new().add_modifier(Modifier::REVERSED),
-        };
-        let table = ui::table(area.width, columns, rows).row_highlight_style(highlight);
+        let table = ui::table(area.width, columns, rows);
         frame.render_stateful_widget(table, area, &mut self.state);
+        if let Some(at) = self.state.selected() {
+            let down = at.saturating_sub(self.state.offset());
+            ui::select(frame.buffer_mut(), self.rows, down, focused);
+        }
     }
 }
 

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use serde_json::Value;
 
@@ -231,8 +231,31 @@ fn bytes(hex: &str) -> [u8; 3] {
 /// The theme the terminal wears, by its place in [`THEMES`]: past them for its own colors.
 static WORN: AtomicUsize = AtomicUsize::new(0);
 
+/// How far what a selected row is on is from the theme's background: to its text in a pane, and to
+/// the accent in a popup, whose glass is lighter.
+const SELECTED: f32 = 0.12;
+const PICKED: f32 = 0.25;
+
 fn worn() -> Option<&'static Theme> {
     THEMES.get(WORN.load(Ordering::Relaxed))
+}
+
+/// How a pane's selected row shows: every color of ours reads on it. In the terminal's own colors,
+/// which can't be asked, it's inverted.
+pub fn selected() -> Style {
+    marked(None, SELECTED)
+}
+
+/// How a popup's does.
+pub fn picked() -> Style {
+    marked(Some(accent()), PICKED)
+}
+
+fn marked(color: Option<Color>, part: f32) -> Style {
+    match worn() {
+        Some(theme) => Style::new().bg(theme.ground(color, part)),
+        None => Style::new().add_modifier(Modifier::REVERSED),
+    }
 }
 
 /// The worn theme's [`Theme::ground`]: dark gray in the terminal's own colors.
