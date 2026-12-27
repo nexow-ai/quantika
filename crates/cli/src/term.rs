@@ -540,6 +540,7 @@ impl Term {
         let mut hidden = Cursor::default();
         hidden.hide();
         frame.render_widget(PseudoTerminal::new(&Shown(screen)).cursor(hidden), area);
+        crate::ui::join_flags(frame.buffer_mut(), area);
         if focused && !screen.hide_cursor() && screen.scrollback() == 0 && !self.scroll_mode {
             let (row, col) = screen.cursor_position();
             frame.set_cursor_position((

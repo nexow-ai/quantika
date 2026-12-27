@@ -264,14 +264,36 @@ pub fn block(title: impl Into<Line<'static>>) -> Block<'static> {
         .title(title)
 }
 
+/// Whether `cell` starts with one of the letters flags are spelled with, two each.
+fn flag_letter(cell: &ratatui::buffer::Cell) -> bool {
+    (cell.symbol()).starts_with(|c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c))
+}
+
 /// Marks each flag's second cell, which ratatui otherwise takes for a blank one: a terminal that
 /// keeps one of a flag's two letters in each of its cells, as Quantika's window does, is then sent
 /// that cell again once the flag is gone, or it would go on drawing a lone letter.
 pub fn mark_flags(buffer: &mut Buffer) {
-    let letter = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
     for at in 1..buffer.content.len() {
-        if buffer.content[at - 1].symbol().starts_with(letter) {
+        if flag_letter(&buffer.content[at - 1]) {
             buffer.content[at].set_diff_option(CellDiffOption::Skip);
+        }
+    }
+}
+
+/// Puts the flags in `area` in their first cell whole, where a program's terminal keeps a letter in
+/// each: that's how ratatui draws one, and what [`mark_flags`] counts on.
+pub fn join_flags(buffer: &mut Buffer, area: Rect) {
+    let area = area.intersection(buffer.area);
+    for y in area.top()..area.bottom() {
+        let mut x = area.left();
+        while x + 1 < area.right() {
+            if flag_letter(&buffer[(x, y)]) && flag_letter(&buffer[(x + 1, y)]) {
+                let flag = [buffer[(x, y)].symbol(), buffer[(x + 1, y)].symbol()].concat();
+                buffer[(x, y)].set_symbol(&flag);
+                buffer[(x + 1, y)].set_symbol(" ");
+                x += 1;
+            }
+            x += 1;
         }
     }
 }
