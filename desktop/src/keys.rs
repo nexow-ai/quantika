@@ -8,6 +8,8 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 pub const CLOSE: &[u8] = b"\x1b[57398u";
 /// What quits: Ctrl+Q.
 pub const QUIT: &[u8] = b"\x1b[113;5u";
+/// Tells a project that it's in front again, as a terminal tells that it has the focus.
+pub const SHOWN: &[u8] = b"\x1b[I";
 /// What goes to a project's next screen and to the one before: Ctrl+Tab and Ctrl+Shift+Tab.
 pub const NEXT_SCREEN: &[u8] = b"\x1b[9;5u";
 pub const PREVIOUS_SCREEN: &[u8] = b"\x1b[9;6u";

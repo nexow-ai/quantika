@@ -205,11 +205,12 @@ impl App {
 
     /// Does what the quantika-cli in `pane` asks, or what a key does:
     ///
-    /// `tab` and `window` open the welcome, `next`, `previous` and `activate` go to a tab, `move` takes
-    /// it to a place in its window, `close`, `duplicate` and `rename` it, `reopen` brings back the one
-    /// closed last, `fullscreen` fills the screen or comes down from it, `fill` fills it as the
-    /// settings now say and `quit` closes them all, to be reopened. Those about a tab take its
-    /// pane, or else are about the one in front.
+    /// `tab` and `window` open the welcome, `next`, `previous` and `activate` go to a tab, `project`
+    /// to the one on a folder, which it opens if there's none, `move` takes it to a place in its
+    /// window, `close`, `duplicate` and `rename` it, `reopen` brings back the one closed last,
+    /// `fullscreen` fills the screen or comes down from it, `fill` fills it as the settings now say
+    /// and `quit` closes them all, to be reopened. Those about a tab take its pane, or else are
+    /// about the one in front.
     fn ask(&mut self, event_loop: &ActiveEventLoop, pane: u64, what: &str) -> Result<(), String> {
         let (what, rest) = what.split_once(' ').unwrap_or((what, ""));
         let (of, rest) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -223,6 +224,21 @@ impl App {
             "next" => win.cycle(1),
             "previous" => win.cycle(-1),
             "activate" => win.activate(tab),
+            "project" => {
+                let root = PathBuf::from(rest);
+                let on = |win: &Win| win.tabs.iter().position(|tab| tab.root() == Some(&root));
+                let open = (self.windows.iter().enumerate())
+                    .find_map(|(window, win)| Some((window, on(win)?)));
+                match open {
+                    Some((other, tab)) => {
+                        self.windows[other].activate(tab);
+                        if other != window {
+                            self.windows[other].window.focus_window();
+                        }
+                    }
+                    None => self.open_tab(window, &Start::Project(root, false))?,
+                }
+            }
             "move" => win.move_tab(tab, rest.parse().unwrap_or(tab)),
             "rename" => {
                 win.tabs[tab].name = Some(rest.to_owned()).filter(|name| !name.is_empty());

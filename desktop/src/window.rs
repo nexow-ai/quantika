@@ -231,6 +231,10 @@ impl Win {
 
     pub fn activate(&mut self, tab: usize) {
         self.active = tab.min(self.tabs.len().saturating_sub(1));
+        // A project rests while another is in front. One that's only starting doesn't.
+        if let Some(tab) = self.front().filter(|tab| tab.root().is_some()) {
+            tab.send(keys::SHOWN);
+        }
         self.arrange();
     }
 
