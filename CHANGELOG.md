@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.3...v0.52.0-dev.4) (2026-12-27)
+
+### Features
+
+* **cli:** indicators on charts ([e00d187](https://github.com/nexow-ai/quantika/commit/e00d18700ef3e3d9e631326fab88d0a208c14150))
+* **engine:** Bollinger, MACD, VWAP, Donchian, Stochastic, ADX and Supertrend, and volume profile ([e4531d2](https://github.com/nexow-ai/quantika/commit/e4531d23f87e934c4a70978f68c25dfc9f9b1c2d))
+
+### Documentation
+
+* indicators on charts ([0738415](https://github.com/nexow-ai/quantika/commit/07384153285f600867578790e81c4378ddf7a2fa))
+
 ## [0.52.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.2...v0.52.0-dev.3) (2026-12-27)
 
 ### Features
