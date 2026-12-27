@@ -6385,6 +6385,7 @@ mod tests {
                 decimals: 2,
                 change: 0.0,
                 open: true,
+                hours: None,
                 chart: Vec::new(),
             };
             let last = |symbol: &str| LastPrice {

@@ -73,6 +73,7 @@ impl Rig {
                 decimals: 2,
                 change: 1.0,
                 open: true,
+                hours: None,
                 chart: Vec::new(),
             })
             .to_vec();
