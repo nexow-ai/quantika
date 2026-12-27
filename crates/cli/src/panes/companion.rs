@@ -109,13 +109,31 @@ pub const EMAIL: Cli = Cli {
 const READS: &str = "180";
 
 /// Whether `c` doesn't show, or moves the text around it: a mail that's shown to the user before it
-/// goes can't hold what they don't see.
+/// goes can't hold what they don't see. That's controls, spaces that aren't plain ones, and what
+/// Unicode has programs draw as nothing, but for the two that make a sign an emoji, or not.
 fn unseen(c: char) -> bool {
-    // The last two make a sign before them an emoji, or not.
-    let plain = matches!(c, '\n' | '\t' | '\'' | '"' | '\\' | '\u{fe0e}' | '\u{fe0f}');
-    // After a letter, as an accent is only spelled out at the start of a text.
-    let spelled = || format!("a{c}").escape_debug().count() > 2;
-    !plain && (spelled() || matches!(c, '\u{fe00}'..='\u{fe0d}' | '\u{e0100}'..='\u{e01ef}'))
+    match c {
+        ' ' | '\n' | '\t' | '\u{fe0e}' | '\u{fe0f}' => false,
+        '\u{ad}'
+        | '\u{34f}'
+        | '\u{61c}'
+        | '\u{115f}'..='\u{1160}'
+        | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{2800}'
+        | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0d}'
+        | '\u{feff}'
+        | '\u{ffa0}'
+        | '\u{fff0}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}' => true,
+        _ => c.is_control() || c.is_whitespace(),
+    }
 }
 
 impl Cli {
@@ -377,6 +395,7 @@ impl Companion {
     }
 
     fn rest(&mut self, why: &str) {
+        self.scroll = 0;
         self.now = Now::Rests(format!("{why} Enter opens it."));
     }
 
@@ -506,10 +525,10 @@ impl View for Companion {
                 let asked = matches!(then, Then::Run(..));
                 match key.code {
                     KeyCode::Enter if asked => {}
-                    KeyCode::Down | KeyCode::Up if asked => {
+                    KeyCode::Down | KeyCode::Up => {
                         self.turn(key.code == KeyCode::Down, 1);
                     }
-                    KeyCode::PageDown | KeyCode::PageUp if asked => {
+                    KeyCode::PageDown | KeyCode::PageUp => {
                         self.turn(key.code == KeyCode::PageDown, self.rows.max(1));
                     }
                     // Nor to what they haven't seen the end of: it shows more of it.
@@ -530,7 +549,14 @@ impl View for Companion {
                     }
                 }
             }
-            Now::Rests(_) if key.code == KeyCode::Enter => self.now = Now::Looks(None),
+            Now::Rests(_) => match key.code {
+                KeyCode::Enter => self.now = Now::Looks(None),
+                KeyCode::Down | KeyCode::Up => self.turn(key.code == KeyCode::Down, 1),
+                KeyCode::PageDown | KeyCode::PageUp => {
+                    self.turn(key.code == KeyCode::PageDown, self.rows.max(1));
+                }
+                _ => {}
+            },
             _ => {}
         }
         Cmd::None

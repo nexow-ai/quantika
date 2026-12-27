@@ -36,7 +36,8 @@ fn env(home: &Path, shell: &str, path: &str) -> Vec<(String, String)> {
 
 fn start(command: CommandBuilder) -> (Term, mpsc::Receiver<Event>) {
     let (tx, rx) = mpsc::sync_channel(256);
-    (spawn(command, Kind::Claude, 1, (24, 100), tx).unwrap(), rx)
+    // Tall enough for all of what claude is started with.
+    (spawn(command, Kind::Claude, 1, (60, 100), tx).unwrap(), rx)
 }
 
 fn run(

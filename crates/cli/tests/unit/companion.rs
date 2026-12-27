@@ -181,6 +181,11 @@ fn a_missing_or_older_program_shows_its_installer_which_runs_only_on_a_yes() {
     assert_eq!(*then, Then::Install);
     assert!(question.contains(STUB.install), "{question}");
 
+    // Its arrows only scroll it, where it's longer than its pane.
+    assert!(rig.draw(&mut pane, 30, 4).contains("more below"));
+    rig.press(&mut pane, KeyCode::PageDown);
+    assert!(asks(&pane) && !rig.draw(&mut pane, 30, 4).contains("This pane is"));
+
     rig.press(&mut pane, KeyCode::Char('n'));
     assert!(rests(&pane) && rig.shared.terms.is_empty(), "no is no");
 
@@ -393,6 +398,8 @@ fn agents_never_reach_gmail_a_private_key_or_what_a_mail_would_hide() {
         &["reply", "25307de3", "a\u{200b}b"],
         &["reply", "25307de3", "a\u{e0041}"],
         &["reply", "25307de3", "a\u{e0101}"],
+        &["reply", "25307de3", "a\u{a0}b"],
+        &["reply", "25307de3", "a\u{3164}"],
         &["reply", "25307de3", &"x".repeat(EMAIL.most)],
     ] {
         assert!(EMAIL.waits(&words(never)).is_err(), "{never:?}");

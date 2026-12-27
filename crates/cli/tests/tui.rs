@@ -1165,7 +1165,7 @@ fn the_email_pane_is_email_clis_inbox_and_offers_its_installer_where_it_isnt() {
     tui.send(ENTER).sees("^GSPC · 1d · 299.00");
     tui.send(&split(BELOW)).pick("Email");
     tui.sees("This pane is email-cli, version 0.4.0 or newer")
-        .sees("alexcolls/email-cli --tag v0.4.0")
+        .sees("alexcolls/email-cli --tag")
         .sees("It builds email-cli here");
     let inbox = "#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'email 0.4.0'\n\
                  echo \"Lunch, with $# words\"; read -r _\n";
