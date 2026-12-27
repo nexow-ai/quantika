@@ -33,8 +33,9 @@ const CTRL_Q: &str = "\x11";
 const ESC: &str = "\x1b";
 /// As terminals that tell it from Tab send it.
 const CTRL_TAB: &str = "\x1b[9;5u";
-/// The rows over the panes: the screens'.
+/// The rows over the panes, the screens', and the columns on their left, the projects'.
 const TOP: u16 = 1;
+const BAR: u16 = 4;
 const RIGHT: char = 'C';
 const LEFT: char = 'D';
 const ABOVE: char = 'A';
@@ -162,7 +163,7 @@ impl Desk {
 
     /// The app in the project, its panes in 160 columns by 39 rows.
     fn open(&self) -> Tui {
-        Tui::open(self, 160, 39 + TOP + 1)
+        Tui::open(self, BAR + 160, TOP + 39 + 1)
     }
 
     /// The app opened for the first time, with the watchlist picked for its first pane.
@@ -425,7 +426,7 @@ impl Tui {
     fn pane_at(&self, title: &str, at: (u16, u16)) -> &Tui {
         let start = Instant::now();
         // Its border's corner is just before the title.
-        while self.find(&format!(" {title} ")) != (at.0 + 1, at.1 + TOP) {
+        while self.find(&format!(" {title} ")) != (BAR + at.0 + 1, TOP + at.1) {
             assert!(
                 start.elapsed() < PATIENCE,
                 "{title:?} isn't at {at:?}:\n{}",
@@ -743,7 +744,7 @@ fn panes_swap_with_alt_m_and_by_dropping_a_title_on_another() {
     tui.pane_at("1 Runs", (0, 0))
         .pane_at("2 Watchlist", (0, below));
     // Watchlist's title dropped on Runs puts it back on top.
-    tui.drag((3, below + TOP), (40, 5));
+    tui.drag((BAR + 3, TOP + below), (40, 5));
     tui.pane_at("1 Watchlist", (0, 0))
         .pane_at("2 Runs", (0, below));
     tui.quit();
@@ -1141,7 +1142,7 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
         tui.resize(90, 40).resize(160, 40);
         tui.until("both panes to their right borders", |text| {
             let first = text.lines().nth(TOP.into()).unwrap_or_default();
-            first.starts_with('╭') && first.trim_end().chars().count() == 160
+            first.chars().nth(BAR.into()) == Some('╭') && first.trim_end().chars().count() == 160
         });
         tui.sees("sma_cross  SPY").sees("6,912.40");
     }
@@ -1255,7 +1256,7 @@ fn the_mouse_picks_drags_and_clicks() {
         .sees("BTC-USD · 1d · hollow candles · log · 299.00");
     // The border between them, dragged to the left.
     tui.pane_at("2 BTC-USD 1d", (80, 0));
-    tui.drag((80, 12), (60, 14))
+    tui.drag((BAR + 80, 12), (BAR + 60, 14))
         .pane_at("2 BTC-USD 1d", (60, 0));
     // A double click on a title renames the pane.
     tui.click("2 BTC-USD").click("2 BTC-USD").sees("Rename");

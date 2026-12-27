@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -61,12 +61,13 @@ use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
 use crate::theme;
-use crate::ui::{self, Clicks, TabHits, tab_line};
+use crate::ui::{self, Clicks, TabHits, cut, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
 use crate::widget;
 
 mod screens;
+mod sidebars;
 mod trade;
 
 use screens::Parked;
@@ -456,9 +457,18 @@ fn side_named(name: &str) -> Result<Side, String> {
     }
 }
 
-/// The watchlist's symbols, and those that alerts wait for.
-fn needed(catalog: &Catalog) -> Vec<Watch> {
-    let mut all = catalog.watchlist().unwrap_or_default();
+/// The name of the project in `root`: its folder's.
+fn name_of(root: &Path) -> String {
+    let name = root.file_name().unwrap_or(root.as_os_str());
+    name.to_string_lossy().into()
+}
+
+/// The watchlist's symbols, unless the project is `resting`, and those that alerts wait for.
+fn needed(catalog: &Catalog, resting: bool) -> Vec<Watch> {
+    let mut all = match resting {
+        true => Vec::new(),
+        false => catalog.watchlist().unwrap_or_default(),
+    };
     for alert in catalog.alerts().unwrap_or_default() {
         if alert.fired.is_none() && all.iter().all(|watch| watch.symbol != alert.symbol) {
             all.push(Watch {
@@ -746,14 +756,16 @@ pub struct App {
     /// What the Quantika window was last told of the programs: how many are blocked, working,
     /// done and failed, for this project's tab.
     agents_sent: [usize; 4],
-    /// In the Quantika window: this tab's pane, and the window's tabs as its record last had
-    /// them, which this draws on its top row, so a right-click on one opens its menu.
+    /// In the Quantika window: this tab's pane, and the open projects, as its record of its tabs
+    /// last had them. Elsewhere, only this one.
     window_pane: Option<u64>,
     window_tabs: Vec<session::WindowTab>,
+    /// Whether the window shows another project: this one's panes get nothing until it's back.
+    resting: bool,
     /// When the record last changed, to read it again only then.
     window_read: Option<std::time::SystemTime>,
-    /// Where each of those tabs was drawn, and the + after them, at `window_tabs.len()`.
-    window_hits: TabHits,
+    /// The bar on the left, with the projects.
+    bar: sidebars::Bar,
     /// The pane of the project tab whose menu is open.
     menu_pane: Option<u64>,
     /// The project tab the left button went down on: a release on it goes to it, and on
@@ -783,8 +795,8 @@ pub struct App {
 
 impl App {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> App {
-        let watch = Arc::new(Mutex::new(needed(&catalog)));
-        let shared = Shared::new(root, catalog, tx);
+        let watch = Arc::new(Mutex::new(needed(&catalog, false)));
+        let shared = Shared::new(root.clone(), catalog, tx);
         let config_path = shared.config.clone();
         let config = session::load_config(&config_path);
         let mut app = App {
@@ -852,9 +864,16 @@ impl App {
             window_asks: 0,
             agents_sent: [0; 4],
             window_pane: (std::env::var("QUANTIKA_PANE").ok()).and_then(|pane| pane.parse().ok()),
-            window_tabs: Vec::new(),
+            window_tabs: vec![session::WindowTab {
+                pane: 0,
+                title: name_of(&root),
+                root: Some(root),
+                front: true,
+                agents: [0; 4],
+            }],
+            resting: false,
             window_read: None,
-            window_hits: TabHits::default(),
+            bar: sidebars::Bar::default(),
             menu_pane: None,
             window_drag: None,
             fresh: false,
@@ -930,10 +949,8 @@ impl App {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
                 let at = timeframe.load(Ordering::Relaxed);
-                if tx
-                    .send(Event::Quotes(at, yahoo::quotes(&list, at)))
-                    .is_err()
-                {
+                let any = !list.is_empty();
+                if any && (tx.send(Event::Quotes(at, yahoo::quotes(&list, at)))).is_err() {
                     break; // The app quit.
                 }
                 thread::park_timeout(QUOTES_EVERY);
@@ -963,7 +980,7 @@ impl App {
 
     /// Has the next quotes be of the watchlist's symbols and of those that alerts wait for.
     fn watch_what_is_needed(&self) {
-        let needed = needed(&self.shared.catalog);
+        let needed = needed(&self.shared.catalog, self.resting);
         *(self.watch.lock()).unwrap_or_else(|poisoned| poisoned.into_inner()) = needed;
     }
 
@@ -1373,11 +1390,16 @@ impl App {
         };
     }
 
-    /// Reopens Quantika in `dir`, asking first if that would close programs.
+    /// Goes to the project in `dir`, in the Quantika window beside this one. Elsewhere Quantika
+    /// reopens there, asking first if that would close programs.
     fn open_project(&mut self, dir: PathBuf) {
         self.modal = None;
         if dir == self.shared.root {
             self.message = Some("That's the project open now".into());
+        } else if !dir.is_dir() {
+            self.message = Some(format!("{} isn't there", welcome::tilde(&dir, &home())));
+        } else if let Some(pane) = self.window_pane.filter(|_| self.in_window) {
+            self.ask_window(&format!("project {pane} {}", dir.display()));
         } else {
             self.leave(Then::Switch(Some(dir)));
         }
@@ -1691,6 +1713,7 @@ impl App {
             Action::Open(kind) => self.open_kind(kind),
             Action::Even => self.layout.even(),
             Action::Classic => self.classic(),
+            Action::FoldProjects => self.fold_projects(),
             Action::ResetScreen => self.reset_screen(),
             Action::ShareScreen => self.ask_export(),
             Action::KeepScreen => {
@@ -1705,7 +1728,8 @@ impl App {
     /// first desk. A second tab on the project, `fresh`, shows its screens too, but for what
     /// only one runs, and saves nothing.
     pub fn restore_session(&mut self) {
-        self.read_window(); // Before the first frame, which draws its tabs.
+        self.read_window(); // Before the first frame, which draws the projects.
+        self.read_bar();
         let path = session::file(&self.config_path, &self.shared.root);
         let saved = (fs::read(&path).ok())
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -1800,6 +1824,7 @@ impl App {
                 self.on_mouse(mouse);
             }
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
+            Event::Input(TermEvent::FocusGained) => self.come_back(),
             Event::Input(TermEvent::Resize(..)) => {
                 (self.needs_draw, self.needs_clear) = (true, true);
             }
@@ -1997,15 +2022,33 @@ impl App {
     /// Has the panes on screen get what they show, if it's due.
     fn tend(&mut self) {
         for id in self.on_screen() {
-            if let Some(pane) = self.panes.get_mut(&id) {
+            if let Some(pane) = self.panes.get_mut(&id)
+                && (!self.resting || pane.view.restless())
+            {
                 self.needs_draw |= pane.view.tend(&mut self.shared);
             }
         }
     }
 
+    /// The Quantika window shows this project again: its panes go on, and its bar is as the
+    /// others left it.
+    fn come_back(&mut self) {
+        self.resting = false;
+        self.read_bar();
+        self.watchlist_changed();
+        self.tend();
+        self.needs_draw = true;
+    }
+
+    /// Whether nobody sees what this draws, nor waits on it.
+    pub fn unseen(&self) -> bool {
+        self.resting && self.answers.is_empty()
+    }
+
     /// Whether a pane on screen shows what the system uses.
     fn shows_system(&self) -> bool {
-        (self.on_screen().iter()).any(|id| self.panes[id].view.key() == "system")
+        let system = |id: &PaneId| self.panes[id].view.key() == "system";
+        !self.resting && self.on_screen().iter().any(system)
     }
 
     /// Handles a key. A popup it opens goes by the button that runs the same key.
@@ -2957,6 +3000,7 @@ impl App {
                 KeyCode::Char('z') => self.zoom = !self.zoom,
                 KeyCode::Char('l') => self.next_link(),
                 KeyCode::Char('d') => self.ask_screen(false),
+                KeyCode::Char('e') => self.ask_project(),
                 KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
@@ -3535,43 +3579,6 @@ impl App {
         self.modal = Some(Modal::pick("Quit", items, Then::QuitTabs));
     }
 
-    /// A click on the Quantika window's tab `index`, drawn at `at`, or on the + after them: the
-    /// left button goes to it, or drags it to another place, the middle one closes it and the
-    /// right one opens its menu.
-    fn on_window_tab(&mut self, index: usize, button: MouseButton, at: Rect) {
-        let Some(pane) = self.window_tabs.get(index).map(|tab| tab.pane) else {
-            return self.ask_window("tab"); // The +.
-        };
-        match button {
-            // It goes there when the button comes up, unless that's on another tab.
-            MouseButton::Left => self.window_drag = Some(index),
-            MouseButton::Middle => self.ask_window(&format!("close {pane}")),
-            MouseButton::Right => {
-                self.menu_pane = Some(pane);
-                self.anchor = Some(at);
-                self.open_popover(Popover::ProjectTab);
-            }
-        }
-    }
-
-    /// The left button, down on project tab `from`, came up on tab `to`, if on one: the same tab
-    /// is a click, which goes to it, and another moves the tab there.
-    fn drop_window_tab(&mut self, from: usize, to: Option<usize>) {
-        let count = self.window_tabs.len();
-        let Some(to) = to.filter(|&to| to < count && from < count) else {
-            return;
-        };
-        let pane = self.window_tabs[from].pane;
-        if to != from {
-            // Moved here at once, for the row not to wait on the window's record.
-            let tab = self.window_tabs.remove(from);
-            self.window_tabs.insert(to, tab);
-            self.ask_window(&format!("move {pane} {to}"));
-        } else if Some(pane) != self.window_pane {
-            self.ask_window(&format!("activate {pane}"));
-        }
-    }
-
     /// Reads the Quantika window's record of its tabs again, if it changed.
     fn read_window(&mut self) {
         let Some(pane) = self.window_pane.filter(|_| self.in_window) else {
@@ -3581,36 +3588,26 @@ impl App {
         let changed = fs::metadata(&file).and_then(|meta| meta.modified()).ok();
         if changed.is_none() || changed != self.window_read {
             self.window_read = changed;
-            let tabs = session::window_tabs(&self.config_path, pane);
-            self.needs_draw |= tabs != self.window_tabs;
+            let mut tabs = session::window_tabs(&self.config_path, pane);
+            // The window hears late which project a new tab is on.
+            if let Some(this) = (tabs.iter_mut()).find(|tab| tab.pane == pane && tab.root.is_none())
+            {
+                (this.title, this.root) = (self.project_name(), Some(self.shared.root.clone()));
+            }
+            if tabs.is_empty() || tabs == self.window_tabs {
+                return;
+            }
+            let front = tabs.iter().any(|tab| tab.pane == pane && tab.front);
             self.window_tabs = tabs;
+            self.find_others();
+            self.needs_draw = true;
+            if front && self.resting {
+                self.come_back();
+            } else if !front {
+                self.resting = true;
+                self.watch_what_is_needed();
+            }
         }
-    }
-
-    /// Whether this draws the Quantika window's tabs: when it has more than this one.
-    fn draws_window_tabs(&self) -> bool {
-        self.in_window && self.window_tabs.len() > 1
-    }
-
-    /// The Quantika window's tabs on the top row, then a +: each
-    /// with its number, its title and what its agents are doing, this one's as they are now.
-    fn draw_window_tabs(&mut self, frame: &mut Frame, area: Rect) {
-        let tabs = &self.window_tabs;
-        let titles: Vec<String> = (tabs.iter().enumerate())
-            .map(|(index, tab)| format!("{}: {}", index + 1, tab.title))
-            .collect();
-        let marks: Vec<Span<'static>> = (tabs.iter())
-            .map(|tab| match Some(tab.pane) == self.window_pane {
-                true => agents_mark(self.shared.terms.statuses(|_| true)),
-                false => agents_mark(tab.agents),
-            })
-            .collect();
-        let active = (tabs.iter())
-            .position(|tab| Some(tab.pane) == self.window_pane)
-            .unwrap_or(0);
-        let (line, hits) = tabs_and_plus(&titles, &marks, active, area);
-        frame.render_widget(Paragraph::new(line), area);
-        self.window_hits = hits;
     }
 
     /// Has the Quantika window do `what` to the project tab with this `pane`. Its new name is
@@ -3998,6 +3995,7 @@ impl App {
                 self.save_setting("background", json!(path));
                 self.to_terminal += &theme::wallpaper(&path);
             }
+            Then::Project => self.picked_project(value),
             Then::Screen => self.picked_screen(value)?,
             Then::RenameScreen => self.rename_screen(value)?,
             Then::CloseScreen(at) => self.end_screen(at),
@@ -4431,6 +4429,7 @@ impl App {
     fn on_mouse(&mut self, mouse: MouseEvent) {
         if mouse.kind == MouseEventKind::Moved {
             self.hover_footer(mouse.column, mouse.row);
+            self.hover_bar(mouse.column, mouse.row);
             // A chart's crosshair follows the pointer in the Quantika window, and goes once it's
             // off.
             let at = Position::new(mouse.column, mouse.row);
@@ -4452,10 +4451,8 @@ impl App {
             return;
         }
         self.needs_draw = true;
-        if let MouseEventKind::Down(button) = mouse.kind
-            && let Some(index) = self.window_hits.at(mouse.column, mouse.row)
-        {
-            return self.on_window_tab(index, button, Rect::new(mouse.column, mouse.row, 1, 1));
+        if self.on_bar(mouse) {
+            return;
         }
         if let MouseEventKind::Down(button) = mouse.kind
             && let Some(at) = self.screen_hits.at(mouse.column, mouse.row)
@@ -4478,8 +4475,8 @@ impl App {
                 MouseEventKind::Drag(_) => return,
                 MouseEventKind::Up(_) => {
                     self.window_drag = None;
-                    let to = self.window_hits.at(mouse.column, mouse.row);
-                    return self.drop_window_tab(from, to);
+                    let to = self.bar.at(mouse.column, mouse.row);
+                    return self.drop_project(from, to);
                 }
                 _ => self.window_drag = None,
             }
@@ -4698,21 +4695,17 @@ impl App {
             Some(Popover::Stats) => self.stats_tab,
             _ => usage::CLOSED,
         });
-        let mut area = frame.area();
-        self.window_hits = TabHits::default();
-        if self.draws_window_tabs() && area.height > 2 {
-            self.draw_window_tabs(frame, Rect { height: 1, ..area });
-            area.y += 1;
-            area.height -= 1;
-        }
+        let [above, status] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+        let bar = Constraint::Length(self.bar.width(above.width));
+        let [bar, mut main] = Layout::horizontal([bar, Constraint::Min(0)]).areas(above);
+        self.draw_projects(frame, bar);
         self.screen_hits = TabHits::default();
-        if area.height > 2 {
-            self.draw_screens(frame, Rect { height: 1, ..area });
-            area.y += 1;
-            area.height -= 1;
+        if main.height > 1 {
+            self.draw_screens(frame, Rect { height: 1, ..main });
+            main.y += 1;
+            main.height -= 1;
         }
-        let [main, status] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
         self.main = main;
         self.areas = match self.zoom {
             true => vec![(self.focus, main)],
@@ -4882,6 +4875,10 @@ impl App {
             Some(mut notice) => {
                 notice.spans.insert(0, Span::raw(" ")); // Keeps the line's color.
                 notice
+            }
+            None if self.bar.hovered() => {
+                let says = self.bar_says().unwrap_or_default();
+                Line::raw(format!(" {}", cut(&says, usize::from(middle.width) - 1)))
             }
             None => {
                 let line = self.quotes_line(middle.width as usize);
@@ -5097,10 +5094,7 @@ impl App {
     }
 
     fn project_name(&self) -> String {
-        (self.shared.root.file_name()).map_or_else(
-            || self.shared.root.display().to_string(),
-            |name| name.to_string_lossy().into(),
-        )
+        name_of(&self.shared.root)
     }
 
     /// The job running and the live run, which open the Runs popover, then the version, which
@@ -5356,7 +5350,7 @@ mod tests {
 
     use super::*;
 
-    /// An app in a home of its own, removed with it, on a screen of 160 by 40.
+    /// An app in a home of its own, removed with it, its panes 160 columns wide beside the bar.
     struct Rig {
         app: App,
         home: PathBuf,
@@ -5416,7 +5410,7 @@ mod tests {
             let home = std::env::temp_dir().join(dir);
             let catalog = Catalog::open(&home).unwrap();
             let (tx, rx) = std::sync::mpsc::sync_channel(64);
-            let screen = ratatui::backend::TestBackend::new(160, 40);
+            let screen = ratatui::backend::TestBackend::new(164, 40);
             let mut rig = Rig {
                 app: App::new(home.clone(), catalog, tx),
                 home,
@@ -5748,7 +5742,11 @@ mod tests {
         rig.show(json!({"pane": "chart", "symbol": "SPY"}));
         rig.app.show_screen("Overview", false).unwrap();
         rig.app.show_screen("Crypto", false).unwrap();
-        let top = |rig: &mut Rig| rig.draw().lines().next().unwrap().trim_end().to_owned();
+        let top = |rig: &mut Rig| {
+            let screen = rig.draw();
+            let row = screen.lines().next().unwrap().trim_end();
+            row.chars().skip(rig.app.main.x.into()).collect::<String>()
+        };
         assert_eq!(top(&mut rig), " Main  Overview  Crypto  +");
         let at = |rig: &Rig, index| {
             let tab = rig.app.screen_hits.rect(index).unwrap();
@@ -6041,7 +6039,7 @@ mod tests {
                 assert_eq!(column(a).x, column(b).x, "{a} and {b}");
                 column(a)
             });
-        assert_eq!((lists.x, programs.x, rest.x), (0, 32, 96));
+        assert_eq!((lists.x, programs.x, rest.x), (4, 36, 100));
         assert_eq!((lists.width, programs.width, rest.width), (32, 64, 64));
         assert_eq!(programs.height, rig.app.main.height);
     }
@@ -6329,8 +6327,8 @@ mod tests {
         rig.show(json!({"pane": "runs"}));
         let runs = rig.app.focus;
         let across = rig.app.area_of(runs);
-        assert_eq!((across.x, across.width), (80, 80));
-        rig.mouse(MouseEventKind::Down(Left), 80, 10);
+        assert_eq!((across.x, across.width), (84, 80));
+        rig.mouse(MouseEventKind::Down(Left), 84, 10);
         rig.mouse(MouseEventKind::Drag(Left), 50, 12);
         rig.mouse(MouseEventKind::Up(Left), 50, 12);
         assert_eq!(rig.app.area_of(runs).x, 50);
@@ -7244,71 +7242,71 @@ mod tests {
     }
 
     #[test]
-    fn the_quantika_window_s_tabs_are_on_the_top_row_with_a_menu_and_move_by_dragging() {
+    fn projects_are_on_the_left_to_go_to_open_drag_and_rename() {
         use MouseButton::{Left, Middle, Right};
-        let home = std::env::temp_dir().join(format!("quantika-app-window-{}", std::process::id()));
-        let catalog = Catalog::open(&home).unwrap();
-        let (tx, _rx) = std::sync::mpsc::sync_channel(64);
-        let mut app = App::new(home.clone(), catalog, tx);
-        app.in_window = true;
-        app.window_pane = Some(7);
+        let mut rig = Rig::new("projects-bar");
+        let home = rig.home.clone();
+        (rig.app.in_window, rig.app.window_pane) = (true, Some(7));
         // Next to the test's own settings file, in a temp folder of its own.
-        let record = session::window_file(&app.config_path);
+        let record = session::window_file(&rig.app.config_path);
+        fs::create_dir_all(home.join("projects/fx index")).unwrap();
         fs::create_dir_all(record.parent().unwrap()).unwrap();
-        let write = |tabs: Value| {
-            let windows = json!([{"active": 0, "tabs": tabs}]);
+        rig.app
+            .save_setting("projects", json!(home.join("projects")));
+        let write = |rig: &mut Rig, front: usize, tabs: Value| {
+            let windows = json!([{"active": front, "tabs": tabs}]);
             fs::write(&record, windows.to_string()).unwrap();
+            rig.app.window_read = None;
+            rig.app.handle(Event::Tick);
         };
-        write(json!([
+        let tabs = json!([
             {"pane": 3, "root": "/x/tides", "title": "tides", "agents": "1 0 0 0"},
-            {"pane": 7, "root": "/x/harbor", "title": "harbor"},
+            {"pane": 7, "root": home, "title": "harbor"},
             {"pane": 9, "root": "/x/zsh", "title": "zsh"},
-        ]));
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 30)).unwrap();
-        let mut top = |app: &mut App| {
-            terminal.draw(|frame| app.draw(frame)).unwrap();
-            let buffer = terminal.backend().buffer();
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, 0)].symbol())
-                .collect::<String>()
+        ]);
+        write(&mut rig, 1, tabs.clone());
+        // Thin, each has its number, what its agents are doing and its initials.
+        let bar = |rig: &mut Rig, width: usize| -> Vec<String> {
+            let screen = rig.draw();
+            let row = |line: &str| line.chars().take(width).collect::<String>();
+            screen.lines().map(row).collect()
         };
-        app.handle(Event::Tick);
-        let row = top(&mut app);
-        assert!(
-            row.starts_with(" 1: tides ?1  2: harbor  3: zsh  + "),
-            "{row}"
-        );
-        let at = |app: &App, index: usize| {
-            let rect = app.window_hits.rect(index).unwrap();
-            (rect.x + 1, rect.y)
-        };
-        let mouse = |app: &mut App, kind, (column, row)| {
-            app.handle(Event::Input(TermEvent::Mouse(MouseEvent {
-                kind,
-                column,
-                row,
-                modifiers: KeyModifiers::NONE,
-            })));
-        };
-        let (tides, zsh, plus) = (at(&app, 0), at(&app, 2), at(&app, 3));
-        let asked = |app: &App, what: &str| {
-            app.to_terminal
-                .ends_with(&theme::user_var("QUANTIKA_DO", what))
-        };
-        app.to_terminal.clear();
-        mouse(&mut app, MouseEventKind::Down(Left), zsh);
-        mouse(&mut app, MouseEventKind::Up(Left), zsh);
-        assert!(asked(&app, "activate 9 1"), "{}", app.to_terminal);
-        mouse(&mut app, MouseEventKind::Down(Middle), zsh);
-        assert!(asked(&app, "close 9 2"));
-        mouse(&mut app, MouseEventKind::Down(Left), plus);
-        assert!(asked(&app, "tab 3"));
+        let rows = bar(&mut rig, 4);
+        let first = [
+            " 1?1", " TI ", " 2  ", " HA ", " 3  ", " ZS ", "    ", " FI ",
+        ];
+        assert_eq!(rows[..8], first);
+        assert_eq!(rows[37..39], [" +  ", " »  "]);
+        assert_eq!(rig.app.main, Rect::new(4, 1, 160, 38));
 
-        // Its menu acts on the tab clicked, not on this one.
-        mouse(&mut app, MouseEventKind::Down(Right), tides);
-        let Some(Modal::Pick { items, title, .. }) = &app.modal else {
-            panic!("the tab's menu opens");
+        let asked = |rig: &Rig, what: &str| {
+            let asked = theme::user_var("QUANTIKA_DO", what);
+            assert!(rig.app.to_terminal.ends_with(&asked), "not {what}");
+        };
+        let click = |rig: &mut Rig, button, row| {
+            rig.mouse(MouseEventKind::Down(button), 1, row);
+            rig.mouse(MouseEventKind::Up(button), 1, row);
+        };
+        let (tides, harbor, zsh, fx, plus, fold) = (1, 3, 5, 7, 37, 38);
+        click(&mut rig, Left, zsh);
+        asked(&rig, "activate 9 1");
+        click(&mut rig, Left, harbor);
+        assert_eq!(rig.app.window_asks, 1, "it's this one");
+        click(&mut rig, Middle, zsh);
+        asked(&rig, "close 9 2");
+        click(&mut rig, Left, plus);
+        asked(&rig, "tab 3");
+        // Another opens beside them, wherever it is. The footer says where.
+        rig.mouse(MouseEventKind::Moved, 1, fx);
+        assert!(rig.draw().contains("Open fx index  "));
+        click(&mut rig, Left, fx);
+        let folder = home.join("projects/fx index");
+        asked(&rig, &format!("project 7 {} 4", folder.display()));
+
+        // Its menu acts on the one clicked, not on this one.
+        click(&mut rig, Right, tides);
+        let Some(Modal::Pick { items, title, .. }) = &rig.app.modal else {
+            panic!("the project's menu opens");
         };
         assert_eq!(title, "1: tides");
         let rows: Vec<&str> = (items.iter())
@@ -7324,54 +7322,87 @@ mod tests {
                 "Close"
             ]
         );
-        let key = |code| Event::Input(TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Enter));
-        assert!(app.modal.is_none());
-        assert!(asked(&app, "duplicate 3 4"));
+        for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+            rig.key(key, NONE);
+        }
+        assert!(rig.app.modal.is_none());
+        asked(&rig, "duplicate 3 5");
 
         // Renaming asks for the name here, and an empty one gives it back its project's.
-        mouse(&mut app, MouseEventKind::Down(Right), tides);
-        (0..3).for_each(|_| app.handle(key(KeyCode::Down)));
-        app.handle(key(KeyCode::Enter));
-        app.handle(Event::Input(TermEvent::Paste("low tides".into())));
-        app.handle(key(KeyCode::Enter));
-        assert!(asked(&app, "rename 3 low tides 5"), "{}", app.to_terminal);
-        app.run_command(keymap::named("Rename the project tab").unwrap());
-        app.handle(key(KeyCode::Backspace));
-        app.handle(key(KeyCode::Enter));
-        assert!(asked(&app, "rename 7  6"), "a command is for this tab");
+        click(&mut rig, Right, tides);
+        (0..3).for_each(|_| rig.key(KeyCode::Down, NONE));
+        rig.key(KeyCode::Enter, NONE);
+        (rig.app).handle(Event::Input(TermEvent::Paste("low tides".into())));
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "rename 3 low tides 6");
+        rig.app
+            .run_command(keymap::named("Rename the project tab").unwrap());
+        rig.key(KeyCode::Backspace, NONE);
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "rename 7  7"); // A command is for this one.
 
-        // Dragged onto another tab, it takes its place, at once.
-        mouse(&mut app, MouseEventKind::Down(Left), tides);
-        mouse(&mut app, MouseEventKind::Drag(Left), zsh);
-        mouse(&mut app, MouseEventKind::Up(Left), zsh);
-        assert!(asked(&app, "move 3 2 7"));
-        let row = top(&mut app);
-        assert!(row.starts_with(" 1: harbor  2: zsh  3: tides ?1 "), "{row}");
+        // Alt+E lists them all, to type the name of one.
+        rig.key(KeyCode::Char('e'), ALT);
+        rig.app.handle(Event::Input(TermEvent::Paste("zsh".into())));
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "activate 9 8");
 
-        // Ctrl+Q asks whether to quit this tab or all of them.
-        app.handle(Event::Input(TermEvent::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::CONTROL,
-        ))));
-        let Some(Modal::Pick { items, .. }) = &app.modal else {
+        // Dragged onto another, it takes its place, at once.
+        rig.mouse(MouseEventKind::Down(Left), 1, tides);
+        rig.mouse(MouseEventKind::Drag(Left), 1, zsh);
+        rig.mouse(MouseEventKind::Up(Left), 1, zsh);
+        asked(&rig, "move 3 2 9");
+        let rows = bar(&mut rig, 4);
+        assert_eq!([&rows[1], &rows[3], &rows[5]], [" HA ", " ZS ", " TI "]);
+
+        // Wide, it has their names, in every project once it's shown again.
+        click(&mut rig, Left, fold);
+        let rows = bar(&mut rig, 26);
+        assert_eq!(rows[1], " 1  harbor                ");
+        assert_eq!(rows[3], " 3  tides              ?1 ");
+        assert_eq!(rows[5], "    fx index              ");
+        assert_eq!(rig.app.main.x, 26);
+        let mut other = Rig::new("projects-bar-other");
+        other.app.config_path = rig.app.config_path.clone();
+        assert!(!bar(&mut other, 26)[0].starts_with(" PROJECTS"));
+        other.app.handle(Event::Input(TermEvent::FocusGained));
+        assert!(bar(&mut other, 26)[0].starts_with(" PROJECTS"));
+        // A narrow screen has no room for it.
+        rig.screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(109, 40)).unwrap();
+        rig.draw();
+        assert_eq!(rig.app.main, Rect::new(0, 1, 109, 38));
+
+        // With another in front, this one's panes and prices rest, but not its alerts.
+        rig.app
+            .shared
+            .catalog
+            .add_watch(&watch_of("SPY".into()))
+            .unwrap();
+        let alert = rig.app.shared.catalog.add_alert("BTC-USD", Some(true), 1.0);
+        alert.unwrap();
+        let watched = |rig: &Rig| -> Vec<String> {
+            let watched = rig.app.watch.lock().unwrap();
+            watched.iter().map(|watch| watch.symbol.clone()).collect()
+        };
+        write(&mut rig, 0, tabs.clone());
+        assert!(rig.app.unseen());
+        assert_eq!(watched(&rig), ["BTC-USD"]);
+        rig.app.handle(Event::Input(TermEvent::FocusGained));
+        assert!(!rig.app.unseen());
+        assert!(watched(&rig).contains(&"SPY".to_owned()));
+
+        // Ctrl+Q asks whether to quit this one or all of them.
+        rig.key(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
             panic!("Ctrl+Q asks");
         };
         assert_eq!(
             items[1],
             format!("{QUIT_ALL}3 tabs, to reopen them next time")
         );
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Enter));
-        assert!(asked(&app, "quit 8"));
-
-        // Alone in the window, it draws no tabs.
-        write(json!([{"pane": 7, "root": "/x/harbor", "title": "harbor"}]));
-        app.window_read = None;
-        app.handle(Event::Tick);
-        assert!(!top(&mut app).contains("1: harbor"));
+        rig.key(KeyCode::Down, NONE);
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "quit 10");
         std::fs::remove_dir_all(&home).unwrap();
     }
 

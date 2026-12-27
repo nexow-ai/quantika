@@ -82,17 +82,19 @@ fn window_tabs_are_those_of_the_window_with_this_pane_each_with_its_title() {
         ]},
     ]);
     fs::write(window_file(&config), record.to_string()).unwrap();
-    let tab = |pane, title: &str, agents| WindowTab {
+    let tab = |pane, title: &str, root: Option<&str>, agents| WindowTab {
         pane,
         title: title.to_owned(),
+        root: root.map(PathBuf::from),
+        front: pane == 2,
         agents,
     };
     assert_eq!(
         window_tabs(&config, 3),
         [
-            tab(1, "app", [2, 1, 0, 0]),
-            tab(2, "Quantika", [0; 4]),
-            tab(3, "api", [0; 4]),
+            tab(1, "app", Some("/code/app"), [2, 1, 0, 0]),
+            tab(2, "Quantika", None, [0; 4]),
+            tab(3, "api", Some("/home/me"), [0; 4]),
         ]
     );
     assert!(window_tabs(&config, 4).is_empty(), "a pane in none of them");

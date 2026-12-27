@@ -184,8 +184,12 @@ pub fn other_tabs(config: &Path, pane: u64) -> usize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowTab {
     pub pane: u64,
-    /// As its tab shows it: the name Alt+R gave it, or else its project's.
+    /// As its tab shows it: the name given to it, or else its project's.
     pub title: String,
+    /// Its project's folder. None on the welcome.
+    pub root: Option<PathBuf>,
+    /// Whether it's the one its window shows.
+    pub front: bool,
     /// What a project's agents are doing: how many wait on an answer, work, are done and failed.
     pub agents: [usize; 4],
 }
@@ -194,17 +198,17 @@ pub struct WindowTab {
 /// record. Empty without one.
 pub fn window_tabs(config: &Path, pane: u64) -> Vec<WindowTab> {
     let windows = windows(config);
-    let Some(tabs) = (windows.iter())
-        .map(tabs_of)
-        .find(|tabs| tabs.iter().any(|tab| tab["pane"].as_u64() == Some(pane)))
-    else {
+    let holds = |tabs: &[Value]| tabs.iter().any(|tab| tab["pane"].as_u64() == Some(pane));
+    let Some(window) = windows.iter().find(|window| holds(tabs_of(window))) else {
         return Vec::new();
     };
-    (tabs.iter())
-        .filter_map(|tab| {
+    let active = window["active"].as_u64();
+    (tabs_of(window).iter().enumerate())
+        .filter_map(|(at, tab)| {
             let pane = tab["pane"].as_u64()?;
-            let folder = (tab["root"].as_str())
-                .and_then(|dir| Path::new(dir).file_name())
+            let root = tab["root"].as_str().map(PathBuf::from);
+            let folder = (root.as_deref())
+                .and_then(Path::file_name)
                 .map(|name| name.to_string_lossy().into_owned());
             let title = (tab["title"].as_str().map(str::to_owned))
                 .filter(|title| !title.is_empty())
@@ -218,6 +222,8 @@ pub fn window_tabs(config: &Path, pane: u64) -> Vec<WindowTab> {
             Some(WindowTab {
                 pane,
                 title,
+                root,
+                front: active == Some(at as u64),
                 agents,
             })
         })
