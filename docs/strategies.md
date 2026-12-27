@@ -159,7 +159,7 @@ past.
 
 Three commands take `backtest`'s words and look past a single run, on every core. `sweep` and
 `walk` read bars only, not `--ticks`. In the terminal app, a Sweep map pane runs sweeps and a Monte
-Carlo pane runs `mc`, and the Runs popover's walk row types the command for the last backtest at a
+Carlo pane runs `mc`, and the Runs menu's walk row types the command for the last backtest at a
 new terminal's prompt, to edit, then run with Enter.
 
 ### Sweeps

@@ -217,7 +217,7 @@ with real money, once you say yes.
 its run on a Unix socket, `live.sock` in the project's `.quantika/`, and there is one run at a time
 in a project: a second `live` refuses to start while the socket answers.
 
-The terminal app starts runs from the footer's Runs popover (`Live run…`) as such processes
+The terminal app starts runs from its Runs menu (`Live run…`) as such processes
 (detached, in a process group of their own, printing to `.quantika/live.log`), follows one in the
 Live pane — its account, open orders, equity and log — attaches to a run already going when it
 starts, and stops one by asking it to.

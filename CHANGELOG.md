@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.54.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.53.0...v0.54.0-dev.1) (2026-12-27)
+
+### Features
+
+* **cli:** drag what a pane can show out of the panel onto the panes ([2d1b32d](https://github.com/nexow-ai/quantika/commit/2d1b32d971af6ad3bd1f0292e19d59bfdaf69ff7))
+* **cli:** put all a pane can show, and the menus, on a bar on the right ([e56599a](https://github.com/nexow-ai/quantika/commit/e56599a7ddec1c5e39dac486d6c75d6ff0aab002))
+
+### Documentation
+
+* describe the bar on the right and what the footer has now ([afd539e](https://github.com/nexow-ai/quantika/commit/afd539eb3c65633c3b055bca6b21824c71a60621))
+
 ## [0.53.0](https://github.com/nexow-ai/quantika/compare/v0.52.1...v0.53.0) (2026-12-27)
 
 ### Features
