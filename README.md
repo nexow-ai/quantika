@@ -129,6 +129,11 @@ reopens it. `Alt+M` moves the focused pane: each arrow swaps it with the one on 
 turns its split between side by side and stacked. Dragging a pane's title onto another swaps the
 two. The layout is kept with the project and comes back when you reopen it.
 
+A project has as many of these screens as you like, by name on the top row: `+` or `Ctrl+Shift+T`
+adds a ready-made one (Trade, Crypto, Rates & Macro, Quant Lab…) or an empty one, `Ctrl+Tab` and
+`Ctrl+1…9` go between them, and a right click on one renames it, copies it, puts it back as it was,
+closes it or saves it to share. The ones you don't see go on running their agents.
+
 It doesn't start empty: seven example projects come with it, made in your projects folder's
 `Examples` the first time, each a dashboard full of data: **World Markets**, **Crypto Desk**,
 **Options & Volatility**, **Rates & Macro**, **Meme Coins**, **FX & Commodities** and **Quant
@@ -217,14 +222,13 @@ panes and widgets never see them.
 
 `quantika` is the same app in a window of its own, a project per tab, with nothing else to install.
 The first time, it asks where to save your projects (`~/Documents/quantika`, say): a name typed
-there later starts a project in a folder of its own inside, and Ctrl+P changes where. With more
-than one tab, quantika-cli draws the window's tabs on its top row, each with what its agents are
-doing. Right-click one for its menu, drag it to move it, middle-click it to close it, or use
-Ctrl+Shift+T/R/D/W (new, reopen the last closed, duplicate, close) and Alt+R to rename. The window
-keeps its tabs: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one tab or
-all of them. AltGr held with ←/→, or tapped then 1–9, switches tabs. The window opens in full
-screen, over the desktop's bars, and Alt+Enter brings it down to a smaller window and back. Turn
-off "Full screen over the desktop's bars" in the Layout popover to fill the screen only up to them.
+there later starts a project in a folder of its own inside, and Ctrl+P changes where. With more than
+one project, their tabs are on the top row, each with what its agents are doing: right-click one for
+its menu, drag it to move it, middle-click it to close it. AltGr held with ↑/↓ goes between them.
+The window keeps them: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one or
+all of them. The window opens in full screen, over the desktop's bars, and Alt+Enter brings it down
+to a smaller window and back. Turn off "Full screen over the desktop's bars" in the Layout popover
+to fill the screen only up to them.
 
 ## Venues and data
 

@@ -1,7 +1,8 @@
 # The app
 
-`quantika-cli` with no command is the terminal app: a project folder on screen, in panes you split
-as you like, each showing a chart, a list, a run, a live account, a shell or a coding agent.
+`quantika-cli` with no command is the terminal app: a project folder on screen, its screens on the
+top row, each in panes you split as you like, showing a chart, a list, a run, a live account, a
+shell or a coding agent.
 `quantika` is the same app in a window of its own. Everything below works in both, except where
 it says the window.
 
@@ -27,22 +28,17 @@ iTerm2 and terminals that take sixel, and in half blocks elsewhere.
 
 ### The window's keys
 
-With more than one tab, `quantika-cli` draws the window's tabs on its top row, each with what its
-agents are doing. A click goes to a tab, a drag moves it, a middle click closes it, a right click
-opens its menu, and the `+` after them opens a new one.
+With more than one project open, `quantika-cli` draws their tabs over its [screens](#screens), each
+with what its agents are doing. A click goes to a project, a drag moves it, a middle click closes
+it, a right click opens its menu (new, reopen, duplicate, rename and close), and the `+` after them
+opens another.
 
 | Keys | What they do |
 |---|---|
-| `Ctrl+Shift+T` | A new project tab, on the welcome |
-| `Ctrl+Shift+R` | Reopens the project tab closed last |
-| `Ctrl+Shift+D` | Duplicates the project tab |
-| `Ctrl+Shift+W` | Closes the project tab |
-| `Alt+R` | Renames the project tab |
-| `Ctrl+Tab`, `Ctrl+PgDn` | The next tab |
-| `Ctrl+Shift+Tab`, `Ctrl+PgUp` | The previous tab |
-| `Ctrl+Shift+1…9` | The tab with that number |
-| `AltGr` held with `←` or `→` | The previous or next tab |
-| `AltGr` tapped, then `1…9` | The tab with that number |
+| `AltGr` held with `↑` or `↓` | The previous or next project |
+| `Ctrl+Shift+1…9` | The project with that number, 9 the last |
+| `AltGr` held with `←` or `→` | The previous or next screen, as [`Ctrl+Tab`](#screens) goes |
+| `AltGr` tapped, then `1…9` | The screen with that number, as `Ctrl+1…9` |
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Larger text, smaller text, its own size |
 | `Ctrl+Shift+V`, `Shift+Insert` | Paste |
 | `Alt+Enter` | Full screen, and back to a smaller window |
@@ -96,11 +92,38 @@ keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, th
 compiled strategies and map tiles in `~/.local/share/quantika`. `XDG_CONFIG_HOME` and
 `XDG_DATA_HOME` move them.
 
+## Screens
+
+A project has as many screens as you like, each a layout of panes with a name: one to trade, one
+to watch the world, one for your agents. They're on the top row, the one shown lit, each with what
+its agents are doing. The others go on unseen, their terminals and agents running.
+
+A click shows a screen, a drag moves it to another place, a middle click closes it, and a right
+click opens its menu. The `+` after them adds one: a desk of the gallery's (Trade, Overview, Crypto,
+Equities, Rates & Macro, FX & Commodities, World, Order Flow, Quant Lab, Risk, Bots, Research), one
+of your templates, an empty one, or one that somebody shared with you as a file.
+
+| Keys | What they do |
+|---|---|
+| `Ctrl+Tab`, `Ctrl+PgDn` | The next screen |
+| `Ctrl+Shift+Tab`, `Ctrl+PgUp` | The previous screen |
+| `Ctrl+1…9` | The screen with that number, 9 the last |
+| `Alt+D` | Lists the project's screens and what it can add, to filter by typing |
+| `Ctrl+Shift+T` | A new screen |
+| `Alt+R` | Renames the screen |
+| `Ctrl+Shift+D` | Duplicates it: the same charts, and new terminals and agents |
+| `Ctrl+Shift+W` | Closes it, asking first if it runs a terminal or an agent |
+| `Ctrl+Shift+R` | Reopens the screen closed last, where it was |
+
+Its menu also puts a screen named as a desk or a template back as that is (what you had is then the
+screen closed last), keeps it as a template, for any project, and saves it to a file to share. A
+template or a file brings none of what its terminals and agents were doing.
+
 ## The layout
 
-A project opens on one pane, which you split as you like. Each pane has a number and a title on
-its top border, and under it a row of what its keys do, which a click runs too; what doesn't fit
-is behind its `…`.
+A new project opens on the Trade desk, and an empty screen on one pane, which you split as you like.
+Each pane has a number and a title on its top border, and under it a row of what its keys do, which
+a click runs too; what doesn't fit is behind its `…`.
 
 ### Choosing what a pane shows
 
@@ -155,10 +178,11 @@ to 100% (70% by default).
 
 ### Saved per project
 
-The layout is saved in the project's `.quantika/layout.json` as it changes, and comes back when
-you open the project again: the splits, what each pane shows, the focus, and the panes closed, for
-`Alt+Shift+T`. It is a tree of splits, each `across` (side by side) or `down` (stacked), with the
-first part's share, and panes, each its kind and what it shows:
+The layout is saved in the project's `.quantika/layout.json` as it changes, and comes back when you
+open the project again: the splits, what each pane shows, the focus, and the panes closed, for
+`Alt+Shift+T`. The other screens are in it too, under `dashboards`, the shown one's place among them
+under `place`, and those closed. A layout is a tree of splits, each `across` (side by side) or
+`down` (stacked), with the first part's share, and panes, each its kind and what it shows:
 
 ```json
 {"layout": {"split": "across", "share": 0.45, "parts": [
