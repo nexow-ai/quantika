@@ -235,8 +235,12 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
         .as_str()
         .unwrap();
     assert!(keys.starts_with("//") && keys.ends_with("/keys"), "{keys}");
+    let unseen = settings["sandbox"]["filesystem"]["denyRead"].to_string();
+    for folder in ["/vpn-cli\"", "/email-cli\""] {
+        assert!(unseen.contains(folder), "{folder}: {unseen}");
+    }
     let hidden: serde_json::Value = serde_json::from_str(&hidden(
-        Path::new("/home/me/.config/quantika/keys"),
+        &["quantika/keys", "vpn-cli"].map(|dir| Path::new("/home/me/.config").join(dir)),
         Path::new("/home/me/.local/share/quantika/accounts"),
         &[PathBuf::from("/home/me/.local/share/quantika")],
     ))
@@ -246,6 +250,8 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
         serde_json::json!([
             "Read(//home/me/.config/quantika/keys/**)",
             "Edit(//home/me/.config/quantika/keys/**)",
+            "Read(//home/me/.config/vpn-cli/**)",
+            "Edit(//home/me/.config/vpn-cli/**)",
             "Edit(//home/me/.local/share/quantika/accounts/**)"
         ])
     );
@@ -256,7 +262,11 @@ fn a_tab_starts_its_conversation_under_its_id_and_resumes_a_saved_one() {
     }
     assert_eq!(sandbox["allowUnsandboxedCommands"], false);
     let unseen = sandbox["filesystem"]["denyRead"].as_array().unwrap();
-    for path in ["//home/me/.config/quantika/keys", "//run/docker.sock"] {
+    for path in [
+        "//home/me/.config/quantika/keys",
+        "//home/me/.config/vpn-cli",
+        "//run/docker.sock",
+    ] {
         assert!(unseen.iter().any(|seen| seen == path), "{path}: {unseen:?}");
     }
     assert_eq!(
