@@ -9,6 +9,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout};
+use ratatui::style::Color;
 
 use super::replay::{Tape, What};
 use super::*;
@@ -417,6 +418,37 @@ fn every_action_a_pane_names_does_something() {
             }
         }
     }
+}
+
+#[test]
+fn a_price_that_changes_flashes_which_way_it_went_and_then_stops() {
+    let mut rig = Rig::new("flash");
+    let mut pane = rig.open(json!({"pane": "watchlist"}));
+    // What's under the first digit of BTC's price, whose row isn't the selected one.
+    let ground = |rig: &mut Rig, pane: &mut Pane, price: f64| {
+        let quote = (rig.shared.quotes.iter_mut()).find(|quote| quote.symbol == "BTC-USD");
+        quote.unwrap().price = price;
+        let screen = rig.screen(pane, 60, 20);
+        let text = format!("{price:.2}");
+        let (x, y) = (0..20)
+            .flat_map(|y| (0..60).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                (text.chars().zip(x..60)).all(|(c, x)| screen[(x, y)].symbol() == c.to_string())
+            })
+            .unwrap_or_else(|| panic!("no {text} in {screen:?}"));
+        screen[(x, y)].bg
+    };
+    let still = ground(&mut rig, &mut pane, 200.0);
+    assert_eq!(still, Color::Reset, "the first price is no move");
+    let up = ground(&mut rig, &mut pane, 201.0);
+    assert_ne!(up, still);
+    assert_eq!(ground(&mut rig, &mut pane, 201.0), up, "for a moment");
+    let down = ground(&mut rig, &mut pane, 199.0);
+    assert!(down != up && down != still);
+    thread::sleep(Flashes::LAST);
+    assert!(pane.view.tend(&mut rig.shared), "it's drawn again");
+    assert_eq!(ground(&mut rig, &mut pane, 199.0), still);
+    assert!(!pane.view.tend(&mut rig.shared));
 }
 
 #[test]

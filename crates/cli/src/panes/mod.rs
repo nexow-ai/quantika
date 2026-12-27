@@ -50,6 +50,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::SyncSender;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::time::{SECOND, now};
@@ -1044,6 +1045,43 @@ impl List {
             let down = at.saturating_sub(self.state.offset());
             ui::select(frame.buffer_mut(), self.rows, down, focused);
         }
+    }
+}
+
+/// A pane's prices that just changed, which show it for a moment: the last one drawn of each
+/// symbol, and if it moved, whether that was up and when.
+#[derive(Default)]
+struct Flashes(HashMap<String, (f64, Option<(bool, Instant)>)>);
+
+impl Flashes {
+    /// The least a flash lasts: until the next of the app's ticks after it, a second apart.
+    const LAST: Duration = Duration::from_millis(500);
+
+    /// How `symbol`'s `price` shows now: on green once it went up, or on red.
+    fn style(&mut self, symbol: &str, price: f64) -> Style {
+        let (last, moved) = (self.0.entry(symbol.to_owned())).or_insert((price, None));
+        if *last != price {
+            *moved = Some((price > *last, Instant::now()));
+            *last = price;
+        }
+        match moved {
+            Some((up, _)) => {
+                let color = if *up { theme::RISE } else { theme::FALL };
+                Style::new().bg(theme::ground(Some(color), 0.4))
+            }
+            None => Style::new(),
+        }
+    }
+
+    /// Ends those that showed long enough. Returns whether any did, for the pane to draw again.
+    fn end(&mut self) -> bool {
+        let mut ended = false;
+        for (_, moved) in self.0.values_mut() {
+            if moved.is_some_and(|(_, at)| at.elapsed() >= Flashes::LAST) {
+                (*moved, ended) = (None, true);
+            }
+        }
+        ended
     }
 }
 

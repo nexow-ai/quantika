@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Cell;
 use unicode_width::UnicodeWidthStr;
 
-use super::{Action, Cmd, List, Shared, View, hint, right};
+use super::{Action, Cmd, Flashes, List, Shared, View, hint, right};
 use crate::theme::{self, MUTED};
 use crate::ui;
 
@@ -43,6 +43,7 @@ fn flag(symbol: &str) -> String {
 #[derive(Default)]
 pub struct Watchlist {
     list: List,
+    flashes: Flashes,
 }
 
 impl Watchlist {
@@ -127,6 +128,10 @@ impl View for Watchlist {
         }
     }
 
+    fn tend(&mut self, _: &mut Shared) -> bool {
+        self.flashes.end()
+    }
+
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
         let muted = Style::new().fg(MUTED);
         let lines = lines(&shared.quotes);
@@ -149,13 +154,14 @@ impl View for Watchlist {
                     true => Span::raw("●"),
                     false => Span::styled("○", muted),
                 };
+                let price = Span::styled(q.price_text(), self.flashes.style(&q.symbol, q.price));
                 let label = match flags {
                     true => format!("{} {}", flag(&q.symbol), q.label),
                     false => q.label.clone(),
                 };
                 vec![
                     Cell::from(label),
-                    right(q.price_text()),
+                    right(price),
                     right(Line::styled(q.change_text(), color)),
                     Cell::from(dot),
                 ]
