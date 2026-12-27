@@ -3685,6 +3685,48 @@ fn a_chart_draws_the_account_s_prices_in_its_unit() {
 }
 
 #[test]
+fn a_chart_of_yahoo_s_forms_its_last_bar_from_the_prices_that_come_live() {
+    let mut rig = Rig::new("chart-live");
+    let mut series = bars(30, Interval::D1);
+    for bar in &mut series {
+        let price = Price::from_f64(100.0);
+        (bar.open, bar.high, bar.low, bar.close) = (price, price, price, price);
+    }
+    let last = series.last().unwrap().ts;
+    rig.shared
+        .bars
+        .on_bars(("AAPL".to_owned(), Interval::D1), Ok((series, 2)));
+    let mut pane = rig.open(json!({"pane": "chart", "symbol": "AAPL", "timeframe": "1d"}));
+    assert_eq!(pane.view.follows(&rig.shared), ["AAPL"]);
+    let came = |rig: &mut Rig, pane: &mut Pane, price, regular| {
+        let tick = quantika_data::live::Tick {
+            symbol: "AAPL".into(),
+            price,
+            at: last + HOUR,
+            regular,
+            change: None,
+        };
+        rig.shared.live_prices = [("AAPL".to_owned(), tick)].into();
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 30).join("\n")
+    };
+    // After hours, nothing; in the session, the day's bar goes to it.
+    let screen = came(&mut rig, &mut pane, 90.0, false);
+    assert!(
+        screen.contains("O 100.00  H 100.00  L 100.00  C 100.00"),
+        "{screen}"
+    );
+    let screen = came(&mut rig, &mut pane, 101.5, true);
+    assert!(
+        screen.contains("O 100.00  H 101.50  L 100.00  C 101.50"),
+        "{screen}"
+    );
+    // A venue's symbol has its own feed: nothing to follow.
+    let venue = rig.open(json!({"pane": "chart", "symbol": "binance:BTCUSDT"}));
+    assert!(venue.view.follows(&rig.shared).is_empty());
+}
+
+#[test]
 fn a_chart_reads_the_bar_under_the_pointer_and_marks_its_price_and_time() {
     let mut rig = Rig::new("crosshair");
     let mut series = bars(300, Interval::D1);

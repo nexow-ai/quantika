@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::account::{color, qty_signed};
 use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
-use super::feed::{Feed, Trade};
+use super::feed::{self, Feed, Trade};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
 use crate::chart::{self, Axis, Mark, Panel, Plot, Segment, Shape};
@@ -479,6 +479,8 @@ pub struct Chart {
     /// The feed's trades as of when they were last taken: once a second, so the forming bar draws
     /// the picture again no more often than that.
     trades: Option<(Instant, Vec<Trade>)>,
+    /// The prices that came live of a symbol with no feed, as Yahoo's, the newest first.
+    ticked: Vec<Trade>,
     /// What's drawn on each market it has charted.
     drawings: BTreeMap<String, Vec<Drawing>>,
     /// The time and price a drawing goes at: under the pointer, else the close of the bar the line
@@ -534,6 +536,7 @@ impl Chart {
         self.window = Window::default();
         (self.feed, self.said, self.trades) = (None, 0, None);
         (self.aim, self.from) = (None, None);
+        self.ticked.clear();
     }
 
     /// What's drawn on the market it shows.
@@ -586,7 +589,7 @@ impl Chart {
     /// The live feed's quote, and its trades, the newest first, as of a second ago at most.
     fn heard(&mut self) -> (Option<[f64; 4]>, Vec<Trade>) {
         let Some(Ok(feed)) = &self.feed else {
-            return (None, Vec::new());
+            return (None, self.ticked.clone());
         };
         let stale = |(at, _): &(Instant, _)| at.elapsed() >= Duration::from_secs(1);
         if self.trades.as_ref().is_none_or(stale) {
@@ -781,7 +784,26 @@ impl View for Chart {
             let said = feed.said();
             changed |= std::mem::replace(&mut self.said, said) != said;
         }
+        let tick = shared.live_prices.get(&self.symbol);
+        if let Some(tick) = tick.filter(|tick| tick.regular && self.feed.is_none()) {
+            let trade = Trade {
+                ts: tick.at,
+                price: tick.price,
+                qty: 0.0,
+                side: None,
+            };
+            self.ticked.insert(0, trade);
+            self.ticked.truncate(feed::KEPT);
+            changed = true;
+        }
         changed
+    }
+
+    fn follows(&self, _: &Shared) -> Vec<String> {
+        match quantika_run::tape::check(&self.symbol) {
+            Err(_) if !self.symbol.is_empty() => vec![self.symbol.clone()],
+            _ => Vec::new(),
+        }
     }
 
     fn saved(&self, _: &Shared) -> Value {
