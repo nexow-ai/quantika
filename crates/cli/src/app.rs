@@ -2934,6 +2934,18 @@ impl App {
                 let period = period.unwrap_or(20).to_string();
                 self.modal = Some(Modal::input(title, &period, Then::LowPass));
             }
+            Cmd::AskIndicators => {
+                let on =
+                    (self.pane().is::<Chart>()).map_or(Vec::new(), |chart| chart.studies.clone());
+                let rows = (panes::Study::ALL.iter())
+                    .map(|study| {
+                        let mark = if on.contains(study) { "●" } else { "○" };
+                        format!("{mark} {}", study.title())
+                    })
+                    .collect();
+                let title = "Indicators: Enter turns one on or off";
+                self.modal = Some(Modal::pick(title, rows, Then::Indicator));
+            }
             Cmd::EditRun(id) => {
                 let spec = (self.shared.runs.iter()).find(|run| run.id == id);
                 let spec = spec.map_or_else(|| self.spec.clone(), |run| run.spec.clone());
@@ -4295,6 +4307,17 @@ impl App {
                         ));
                     }
                     self.run(Cmd::ReplayBars(symbol, interval));
+                }
+            }
+            Then::Indicator => {
+                let study =
+                    (panes::Study::ALL.into_iter()).find(|study| value.ends_with(study.title()));
+                let id = self.focus;
+                if let (Some(study), Some(chart)) = (
+                    study,
+                    self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>),
+                ) {
+                    chart.toggle(study);
                 }
             }
             Then::LowPass => {
@@ -5992,6 +6015,34 @@ mod tests {
             rig.titles()[1],
             "SPY 1d",
             "an empty name gives it back its own"
+        );
+    }
+
+    #[test]
+    fn a_chart_s_indicators_are_turned_on_and_off_from_their_list() {
+        let mut rig = Rig::new("indicators");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let on = |rig: &mut Rig| rig.app.pane().is::<Chart>().unwrap().studies.clone();
+        let pick = |rig: &mut Rig, typed: &str| {
+            rig.key(KeyCode::Char('i'), NONE);
+            typed.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        pick(&mut rig, "macd");
+        pick(&mut rig, "bollinger");
+        assert_eq!(on(&mut rig), [panes::Study::Macd, panes::Study::Bollinger]);
+        // One oscillator at a time, and Enter again turns one off.
+        pick(&mut rig, "stochastic");
+        pick(&mut rig, "bollinger");
+        assert_eq!(on(&mut rig), [panes::Study::Stochastic]);
+        rig.key(KeyCode::Char('i'), NONE);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
+            panic!("the list");
+        };
+        assert!(
+            items.iter().any(|row| row.starts_with("● Stochastic")),
+            "{items:?}"
         );
     }
 

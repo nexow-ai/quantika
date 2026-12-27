@@ -63,6 +63,8 @@ pub enum Then {
     Replay,
     /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
+    /// An indicator to turn on or off on the focused chart.
+    Indicator,
     /// The values of the focused pane's tool, as words.
     Line,
     /// `yes`, to start a live run that trades real money.

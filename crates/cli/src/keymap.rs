@@ -336,6 +336,7 @@ pub const COMMANDS: &[Command] = &[
     keys("Chart: zoom out", "-", CHART, &[(Char('-'), NONE)]),
     keys("Chart: candles, hollow, Heikin-Ashi, bars, a line or an area", "c", CHART, &[(Char('c'), NONE)]),
     keys("Chart: a log scale, or back", "g", CHART, &[(Char('g'), NONE)]),
+    keys("Chart: indicators, over it or under it", "i", CHART, &[(Char('i'), NONE)]),
     keys("Chart: a low-pass filter over it", "l", CHART, &[(Char('l'), NONE)]),
     keys("Chart: refresh it", "r", CHART, &[(Char('r'), NONE)]),
     keys("Alerts: add one", "a", ALERTS, &[(Char('a'), NONE)]),

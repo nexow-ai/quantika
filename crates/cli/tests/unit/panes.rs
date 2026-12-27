@@ -225,7 +225,7 @@ fn states() -> Vec<Value> {
     let mut states: Vec<Value> = KINDS.iter().map(|kind| json!({"pane": kind.key})).collect();
     states.extend([
         json!({"pane": "chart", "symbol": "SPY", "timeframe": "4h", "style": "area", "log": true, "lowpass": 20}),
-        json!({"pane": "chart", "symbol": "SPY", "timeframe": "1d", "style": "heikin-ashi", "log": false, "lowpass": null}),
+        json!({"pane": "chart", "symbol": "SPY", "timeframe": "1d", "style": "heikin-ashi", "log": false, "lowpass": null, "indicators": ["bollinger", "profile", "macd"]}),
         json!({"pane": "data", "venues": true}),
         json!({"pane": "backtest", "run": 1}),
         json!({"pane": "sweep", "spec": "sma_cross --symbols SPY fast=5,10 slow=50,100"}),
