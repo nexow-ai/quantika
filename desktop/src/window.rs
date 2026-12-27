@@ -16,6 +16,7 @@ use crate::backdrop::{self, Wallpaper};
 use crate::gl::{self, Gl};
 use crate::intro::Intro;
 use crate::keys::{self, Mouse};
+use crate::paint::interface::{self, Area, Shape, Side, Size as Type, Span};
 use crate::paint::{Canvas, Cursor, Painter};
 use crate::tab::{Boxes, Look, Size, Tab};
 
@@ -24,7 +25,7 @@ const POINTS: f32 = 11.0;
 const SMALLEST: f32 = 6.0;
 const LARGEST: f32 = 40.0;
 /// The window's opacity until quantika-cli says another: its `DEFAULT_OPACITY`.
-const OPACITY: f32 = 0.7;
+const OPACITY: f32 = 1.0;
 /// The least room around the cells, in pixels: the window is resized by it.
 const MARGIN: u32 = 4;
 
@@ -39,6 +40,15 @@ struct Scene {
     opacity: f32,
     glass: Boxes,
     panes: Boxes,
+}
+
+/// A row as it was last drawn: its cells, which of them are in the interface's type, and the shapes
+/// behind them, each with whether it's under the popups.
+#[derive(PartialEq)]
+struct Row {
+    cells: Vec<vt100::Cell>,
+    spans: Vec<Span>,
+    shapes: Vec<(Shape, bool)>,
 }
 
 /// What a backdrop's base was drawn for: the window's size, the look, the opacity and the
@@ -62,7 +72,7 @@ pub struct Win {
     /// The backdrop's base, what it was drawn for, and whether it has a wallpaper, which glass
     /// blurs.
     base: Option<(BaseKey, Vec<[u8; 4]>, bool)>,
-    rows: Vec<Vec<vt100::Cell>>,
+    rows: Vec<Row>,
     cursor: Option<(u16, Cursor)>,
     focused: bool,
     /// The mouse: the cell it's on, its pixel from the first cell's corner, the button held,
@@ -391,25 +401,65 @@ impl Win {
             let mut bar = vt100::Parser::new(one, width, 0);
             bar.process(format!("\x1b[?7l{}", scene.bar).as_bytes());
             let row = cells(bar.screen(), 0);
-            let at = (left, top);
-            self.painter.row(
+            let area = Area {
+                text: Some((Side::Auto, Type::Body)),
+                at: [0, 0, columns, 1],
+            };
+            let spans = [(0..row.len(), area)];
+            let (at, line) = ((left, top), (&row[..], &spans[..]));
+            (self.painter).row(
                 &mut self.canvas,
                 at,
                 0,
-                &row,
+                line,
                 &scene.look,
                 &said.pictures,
                 None,
             );
         }
-        for row in 0..screen.size().0.get() {
-            let line = cells(screen, row);
-            let on = |cursor: Option<(u16, Cursor)>| cursor.filter(|&(at, _)| at == row);
-            let (now, before) = (on(cursor), on(self.cursor));
-            if self.rows.get(row as usize) == Some(&line) && now == before {
-                continue;
+        let on = |cursor: Option<(u16, Cursor)>, row: usize| {
+            cursor.filter(|&(at, _)| usize::from(at) == row)
+        };
+        let rows: Vec<Row> = (0..screen.size().0.get())
+            .map(|row| {
+                let shapes = said.shapes.iter().enumerate();
+                let here = |shape: &Shape| {
+                    let [_, y, _, height] = shape.at;
+                    (y..y.saturating_add(height)).contains(&row)
+                };
+                let cells = cells(screen, row);
+                Row {
+                    spans: interface::spans(&said.areas, row, cells.len() as u16),
+                    cells,
+                    shapes: (shapes.filter(|(_, shape)| here(shape)))
+                        .map(|(at, shape)| (*shape, at < said.under))
+                        .collect(),
+                }
+            })
+            .collect();
+        let mut stale: Vec<bool> = (rows.iter().enumerate())
+            .map(|(at, row)| {
+                self.rows.get(at) != Some(row) || on(cursor, at) != on(self.cursor, at)
+            })
+            .collect();
+        // A big line is on each of its rows, as much of it as no popup covers.
+        let big: Vec<Span> = (said.areas.iter())
+            .filter(|area| area.is_big() && area.rows().end <= rows.len())
+            .filter_map(|area| {
+                let mut on = rows[area.rows()].iter();
+                let first = on.next()?.spans.iter().find(|(_, of)| of == area)?;
+                on.all(|row| row.spans.contains(first))
+                    .then(|| first.clone())
+            })
+            .collect();
+        for (_, area) in &big {
+            if stale[area.rows()].contains(&true) {
+                stale[area.rows()].fill(true);
             }
-            let y = top + u32::from(row + shift) * cell.1;
+        }
+        let grid = (left, top + u32::from(shift) * cell.1);
+        for (at, row) in rows.iter().enumerate().filter(|(at, _)| stale[*at]) {
+            let y = grid.1 + at as u32 * cell.1;
             let (from, to) = (y as usize, (y + cell.1).min(size.1) as usize);
             if from >= to {
                 break; // Not resized yet.
@@ -417,22 +467,38 @@ impl Win {
             if !all {
                 self.canvas.background(from..to);
             }
-            let cursor = now.map(|(_, cursor)| cursor);
-            self.painter.row(
+            for (shape, under) in &row.shapes {
+                let holes: &[_] = if *under { &scene.glass.all } else { &[] };
+                let canvas = &mut self.canvas;
+                interface::shape(canvas, (grid, cell), from..to, shape, &scene.look, holes);
+            }
+            let cursor = on(cursor, at).map(|(_, cursor)| cursor);
+            let line = (&row.cells[..], &row.spans[..]);
+            let (look, pictures) = (&scene.look, &said.pictures);
+            (self.painter).row(
                 &mut self.canvas,
                 (left, y),
-                row,
-                &line,
-                &scene.look,
-                &said.pictures,
+                at as u16,
+                line,
+                look,
+                pictures,
                 cursor,
             );
             changed = Some(changed.map_or((from, to), |(a, b)| (a.min(from), b.max(to))));
-            match self.rows.get_mut(row as usize) {
-                Some(old) => *old = line,
-                None => self.rows.push(line),
-            }
         }
+        for span in big.iter().filter(|(_, area)| stale[area.rows().start]) {
+            let area = &span.1;
+            let first = area.rows().start;
+            let y = grid.1 + first as u32 * cell.1;
+            self.painter.big(
+                &mut self.canvas,
+                (left, y),
+                &rows[first].cells,
+                span,
+                &scene.look,
+            );
+        }
+        self.rows = rows;
         // From the tab's first cell to the window's corner.
         let down = i32::from(shift) * cell.1 as i32 + top as i32;
         let lines: Vec<_> = (said.lines.iter())

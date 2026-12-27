@@ -395,7 +395,7 @@ fn write(
         canvas,
         at,
         0,
-        &cells,
+        (&cells, &[]),
         &look,
         &std::collections::HashMap::new(),
         None,

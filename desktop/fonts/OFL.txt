@@ -1,6 +1,8 @@
 Fira Code Light and Bold, unmodified, from https://github.com/tonsky/FiraCode
+Inter Regular and SemiBold 4.1, unmodified, from https://github.com/rsms/inter
 
 Copyright 2014-2020 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 
