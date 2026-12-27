@@ -627,6 +627,11 @@ and `r` checks again. Each command runs in a terminal in the pane, so what it as
 password among it, goes straight to the VPN's own program; one that fails leaves its message
 until `Enter`. Nothing is kept: closing the pane, or the app, leaves each VPN as it is.
 
+Turning on Proton VPN, Windscribe, Tailscale or Mullvad while signed out signs in first, then goes
+on. Tailscale's sign-in finishes in the browser, and its page opens by itself. Proton's, Windscribe's
+and Mullvad's Linux programs take only what's typed: a username and password, or Mullvad's account
+number, asked for in the pane.
+
 With a live run trading, or another VPN on, `Enter` first says what would happen, and a second
 `Enter` or `y` does it: a new address can drop the run's connection, and a venue that only knows
 your usual one may refuse its orders. Only your own keys work here: an agent's or Kwami's are

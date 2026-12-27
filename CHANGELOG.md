@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.52.0...v0.52.1-dev.1) (2026-12-27)
+
+### Bug Fixes
+
+* **cli:** sign a VPN in before turning it on, and open its browser sign-in ([bccd40a](https://github.com/nexow-ai/quantika/commit/bccd40a41d1ec9788e02ebd6bd42fc89ed25358c))
+
+### Documentation
+
+* signing a VPN in as it's turned on ([57a3d5d](https://github.com/nexow-ai/quantika/commit/57a3d5df5f19e875d6edbd6d3a58032e91a6a84e))
+
 ## [0.52.0](https://github.com/nexow-ai/quantika/compare/v0.51.0...v0.52.0) (2026-12-27)
 
 ### Features
