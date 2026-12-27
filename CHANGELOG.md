@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.53.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.53.0-dev.2...v0.53.0-dev.3) (2026-12-27)
+
+### Features
+
+* **app:** the projects are on a bar on the left ([540327a](https://github.com/nexow-ai/quantika/commit/540327ad16567436c7b7447931e288d032b47530))
+* **window:** go to a project's tab, or open it ([0b4b70d](https://github.com/nexow-ai/quantika/commit/0b4b70d14922b1b87f97b3f47cf042925a2eff22))
+
+### Code Refactoring
+
+* **app:** one way to cut a text to a width ([d8fdb2b](https://github.com/nexow-ai/quantika/commit/d8fdb2b1c41635006f06e2fe91731e19c85ca133))
+
+### Documentation
+
+* the projects' bar, and what goes on in the ones behind ([b945635](https://github.com/nexow-ai/quantika/commit/b945635e0d1477322851d6b674047e678b4a2446))
+
 ## [0.53.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.53.0-dev.1...v0.53.0-dev.2) (2026-12-27)
 
 ### Features
