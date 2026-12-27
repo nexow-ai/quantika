@@ -13,6 +13,7 @@ use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_run::account::{
     Level, Size, Wanted, at_expiry, close_out, exit, order_text, signed, waits_for,
 };
+use quantika_run::basket;
 use quantika_run::prices::Market;
 use quantika_run::world::weekday;
 use ratatui::Frame;
@@ -176,6 +177,12 @@ impl Ticket {
         }
     }
 
+    /// Whether it's of a basket, `basket:NAME`.
+    fn basket(&self) -> bool {
+        (self.symbol.split_once(':'))
+            .is_some_and(|(venue, _)| venue.eq_ignore_ascii_case(basket::VENUE))
+    }
+
     /// The command that sends it, for the account called `name`.
     fn words(&self, name: &str) -> Words {
         let mut words = vec![self.side().name().to_owned(), self.symbol.clone()];
@@ -262,6 +269,18 @@ impl Ticket {
         let Some((held, world)) = shared.accounts.current() else {
             return Cmd::OpenAccount;
         };
+        // ponytail: a basket's orders aren't drafted here, a member at a time; the command
+        // checks them, and says what's wrong.
+        if self.basket() {
+            // Each member is held in its usual way.
+            let mut words = self.words(held.name());
+            if let Some(at) = words.iter().position(|word| word == "--as") {
+                words.drain(at..at + 2);
+            }
+            self.fields[SIZE].set("");
+            self.focus = SIZE;
+            return Cmd::Trade(String::new(), vec![words]);
+        }
         match self.draft(held, world, shared) {
             Ok(draft) => {
                 let mut words = self.words(held.name());
@@ -625,6 +644,10 @@ impl View for Ticket {
         let accent = (Style::new().fg(theme::accent())).add_modifier(Modifier::BOLD);
         let head = match (found, quoted.and_then(|quoted| quoted.why.clone())) {
             (Some(found), _) => self.head(found, draft.as_ref().ok(), world.clock),
+            (None, _) if self.basket() => Line::styled(
+                "A basket: an order for each member, in its weight, at the price now",
+                muted,
+            ),
             (None, Some(why)) => Line::styled(why, Style::new().fg(FALL)),
             (None, None) if self.symbol.is_empty() => Line::styled("Which market?", muted),
             (None, None) => Line::styled(format!("Looking for {}…", self.symbol), muted),

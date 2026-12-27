@@ -57,12 +57,20 @@ pub enum Then {
     Fetch,
     /// A symbol for the focused chart, or for a chart to open.
     Chart,
+    /// A market to set beside the focused chart's, or to take off it.
+    Compare,
     /// The same, for a tape.
     Tape,
     /// `#12`, a run, or `SYMBOL [interval]`, a stored series, to replay.
     Replay,
     /// The period of the low-pass filter over the focused chart, or nothing for none.
     LowPass,
+    /// An indicator to turn on or off on the focused chart.
+    Indicator,
+    /// A basket for the focused Basket pane.
+    Basket,
+    /// The watchlist or a basket for the focused grid of charts.
+    Charts,
     /// The values of the focused pane's tool, as words.
     Line,
     /// `yes`, to start a live run that trades real money.

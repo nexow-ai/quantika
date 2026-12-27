@@ -138,6 +138,9 @@ These are the app's own keys, as `F1` lists them.
 With the mouse, a click focuses a pane, dragging the border between two resizes them, dragging a
 pane's title onto another swaps the two, a double click on a title renames it, and a right click
 on it opens its menu: show something else, split, move, zoom, duplicate, rename, reopen and close.
+A right click anywhere else in a pane opens its whole menu: for the market it shows, a chart, its
+order book where it has one, an alert, the watchlist and an order, then finding another market,
+the pane's own keys, and its title's rows. A Browser pane's page has right clicks of its own.
 
 `Alt+Shift+T` brings back the panes closed, the last first, up to 50: a Claude Code with its
 conversation, a terminal in its folder. `Alt+Shift+D` opens a pane like the focused one: the same
@@ -161,7 +164,7 @@ first part's share, and panes, each its kind and what it shows:
 {"layout": {"split": "across", "share": 0.45, "parts": [
    {"pane": "markets", "category": "indices", "region": "US", "view": "list"},
    {"split": "down", "share": 0.6, "parts": [
-     {"pane": "chart", "symbol": "^GSPC", "timeframe": "1d", "candles": true},
+     {"pane": "chart", "symbol": "^GSPC", "timeframe": "1d", "style": "candles"},
      {"pane": "news", "topic": "world"}]}]}}
 ```
 
@@ -171,7 +174,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 
 | Key | Pane | What it's for |
 |---|---|---|
-| `chart` | Chart | A symbol's price, as candles or a line |
+| `chart` | Chart | A symbol's price, as candles, bars or a line |
 | `watchlist` | Watchlist | Live prices of the symbols you follow |
 | `markets` | Markets | Every market, by kind and country |
 | `surface` | Surface | Volatility and yields in 3D |
@@ -212,15 +215,37 @@ in its row of actions, and in the Keys popover for the focused pane.
 
 ### Markets and charts
 
+Wherever a market is asked for, a chart's, a tape's or the watchlist's, typing lists the library's
+markets ([Data](./data.md#the-library)) that fit, by name or symbol: `toyota` finds `7203.T`. Those
+that fit best come first, and of those the most important in their country. A symbol the library
+hasn't is there too, as typed: first when only a symbol has a venue or a sign, `binance:XYZUSDT`,
+and last when it may be a name. A tape lists only what has live trades, and the watchlist only
+Yahoo's symbols.
+
 **Chart** charts one symbol from Yahoo or any venue, from 1-minute bars to weekly, with its volume.
 `Enter` charts another symbol, `[` and `]` go through the timeframes (`1m`, `5m`, `15m`, `30m`,
-`1h`, `4h`, `1d`, `1wk`), `c` switches between candles and a line, `l` draws a low-pass filter
-over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
-again. It shows what your account of virtual money has there: what it holds and what that made, with
+`1h`, `4h`, `1d`, `1wk`), `c` goes through its styles (candles, hollow candles, Heikin-Ashi,
+bars, a line and an area), `g` puts its prices on a log scale and back, `i` lists indicators to
+turn on or off (over the prices, Bollinger bands, a VWAP from each day's start, a Donchian
+channel, the supertrend and the volume profile of the bars shown, with its value area; under them,
+one at a time, MACD, a stochastic or the ADX), `a` sets another market beside it, found by name
+like a chart's (`a` on one there takes it off, and `x` takes them all off), `v` goes through how
+they're set beside it (by percent from the first bar shown, each on a scale of its own, its price
+divided by the first other's, or less it), `l` draws a low-pass filter over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
+again. Dragging it scrolls back in time and the wheel zooms where the pointer is; as you near its
+oldest bar, it fetches older ones. A market with live trades, Binance's, Hyperliquid's, Deribit's,
+Alpaca's or OANDA's, has its newest bar form as they come, and its bid and ask beside it, and in
+the Quantika window as lines across it. It shows what your account of virtual money has there: what it holds and what that made, with
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
 `▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
 chart, on the bar under it, with its price on the right and its time underneath; the line above the
-chart reads that bar.
+chart reads that bar, and its indicators and the other markets there. `h` draws a level, a price all
+across it, where the mouse is, or at the close of the bar under the cursor; `t` there starts a
+trend line and `t` again ends it (`Esc` drops it); `d` removes the level or line nearest. A chart
+keeps what's drawn on each market it shows, at every timeframe, and `!` asks for an alert at the
+level nearest, so a level becomes one with `Enter`. Right-clicking draws where it was clicked. Daily bars of markets that
+close at different hours line up by the American day they went with: Tokyo's Tuesday, from
+Monday's close there, sits on New York's Monday, as it does in the Correlation pane.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
@@ -232,8 +257,8 @@ time, with flags: a list with sparklines, a heat map of how far each moved over 
 month, three months, the year so far and a year, or a map of tiles sized by what each is worth or
 trades. `v` goes through the three, `]` and `[` through the kinds, `→` and `←` through the
 countries, and `/` searches the whole library. `Enter` charts the market selected, `a` adds it to
-the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation and
-`s` their signals.
+the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation,
+`s` their signals and `g` a grid of their charts.
 
 **Surface** draws in 3D the volatility options imply by strike and expiry, or a country's
 government bond yields by maturity over two years. The arrows turn and tip it, a drag does too,
@@ -250,6 +275,19 @@ surface, `/` asks for another symbol, and `r` asks again.
 **Correlation** shows how much the watchlist's symbols, or a library group's, moved together, day
 by day, over 60, 120 or 250 days (`d`). `Enter` charts the row's symbol and `r` fetches the bars
 again. [Data](./data.md#what-moves-together) says how it's worked out.
+
+**Basket** shows a [basket](./data.md#baskets), Quantika's or a project's `baskets/NAME.json`
+(`o` picks another): its chart, whose timeframe `]` and `[` change, then each member's weight,
+how far it drifted from it since the basket last set it back, how much it moved, how much of
+the basket's move it made, which add up to the basket's, and how closely its days went with the
+basket's. `d` tells of the last month, three, a year or all its days, `Enter` charts the row's
+member and `r` works it all out again.
+
+**Charts** is a grid of small charts, a symbol each, as many as fit, of the watchlist, a basket
+(its index, then its members) or a kind of a country's markets: `o` picks the watchlist or a
+basket, and the Markets pane's `g` opens one of its kind and country. Each says its last price
+and how much it moved over the bars shown. The arrows pick one and `Enter` charts it, at the
+grid's timeframe, which `]` and `[` change.
 
 **Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid,
 Deribit or Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,

@@ -470,7 +470,9 @@ pub fn sample(dir: &std::path::Path) -> Seen {
 
     let _ = std::fs::remove_dir_all(dir);
     let mut broker = Broker::open(dir).unwrap();
-    let (opened, money) = (now() - 40 * DAY, Money::from_f64(100_000.0));
+    // At noon, so its first trade an hour later is on the same day whatever the time now.
+    let opened = (now() - 40 * DAY).div_euclid(DAY) * DAY + 12 * HOUR;
+    let money = Money::from_f64(100_000.0);
     let main = broker.open_account("Main", "EUR", AccountKind::Margin, money, opened);
     let main = main.unwrap().id;
     let shut = now() - HOUR;

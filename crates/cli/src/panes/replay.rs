@@ -28,7 +28,7 @@ use super::pictures::{Lines, Pictures, short};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::accounts::Held;
 use crate::app::Event;
-use crate::chart::{self, Fill, Mark, Plot, Series};
+use crate::chart::{self, Axis, Fill, Mark, Plot, Series, Shape};
 use crate::commands;
 use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui;
@@ -810,9 +810,9 @@ impl View for Replay {
 
         // As many of the last bars as there's room for, from the left until it's full.
         let (low, high) = chart::range(seen.bars);
-        let axis = (price(high).len().max(price(low).len()) + 1) as u16;
+        let wide = (price(high).len().max(price(low).len()) + 1) as u16;
         let picture = Rect {
-            width: plot.width.saturating_sub(axis),
+            width: plot.width.saturating_sub(wide),
             ..plot
         };
         if picture.width == 0 || plot.height == 0 {
@@ -833,15 +833,18 @@ impl View for Replay {
         let levels = past.map_or(Vec::new(), |(held, world)| {
             held.on_chart(&tape.symbol, world).levels
         });
-        let range = chart::reach(chart::range(shown), &levels);
+        let axis = Axis::new(chart::reach(chart::range(shown), &levels), false);
         let candles = Plot {
             bars: shown,
-            candles: true,
-            overlay: &[],
+            shape: Shape::Candles,
+            lines: &[],
+            panel: None,
+            profile: None,
             cursor: None,
-            range,
+            axis,
             marks: &marks,
             levels: &levels,
+            segments: &[],
             room,
         };
         let of = (last.ts, seen.fills.len(), &levels);
@@ -849,15 +852,10 @@ impl View for Replay {
         let render = |width, height| chart::render(&candles, width, height);
         let pixels = (self.pictures).picture(frame, picture, (0, key.clone()), render);
         let color = if last.close >= last.open { RISE } else { FALL };
-        draw_prices(
-            frame,
-            (picture, axis),
-            (range, pixels.1),
-            (close, color),
-            &price,
-        );
+        let tall = chart::prices_height(pixels.1);
+        draw_prices(frame, (picture, wide), (axis, tall), (close, color), &price);
         for &level in &levels {
-            draw_price(frame, (picture, axis), (range, pixels.1), level, &price);
+            draw_price(frame, (picture, wide), (axis, tall), level, &price);
         }
         let columns = usize::from(picture.width);
         draw_times(frame, (times.x, times.y, picture.width), 0..0, |column| {

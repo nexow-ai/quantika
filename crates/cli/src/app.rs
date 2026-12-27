@@ -21,10 +21,12 @@ use crossterm::event::{
 use quantika_broker::amount_text;
 use quantika_core::time::{fmt_date, fmt_ts, parse_date};
 use quantika_core::{Bar, Interval, Ts};
+use quantika_data::library::{self, Market};
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
+use quantika_run::basket;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::buffer::Buffer as ScreenBuffer;
@@ -109,6 +111,20 @@ const PANE_MENU: [(&str, &str); 9] = [
     ("Reopen the pane closed last", "Reopen the pane closed last"),
     ("Close", "Close the focused pane"),
 ];
+/// F2's command, which a pane's menu offers for its market.
+const TRADE_HERE: &str = "Buy or sell the market in this pane";
+/// The most markets a symbol prompt lists.
+const MARKET_ROWS: usize = 100;
+
+/// What a right-click menu's row does.
+enum Act {
+    Command(&'static Command),
+    /// Presses one of the pane's own keys.
+    Key(KeyCode),
+    /// Something done to the market the pane shows, or finding another.
+    Run(Cmd),
+}
+
 /// A project tab's, on the Quantika window's tab row.
 const PROJECT_TAB_MENU: [(&str, &str); 5] = [
     ("New project tab", "New project tab: the welcome"),
@@ -494,9 +510,77 @@ fn run_in(item: &str) -> Option<i64> {
 /// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, and
 /// `binance:btcusdt` is binance:BTCUSDT.
 fn symbol_text(text: &str) -> String {
+    // Not all capitals: hyperliquid:kPEPE.
+    let known =
+        (library::all().iter()).find(|market| market.symbol.eq_ignore_ascii_case(text.trim()));
+    if let Some(market) = known {
+        return market.symbol.to_owned();
+    }
     match text.trim().split_once(':') {
+        // A basket's name is a file's.
+        Some((venue, name)) if venue.eq_ignore_ascii_case(basket::VENUE) => {
+            format!("{}:{}", basket::VENUE, name.to_lowercase())
+        }
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
         None => text.trim().to_uppercase(),
+    }
+}
+
+/// Whether `then` asks for a market: its list is the library's markets for what's typed.
+fn finds_markets(then: &Then) -> bool {
+    matches!(then, Then::Chart | Then::Compare | Then::Tape | Then::Watch)
+}
+
+/// The rows a list shows for `filter`: for a market, the library's found again; else the items
+/// that match it, best first.
+fn refilter(items: &mut Vec<String>, filter: &str, then: &Then) -> Vec<usize> {
+    if !finds_markets(then) {
+        return rank(items, filter);
+    }
+    *items = market_rows(then, filter);
+    (0..items.len()).collect()
+}
+
+/// A symbol prompt's rows for `typed`, each starting with the symbol it gives: the library's
+/// markets that `then` takes, best first, and `typed` itself, when it isn't one of those, first if
+/// only a symbol has what it has, a venue or a sign, `binance:XYZUSDT`, and last if it may be a
+/// name.
+fn market_rows(then: &Then, typed: &str) -> Vec<String> {
+    let takes = |market: &&Market| match then {
+        Then::Tape => quantika_run::tape::check(market.symbol).is_ok(),
+        Then::Watch => !market.symbol.contains(':'),
+        _ => true,
+    };
+    let found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let mut rows: Vec<String> = (found.iter().take(MARKET_ROWS))
+        .map(|market| {
+            let (flag, region) = library::region(market.region);
+            let kind = market.category.title().1;
+            format!(
+                "{}  {} · {flag} {region} · {kind}",
+                market.symbol, market.name
+            )
+        })
+        .collect();
+    let typed = typed.trim();
+    let known = (found.iter()).any(|market| market.symbol.eq_ignore_ascii_case(typed));
+    if !typed.is_empty() && !typed.contains(char::is_whitespace) && !known {
+        let row = format!("{}  as typed: the library hasn't it", symbol_text(typed));
+        match typed.contains(|c: char| !c.is_alphabetic()) {
+            true => rows.insert(0, row),
+            false => rows.push(row),
+        }
+    }
+    rows
+}
+
+/// A symbol to watch, called as the library calls it, if it has it.
+fn watch_of(symbol: String) -> Watch {
+    let market = library::find(&symbol);
+    Watch {
+        label: market.map_or_else(|| symbol.clone(), |market| market.label.to_owned()),
+        name: market.map_or_else(|| symbol.clone(), |market| market.name.to_owned()),
+        symbol,
     }
 }
 
@@ -1071,7 +1155,7 @@ impl App {
                     self.menu(kind).into_iter().map(|(row, _)| row).collect(),
                 )
             }
-            Popover::Pane => (
+            Popover::Pane | Popover::Menu => (
                 self.pane().title(&self.shared),
                 self.menu(kind).into_iter().map(|(row, _)| row).collect(),
             ),
@@ -2682,7 +2766,7 @@ impl App {
                 let mut chart = json!({"pane": "chart", "symbol": symbol});
                 if weekly {
                     // A value a bar: a candle of it is a dash.
-                    chart["candles"] = json!(false);
+                    chart["style"] = json!("area");
                 }
                 if let Some(timeframe) = timeframe {
                     chart["timeframe"] = json!(panes::TIMEFRAMES[timeframe].0);
@@ -2697,8 +2781,12 @@ impl App {
                 }
             }
             Cmd::AskWatch => {
-                let title = "Watch a Yahoo symbol: SPY, BTC-USD, EURUSD=X, ^GSPC";
-                self.modal = Some(Modal::input(title, "", Then::Watch));
+                let title = "Watch a market: its name or Yahoo's symbol, SPY, BTC-USD, EURUSD=X";
+                self.modal = Some(Modal::pick(
+                    title,
+                    market_rows(&Then::Watch, ""),
+                    Then::Watch,
+                ));
             }
             Cmd::Unwatch(symbol) => {
                 match self.shared.catalog.remove_watch(&symbol) {
@@ -2832,12 +2920,16 @@ impl App {
             Cmd::AlertsChanged => self.watchlist_changed(),
             Cmd::Say(text) => self.message = Some(text),
             Cmd::AskTape => {
-                let title = "Follow a symbol's trades: binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
-                self.modal = Some(Modal::input(title, "", Then::Tape));
+                let title = "Follow a market's trades: its name, or a symbol, binance:BTCUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD";
+                self.modal = Some(Modal::pick(title, market_rows(&Then::Tape, ""), Then::Tape));
             }
             Cmd::AskChart => {
-                let title = "Chart a symbol: SPY, BTC-USD, binance:BTCUSDT, binance-usdm:ETHUSDT, hyperliquid:BTC, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
-                self.modal = Some(Modal::input(title, "", Then::Chart));
+                let title = "Chart a market: its name, or a symbol, SPY, BTC-USD, binance:BTCUSDT, alpaca:SPY, oanda:EUR_USD, ibkr:SPY";
+                self.modal = Some(Modal::pick(
+                    title,
+                    market_rows(&Then::Chart, ""),
+                    Then::Chart,
+                ));
             }
             Cmd::AskLine(title, now) => {
                 self.modal = Some(Modal::input(&title, &now, Then::Line));
@@ -2846,6 +2938,37 @@ impl App {
                 let title = "Low-pass filter over the closes: its period in bars, empty for none";
                 let period = period.unwrap_or(20).to_string();
                 self.modal = Some(Modal::input(title, &period, Then::LowPass));
+            }
+            Cmd::AskCompare => {
+                let title = "Compare with a market: its name or a symbol; one there already goes";
+                let rows = market_rows(&Then::Compare, "");
+                self.modal = Some(Modal::pick(title, rows, Then::Compare));
+            }
+            Cmd::AskCharts => {
+                let mut rows = vec!["Watchlist".to_owned()];
+                rows.extend(
+                    basket::names()
+                        .into_iter()
+                        .map(|name| format!("Basket {name}")),
+                );
+                let title = "Charts of: the watchlist, or a basket";
+                self.modal = Some(Modal::pick(title, rows, Then::Charts));
+            }
+            Cmd::AskBasket => {
+                let title = "Basket: Quantika's, or a project's baskets/NAME.json";
+                self.modal = Some(Modal::pick(title, basket::names(), Then::Basket));
+            }
+            Cmd::AskIndicators => {
+                let on =
+                    (self.pane().is::<Chart>()).map_or(Vec::new(), |chart| chart.studies.clone());
+                let rows = (panes::Study::ALL.iter())
+                    .map(|study| {
+                        let mark = if on.contains(study) { "●" } else { "○" };
+                        format!("{mark} {}", study.title())
+                    })
+                    .collect();
+                let title = "Indicators: Enter turns one on or off";
+                self.modal = Some(Modal::pick(title, rows, Then::Indicator));
             }
             Cmd::EditRun(id) => {
                 let spec = (self.shared.runs.iter()).find(|run| run.id == id);
@@ -3788,6 +3911,7 @@ impl App {
                 filter,
                 shown,
                 selected,
+                then,
                 ..
             } => {
                 let last = shown.len().saturating_sub(1);
@@ -3804,7 +3928,7 @@ impl App {
                     KeyCode::PageDown => *selected = (*selected + 10).min(last),
                     KeyCode::Backspace => {
                         filter.pop();
-                        *shown = rank(items, filter);
+                        *shown = refilter(items, filter, then);
                         *selected = 0;
                     }
                     KeyCode::Char(c)
@@ -3813,7 +3937,7 @@ impl App {
                             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                     {
                         filter.push(c);
-                        *shown = rank(items, filter);
+                        *shown = refilter(items, filter, then);
                         *selected = 0;
                     }
                     _ => {}
@@ -3858,12 +3982,26 @@ impl App {
         let Some(mut choice) = shown.get(*selected).map(|&index| items[index].clone()) else {
             return;
         };
-        // A right-click menu's rows are shorter than the commands they run.
+        // A market's row starts with its symbol.
+        if finds_markets(then) {
+            choice = choice.split("  ").next().unwrap_or_default().to_owned();
+        }
+        // A right-click menu's rows are shorter than the commands they run, or press the pane's
+        // keys, or do something to its market.
         if let Then::Popover(kind) = then
-            && let Some((_, command)) =
-                (self.menu(*kind).into_iter()).find(|(row, _)| *row == choice)
+            && let Some((_, act)) = (self.menu(*kind).into_iter()).find(|(row, _)| *row == choice)
         {
-            choice = command.item();
+            match act {
+                Act::Command(command) => choice = command.item(),
+                Act::Key(code) => {
+                    self.close_menu();
+                    return self.key_in_pane(code.into());
+                }
+                Act::Run(cmd) => {
+                    self.close_menu();
+                    return self.run(cmd);
+                }
+            }
         }
         if matches!(then, Then::Popover(_))
             && !(keymap::COMMANDS.iter()).any(|command| command.item() == choice)
@@ -4094,11 +4232,7 @@ impl App {
                         "The watchlist takes Yahoo's symbols: open a chart of {symbol} instead"
                     ));
                 }
-                let watch = Watch {
-                    label: symbol.clone(),
-                    name: symbol.clone(),
-                    symbol,
-                };
+                let watch = watch_of(symbol);
                 self.shared.catalog.add_watch(&watch).map_err(text)?;
                 self.message = Some(format!("Watching {}", watch.symbol));
                 self.watchlist_changed();
@@ -4128,6 +4262,16 @@ impl App {
                     match self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
                         Some(chart) => chart.set_symbol(symbol),
                         None => self.run(Cmd::Chart(symbol, None, true)),
+                    }
+                }
+            }
+            Then::Compare => {
+                let symbol = symbol_text(value);
+                if !symbol.is_empty() {
+                    commands::split_symbol(&symbol)?;
+                    let id = self.focus;
+                    if let Some(chart) = self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>) {
+                        chart.compare(symbol);
                     }
                 }
             }
@@ -4197,6 +4341,41 @@ impl App {
                         ));
                     }
                     self.run(Cmd::ReplayBars(symbol, interval));
+                }
+            }
+            Then::Charts => {
+                let of = match value.trim().strip_prefix("Basket ") {
+                    Some(name) => panes::Of::Basket(name.to_owned()),
+                    None => panes::Of::Watchlist,
+                };
+                let id = self.focus;
+                if let Some(pane) = self
+                    .panes
+                    .get_mut(&id)
+                    .and_then(Pane::is_mut::<panes::Charts>)
+                {
+                    pane.set_of(of);
+                }
+            }
+            Then::Basket => {
+                let id = self.focus;
+                let pane = self
+                    .panes
+                    .get_mut(&id)
+                    .and_then(Pane::is_mut::<panes::BasketPane>);
+                if let (Some(pane), false) = (pane, value.trim().is_empty()) {
+                    pane.set_basket(value.trim().to_owned());
+                }
+            }
+            Then::Indicator => {
+                let study =
+                    (panes::Study::ALL.into_iter()).find(|study| value.ends_with(study.title()));
+                let id = self.focus;
+                if let (Some(study), Some(chart)) = (
+                    study,
+                    self.panes.get_mut(&id).and_then(Pane::is_mut::<Chart>),
+                ) {
+                    chart.toggle(study);
                 }
             }
             Then::LowPass => {
@@ -4434,10 +4613,11 @@ impl App {
                 filter,
                 shown,
                 selected,
+                then,
                 ..
             }) => {
                 filter.push_str(&text.replace(['\r', '\n'], " "));
-                *shown = rank(items, filter);
+                *shown = refilter(items, filter, then);
                 *selected = 0;
             }
             Some(Modal::Shell { term, .. }) => term.paste(text),
@@ -4539,6 +4719,11 @@ impl App {
             if on_title && button == MouseButton::Right {
                 self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
                 return self.open_popover(Popover::Pane);
+            }
+            // Anywhere else in it, its menu: but a page in the browser has right-clicks of its own.
+            if button == MouseButton::Right && self.pane().view.key() != "browser" {
+                self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
+                return self.open_popover(Popover::Menu);
             }
             if on_title && button == MouseButton::Left && self.clicks.double(id) {
                 return self.ask_pane_name(id);
@@ -4923,16 +5108,68 @@ impl App {
     }
 
     /// A right-click menu's rows, each with the command it runs. Empty for other popovers.
-    fn menu(&self, kind: Popover) -> Vec<(String, &'static Command)> {
+    fn menu(&self, kind: Popover) -> Vec<(String, Act)> {
         let rows = match kind {
             Popover::Pane => &PANE_MENU[..],
             Popover::ProjectTab => &PROJECT_TAB_MENU[..],
+            Popover::Menu => return self.inside_menu(),
             _ => return Vec::new(),
         };
         (rows.iter())
             .filter_map(|&(label, name)| Some((label, keymap::named(name)?)))
-            .map(|(label, command)| (keymap::row(label, command.keys), command))
+            .map(|(label, command)| (keymap::row(label, command.keys), Act::Command(command)))
             .collect()
+    }
+
+    /// The right-click menu inside the focused pane: what's done with the market it shows, finding
+    /// another, its own keys, and then the rows of its title's menu.
+    fn inside_menu(&self) -> Vec<(String, Act)> {
+        let pane = self.pane();
+        let mut rows = Vec::new();
+        if let Some(symbol) = pane.view.market(&self.shared) {
+            if pane.view.key() != "chart" {
+                let chart = Cmd::Chart(symbol.clone(), None, true);
+                rows.push((format!("Chart {symbol}"), Act::Run(chart)));
+            }
+            // A country's figures are only charted.
+            if !symbol.starts_with("econ:") {
+                if quantika_run::tape::check(&symbol).is_ok() {
+                    let book = Cmd::Show(json!({"pane": "book", "symbol": symbol}));
+                    rows.push((format!("Order book of {symbol}"), Act::Run(book)));
+                }
+                let alert = Cmd::AskAlert(Some(symbol.clone()));
+                rows.push((format!("Alert on {symbol}…"), Act::Run(alert)));
+                if !symbol.contains(':') {
+                    let watch = Cmd::Watch(watch_of(symbol.clone()));
+                    rows.push((format!("Watch {symbol}"), Act::Run(watch)));
+                }
+                // F2's, where the pane hasn't `b` for it.
+                let own =
+                    (pane.view.actions().iter()).any(|(title, _)| title.ends_with("Buy or sell"));
+                if !own && let Some(command) = keymap::named(TRADE_HERE) {
+                    let row = keymap::row(&format!("Buy or sell {symbol}…"), command.keys);
+                    rows.push((row, Act::Command(command)));
+                }
+            }
+        }
+        let find = match pane.is::<Tape>().is_some() {
+            true => Cmd::AskTape,
+            false => Cmd::AskChart,
+        };
+        rows.push(("Find a market…".to_owned(), Act::Run(find)));
+        for (title, code) in pane.view.actions() {
+            let (key, label) = title.split_once(' ').unwrap_or((title, ""));
+            rows.push((keymap::row(label, key), Act::Key(*code)));
+        }
+        rows.extend(self.menu(Popover::Pane));
+        rows
+    }
+
+    /// Closes a menu whose row was chosen, keeping where it was for what that row opens.
+    fn close_menu(&mut self) {
+        if let Some(Modal::Pick { anchor, .. }) = self.modal.take() {
+            self.anchor = self.anchor.or(anchor);
+        }
     }
 
     /// Sizes what the data home holds in the background, for the Stats popover.
@@ -5840,6 +6077,225 @@ mod tests {
     }
 
     #[test]
+    fn a_chart_compares_markets_picked_by_name_and_takes_one_off_picked_again() {
+        let mut rig = Rig::new("compare");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let compared = |rig: &mut Rig| rig.app.pane().is::<Chart>().unwrap().compare.clone();
+        let pick = |rig: &mut Rig, typed: &str| {
+            rig.key(KeyCode::Char('a'), NONE);
+            typed.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        pick(&mut rig, "nikkei 225");
+        pick(&mut rig, "qqq");
+        assert_eq!(compared(&mut rig), ["^N225", "QQQ"]);
+        pick(&mut rig, "nikkei 225");
+        assert_eq!(compared(&mut rig), ["QQQ"], "picked again, it goes");
+        pick(&mut rig, "spy");
+        assert_eq!(compared(&mut rig), ["QQQ"], "not its own");
+        rig.key(KeyCode::Char('x'), NONE);
+        assert!(compared(&mut rig).is_empty());
+    }
+
+    #[test]
+    fn a_basket_pane_asks_which_basket_and_shows_the_one_picked() {
+        let mut rig = Rig::new("basket-pick");
+        rig.app.shared.offline = true;
+        let pick = |rig: &mut Rig, typed: &str| {
+            typed.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        // A new one asks at once, and o asks again.
+        rig.show(json!({"pane": "basket"}));
+        assert!(matches!(
+            &rig.app.modal,
+            Some(Modal::Pick {
+                then: Then::Basket,
+                ..
+            })
+        ));
+        pick(&mut rig, "big");
+        assert_eq!(rig.titles(), ["Basket big-tech"]);
+        rig.key(KeyCode::Char('o'), NONE);
+        pick(&mut rig, "gold");
+        assert_eq!(rig.titles(), ["Basket gold-silver"]);
+        let saved = rig.app.pane().saved(&rig.app.shared);
+        assert_eq!(saved["chart"]["symbol"], "basket:gold-silver");
+    }
+
+    #[test]
+    fn a_grid_of_charts_is_of_the_watchlist_or_a_basket_picked() {
+        let mut rig = Rig::new("charts-pick");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "charts"}));
+        assert_eq!(rig.titles(), ["Charts of the watchlist · 1d"]);
+        rig.key(KeyCode::Char('o'), NONE);
+        "crypto"
+            .chars()
+            .for_each(|c| rig.key(KeyCode::Char(c), NONE));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.titles(), ["Charts of basket crypto · 1d"]);
+        rig.key(KeyCode::Char('o'), NONE);
+        "watch"
+            .chars()
+            .for_each(|c| rig.key(KeyCode::Char(c), NONE));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.titles(), ["Charts of the watchlist · 1d"]);
+        // The Markets pane's g shows its kind and country in it, a basket's grid too.
+        rig.show(json!({"pane": "charts", "basket": "crypto"}));
+        rig.show(json!({"pane": "markets", "category": "indices", "region": "world"}));
+        rig.key(KeyCode::Char('g'), NONE);
+        let titles = rig.titles();
+        assert!(
+            titles.contains(&"Charts, ∑ Indices, 🌐 World · 1d".to_owned()),
+            "{titles:?}"
+        );
+    }
+
+    #[test]
+    fn a_chart_s_indicators_are_turned_on_and_off_from_their_list() {
+        let mut rig = Rig::new("indicators");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let on = |rig: &mut Rig| rig.app.pane().is::<Chart>().unwrap().studies.clone();
+        let pick = |rig: &mut Rig, typed: &str| {
+            rig.key(KeyCode::Char('i'), NONE);
+            typed.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        pick(&mut rig, "macd");
+        pick(&mut rig, "bollinger");
+        assert_eq!(on(&mut rig), [panes::Study::Macd, panes::Study::Bollinger]);
+        // One oscillator at a time, and Enter again turns one off.
+        pick(&mut rig, "stochastic");
+        pick(&mut rig, "bollinger");
+        assert_eq!(on(&mut rig), [panes::Study::Stochastic]);
+        rig.key(KeyCode::Char('i'), NONE);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
+            panic!("the list");
+        };
+        assert!(
+            items.iter().any(|row| row.starts_with("● Stochastic")),
+            "{items:?}"
+        );
+    }
+
+    #[test]
+    fn a_right_click_inside_a_pane_opens_its_menu_of_its_market_and_keys() {
+        use MouseButton::Right;
+        let mut rig = Rig::new("inside");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "watchlist"}));
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let at = rig.app.area_of(rig.app.focus);
+        rig.app.go_to(0);
+        let menu = |rig: &mut Rig| {
+            rig.mouse(MouseEventKind::Down(Right), at.x + 3, at.y + 5);
+            let Some(Modal::Pick {
+                items,
+                title,
+                then: Then::Popover(Popover::Menu),
+                ..
+            }) = &rig.app.modal
+            else {
+                panic!("the pane's menu opens");
+            };
+            assert_eq!(title, "SPY 1d", "the pane clicked's");
+            (items.iter())
+                .map(|item| item.split("  ").next().unwrap().to_owned())
+                .collect::<Vec<String>>()
+        };
+        let rows = menu(&mut rig);
+        // Charted already, Yahoo's SPY has no book here, and its own keys buy or sell it.
+        assert_eq!(rows[..3], ["Alert on SPY…", "Watch SPY", "Find a market…"]);
+        assert_eq!(rows[3..5], ["Buy or sell", "Shorter"], "then its own keys");
+        let title = &rows[rows.len() - PANE_MENU.len()..];
+        assert_eq!(title, PANE_MENU.map(|(label, _)| label), "then its title's");
+
+        rig.key(KeyCode::Down, NONE);
+        rig.key(KeyCode::Enter, NONE);
+        let watched = rig.app.shared.catalog.watchlist().unwrap();
+        assert!(
+            watched.iter().any(|watch| watch.symbol == "SPY"),
+            "{watched:?}"
+        );
+        // A key of its own, pressed in it: a shorter timeframe.
+        menu(&mut rig);
+        (0..4).for_each(|_| rig.key(KeyCode::Down, NONE));
+        rig.key(KeyCode::Enter, NONE);
+        assert!(rig.app.modal.is_none());
+        assert_eq!(rig.titles(), ["Watchlist", "SPY 4h"]);
+    }
+
+    #[test]
+    fn a_symbol_prompt_finds_markets_by_name_and_takes_any_symbol_as_typed() {
+        let mut rig = Rig::new("find");
+        rig.app.shared.offline = true;
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        let rows = |rig: &mut Rig, ask: Cmd, text: &str| {
+            rig.app.run(ask);
+            text.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            let Some(Modal::Pick { items, shown, .. }) = &rig.app.modal else {
+                panic!("a list of markets");
+            };
+            shown
+                .iter()
+                .map(|&at| items[at].clone())
+                .collect::<Vec<_>>()
+        };
+        let symbol = |rig: &Rig| rig.app.pane().view.saved(&rig.app.shared)["symbol"].clone();
+        let found = rows(&mut rig, Cmd::AskChart, "toyota");
+        assert_eq!(found[0], "7203.T  Toyota Motor · 🇯🇵 Japan · Stocks");
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(symbol(&rig), "7203.T");
+        // Not all capitals, as the library has it.
+        assert!(rows(&mut rig, Cmd::AskChart, "kpepe")[0].starts_with("hyperliquid:kPEPE  "));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(symbol(&rig), "hyperliquid:kPEPE");
+        // One the library hasn't: first if only a symbol has a venue, last if it may be a name.
+        let typed = rows(&mut rig, Cmd::AskChart, "binance:xyzusdt");
+        assert_eq!(typed[0], "binance:XYZUSDT  as typed: the library hasn't it");
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(symbol(&rig), "binance:XYZUSDT");
+        let word = rows(&mut rig, Cmd::AskChart, "tesla");
+        assert!(word[0].starts_with("TSLA  "), "{word:?}");
+        assert_eq!(
+            word.last().unwrap(),
+            "TESLA  as typed: the library hasn't it"
+        );
+        rig.key(KeyCode::Esc, NONE);
+
+        // A tape only lists what has live trades, and the watchlist only Yahoo's symbols.
+        let trades = rows(&mut rig, Cmd::AskTape, "bitcoin");
+        let library = trades.iter().filter(|row| !row.contains("  as typed"));
+        let symbols = library.map(|row| row.split("  ").next().unwrap());
+        assert!(
+            symbols
+                .clone()
+                .all(|symbol| quantika_run::tape::check(symbol).is_ok())
+        );
+        assert!(symbols.clone().any(|symbol| symbol == "binance:BTCUSDT"));
+        rig.key(KeyCode::Esc, NONE);
+        let yahoo = rows(&mut rig, Cmd::AskWatch, "toyota");
+        assert!(
+            yahoo
+                .iter()
+                .all(|row| !row.split("  ").next().unwrap().contains(':'))
+        );
+        rig.key(KeyCode::Enter, NONE);
+        let watched = rig.app.shared.catalog.watchlist().unwrap();
+        let toyota = watched
+            .iter()
+            .find(|watch| watch.symbol == "7203.T")
+            .unwrap();
+        assert_eq!(
+            (toyota.label.as_str(), toyota.name.as_str()),
+            ("TOYOTA", "Toyota Motor")
+        );
+    }
+
+    #[test]
     fn the_border_between_two_panes_drags_both_ways() {
         use MouseButton::Left;
         let mut rig = Rig::new("drag");
@@ -6193,7 +6649,7 @@ mod tests {
             asked["prompt"]
                 .as_str()
                 .unwrap()
-                .starts_with("Watch a Yahoo symbol")
+                .starts_with("Watch a market")
         );
         let busy = ask(&mut rig, json!({"verb": "swap", "pane": 1, "with": 2}));
         assert!(
@@ -6844,6 +7300,7 @@ mod tests {
     fn typed_symbols_and_popover_rows_read_right() {
         assert_eq!(symbol_text(" spy "), "SPY");
         assert_eq!(symbol_text("Binance:btcusdt"), "binance:BTCUSDT");
+        assert_eq!(symbol_text("hyperliquid:kpepe"), "hyperliquid:kPEPE");
         assert_eq!(run_in("#12   sma_cross  +1.00%"), Some(12));
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);

@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 const PATIENCE: Duration = Duration::from_secs(20);
 
 const ENTER: &str = "\r";
+const BACKSPACE: &str = "\x7f";
 const DOWN: &str = "\x1b[B";
 const F1: &str = "\x1bOP";
 const CTRL_Q: &str = "\x11";
@@ -803,10 +804,13 @@ fn a_tape_says_which_symbols_have_one() {
     // Bitcoin on Binance, until it's told another.
     tui.send(&split(RIGHT)).pick("Tape");
     tui.sees("2 binance:BTCUSDT tape").send(ENTER);
-    tui.sees("Follow a symbol's trades").send("spy").send(ENTER);
-    tui.sees("Yahoo has no live trades: name a venue's, like alpaca:SPY");
+    // The library's SPY with trades is Binance's perpetual; Yahoo's index has none.
+    tui.sees("Follow a market's trades").send("spy");
+    tui.sees("binance-usdm:SPYUSDT  State Street SPDR");
+    tui.send(&BACKSPACE.repeat(3)).send("^gspc").send(ENTER);
+    tui.sees("Yahoo has no live trades: name a venue's, like alpaca:^GSPC");
     // One that needs keys, which this home hasn't: it says so in the pane, and the rest goes on.
-    tui.send(ENTER).sees("Follow a symbol's trades");
+    tui.send(ENTER).sees("Follow a market's trades");
     tui.send("alpaca:spy").send(ENTER).sees("2 alpaca:SPY tape");
     tui.sees("QUANTIKA_ALPACA_KEY").sees("r tries again.");
     tui.send(&go(LEFT)).send(ENTER).sees("^GSPC · 1d · 299.00");
@@ -1229,8 +1233,11 @@ fn the_mouse_picks_drags_and_clicks() {
     // A card of the grid, a quote, then an action of the chart's row.
     tui.sees(GRID).click("Live prices").loses(GRID);
     tui.sees("6,912.40").click("BTC ");
-    tui.sees("BTC-USD · 1d · 299.00").sees("c Line");
-    tui.click("c Line").sees("c Candles");
+    tui.sees("BTC-USD · 1d · 299.00").sees("c Style");
+    tui.click("c Style")
+        .sees("BTC-USD · 1d · hollow candles · 299.00");
+    tui.click("g Log scale")
+        .sees("BTC-USD · 1d · hollow candles · log · 299.00");
     // The border between them, dragged to the left.
     tui.pane_at("2 BTC-USD 1d", (80, 0));
     tui.drag((80, 12), (60, 14))

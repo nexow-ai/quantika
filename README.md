@@ -139,7 +139,7 @@ A pane shows one of these:
 
 | Pane | What it shows |
 |---|---|
-| Chart | A symbol's price in candles or a line, 1-minute bars to weekly, in real pixels where the terminal draws pictures: `[`/`]` change the timeframe, `l` draws a low-pass filter, `!` sets an alert |
+| Chart | A symbol's price in candles, Heikin-Ashi, bars or a line, on a log scale if you like, 1-minute bars to weekly, in real pixels where the terminal draws pictures: `[`/`]` change the timeframe, `c` the style, `i` adds indicators (Bollinger, VWAP, Donchian, supertrend, volume profile, MACD, stochastic, ADX), `l` draws a low-pass filter, `!` sets an alert; drag it back in time and it fetches older bars |
 | Watchlist | Live prices of the symbols you follow |
 | Markets | Every market in the library by category and region, with flags: a list with sparklines, a heat map of returns over a day to a year, or a map sized by market value or trading |
 | Surface | Implied volatility by strike and expiry, or a yield curve's history, in 3D: arrows turn it, space spins it |
@@ -152,6 +152,8 @@ A pane shows one of these:
 | Signals | What a group's markets did lately, from their daily bars: moving-average crosses, RSI extremes, 52-week highs and lows, stretches, volume spikes and turns |
 | Tape | A symbol's live quotes and trades |
 | Correlation | How the watchlist's symbols, or a library group's, moved together |
+| Basket | A basket's index, and each member's weight, drift, move, share of the move and correlation |
+| Charts | A grid of charts of the watchlist, a basket or a kind of a country's markets |
 | Strategies | Quantika's and the project's, ready to backtest |
 | Data | The bars in the catalog, and the venues they come from |
 | Backtest | A run's metrics, its prices with every fill, its equity, drawdown and fills |
@@ -245,7 +247,8 @@ A symbol names its venue: `SPY` is Yahoo's, `binance:BTCUSDT` Binance spot, and
 Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`. Every country's economic figures
 are symbols too, `econ:US.CPI`, from the BIS, the OECD and the IMF, and so are government bond
 yields, `curve:US10Y`, from nine treasuries and central banks, and prediction markets' odds,
-`odds:KXGREENLAND-29` from Kalshi or `odds:SLUG` from Polymarket: charts, `bars` and backtests take
+`odds:KXGREENLAND-29` from Kalshi or `odds:SLUG` from Polymarket, and baskets of up to 50 of them,
+weighted indexes such as `basket:dollar` or a project's own: charts, `bars` and backtests take
 them like any other. The calendar is ForexFactory's, and the news Google's and Yahoo's. What
 happens where, `quantika-cli world`, is UCDP's, GDELT's, GDACS's, IMF PortWatch's, the State
 Department's and Kalshi's. See

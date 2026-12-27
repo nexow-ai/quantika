@@ -29,10 +29,9 @@ pub struct Lines<'a> {
     pub key: String,
 }
 
-/// Up to three pictures, each with what it was drawn from, to draw it again only when that
-/// changes.
+/// Pictures, each with what it was drawn from, to draw it again only when that changes.
 #[derive(Default)]
-pub struct Pictures([Option<(String, Shown)>; 3]);
+pub struct Pictures(Vec<Option<(String, Shown)>>);
 
 impl Pictures {
     /// Shows in `area` the picture in `slot`, which `render` draws given its size in pixels,
@@ -50,6 +49,9 @@ impl Pictures {
             u32::from(area.height) * u32::from(height),
         );
         let key = format!("{key} {pixels:?}");
+        if self.0.len() <= slot {
+            self.0.resize_with(slot + 1, || None);
+        }
         if self.0[slot].as_ref().is_none_or(|(was, _)| *was != key) {
             self.0[slot] = render(pixels.0, pixels.1)
                 .map(|image| (key, Shown::new(image::DynamicImage::ImageRgba8(image))));

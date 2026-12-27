@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use quantika_broker::{Event, Look, Product, Status};
-use quantika_core::time::{DAY, HOUR, fmt_date, now};
+use quantika_core::time::{DAY, fmt_date, now, session};
 use quantika_core::{Bar, Interval, Price, Qty, Ts};
 use quantika_data::yahoo::Action;
 use quantika_data::{binance, yahoo};
@@ -91,13 +91,6 @@ fn told(symbol: &str, clock: Ts) -> Result<Arc<Told>, String> {
             })
         },
     )
-}
-
-/// How long after it began a day's bar of the market `symbol` is over: that of one session, which
-/// no exchange has longer than this, but for what trades day and night.
-fn session(symbol: &str) -> Ts {
-    let nonstop = symbol.contains(':') || symbol.ends_with("=X") || symbol.contains("-USD");
-    if nonstop { DAY } else { 9 * HOUR }
 }
 
 /// The same of the bars that `clock` goes by.
@@ -264,7 +257,7 @@ mod tests {
     use std::fs;
 
     use quantika_broker::{AccountKind, Order, offered};
-    use quantika_core::time::{MINUTE, parse_date};
+    use quantika_core::time::{HOUR, MINUTE, parse_date};
     use quantika_core::{AssetClass, Money, Side};
 
     use super::*;

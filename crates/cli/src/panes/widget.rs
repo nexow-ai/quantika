@@ -25,7 +25,7 @@ use super::pictures::{Lines, Pictures, ago, short};
 use super::surface::{self, Shape};
 use super::{Action, Cmd, List, Shared, View, hint};
 use crate::app::Event;
-use crate::chart::{self, Fill, Plot};
+use crate::chart::{self, Axis, Fill, Plot};
 use crate::globe::{self, Camera, Globe, Tiles};
 use crate::heat::{Grid, Scale, legend};
 use crate::media::{self, Shown};
@@ -1022,12 +1022,15 @@ impl Drawing<'_, '_> {
         self.frame.render_widget(line, top);
         let plot = Plot {
             bars,
-            candles: true,
-            overlay: &[],
+            shape: chart::Shape::Candles,
+            lines: &[],
+            panel: None,
+            profile: None,
             cursor: None,
-            range: chart::range(bars),
+            axis: Axis::new(chart::range(bars), false),
             marks: &[],
             levels: &[],
+            segments: &[],
             room: bars.len(),
         };
         let key = (0, self.key.clone());

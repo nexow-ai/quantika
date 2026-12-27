@@ -4,6 +4,140 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.11](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.10...v0.52.0-dev.11) (2026-12-27)
+
+### Features
+
+* **cli:** send a basket's order from the order ticket ([bfb366c](https://github.com/nexow-ai/quantika/commit/bfb366cef2f8ae842c85bc4a83a07c52843928ef))
+* **run:** trade a basket on paper as its members, across venues and currencies ([df0585a](https://github.com/nexow-ai/quantika/commit/df0585a8f46207714ac329d55051f33068b6445a))
+
+### Documentation
+
+* trading and backtesting a basket ([7977be8](https://github.com/nexow-ai/quantika/commit/7977be8a4808807f017afa5a6f97e78ab0355d5a))
+
+## [0.52.0-dev.10](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.9...v0.52.0-dev.10) (2026-12-27)
+
+### Features
+
+* **cli:** a grid of charts of a watchlist, basket or library group ([77e23ec](https://github.com/nexow-ai/quantika/commit/77e23ec37c613eb087054c79f9e9d25a90c53ba0))
+
+### Code Refactoring
+
+* **cli:** keep as many pictures as a pane draws ([24db405](https://github.com/nexow-ai/quantika/commit/24db4058f96ac5331a977b126a6ffed12c77cfe3))
+
+### Documentation
+
+* the Charts pane ([03b9513](https://github.com/nexow-ai/quantika/commit/03b9513741259ea27896d3052c7032c032c62b5f))
+
+## [0.52.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.8...v0.52.0-dev.9) (2026-12-27)
+
+### Features
+
+* **cli:** the Basket pane ([446ac83](https://github.com/nexow-ai/quantika/commit/446ac832064d2b0fb9f1fc8b80f2d61072adfdb7))
+* **run:** what each of a basket's members did ([15fa982](https://github.com/nexow-ai/quantika/commit/15fa9821c760749e472efa5fcca1d360938b0b86))
+
+### Code Refactoring
+
+* **engine:** Pearson's correlation in stats, for Correlation and baskets ([b0cce83](https://github.com/nexow-ai/quantika/commit/b0cce83a69e95ede3c4953c0116f63b816f578d3))
+
+### Documentation
+
+* the Basket pane ([a8d8100](https://github.com/nexow-ai/quantika/commit/a8d81005a38337eec32ea2ab81efb54028bbf314))
+
+## [0.52.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.7...v0.52.0-dev.8) (2026-12-27)
+
+### Features
+
+* **cli:** drawings and levels on charts ([08f5853](https://github.com/nexow-ai/quantika/commit/08f585397f37f9211707665fced788992d1b7567))
+
+### Documentation
+
+* drawings and levels on charts ([c7003ed](https://github.com/nexow-ai/quantika/commit/c7003ed658b5217cefb278b7ad9cc40a8bae18ae))
+
+## [0.52.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.6...v0.52.0-dev.7) (2026-12-27)
+
+### Features
+
+* **cli:** keep a basket's name as its file is spelled ([5244c51](https://github.com/nexow-ai/quantika/commit/5244c51ad8bc470168f34ac79a2203e3e2bf8f1b))
+* **run:** baskets, weighted indexes used like any symbol ([b42c17a](https://github.com/nexow-ai/quantika/commit/b42c17a462aacfca82baade6c2f43d4e8dbb1afb))
+
+### Documentation
+
+* baskets ([9ed2734](https://github.com/nexow-ai/quantika/commit/9ed2734455d1ebe11f6a425ffd68777f6445a721))
+
+## [0.52.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.5...v0.52.0-dev.6) (2026-12-27)
+
+### Bug Fixes
+
+* **desktop:** reopen every kept tab in one window ([6971e98](https://github.com/nexow-ai/quantika/commit/6971e98e248350925787233dc6dd5799af2b30cf))
+
+## [0.52.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.4...v0.52.0-dev.5) (2026-12-27)
+
+### Features
+
+* **cli:** several symbols on one chart ([53e2ee0](https://github.com/nexow-ai/quantika/commit/53e2ee00b95e445011e2dd02aa931bc15af00747))
+
+### Bug Fixes
+
+* **cli:** correlate markets by the American day they overlap, not the date ([80cdf60](https://github.com/nexow-ai/quantika/commit/80cdf60be913f39f375f92e25f2991e14ea1c6b9))
+
+### Documentation
+
+* several markets on one chart, and the day they line up by ([e02e393](https://github.com/nexow-ai/quantika/commit/e02e3934d576c174e7940a6f66b0cdc464acee78))
+
+## [0.52.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.3...v0.52.0-dev.4) (2026-12-27)
+
+### Features
+
+* **cli:** indicators on charts ([e00d187](https://github.com/nexow-ai/quantika/commit/e00d18700ef3e3d9e631326fab88d0a208c14150))
+* **engine:** Bollinger, MACD, VWAP, Donchian, Stochastic, ADX and Supertrend, and volume profile ([e4531d2](https://github.com/nexow-ai/quantika/commit/e4531d23f87e934c4a70978f68c25dfc9f9b1c2d))
+
+### Documentation
+
+* indicators on charts ([0738415](https://github.com/nexow-ai/quantika/commit/07384153285f600867578790e81c4378ddf7a2fa))
+
+## [0.52.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.2...v0.52.0-dev.3) (2026-12-27)
+
+### Features
+
+* **cli:** the forming bar and live bid and ask on charts ([a8dc930](https://github.com/nexow-ai/quantika/commit/a8dc930e78b7d315506944c609b675670aac4dd6))
+
+### Documentation
+
+* live bars and the bid and ask on charts ([34db43e](https://github.com/nexow-ai/quantika/commit/34db43e5114f8f45abee79b53505756663804047))
+
+## [0.52.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.1...v0.52.0-dev.2) (2026-12-27)
+
+### Features
+
+* **cli:** chart styles and a log scale, on one axis ([1a2b9bc](https://github.com/nexow-ai/quantika/commit/1a2b9bc1a102490a03f62fa1a2fc2bb02cadf719))
+* **cli:** drag a chart back in time, zoom at the pointer, and fetch older bars ([a6c22a7](https://github.com/nexow-ai/quantika/commit/a6c22a7b074207e5869e5e2bc6752b0b0deec54d))
+
+### Documentation
+
+* chart styles, the log scale, dragging and older bars ([cf7c6a8](https://github.com/nexow-ai/quantika/commit/cf7c6a8bf8553a9e42381891a19e22486f9ff9e0))
+
+## [0.52.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.51.0...v0.52.0-dev.1) (2026-12-26)
+
+### Features
+
+* **cli:** a right-click menu inside every pane ([7610a51](https://github.com/nexow-ai/quantika/commit/7610a5126fc7371b570535d1ee2a3d452d4ebfb8))
+* **cli:** find any market by name wherever one is asked ([335f40f](https://github.com/nexow-ai/quantika/commit/335f40fcb1e1c189fc499b44095d921c4d82b287))
+* **data:** rank the library's markets for a name or a symbol ([9db5871](https://github.com/nexow-ai/quantika/commit/9db587126f977b8517d0132bd73a665c384439c4))
+
+### Bug Fixes
+
+* **cli:** keep the library's spelling of a typed symbol ([f75266e](https://github.com/nexow-ai/quantika/commit/f75266ef977b6532daaab38716423c31cd2b272b))
+
+### Documentation
+
+* **data:** say how best ranks without linking a private item ([726b100](https://github.com/nexow-ai/quantika/commit/726b10053b4cf053cb803e0f5d3006b4223cd61d))
+* finding markets by name, and the menu inside a pane ([7aad064](https://github.com/nexow-ai/quantika/commit/7aad064d9ff720f3bea1be534177f8d70b705f45))
+
+### Tests
+
+* **cli:** open the sample account at noon ([7bc95e2](https://github.com/nexow-ai/quantika/commit/7bc95e25c6b9f5ef04e3458d511907085568eeeb))
+
 ## [0.51.0](https://github.com/nexow-ai/quantika/compare/v0.50.0...v0.51.0) (2026-12-26)
 
 ### Features
