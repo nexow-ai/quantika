@@ -69,34 +69,35 @@ struct App {
     failed: Option<String>,
 }
 
-/// A window to reopen: its tabs, each with the name Alt+R gave it, and which is in front.
+/// The tabs to reopen, each with the name Alt+R gave it, and which is in front.
 type Kept = (Vec<(Start, Option<String>)>, usize);
 
-/// The windows `record` has, with the tabs whose folders are still there.
-fn kept(record: &str) -> Vec<Kept> {
+/// The tabs `record` has whose folders are still there, every window's in one, so Quantika opens
+/// as one window however many there were. The one in front is the first window's.
+fn kept(record: &str) -> Kept {
     let Ok(Value::Array(windows)) = serde_json::from_str(record) else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
-    let mut seen = Vec::new();
-    (windows.iter())
-        .filter_map(|window| {
-            let (mut tabs, mut active) = (Vec::new(), 0);
-            for (index, tab) in window["tabs"].as_array()?.iter().enumerate() {
-                let root = tab["root"].as_str().map(PathBuf::from);
-                let Some(root) = root.filter(|root| root.is_dir()) else {
-                    continue;
-                };
-                if window["active"].as_u64() == Some(index as u64) {
-                    active = tabs.len();
-                }
-                let again = seen.contains(&root);
-                seen.push(root.clone());
-                let name = tab["name"].as_str().map(str::to_owned);
-                tabs.push((Start::Project(root, again), name));
+    let (mut tabs, mut active, mut seen) = (Vec::new(), None, Vec::new());
+    for window in &windows {
+        let Some(list) = window["tabs"].as_array() else {
+            continue;
+        };
+        for (index, tab) in list.iter().enumerate() {
+            let root = tab["root"].as_str().map(PathBuf::from);
+            let Some(root) = root.filter(|root| root.is_dir()) else {
+                continue;
+            };
+            if active.is_none() && window["active"].as_u64() == Some(index as u64) {
+                active = Some(tabs.len());
             }
-            (!tabs.is_empty()).then_some((tabs, active))
-        })
-        .collect()
+            let again = seen.contains(&root);
+            seen.push(root.clone());
+            let name = tab["name"].as_str().map(str::to_owned);
+            tabs.push((Start::Project(root, again), name));
+        }
+    }
+    (tabs, active.unwrap_or(0))
 }
 
 impl App {
@@ -129,7 +130,7 @@ impl App {
         self.open_tab(self.windows.len() - 1, start)
     }
 
-    /// The first windows: `folder`'s, or else those there were, or else the last project's.
+    /// The first window: `folder`'s, or else with the tabs there were, or else the last project's.
     fn begin(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -141,17 +142,18 @@ impl App {
             return Ok(());
         }
         let record = std::fs::read_to_string(&self.record).unwrap_or_default();
-        for (tabs, active) in kept(&record) {
-            for (index, (start, name)) in tabs.iter().enumerate() {
-                match index {
-                    0 => self.open_window(event_loop, start)?,
-                    _ => self.open_tab(self.windows.len() - 1, start)?,
-                }
-                let win = self.windows.last_mut().expect("it was just opened");
-                let at = win.active;
-                win.tabs[at].name = name.clone();
+        let (tabs, active) = kept(&record);
+        for (index, (start, name)) in tabs.iter().enumerate() {
+            match index {
+                0 => self.open_window(event_loop, start)?,
+                _ => self.open_tab(0, start)?,
             }
-            self.windows.last_mut().expect("as above").activate(active);
+            let win = &mut self.windows[0];
+            let at = win.active;
+            win.tabs[at].name = name.clone();
+        }
+        if let Some(win) = self.windows.first_mut() {
+            win.activate(active);
         }
         self.remember();
         if self.windows.is_empty() {
@@ -726,13 +728,14 @@ mod tests {
                 {"pane": 3, "root": here, "name": "again"},
                 {"pane": 4, "title": "Quantika"},
             ]},
-            {"active": 0, "tabs": [{"pane": 9, "title": "Quantika"}]},
+            {"active": 0, "tabs": [{"pane": 9, "title": "Quantika"}, {"pane": 10, "root": here}]},
         ]);
         let tab = |again, name: Option<&str>| {
             (Start::Project(here.clone(), again), name.map(str::to_owned))
         };
-        let tabs = vec![tab(false, None), tab(true, Some("again"))];
-        assert_eq!(kept(&record.to_string()), [(tabs, 1)]);
-        assert!(kept("[").is_empty());
+        // The second window's tab joins the first's, which keeps its tab in front.
+        let tabs = vec![tab(false, None), tab(true, Some("again")), tab(true, None)];
+        assert_eq!(kept(&record.to_string()), (tabs, 1));
+        assert!(kept("[").0.is_empty());
     }
 }
