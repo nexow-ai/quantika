@@ -1,7 +1,8 @@
 //! The panes of programs that stand on their own, each drawing itself in a terminal of its pane:
 //! vpn-cli's list of every VPN. One that's missing shows its installer, run once the user says
 //! yes. Only the user's own keys do anything here: an agent's or Kwami's are refused, and a frame
-//! never opens it.
+//! never opens it. What they ask of the program with `quantika-cli vpn …` runs at once where it only
+//! reads, and else waits in a new pane for the user's `y`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -24,7 +25,7 @@ use crate::theme::{MUTED, NOTE};
 /// A program with a pane of its own.
 pub struct Cli {
     /// Its pane's row in [`super::KINDS`].
-    key: &'static str,
+    pub key: &'static str,
     name: &'static str,
     program: &'static str,
     /// The oldest version that does what the pane needs of it.
@@ -36,6 +37,12 @@ pub struct Cli {
     sign_in: &'static str,
     /// What to say to keys that aren't the user's.
     only_you: &'static str,
+    /// What an agent or a command has it do: at once, as it changes nothing, and once the user
+    /// says yes. The rest is the user's alone.
+    reads: &'static [&'static str],
+    acts: &'static [&'static str],
+    /// How they find out what came of it.
+    pub after: &'static str,
 }
 
 pub const VPN: Cli = Cli {
@@ -46,11 +53,95 @@ pub const VPN: Cli = Cli {
     install: "curl -fsSL https://raw.githubusercontent.com/alexcolls/vpn-cli/main/install.sh | sh",
     sign_in: "https://login.tailscale.com/",
     only_you: "Only you turn a VPN on or off: keys from agents and Kwami don't reach it",
+    reads: &["list", "status", "stats", "check"],
+    acts: &["connect", "disconnect"],
+    after: "quantika-cli vpn status says which VPN is on.",
 };
 
+pub const VPN_USAGE: &str = "vpn COMMAND …   has vpn-cli, in the Quantika this terminal is in:
+    list [NAME] | status | stats | check   say what they find, as JSON with --json
+    connect [NAME] [--country XX] [--goal speed|privacy] | disconnect [NAME]
+                                ask the user in a new pane, and don't wait: status says
+                                what came of it. The rest of vpn-cli is the user's to run.";
+
+/// How long a command that only reads may take, in seconds.
+const READS: &str = "120";
+/// The most characters in what the user is asked to run, so that it all shows.
+const ASKED: usize = 200;
+
+impl Cli {
+    /// The one whose pane is `key`'s.
+    pub fn of(key: &str) -> Option<&'static Cli> {
+        (key == VPN.key).then_some(&VPN)
+    }
+
+    /// Whether `args`, which an agent or a command asks for, wait for the user's yes; or why they
+    /// don't run.
+    pub fn waits(&self, args: &[String]) -> Result<bool, String> {
+        let first = args.first().map_or("", String::as_str);
+        if self.reads.contains(&first) {
+            // An option may do more than read: `stats --forget` deletes them.
+            let option = |arg: &&String| arg.starts_with('-') && *arg != "--json";
+            return match args[1..].iter().find(option) {
+                Some(option) => Err(format!("{first} takes no {option} here")),
+                None => Ok(false),
+            };
+        }
+        if !self.acts.contains(&first) {
+            return Err(format!(
+                "Not run: only {} are for commands and agents. The rest of {} is for the user, \
+                 in its pane or a terminal",
+                [self.reads, self.acts].concat().join(", "),
+                self.name
+            ));
+        }
+        match self.words(args).chars().count() > ASKED {
+            true => Err("Not run: that's too long to ask the user".into()),
+            false => Ok(true),
+        }
+    }
+
+    /// `args` as the user is asked about them: one with anything but plain letters is quoted,
+    /// and what wouldn't show, or would move the text around it, is spelled out.
+    fn words(&self, args: &[String]) -> String {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@".contains(c);
+        let word = |arg: &String| match !arg.is_empty() && arg.chars().all(plain) {
+            true => arg.clone(),
+            false => format!("{arg:?}"),
+        };
+        let words = std::iter::once(self.program.to_owned()).chain(args.iter().map(word));
+        words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// What the program says to `args`, which only read, with no terminal to ask anything on.
+    pub fn read(&self, args: &[String], path: &str) -> Result<String, String> {
+        let program = find(self, path).ok_or_else(|| {
+            format!(
+                "{} isn't here, or is too old: its pane installs it",
+                self.name
+            )
+        })?;
+        let out = Command::new("setsid")
+            .args(["-w", "timeout", READS])
+            .arg(program)
+            .args(args)
+            .env("PATH", path)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| format!("can't run {}: {err}", self.name))?;
+        let said = [&out.stdout[..], &out.stderr[..]].concat();
+        let said = String::from_utf8_lossy(&said).trim().to_owned();
+        match out.status.success() {
+            true => Ok(said),
+            false if said.is_empty() => Err(format!("{} failed: {}", self.name, out.status)),
+            false => Err(said),
+        }
+    }
+}
+
 const LIVE: &str = "A live run is trading: a new address can drop its connection, and a venue that \
-                    only knows your usual one may refuse its orders. Enter or y goes on to your \
-                    VPNs; any other key doesn't.";
+                    only knows your usual one may refuse its orders.";
 
 /// Runs `$1` with `sh -c`, the rest its arguments. One that fails leaves what it said on screen
 /// until Enter.
@@ -60,12 +151,18 @@ sh -c "$script" sh "$@" && exit
 printf '\nThat failed. Press Enter to go back.\n'
 read -r _"#;
 
+/// Runs its arguments, and leaves what they said on screen until Enter.
+const SHOW: &str = r#""$@" && printf '\nPress Enter to go back.\n' && read -r _"#;
+
 /// What Enter or y does, once asked.
 #[derive(Clone, Debug, PartialEq)]
 enum Then {
     Install,
     /// The program, where it was found.
     Open(PathBuf),
+    /// The program with what an agent or a command asked of it. Only y does it, as Enter may have
+    /// been meant for another pane.
+    Run(PathBuf, Vec<String>),
 }
 
 enum Now {
@@ -82,6 +179,8 @@ enum Now {
 pub struct Companion {
     cli: &'static Cli,
     now: Now,
+    /// What an agent or a command asks for, until the user answers.
+    ask: Option<Vec<String>>,
     /// The addresses opened to sign in at, by the program that runs.
     opened: Vec<String>,
 }
@@ -91,8 +190,33 @@ impl Companion {
         Companion {
             cli,
             now: Now::Looks(None),
+            ask: None,
             opened: Vec::new(),
         }
+    }
+
+    /// As `saved` says: with an `ask`, the user is asked whether the program does that. Whoever
+    /// opens it, by whatever way, it's only ever what [`Cli::waits`] lets through.
+    pub fn open(cli: &'static Cli, saved: &Value) -> Result<Companion, String> {
+        let mut pane = Companion::new(cli);
+        if !saved["ask"].is_null() {
+            let args: Vec<String> = serde_json::from_value(saved["ask"].clone())
+                .map_err(|_| "ask is a list of words: [\"connect\"]")?;
+            if !cli.waits(&args)? {
+                let program = cli.program;
+                return Err(format!(
+                    "that only reads: run quantika-cli {program} {}",
+                    args[0]
+                ));
+            }
+            pane.ask = Some(args);
+        }
+        Ok(pane)
+    }
+
+    /// Whether it asks the user what an agent or a command asked for.
+    pub fn asks(&self) -> bool {
+        self.ask.is_some()
     }
 
     fn rest(&mut self, why: &str) {
@@ -105,6 +229,10 @@ impl Companion {
         match &then {
             Then::Install => command.arg(self.cli.install),
             Then::Open(program) => command.args([Path::new("\"$1\""), program.as_path()]),
+            Then::Run(program, args) => {
+                command.args([Path::new(SHOW), program.as_path()]);
+                command.args(args);
+            }
         }
         command.env("PATH", path(shared));
         match shared.terms.run(command) {
@@ -116,6 +244,19 @@ impl Companion {
     /// Goes on with what a look for the program found.
     fn found(&mut self, program: Option<PathBuf>, shared: &mut Shared) {
         let cli = self.cli;
+        // It changes the address everything goes out from, a live run's orders among it.
+        let trades = cli.key == "vpn" && shared.live.is_running();
+        if let (Some(program), Some(args)) = (&program, &self.ask) {
+            let caution = if trades { LIVE } else { "" };
+            let question = format!(
+                "{caution}{}An agent or a command asks to run this:\n\n{}\n\ny runs it here; \
+                 any other key doesn't.",
+                if trades { "\n\n" } else { "" },
+                cli.words(args)
+            );
+            self.now = Now::Asks(Then::Run(program.clone(), args.clone()), question);
+            return;
+        }
         match program {
             None => {
                 let [major, minor, patch] = cli.oldest;
@@ -126,9 +267,10 @@ impl Companion {
                 );
                 self.now = Now::Asks(Then::Install, question);
             }
-            // It changes the address everything goes out from, the run's orders among it.
-            Some(program) if cli.key == "vpn" && shared.live.is_running() => {
-                self.now = Now::Asks(Then::Open(program), LIVE.to_owned());
+            Some(program) if trades => {
+                let question =
+                    format!("{LIVE} Enter or y goes on to your VPNs; any other key doesn't.");
+                self.now = Now::Asks(Then::Open(program), question);
             }
             Some(program) => self.go(Then::Open(program), shared),
         }
@@ -147,8 +289,20 @@ impl View for Companion {
         self.cli.key
     }
 
+    fn title(&self, _: &Shared) -> String {
+        let name = super::kind(self.cli.key).map_or("", |kind| kind.name);
+        match self.asks() {
+            true => format!("{name} · asks you"),
+            false => name.to_owned(),
+        }
+    }
+
     fn actions(&self) -> &'static [Action] {
         match self.now {
+            Now::Asks(Then::Run(..), _) => &[
+                ("y Run it", KeyCode::Char('y')),
+                ("Esc Don't", KeyCode::Esc),
+            ],
             Now::Asks(..) => &[("↵ Go on", KeyCode::Enter), ("Esc Not now", KeyCode::Esc)],
             Now::Rests(_) => &[("↵ Open", KeyCode::Enter)],
             Now::Looks(_) | Now::Runs(..) => &[],
@@ -172,10 +326,25 @@ impl View for Companion {
             return Cmd::None;
         }
         match &self.now {
-            Now::Asks(then, _) => match key.code {
-                KeyCode::Enter | KeyCode::Char('y' | 'Y') => self.go(then.clone(), shared),
-                _ => self.rest(&format!("{} isn't open.", self.cli.name)),
-            },
+            Now::Asks(then, _) => {
+                let then = then.clone();
+                let asked = matches!(then, Then::Run(..));
+                match key.code {
+                    KeyCode::Enter if asked => {}
+                    KeyCode::Enter | KeyCode::Char('y' | 'Y') => {
+                        // An installer's yes isn't one to what waits for the program.
+                        if asked {
+                            self.ask = None;
+                        }
+                        self.go(then, shared);
+                    }
+                    _ => {
+                        self.ask = None;
+                        let why = if asked { "wasn't run" } else { "isn't open" };
+                        self.rest(&format!("{} {why}.", self.cli.name));
+                    }
+                }
+            }
             Now::Rests(_) if key.code == KeyCode::Enter => self.now = Now::Looks(None),
             _ => {}
         }
@@ -238,8 +407,19 @@ impl View for Companion {
                 self.opened.clear();
                 match then {
                     Then::Install => self.now = Now::Looks(None),
-                    Then::Open(_) => self.rest(&format!("{} has closed.", self.cli.name)),
+                    Then::Open(_) | Then::Run(..) => {
+                        self.rest(&format!("{} has closed.", self.cli.name))
+                    }
                 }
+                true
+            }
+            // One that started since is said too.
+            Now::Asks(Then::Run(..), question)
+                if self.cli.key == VPN.key
+                    && shared.live.is_running()
+                    && !question.starts_with(LIVE) =>
+            {
+                self.now = Now::Looks(None);
                 true
             }
             Now::Asks(..) | Now::Rests(_) => false,
@@ -289,7 +469,7 @@ fn open_new(start: &str, text: &str, opened: &mut Vec<String>) {
 
 /// The PATH the programs are looked for on: the app's, and where their installers put them,
 /// should that not be on it. A test's is its own alone: nothing there runs the user's.
-fn path(shared: &Shared) -> String {
+pub fn path(shared: &Shared) -> String {
     let set = (shared.terms.env.iter()).find(|(key, _)| key == "PATH");
     if let Some((_, path)) = set {
         return path.clone();

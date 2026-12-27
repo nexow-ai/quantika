@@ -184,6 +184,20 @@ pub fn trade(command: &str, args: &[String]) -> Result<String, String> {
     account::run(&prices::folder(), command, args, &who, Some(&ask))
 }
 
+/// Has the program of `key`'s pane do `args`, and returns what it says, or that the user is asked
+/// first. The Quantika it was started from does it, where the program's folder isn't hidden.
+pub fn companion(key: &str, usage: &str, args: &[String]) -> Result<String, String> {
+    if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(format!("usage: quantika-cli {usage}"));
+    }
+    match ask_own(&json!({"verb": key, "args": args})) {
+        Some(answer) => said(answer),
+        None => Err(format!(
+            "quantika-cli {key} works in a pane of Quantika. Anywhere else, run {key} itself"
+        )),
+    }
+}
+
 /// What an answer says, or why it's not one.
 fn said(answer: Value) -> Result<String, String> {
     match answer["ok"].as_bool() {

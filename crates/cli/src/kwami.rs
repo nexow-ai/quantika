@@ -79,6 +79,9 @@ the user to type yes in the app. Tell them what you started and that it waits fo
 get around that. `account`, `buy`, `sell`, `orders` and `close` trade virtual money, in accounts the \
 user says yes to once each.
 
+VPNs: `vpn status`, `list`, `stats` and `check` tell about them at once. `vpn connect` and `vpn \
+disconnect` open a pane where the user presses y first: tell them it waits.
+
 Code: strategies, widgets and scripts are a coding agent's work. When the user asks for one, hand it \
 over: `app open claude '{\"prompt\":\"…\"}'` starts a Claude Code on it, which knows nothing of this \
 conversation, so give it every fact it needs. `app tell N \"…\"` asks one already open, once it waits. \

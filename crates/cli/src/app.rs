@@ -65,6 +65,7 @@ use crate::ui::{self, Clicks, TabHits, cut, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
 
+mod companion;
 mod screens;
 mod sidebars;
 mod toolbar;
@@ -2281,8 +2282,9 @@ impl App {
     /// the last used of its kind, or else a new one; and goes there, if `go`. A program asked
     /// something first is always a new one.
     fn show(&mut self, saved: Value, go: bool) -> Option<PaneId> {
-        // A first prompt starts a program of its own, never one already talking with the user.
-        if !saved["prompt"].is_null() {
+        // A first prompt starts a program of its own, never one already talking with the user; and
+        // what's asked of them never takes the place of what they look at.
+        if !saved["prompt"].is_null() || !saved["ask"].is_null() {
             return self.open_new(&saved, go);
         }
         let kind = saved["pane"].as_str().unwrap_or_default().to_owned();
@@ -3042,7 +3044,11 @@ impl App {
         match verb.as_str() {
             "confirm" => return self.ask_allow(&request, answer),
             "trade" => return self.trade(request, answer),
-            _ => {}
+            verb => {
+                if let Some(cli) = panes::companion::Cli::of(verb) {
+                    return self.companion(cli, &request, answer);
+                }
+            }
         }
         // A coding agent runs commands and writes files: what Kwami hands one, which a page or a
         // headline it read may have put to it, the user reads and says yes to first.
@@ -3062,6 +3068,7 @@ impl App {
             )),
             _ => {
                 let focus = self.focus;
+                let asked = self.asks(focus);
                 self.kwami_asks = (request["by"] == "kwami").then_some(false);
                 self.shared.from_socket = true;
                 let mut done = self.control(&verb, &request);
@@ -3072,6 +3079,14 @@ impl App {
                 let keep = !matches!(verb.as_str(), "focus" | "keys" | "zoom");
                 if keep && self.modal.is_none() && self.panes.contains_key(&focus) {
                     self.set_focus(focus);
+                }
+                // Nor does it put the key the user is about to press in front of its question.
+                if self.asks(self.focus) && !(asked && self.focus == focus) {
+                    let mut others = [focus].into_iter().chain(self.layout.panes());
+                    let calm = |id: &PaneId| self.panes.contains_key(id) && !self.asks(*id);
+                    if let Some(other) = others.find(calm) {
+                        self.set_focus(other);
+                    }
                 }
                 done
             }
@@ -3129,6 +3144,10 @@ impl App {
                     _ => json!({}),
                 };
                 saved["pane"] = json!(kind);
+                let asks = |id: &PaneId| self.asks(*id);
+                if !saved["ask"].is_null() && self.layout.panes().iter().any(asks) {
+                    return Err("a pane already asks the user something: it comes first".into());
+                }
                 let opened = match request["beside"].as_u64() {
                     Some(at) => {
                         let at = self.pane_numbered(at)?;
@@ -7878,9 +7897,106 @@ mod tests {
         assert_eq!(rig.app.pane().view.key(), "browser");
     }
 
+    /// Puts a `vpn` on the PATH of `rig`'s programs that notes what it's told, and nothing else.
+    fn stand_in(rig: &mut Rig) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = rig.home.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let script = "#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'vpn-cli 3.0.0'\n\
+                      echo \"$@\" >> \"$(dirname \"$0\")/said\"\necho \"did $1\"\n";
+        fs::write(bin.join("vpn"), script).unwrap();
+        fs::set_permissions(bin.join("vpn"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        rig.app.shared.terms.env.push(("PATH".into(), path));
+        bin.join("said")
+    }
+
+    /// Handles what comes, and lets the panes get on, until the screen shows `text`.
+    fn until(rig: &mut Rig, text: &str) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !rig.draw().contains(text) {
+            rig.app.tend();
+            let waits = std::time::Instant::now() < end;
+            assert!(waits, "never {text}:\n{}", rig.draw());
+            if let Ok(event) = (rig._rx).recv_timeout(std::time::Duration::from_millis(50)) {
+                rig.app.handle(event);
+            }
+        }
+    }
+
+    #[test]
+    fn what_an_agent_asks_of_vpn_cli_waits_in_a_pane_it_cant_answer_or_put_under_the_users_keys() {
+        let mut rig = Rig::new("vpn-asks");
+        let said = stand_in(&mut rig);
+        rig.show(json!({"pane": "watchlist"}));
+        let vpn = |args: &[&str]| json!({"verb": "vpn", "args": args, "pid": std::process::id()});
+
+        let refused = ask(&mut rig, vpn(&["stats", "--forget"]));
+        assert!(refused["error"].as_str().unwrap().contains("--forget"));
+        let stranger = json!({"verb": "vpn", "args": ["connect"], "pid": 1});
+        assert_eq!(ask(&mut rig, stranger)["error"], control::NOT_MINE);
+        let (answer, answered) = std::sync::mpsc::channel();
+        rig.app.handle(Event::Control(vpn(&["status"]), answer));
+        let wait = std::time::Duration::from_secs(20);
+        assert_eq!(answered.recv_timeout(wait).unwrap()["text"], "did status");
+
+        let focus = rig.app.focus;
+        let panes = rig.app.panes.len();
+        let told = ask(&mut rig, vpn(&["connect", "--country", "CH"]));
+        let text = told["text"].as_str().unwrap_or_default();
+        assert!(text.contains("Nothing has run yet"), "{told}");
+        assert_eq!((rig.app.focus, rig.app.panes.len()), (focus, panes + 1));
+        until(&mut rig, "vpn connect --country CH");
+
+        // One at a time, by whatever way, and only what vpn-cli's list of them allows.
+        let open = |args: &[&str]| json!({"verb": "open", "kind": "vpn", "state": {"ask": args}});
+        for again in [
+            vpn(&["disconnect"]),
+            open(&["disconnect"]),
+            open(&["lock", "off"]),
+        ] {
+            let answer = ask(&mut rig, again);
+            assert!(answer["error"].as_str().unwrap().contains("comes first"));
+        }
+        // It can't answer, nor take the user there while they type.
+        let at = |rig: &Rig| {
+            rig.app
+                .layout
+                .panes()
+                .iter()
+                .position(|id| rig.app.asks(*id))
+        };
+        let number = at(&rig).unwrap() + 1;
+        let there = json!({"verb": "focus", "pane": number});
+        ask(&mut rig, there);
+        assert_eq!(rig.app.focus, focus);
+        rig.key(KeyCode::Char('y'), NONE);
+        assert!(at(&rig).is_some(), "the user's y was for another pane");
+
+        // The user goes there.
+        let id = rig.app.layout.panes()[number - 1];
+        rig.app.set_focus(id);
+        let typed = ask(&mut rig, json!({"verb": "keys", "text": "y"}));
+        assert!(typed["error"].as_str().unwrap().contains("only the user"));
+        assert_eq!(fs::read_to_string(&said).unwrap(), "status\n");
+        rig.key(KeyCode::Char('y'), NONE);
+        until(&mut rig, "Press Enter to go back");
+        assert_eq!(
+            fs::read_to_string(&said).unwrap(),
+            "status\nconnect --country CH\n"
+        );
+        // Answered, another may be asked, and one off the list still isn't.
+        let never = ask(&mut rig, open(&["lock", "off"]));
+        assert!(
+            never["error"].as_str().unwrap().contains("Not run"),
+            "{never}"
+        );
+    }
+
     #[test]
     fn an_agent_opens_the_vpn_pane_but_never_turns_one_on() {
         let mut rig = Rig::new("vpn");
+        stand_in(&mut rig);
         let open = json!({"verb": "open", "kind": "vpn"});
         assert_eq!(ask(&mut rig, open)["ok"], true);
         for keys in [

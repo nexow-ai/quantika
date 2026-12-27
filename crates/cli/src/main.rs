@@ -141,12 +141,13 @@ fn help() -> String {
         tools::USAGE,
         keys::USAGE,
         portfolio::USAGE,
+        panes::companion::VPN_USAGE,
     ];
     format!("{USAGE}{}\n\n{DATA}", usages.join("\n  quantika-cli "))
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 33] = [
+const COMMANDS: [&str; 34] = [
     "app",
     "bars",
     "fetch",
@@ -180,6 +181,7 @@ const COMMANDS: [&str; 33] = [
     "portfolio",
     "widget",
     "tool",
+    "vpn",
 ];
 
 fn main() -> ExitCode {
@@ -330,6 +332,11 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
         "account" | "buy" | "sell" | "orders" | "close" => say(control::trade(command, args)?),
+        "vpn" => say(control::companion(
+            command,
+            panes::companion::VPN_USAGE,
+            args,
+        )?),
         "library" => quantika_run::library::run(args),
         "tickers" => quantika_run::listings::run_tickers(args),
         "options" => quantika_run::listings::run_options(args),
