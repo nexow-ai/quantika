@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.7...v0.52.0-dev.8) (2026-12-27)
+
+### Features
+
+* **cli:** drawings and levels on charts ([08f5853](https://github.com/nexow-ai/quantika/commit/08f585397f37f9211707665fced788992d1b7567))
+
+### Documentation
+
+* drawings and levels on charts ([c7003ed](https://github.com/nexow-ai/quantika/commit/c7003ed658b5217cefb278b7ad9cc40a8bae18ae))
+
 ## [0.52.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.6...v0.52.0-dev.7) (2026-12-27)
 
 ### Features
