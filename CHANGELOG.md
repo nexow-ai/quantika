@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.8...v0.52.0-dev.9) (2026-12-27)
+
+### Features
+
+* **cli:** the Basket pane ([446ac83](https://github.com/nexow-ai/quantika/commit/446ac832064d2b0fb9f1fc8b80f2d61072adfdb7))
+* **run:** what each of a basket's members did ([15fa982](https://github.com/nexow-ai/quantika/commit/15fa9821c760749e472efa5fcca1d360938b0b86))
+
+### Code Refactoring
+
+* **engine:** Pearson's correlation in stats, for Correlation and baskets ([b0cce83](https://github.com/nexow-ai/quantika/commit/b0cce83a69e95ede3c4953c0116f63b816f578d3))
+
+### Documentation
+
+* the Basket pane ([a8d8100](https://github.com/nexow-ai/quantika/commit/a8d81005a38337eec32ea2ab81efb54028bbf314))
+
 ## [0.52.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.7...v0.52.0-dev.8) (2026-12-27)
 
 ### Features
