@@ -192,19 +192,29 @@ impl Account {
         // What's left once the tabs, and a table of a few rows, have their room.
         let room = area.height.saturating_sub(5 + foot);
         let large = theme::glassy() && area.width >= 4 * FIGURE && room > FIGURES;
+        let mut facts = Vec::new();
+        if large {
+            let did = did(&held.record(), shared);
+            let all = (cash(held).into_iter().chain(reserved(held))).chain(beside(held, &did));
+            facts = pack(all, area.width);
+            facts.truncate((room - FIGURES).into());
+        }
         let head = match large {
             true => Vec::new(),
             false => head(held, shared, area.width, room),
         };
         let [top, tabs, body, under] = Layout::vertical([
-            Constraint::Length(if large { FIGURES } else { head.len() as u16 }),
+            Constraint::Length(match large {
+                true => FIGURES + facts.len() as u16,
+                false => head.len() as u16,
+            }),
             Constraint::Length(1),
             Constraint::Fill(1),
             Constraint::Length(foot),
         ])
         .areas(area);
         match large {
-            true => draw_figures(frame, top, held, shared),
+            true => draw_figures(frame, top, held, shared, facts),
             false => frame.render_widget(Paragraph::new(head), top),
         }
         let (line, hits) = tab_line(&titles, &[], self.tab, tabs);
@@ -767,13 +777,19 @@ fn records(shared: &Shared) -> Vec<(Record, Performance)> {
     all
 }
 
-/// How many rows an account's large figures take, and the least columns each has.
+/// How many rows an account's large figures take, without its facts, and the least columns each has.
 const FIGURES: u16 = 6;
 const FIGURE: u16 = 19;
 
 /// Draws what `held` is worth, what it made today and in all, and what's left to trade with, large,
-/// over its margin and what kind of account it is.
-fn draw_figures(frame: &mut Frame, area: Rect, held: &Held, shared: &Shared) {
+/// over its margin, its `facts` and what kind of account it is.
+fn draw_figures(
+    frame: &mut Frame,
+    area: Rect,
+    held: &Held,
+    shared: &Shared,
+    facts: Vec<Line<'static>>,
+) {
     let (account, stands) = (&held.dealer.account, &held.stands);
     let currency = account.currency.as_str();
     let bare = |amount: Money| format_price(amount.to_f64(), places(currency));
@@ -803,7 +819,7 @@ fn draw_figures(frame: &mut Frame, area: Rect, held: &Held, shared: &Shared) {
         ui::big(frame, Rect::new(x, area.y + 1, wide - 1, 2), value);
     }
     let row = |down: u16| Rect::new(area.x, area.y + down, area.width, 1);
-    let mut about = format!("{} · {} account", account.number, account.kind.name());
+    let mut about = Line::styled(about(held), MUTED);
     if account.kind != AccountKind::Cash {
         let part = match stands.equity > Money::ZERO {
             true => (stands.used.to_f64() / stands.equity.to_f64()).min(1.0),
@@ -835,21 +851,85 @@ fn draw_figures(frame: &mut Frame, area: Rect, held: &Held, shared: &Shared) {
         );
         if stands.level().is_some_and(|level| level < 1.0) {
             let end = 1.0 / CLOSE_OUT * 100.0;
-            about = format!("MARGIN CALL: only orders that close pass, till {end:.0}% closes them");
+            let call =
+                format!("MARGIN CALL: only orders that close pass, till {end:.0}% closes them");
+            about = Line::styled(call, FALL);
         }
     }
-    let call = about.starts_with("MARGIN");
-    let style = Style::new().fg(if call { FALL } else { MUTED });
-    if let Some(goes) = held.challenge.as_ref().filter(|_| !call) {
-        about = format!("Challenge: {}", challenge_text(goes, stands.paid_in));
-    } else if !call {
-        about += match account.agents {
-            true => " · commands and agents may trade it",
-            false => " · only you may trade it",
+    let last = row(4 + facts.len() as u16);
+    let facts_at = Rect {
+        height: facts.len() as u16,
+        ..row(4)
+    };
+    frame.render_widget(Paragraph::new(facts), facts_at);
+    theme::typed(Type::SmallLeft, last);
+    frame.render_widget(about, last);
+}
+
+/// How the S&P 500 did meanwhile, and how `held`'s challenge goes.
+fn beside(held: &Held, did: &Performance) -> impl Iterator<Item = Line<'static>> {
+    let label = |text: &str| Span::styled(format!("{text} "), Style::new().fg(MUTED));
+    let index = did.index_made().map(|index| {
+        Line::from(vec![
+            label("S&P 500, same days"),
+            Span::styled(format!("{}{index:+.2}%", arrow(index)), color(index)),
+        ])
+    });
+    let challenge = held.challenge.as_ref().map(|goes| {
+        let paid = held.stands.paid_in;
+        // It's near its end with a fifth of a day's loss left.
+        let near = goes.today.min(goes.in_all) < paid * 0.01;
+        let style = match near {
+            true => Style::new().fg(FALL),
+            false => Style::new().bold(),
         };
-    }
-    theme::typed(Type::SmallLeft, row(4));
-    frame.render_widget(Line::styled(about, style), row(4));
+        let text = Span::styled(challenge_text(goes, paid), style);
+        Line::from(vec![label("Challenge"), text])
+    });
+    index.into_iter().chain(challenge)
+}
+
+/// What `held` keeps for its orders, if any.
+fn reserved(held: &Held) -> Option<Line<'static>> {
+    let (kept, currency) = (held.stands.reserved, &held.dealer.account.currency);
+    let text = format_price(kept.to_f64(), places(currency));
+    let label = Span::styled("for orders ", Style::new().fg(MUTED));
+    (!kept.is_zero()).then(|| Line::from(vec![label, text.into()]))
+}
+
+/// The cash `held` has, in each currency.
+fn cash(held: &Held) -> Vec<Line<'static>> {
+    let all = held.dealer.book.of(Ledger::Cash).enumerate();
+    all.map(|(at, (_, of, has))| {
+        let style = match has < Money::ZERO {
+            true => color(-1.0),
+            false => Style::new(),
+        };
+        let has = Span::styled(amount_text(has, of), style);
+        Line::from(match at {
+            0 => vec![Span::styled("Cash ", Style::new().fg(MUTED)), has],
+            _ => vec![has],
+        })
+    })
+    .collect()
+}
+
+/// Which account `held` is, of what kind and since when, and who may trade it.
+fn about(held: &Held) -> String {
+    let account = &held.dealer.account;
+    let who = match account.agents {
+        true => "commands and agents may trade it",
+        false => "only you may trade it",
+    };
+    let clock = account.clock.map_or(String::new(), |clock| {
+        format!(", and it's {} UTC there", fmt_ts(clock))
+    });
+    format!(
+        "{} · {} account · since {}{clock} · {who}",
+        account.number,
+        account.kind.name(),
+        fmt_date(account.opened),
+    )
 }
 
 /// What `held` is worth and how it does, on up to `room` lines: the most telling first.
@@ -871,23 +951,7 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
         Line::from(vec![label("Today"), change(day, part, currency)]),
         Line::from(vec![label("In all"), change(all, did.made(), currency)]),
     ];
-    if let Some(index) = did.index_made() {
-        worth.push(Line::from(vec![
-            label("S&P 500, same days"),
-            Span::styled(format!("{}{index:+.2}%", arrow(index)), color(index)),
-        ]));
-    }
-
-    if let Some(goes) = &held.challenge {
-        // It's near its end with a fifth of a day's loss left.
-        let near = goes.today.min(goes.in_all) < stands.paid_in * 0.01;
-        let style = if near { Style::new().fg(FALL) } else { bold };
-        let text = challenge_text(goes, stands.paid_in);
-        worth.push(Line::from(vec![
-            label("Challenge"),
-            Span::styled(text, style),
-        ]));
-    }
+    worth.extend(beside(held, &did));
 
     let mut margin = Vec::new();
     if account.kind != AccountKind::Cash {
@@ -909,10 +973,7 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
         ]));
         margin.push(Line::from(vec![label("used"), bare(stands.used).into()]));
     }
-    if !stands.reserved.is_zero() {
-        let reserved = bare(stands.reserved);
-        margin.push(Line::from(vec![label("for orders"), reserved.into()]));
-    }
+    margin.extend(reserved(held));
     margin.push(Line::from(vec![
         label("Available"),
         bare(stands.free()).into(),
@@ -925,39 +986,11 @@ fn head(held: &Held, shared: &Shared, width: u16, room: u16) -> Vec<Line<'static
         Line::styled(text, Style::new().fg(FALL).add_modifier(Modifier::BOLD))
     });
 
-    let cash = (held.dealer.book.of(Ledger::Cash).enumerate()).map(|(at, (_, of, has))| {
-        let style = match has < Money::ZERO {
-            true => color(-1.0),
-            false => Style::new(),
-        };
-        let has = Span::styled(amount_text(has, of), style);
-        Line::from(match at {
-            0 => vec![label("Cash"), has],
-            _ => vec![has],
-        })
-    });
-    let who = match account.agents {
-        true => "commands and agents may trade it",
-        false => "only you may trade it",
-    };
-    let about = Line::styled(
-        format!(
-            "{} · {} account · since {}{} · {who}",
-            account.number,
-            account.kind.name(),
-            fmt_date(account.opened),
-            account.clock.map_or(String::new(), |clock| {
-                format!(", and it's {} UTC there", fmt_ts(clock))
-            })
-        ),
-        Style::new().fg(MUTED),
-    );
-
     // As they're shown, each with its turn to get room.
     let mut parts = [
-        (3, vec![about]),
+        (3, vec![Line::styled(about(held), MUTED)]),
         (0, pack(worth, width)),
-        (2, pack(cash, width)),
+        (2, pack(cash(held), width)),
         (1, pack(margin, width).into_iter().chain(call).collect()),
     ];
     let mut left = usize::from(room.max(1));

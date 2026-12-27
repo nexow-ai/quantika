@@ -3229,6 +3229,21 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
     ] {
         assert!(screen.contains(text), "{text} in\n{screen}");
     }
+    // In the window its figures are large, over the same facts.
+    theme::IN_TEST.set(true);
+    let large = rig.rows(&mut pane, 150, 30).join("\n");
+    theme::IN_TEST.set(false);
+    for text in [
+        "100,455.00",
+        "+455.00",
+        "Cash ",
+        "for orders",
+        "S&P 500, same days ▲ +21.00%",
+        " · since ",
+        "only you may trade it",
+    ] {
+        assert!(large.contains(text), "{text} in\n{large}");
+    }
 
     // The first position: Apple's shares.
     let account = format!("--account {number}");
@@ -3647,6 +3662,15 @@ fn a_chart_draws_the_account_s_prices_in_its_unit() {
     let rows = rig.rows(&mut pane, 100, 40);
     let screen = rows.join("\n");
     assert!(screen.contains("25 held +90.00 EUR"), "{screen}");
+    // In the window its price is large, and what its title says is there too.
+    for width in [85, 130] {
+        theme::IN_TEST.set(true);
+        let large = rig.rows(&mut pane, width, 40).join("\n");
+        theme::IN_TEST.set(false);
+        assert!(large.contains("AAPL  344.00"), "{large}");
+        let said = "25 held +90.00 EUR · on screen ▲";
+        assert!(large.contains(said), "{large}");
+    }
     // 380 is further than half of what's shown again: it doesn't flatten the chart.
     let ends = |text: &str| rows.iter().any(|row| row.trim_end().ends_with(text));
     for (price, drawn) in [

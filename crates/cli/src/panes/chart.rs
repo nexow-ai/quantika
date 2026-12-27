@@ -27,7 +27,7 @@ use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
 use crate::chart::{self, Axis, Mark, Panel, Plot, Segment, Shape};
 use crate::media;
-use crate::theme::{self, FALL, MUTED, RISE};
+use crate::theme::{self, FALL, MUTED, RISE, Type};
 use crate::ui::{self, TabHits, tab_line};
 
 /// The fewest bars a chart zooms in to.
@@ -991,12 +991,27 @@ impl View for Chart {
                 ..heading
             };
             ui::big(frame, at, Line::from(line));
-            // What else its title says goes with the bar's values.
-            title.drain(..2);
-            title.insert(
-                0,
-                Span::styled(shown_as.trim_end_matches(" · ").to_owned(), muted),
-            );
+            // What else its title says, what's held first, is under the timeframes, or where there's
+            // no room for them with the bar's values.
+            let mut said = title.split_off(2);
+            said.rotate_left(1);
+            said.push(Span::styled(format!(" · {shown_as}on screen "), muted));
+            said.push(title.remove(1));
+            if let Some(first) = said.iter_mut().find(|part| !part.content.is_empty()) {
+                first.content = first.content.trim_start_matches(" · ").to_owned().into();
+            }
+            title = said;
+            if let Some((_, first)) = self.frames.0.first().filter(|_| roomy) {
+                let aside = Rect {
+                    x: first.x,
+                    y: heading.y + 1,
+                    width: heading.right() - first.x,
+                    height: 1,
+                };
+                theme::typed(Type::Right, aside);
+                let line = Line::from(std::mem::take(&mut title));
+                frame.render_widget(line.right_aligned(), aside);
+            }
         } else {
             frame.render_widget(
                 Paragraph::new(Line::from(std::mem::take(&mut title))),
@@ -1074,7 +1089,7 @@ impl View for Chart {
                 values.push(Span::styled(price(*close), Style::new().fg(*color)));
             }
         }
-        if large {
+        if !title.is_empty() {
             values.push(Span::raw("  "));
             values.append(&mut title);
         }
