@@ -1142,6 +1142,11 @@ impl View for WhatsApp {
         Cmd::None
     }
 
+    /// It tells of new messages.
+    fn restless(&self) -> bool {
+        true
+    }
+
     fn tend(&mut self, shared: &mut Shared) -> bool {
         // A voice message that ended.
         if let Some((_, child)) = &mut self.playing

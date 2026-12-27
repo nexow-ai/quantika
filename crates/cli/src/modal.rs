@@ -94,6 +94,8 @@ pub enum Then {
     Trade(Trades),
     /// F1's list: run the picked command.
     Command,
+    /// Alt+E's list: go to the project picked, or open it.
+    Project,
     /// Alt+D's list, or the + of the screens' row: show the one picked, or add it.
     Screen,
     /// The screen shown, by name.

@@ -16,6 +16,7 @@ use quantika_core::time::{fmt_date, now};
 use sysinfo::{Disks, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::app::Event;
+use crate::ui::cut;
 
 /// A row of the popover: a label, then its value.
 pub fn row(label: &str, value: impl std::fmt::Display) -> String {
@@ -588,14 +589,6 @@ pub fn size(bytes: u64) -> String {
 /// `bytes` a second.
 fn rated(bytes: u64) -> String {
     format!("{}/s", size(bytes))
-}
-
-/// `text`, no wider than `width` characters, with … where it was cut.
-fn cut(text: &str, width: usize) -> String {
-    match text.chars().count() > width {
-        true => text.chars().take(width - 1).chain(['…']).collect(),
-        false => text.to_owned(),
-    }
 }
 
 #[cfg(test)]

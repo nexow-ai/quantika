@@ -220,12 +220,13 @@ Quantika's shared data the first time you open the project. Keys never are in th
 kept in `~/.config/quantika/keys`, which only you can read, by `quantika-cli keys set`. Terminal
 panes and widgets never see them.
 
-`quantika` is the same app in a window of its own, a project per tab, with nothing else to install.
-The first time, it asks where to save your projects (`~/Documents/quantika`, say): a name typed
-there later starts a project in a folder of its own inside, and Ctrl+P changes where. With more than
-one project, their tabs are on the top row, each with what its agents are doing: right-click one for
-its menu, drag it to move it, middle-click it to close it. AltGr held with ↑/↓ goes between them.
-The window keeps them: opened from its icon, it reopens them, and Ctrl+Q asks whether to quit one or
+`quantika` is the same app in a window of its own, with many projects open at once and nothing else
+to install. The first time, it asks where to save your projects (`~/Documents/quantika`, say): a
+name typed there later starts a project in a folder of its own inside, and Ctrl+P changes where.
+Your projects are on a bar on the left, thin or with their names, each with what its agents are
+doing: a click goes to one or opens it, a right click opens its menu, and Alt+E finds one by name.
+AltGr held with ↑/↓ goes between the open ones, which go on running their agents while another is in
+front. The window reopens them when it starts from its icon, and Ctrl+Q asks whether to quit one or
 all of them. The window opens in full screen, over the desktop's bars, and Alt+Enter brings it down
 to a smaller window and back. Turn off "Full screen over the desktop's bars" in the Layout popover
 to fill the screen only up to them.

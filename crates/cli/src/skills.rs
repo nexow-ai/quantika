@@ -13,6 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::session::write_atomic;
 use crate::term::Running;
+use crate::ui::cut;
 
 /// Where an agent turns one skill off, in a file under HOME.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -819,21 +820,6 @@ impl View {
             Row::Header => None,
         }
     }
-}
-
-/// `text` cut to `width` columns, with … where it was cut.
-fn cut(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for c in text.chars() {
-        if out.width() + c.to_string().width() >= width {
-            break;
-        }
-        out.push(c);
-    }
-    out.trim_end().to_owned() + "…"
 }
 
 #[cfg(test)]

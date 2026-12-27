@@ -28,6 +28,8 @@ pub enum Action {
     Even,
     /// Puts the panes in three columns: lists, programs and the rest.
     Classic,
+    /// Makes the projects' bar wide, or thin again.
+    FoldProjects,
     /// Puts the screen shown back as its desk or template is.
     ResetScreen,
     /// Keeps it as a template, for any project.
@@ -316,6 +318,8 @@ pub const COMMANDS: &[Command] = &[
     open("Kwami: an AI that knows and works Quantika", "kwami"),
     keys("Kwami: talk, or stop listening", "Alt+K", Here, &[(Char('k'), ALT)]),
 
+    keys("Projects: go to one, or open another", "Alt+E", Here, &[(Char('e'), ALT)]),
+    layout("Projects' bar: with their names, or thin", Action::FoldProjects),
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "", "tab"),
     window("New window: the welcome", "", "window"),
