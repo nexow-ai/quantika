@@ -94,14 +94,20 @@ pub enum Then {
     Trade(Trades),
     /// F1's list: run the picked command.
     Command,
-    /// Alt+D's list: show the picked dashboard, or name a new one.
-    Dashboard,
-    NewDashboard,
+    /// Alt+E's list: go to the project picked, or open it.
+    Project,
+    /// Alt+D's list, or the + of the screens' row: show the one picked, or add it.
+    Screen,
+    /// The screen shown, by name.
+    RenameScreen,
+    /// Close the screen at this place, or put the one shown back as it was, whatever they run.
+    CloseScreen(usize),
+    ResetScreen,
     /// Renames the project open here to this folder, once the app has closed.
     RenameHere(PathBuf),
-    /// Where to save the dashboard shown, to share, and a file of one to open.
-    ExportDashboard,
-    ImportDashboard,
+    /// Where to save the screen shown, to share, and a file of one to open.
+    ExportScreen,
+    ImportScreen,
     /// A footer popover: run the picked command, or change the picked setting and stay open.
     Popover(Popover),
 }

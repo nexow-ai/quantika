@@ -1,7 +1,8 @@
 # The app
 
-`quantika-cli` with no command is the terminal app: a project folder on screen, in panes you split
-as you like, each showing a chart, a list, a run, a live account, a shell or a coding agent.
+`quantika-cli` with no command is the terminal app: your projects on the left, and the one shown
+with its screens on the top row, each in panes you split as you like, showing a chart, a list, a
+run, a live account, a shell or a coding agent.
 `quantika` is the same app in a window of its own. Everything below works in both, except where
 it says the window.
 
@@ -9,49 +10,57 @@ it says the window.
 
 ```sh
 quantika-cli [FOLDER]     # the app, in any terminal
-quantika [FOLDER]         # the app, in its own window, a project per tab
+quantika [FOLDER]         # the app, in its own window, with many projects open
 ```
 
 `quantika-cli` needs a terminal. Started in a folder, it opens that folder as a project. Started
 with no folder from the home folder or `/`, as a desktop icon starts it, it opens the project you
 worked in last, or else the welcome.
 
-`quantika` is a window that runs `quantika-cli` in a pty per tab, drawn with OpenGL; it links none
-of Quantika's other crates. A second `quantika` hands its folder to the one already running, which
-opens it in a new window. The window keeps its tabs in `~/.config/quantika/window.json` and
-reopens them the next time it starts from its icon. It opens with a short intro and its sound,
-unless `config.json` has `"intro": false`.
+`quantika` is a window that runs a `quantika-cli` in a pty for each project, drawn with OpenGL; it
+links none of Quantika's other crates. A second `quantika` hands its folder to the one already
+running, which opens it in a new window. The window keeps its projects in
+`~/.config/quantika/window.json` and reopens them the next time it starts from its icon. It opens
+with a short intro and its sound, unless `config.json` has `"intro": false`.
 
 Charts, surfaces, globes and pictures are drawn in real pixels in the Quantika window, kitty,
 iTerm2 and terminals that take sixel, and in half blocks elsewhere.
 
 ### The window's keys
 
-With more than one tab, `quantika-cli` draws the window's tabs on its top row, each with what its
-agents are doing. A click goes to a tab, a drag moves it, a middle click closes it, a right click
-opens its menu, and the `+` after them opens a new one.
-
 | Keys | What they do |
 |---|---|
-| `Ctrl+Shift+T` | A new project tab, on the welcome |
-| `Ctrl+Shift+R` | Reopens the project tab closed last |
-| `Ctrl+Shift+D` | Duplicates the project tab |
-| `Ctrl+Shift+W` | Closes the project tab |
-| `Alt+R` | Renames the project tab |
-| `Ctrl+Tab`, `Ctrl+PgDn` | The next tab |
-| `Ctrl+Shift+Tab`, `Ctrl+PgUp` | The previous tab |
-| `Ctrl+Shift+1…9` | The tab with that number |
-| `AltGr` held with `←` or `→` | The previous or next tab |
-| `AltGr` tapped, then `1…9` | The tab with that number |
+| `AltGr` held with `↑` or `↓` | The previous or next project |
+| `Ctrl+Shift+1…9` | The project with that number, 9 the last |
+| `AltGr` held with `←` or `→` | The previous or next screen, as [`Ctrl+Tab`](#screens) goes |
+| `AltGr` tapped, then `1…9` | The screen with that number, as `Ctrl+1…9` |
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Larger text, smaller text, its own size |
 | `Ctrl+Shift+V`, `Shift+Insert` | Paste |
 | `Alt+Enter` | Full screen, and back to a smaller window |
-| `Ctrl+Q` | Quits, asking whether to quit this tab or all of them when there are others |
+| `Ctrl+Q` | Quits, asking whether to quit this project or all of them when there are others |
 
 A file dropped on the window pastes its path, as in a terminal. Closing the window from the desktop
 asks first, as `Ctrl+Q` does; asked twice, it closes.
 
 ## Projects
+
+### The bar on the left
+
+Your projects are on the left of any screen of 110 columns or more: the open ones first, then the
+ones you worked in last and the rest of your projects folder. Thin, the bar has their initials, and
+over an open one's its number and what its agents are doing, with the
+[marks](#terminals-and-coding-agents) their panes have: `?2` is two that wait on you. `»`, at the
+bottom, makes it wide, with their names, and `«` thin again, in every project.
+
+A click goes to a project, or opens it. A drag moves an open one, a middle click closes it, and a
+right click opens its menu: new, reopen, duplicate, rename and close. The `+` opens the welcome, for
+a new project or any folder. The footer says where the project under the mouse is. `Alt+E` lists
+them all, to filter by typing, on a narrower screen too.
+
+In the window, each open project is a `quantika-cli` of its own: its terminals, agents, live run and
+accounts go on while another is in front, and its alerts still tell you. Its panes get nothing new
+until it's back, but for WhatsApp's, which tells of new messages. In a terminal there's one at a
+time: opening another closes this one, asking first if it runs a terminal or an agent.
 
 ### The welcome and the projects folder
 
@@ -72,8 +81,8 @@ A new project starts with a `strategies/` folder, an `AGENTS.md` that tells the 
 working in it where its code goes and how to drive the app, and a `CLAUDE.md` that points Claude
 Code to it. It opens on the markets, a chart of the S&P 500 and the world's news.
 
-The footer's Project popover switches between projects: the recent ones, another folder through
-the welcome, and in the window a new tab or window. Its first row, `Switch from a shell`, opens a
+The footer's Project popover goes to a project too: the recent ones, another folder through the
+welcome, and in the window a new tab or window. Its first row, `Switch from a shell`, opens a
 shell: `cd` somewhere, then `Ctrl+O` opens that folder as the project, and `Esc` closes the shell.
 It also opens the project in the file manager and copies its path.
 
@@ -96,11 +105,38 @@ keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, th
 compiled strategies and map tiles in `~/.local/share/quantika`. `XDG_CONFIG_HOME` and
 `XDG_DATA_HOME` move them.
 
+## Screens
+
+A project has as many screens as you like, each a layout of panes with a name: one to trade, one
+to watch the world, one for your agents. They're on the top row, the one shown lit, each with what
+its agents are doing. The others go on unseen, their terminals and agents running.
+
+A click shows a screen, a drag moves it to another place, a middle click closes it, and a right
+click opens its menu. The `+` after them adds one: a desk of the gallery's (Trade, Overview, Crypto,
+Equities, Rates & Macro, FX & Commodities, World, Order Flow, Quant Lab, Risk, Bots, Research), one
+of your templates, an empty one, or one that somebody shared with you as a file.
+
+| Keys | What they do |
+|---|---|
+| `Ctrl+Tab`, `Ctrl+PgDn` | The next screen |
+| `Ctrl+Shift+Tab`, `Ctrl+PgUp` | The previous screen |
+| `Ctrl+1…9` | The screen with that number, 9 the last |
+| `Alt+D` | Lists the project's screens and what it can add, to filter by typing |
+| `Ctrl+Shift+T` | A new screen |
+| `Alt+R` | Renames the screen |
+| `Ctrl+Shift+D` | Duplicates it: the same charts, and new terminals and agents |
+| `Ctrl+Shift+W` | Closes it, asking first if it runs a terminal or an agent |
+| `Ctrl+Shift+R` | Reopens the screen closed last, where it was |
+
+Its menu also puts a screen named as a desk or a template back as that is (what you had is then the
+screen closed last), keeps it as a template, for any project, and saves it to a file to share. A
+template or a file brings none of what its terminals and agents were doing.
+
 ## The layout
 
-A project opens on one pane, which you split as you like. Each pane has a number and a title on
-its top border, and under it a row of what its keys do, which a click runs too; what doesn't fit
-is behind its `…`.
+A new project opens on the Trade desk, and an empty screen on one pane, which you split as you like.
+Each pane has a number and a title on its top border, and under it a row of what its keys do, which
+a click runs too; what doesn't fit is behind its `…`.
 
 ### Choosing what a pane shows
 
@@ -155,10 +191,11 @@ to 100% (70% by default).
 
 ### Saved per project
 
-The layout is saved in the project's `.quantika/layout.json` as it changes, and comes back when
-you open the project again: the splits, what each pane shows, the focus, and the panes closed, for
-`Alt+Shift+T`. It is a tree of splits, each `across` (side by side) or `down` (stacked), with the
-first part's share, and panes, each its kind and what it shows:
+The layout is saved in the project's `.quantika/layout.json` as it changes, and comes back when you
+open the project again: the splits, what each pane shows, the focus, and the panes closed, for
+`Alt+Shift+T`. The other screens are in it too, under `dashboards`, the shown one's place among them
+under `place`, and those closed. A layout is a tree of splits, each `across` (side by side) or
+`down` (stacked), with the first part's share, and panes, each its kind and what it shows:
 
 ```json
 {"layout": {"split": "across", "share": 0.45, "parts": [
@@ -489,7 +526,11 @@ question, and clears the quantity, so that another `Enter` doesn't send it twice
 
 An order on a market that's open and live fills at once. Where prices come late, 15 minutes in most
 exchanges, it fills once the feed gets to the moment you sent it, at that moment's price. Where
-it's shut, it waits for the first price of the next session. The ticket says which. `Esc` clears it.
+it's shut, it waits for the first price of the next session. The ticket says which, and when that
+should be. `Esc` clears it.
+
+What came of the order stays in the footer until you click it, press `Esc` or send another: green
+once it's filled, yellow while it waits, with when it should fill, and red if it was refused.
 
 When an order that waited fills, or is refused or given up, the footer says so for 30 seconds, and
 so does a desktop notice where `notify-send` is installed. So it does for what an agent trades, and

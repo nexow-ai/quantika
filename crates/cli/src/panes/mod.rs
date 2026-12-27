@@ -467,6 +467,11 @@ pub trait View: Any {
         false
     }
 
+    /// Whether it's tended even while the Quantika window shows another project.
+    fn restless(&self) -> bool {
+        false
+    }
+
     /// The keys of a mode it's in, for the footer.
     fn hints(&self, _: &Shared) -> Option<&'static str> {
         None

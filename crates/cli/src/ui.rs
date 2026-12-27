@@ -34,6 +34,21 @@ impl TabHits {
     }
 }
 
+/// `text` cut to `width` columns, with … where it was cut.
+pub fn cut(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        if out.width() + c.to_string().width() >= width {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_owned() + "…"
+}
+
 /// Tells a double click from two clicks: the same thing clicked again within half a second.
 pub struct Clicks<T>(Option<(T, Instant)>);
 

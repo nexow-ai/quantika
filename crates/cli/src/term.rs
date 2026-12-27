@@ -985,10 +985,11 @@ impl Terminals {
             .collect()
     }
 
-    /// How many programs are blocked, working, done and failed, for the window's tab.
-    pub fn statuses(&self) -> [usize; 4] {
+    /// How many of the programs with a number that's `wanted` are blocked, working, done and
+    /// failed, for a tab.
+    pub fn statuses(&self, wanted: impl Fn(u64) -> bool) -> [usize; 4] {
         let mut counts = [0; 4];
-        for term in &self.list {
+        for term in self.list.iter().filter(|term| wanted(term.number)) {
             match term.status() {
                 Status::Blocked => counts[0] += 1,
                 Status::Working => counts[1] += 1,

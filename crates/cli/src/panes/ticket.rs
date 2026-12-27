@@ -8,14 +8,13 @@ use quantika_broker::{
     AccountKind, Dealer, Kind, Ledger, Mark, Order, Product, Standing, World, amount_text,
     price_text, qty_text,
 };
-use quantika_core::time::{HOUR, MINUTE, fmt_date, fmt_ts, now};
+use quantika_core::time::{MINUTE, fmt_date, fmt_span, fmt_ts, now, weekday};
 use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_run::account::{
     Level, Size, Wanted, at_expiry, close_out, exit, order_text, signed, waits_for,
 };
 use quantika_run::basket;
-use quantika_run::prices::Market;
-use quantika_run::world::weekday;
+use quantika_run::prices::{Market, known_as};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -99,7 +98,7 @@ impl Ticket {
                 field.set(value);
             }
         }
-        let symbol = fields[MARKET].value().to_owned();
+        let symbol = known_as(fields[MARKET].value());
         Ticket {
             focus: if symbol.is_empty() { MARKET } else { SIZE },
             symbol,
@@ -139,9 +138,9 @@ impl Ticket {
 
     /// Goes to the field `at`. The market is looked up once it's typed.
     fn go(&mut self, at: usize) {
-        let typed = self.fields[MARKET].value();
+        let typed = known_as(self.fields[MARKET].value());
         if self.focus == MARKET && typed != self.symbol {
-            self.symbol = typed.to_owned();
+            self.symbol = typed;
             for at in [STOP, LIMIT, TRAIL, SIZE, LOSS, TARGET] {
                 if !goes_with_any(self.fields[at].value()) {
                     self.fields[at].set("");
@@ -235,6 +234,8 @@ impl Ticket {
                 };
             }
         }
+        let opens = found.turns(looked).filter(|_| !found.look.open);
+        (world.opens).extend(opens.map(|at| (found.ways[0].symbol.clone(), at)));
         let words = self.words(held.name());
         let tried = Wanted::parse(self.side(), &words[1..], false)
             .and_then(|wanted| wanted.draft(found, &held.dealer, &world, "you"))
@@ -398,13 +399,13 @@ impl Ticket {
         spans.extend([Span::raw("  "), dot(found.look.open)]);
         let turns = found.turns(now());
         let state = match (found.look.open, turns) {
-            (true, Some(end)) => format!("closes in {}", span(end - now())),
+            (true, Some(end)) => format!("closes in {}", fmt_span(end - now())),
             (true, None) => "open".to_owned(),
             (false, Some(start)) => format!(
                 "shut, expected to open {} {} UTC, in {}",
                 weekday(start),
                 &fmt_ts(start)[11..],
-                span(start - now())
+                fmt_span(start - now())
             ),
             (false, None) => "shut".to_owned(),
         };
@@ -420,15 +421,6 @@ impl Ticket {
 /// Whether what's typed goes with any market, as `risk 1%` does and a price doesn't.
 fn goes_with_any(value: &str) -> bool {
     value.ends_with(['%', 'R', 'r'])
-}
-
-/// How long `ts` is: `5 h 55 min`.
-fn span(ts: Ts) -> String {
-    match (ts / HOUR, ts % HOUR / MINUTE) {
-        (0, minutes) => format!("{minutes} min"),
-        (hours @ ..48, minutes) => format!("{hours} h {minutes} min"),
-        (hours, _) => format!("{} days", hours / 24),
-    }
 }
 
 /// What the order changes of the account, a line each: as it is now, by how much, and after.
@@ -517,7 +509,7 @@ fn says(draft: &Draft, held: &Held, funding: Option<(f64, f64)>) -> Vec<String> 
     let what = order_text(order, product);
     let when = match (order.waits(), mark.is_live(order.placed)) {
         (false, true) => "Fills at once, at the price as you send it".to_owned(),
-        _ => waits_for(order, &mark, order.placed, world.clock.is_some()),
+        _ => waits_for(order, product, world),
     };
     let mut lines = vec![format!(
         "{}{}. {when}. Commission 0.00.",

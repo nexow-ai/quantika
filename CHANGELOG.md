@@ -4,6 +4,52 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.53.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.53.0-dev.2...v0.53.0-dev.3) (2026-12-27)
+
+### Features
+
+* **app:** the projects are on a bar on the left ([540327a](https://github.com/nexow-ai/quantika/commit/540327ad16567436c7b7447931e288d032b47530))
+* **window:** go to a project's tab, or open it ([0b4b70d](https://github.com/nexow-ai/quantika/commit/0b4b70d14922b1b87f97b3f47cf042925a2eff22))
+
+### Code Refactoring
+
+* **app:** one way to cut a text to a width ([d8fdb2b](https://github.com/nexow-ai/quantika/commit/d8fdb2b1c41635006f06e2fe91731e19c85ca133))
+
+### Documentation
+
+* the projects' bar, and what goes on in the ones behind ([b945635](https://github.com/nexow-ai/quantika/commit/b945635e0d1477322851d6b674047e678b4a2446))
+
+## [0.53.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.53.0-dev.1...v0.53.0-dev.2) (2026-12-27)
+
+### Features
+
+* **app:** a project's screens are the tabs on its top row ([32f50fe](https://github.com/nexow-ai/quantika/commit/32f50feb4a81e11da2e25bbd88aac88cec308fcc))
+* **window:** the tabs' keys go between a project's screens ([36af8ac](https://github.com/nexow-ai/quantika/commit/36af8ac4a5b515b2b951f476f1074270d14521f0))
+
+### Bug Fixes
+
+* **data:** the watchlist's futures and currencies aren't open on weekends ([d25b1ef](https://github.com/nexow-ai/quantika/commit/d25b1ef2ba21d7e695f6149f0ee869423cf5f2ce))
+
+### Documentation
+
+* a project's screens and their keys ([dbadcfd](https://github.com/nexow-ai/quantika/commit/dbadcfd596f38775c8ac517e38507c464f73f472))
+
+## [0.53.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.52.1...v0.53.0-dev.1) (2026-12-27)
+
+### Features
+
+* **app:** keep what came of the last order in the footer ([99812cd](https://github.com/nexow-ai/quantika/commit/99812cd5ac4a67929cd0a32bd32915b3f4e8470e))
+* **trading:** say when an order on a shut market should fill ([eb30638](https://github.com/nexow-ai/quantika/commit/eb30638060a903af5c77262232c3e21bb2cc5503))
+
+### Bug Fixes
+
+* **data:** futures don't trade on weekends nor in their daily break ([bd23389](https://github.com/nexow-ai/quantika/commit/bd23389c612cca10359dfae98ad65a8d82e67f34))
+* **trading:** read a pair of currencies however it's written ([f029163](https://github.com/nexow-ai/quantika/commit/f0291639ab61aa19977d70b648441bc3abe356f4))
+
+### Code Refactoring
+
+* **core:** keep the weekday and how long a time is with the other time helpers ([2b47a1d](https://github.com/nexow-ai/quantika/commit/2b47a1d302a6f997faaac233cd36cb932309b5c1))
+
 ## [0.52.1](https://github.com/nexow-ai/quantika/compare/v0.52.0...v0.52.1) (2026-12-27)
 
 ### Bug Fixes

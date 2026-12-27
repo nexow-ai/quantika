@@ -28,6 +28,14 @@ pub enum Action {
     Even,
     /// Puts the panes in three columns: lists, programs and the rest.
     Classic,
+    /// Makes the projects' bar wide, or thin again.
+    FoldProjects,
+    /// Puts the screen shown back as its desk or template is.
+    ResetScreen,
+    /// Keeps it as a template, for any project.
+    KeepScreen,
+    /// Saves it to a file.
+    ShareScreen,
 }
 
 /// The footer's popovers: a button's commands and settings, in a list above it.
@@ -52,6 +60,8 @@ pub enum Popover {
     Pane,
     /// The right-click menu inside a pane: its market, its keys, then its title's menu.
     Menu,
+    /// The right-click menu of a screen's tab, on the top row.
+    Screen,
     /// The right-click menu of a project's tab, on the Quantika window's tab row.
     ProjectTab,
     /// What the data home holds, and what the machine and Quantika use.
@@ -64,7 +74,7 @@ impl Popover {
         use Popover::*;
         matches!(
             self,
-            Project | Keys | Agent | Layout | Actions | Pane | Menu | ProjectTab
+            Project | Keys | Agent | Layout | Actions | Pane | Menu | Screen | ProjectTab
         )
     }
 }
@@ -158,7 +168,7 @@ const fn layout(name: &'static str, action: Action) -> Command {
     }
 }
 
-use KeyCode::{Char, Down, Enter, Esc, F, Left, Right, Tab, Up};
+use KeyCode::{BackTab, Char, Down, Enter, Esc, F, Left, Right, Tab, Up};
 use Place::{Here, Kind, Program};
 
 const ALT_SHIFT: KeyModifiers = ALT.union(SHIFT);
@@ -227,12 +237,6 @@ pub const COMMANDS: &[Command] = &[
         &[(Char('l'), ALT)],
     ),
     keys(
-        "Dashboards: show another, or a desk of the gallery's, Crypto, Quant Lab…",
-        "Alt+D",
-        Here,
-        &[(Char('d'), ALT)],
-    ),
-    keys(
         "Move the focused pane: arrows swap it, R turns its split",
         "Alt+M",
         Here,
@@ -259,6 +263,19 @@ pub const COMMANDS: &[Command] = &[
     keys("Resize the focused pane to the left", "Ctrl+Shift+←", Here, &[(Left, CTRL_SHIFT)]),
     keys("Resize the focused pane up", "Ctrl+Shift+↑", Here, &[(Up, CTRL_SHIFT)]),
     keys("Resize the focused pane down", "Ctrl+Shift+↓", Here, &[(Down, CTRL_SHIFT)]),
+
+    keys("Screens: go to one, or add a desk: Crypto, Quant Lab…", "Alt+D", Here, &[(Char('d'), ALT)]),
+    keys("Next screen", "Ctrl+Tab", Here, &[(Tab, CTRL)]),
+    keys("Previous screen", "Ctrl+Shift+Tab", Here, &[(BackTab, CTRL_SHIFT)]),
+    keys("Go to a screen by number, 9 the last", "Ctrl+1…9", Here, &[(Char('1'), CTRL)]),
+    keys("New screen: a desk, a template or an empty one", "Ctrl+Shift+T", Here, &[(Char('T'), CTRL_SHIFT)]),
+    keys("Rename the screen", "Alt+R", Here, &[(Char('r'), ALT)]),
+    keys("Duplicate the screen", "Ctrl+Shift+D", Here, &[(Char('D'), CTRL_SHIFT)]),
+    keys("Close the screen", "Ctrl+Shift+W", Here, &[(Char('W'), CTRL_SHIFT)]),
+    keys("Reopen the screen closed last", "Ctrl+Shift+R", Here, &[(Char('R'), CTRL_SHIFT)]),
+    layout("Put the screen back as its desk or template is", Action::ResetScreen),
+    layout("Keep the screen as a template, for any project", Action::KeepScreen),
+    layout("Save the screen to a file, to share", Action::ShareScreen),
 
     open("Open a chart", "chart"),
     open("Open the watchlist", "watchlist"),
@@ -301,15 +318,17 @@ pub const COMMANDS: &[Command] = &[
     open("Kwami: an AI that knows and works Quantika", "kwami"),
     keys("Kwami: talk, or stop listening", "Alt+K", Here, &[(Char('k'), ALT)]),
 
+    keys("Projects: go to one, or open another", "Alt+E", Here, &[(Char('e'), ALT)]),
+    layout("Projects' bar: with their names, or thin", Action::FoldProjects),
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
-    window("New project tab: the welcome", "Ctrl+Shift+T", "tab"),
+    window("New project tab: the welcome", "", "tab"),
     window("New window: the welcome", "", "window"),
-    window("Next project tab", "Ctrl+Tab", "next"),
-    window("Previous project tab", "Ctrl+Shift+Tab", "previous"),
-    window("Reopen the project tab closed last", "Ctrl+Shift+R", "reopen"),
-    window("Duplicate the project tab", "Ctrl+Shift+D", "duplicate"),
-    window("Rename the project tab", "Alt+R", "rename"),
-    window("Close the project tab", "Ctrl+Shift+W", "close"),
+    window("Next project tab", "AltGr+↓", "next"),
+    window("Previous project tab", "AltGr+↑", "previous"),
+    window("Reopen the project tab closed last", "", "reopen"),
+    window("Duplicate the project tab", "", "duplicate"),
+    window("Rename the project tab", "", "rename"),
+    window("Close the project tab", "", "close"),
     window("Full screen, and back to the small window", "Alt+Enter", "fullscreen"),
     keys("Quit", "Ctrl+Q", Here, &[(Char('q'), CTRL)]),
 

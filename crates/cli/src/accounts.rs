@@ -143,6 +143,16 @@ impl Held {
         &self.dealer.account.name
     }
 
+    /// A line on `order`, one of its own: what it waits for, or what it came to.
+    pub fn line(&self, order: &Order, world: &World) -> String {
+        let mut entries = self.entries.iter().rev().map(|(_, entry)| entry);
+        let fill = match order.status {
+            Status::Filled => entries.find(|entry| entry.order == Some(order.id)),
+            _ => None,
+        };
+        account::order_line(order, fill, world)
+    }
+
     pub fn currency(&self) -> &str {
         &self.dealer.account.currency
     }
@@ -419,9 +429,7 @@ pub fn news(had: &Seen, seen: &Seen) -> Vec<String> {
             if !new || !over {
                 continue;
             }
-            let mut fills = held.entries.iter().rev().map(|(_, entry)| entry);
-            let fill = fills.find(|entry| entry.order == Some(order.id));
-            let line = account::order_line(order, fill, &seen.world);
+            let line = held.line(order, &seen.world);
             let line = match (order.qty.is_none() && order.waits(), order.is_stop()) {
                 (false, _) => line,
                 (true, stop) => {

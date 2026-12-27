@@ -972,14 +972,8 @@ fn orders_table(held: &Held, world: &World) -> Table {
     ];
     let rows = orders(held).into_iter().filter_map(|order| {
         let product = world.products.get(&order.product)?;
-        let mark = world.marks.0.get(&product.symbol).copied();
         let state = match is_working(order) {
-            true => waits_for(
-                order,
-                &mark.unwrap_or_default(),
-                world.now(),
-                world.clock.is_some(),
-            ),
+            true => waits_for(order, product, world),
             false => {
                 let price = order.price.map(|price| price_text(price, product.decimals));
                 let said = (order.status.name().to_owned())

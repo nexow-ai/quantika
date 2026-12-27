@@ -104,6 +104,9 @@ const FRESH_VAR: &str = "QUANTIKA_FRESH";
 const TITLE_PUSH: &str = "\x1b[22;0t";
 const TITLE_POP: &str = "\x1b[23;0t";
 const FRAME: Duration = Duration::from_millis(16);
+/// The same while the Quantika window shows another project, for what it keeps of this one not to
+/// be old.
+const UNSEEN_FRAME: Duration = Duration::from_secs(1);
 /// How long one batch may drain events before a frame gets a chance to draw.
 const DRAIN_BUDGET: Duration = Duration::from_millis(8);
 /// Bounded so a flood like `yes` blocks the reader instead of growing memory.
@@ -629,10 +632,15 @@ fn event_loop(
     app.watch_accounts();
     app.restore_session();
     app.message = app.message.take().or(made);
-    let mut next_frame = Instant::now();
+    let mut drawn: Option<Instant> = None;
+    // How long until the next frame.
+    let left = |app: &App, drawn: Option<Instant>| {
+        let frame = if app.unseen() { UNSEEN_FRAME } else { FRAME };
+        drawn.map_or(Duration::ZERO, |at| frame.saturating_sub(at.elapsed()))
+    };
     loop {
         let first = match app.needs_draw {
-            true => rx.recv_timeout(next_frame.saturating_duration_since(Instant::now())),
+            true => rx.recv_timeout(left(&app, drawn)),
             false => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match first {
@@ -655,7 +663,7 @@ fn event_loop(
             execute!(stdout(), Print(std::mem::take(&mut app.to_terminal)))?;
             theme::THEMED.store(app.themed, Ordering::Relaxed);
         }
-        if app.needs_draw && Instant::now() >= next_frame {
+        if app.needs_draw && left(&app, drawn).is_zero() {
             // A frame shows whole, never half drawn: its pictures are hundreds of kilobytes, which
             // a terminal may show the cells under them emptied before.
             execute!(stdout(), BeginSynchronizedUpdate)?;
@@ -676,7 +684,7 @@ fn event_loop(
             execute!(stdout(), EndSynchronizedUpdate)?;
             // Again, all of it, when the draw asked.
             app.needs_draw = app.needs_clear;
-            next_frame = Instant::now() + FRAME;
+            drawn = Some(Instant::now());
         }
     }
     if pixels {

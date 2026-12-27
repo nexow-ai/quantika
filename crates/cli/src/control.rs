@@ -38,11 +38,12 @@ pub const USAGE: &str = "app VERB …   drives the Quantika this terminal is in 
                                 shows KIND (chart, watchlist, widget, … as Alt+T lists them),
                                 as JSON describes it: open chart '{\"symbol\":\"SPY\"}'
     dashboard [NAME] [--new] [--template] [--export FILE] [--import FILE]
-                                shows the project's dashboard NAME, a desk of the gallery's
-                                (Overview, Crypto, Quant Lab, …), one of your templates, or with
-                                --new an empty one; --template keeps the one shown for any
-                                project, --export saves it to share, --import opens one shared;
-                                state lists them
+                                shows the project's screen NAME, on its top row, or adds it: a
+                                desk of the gallery's (Overview, Crypto, Quant Lab, …), one of
+                                your templates, or with --new an empty one; --template keeps the
+                                one shown for any project, --export saves it to share, --import
+                                adds one shared; state lists them, and do \"Close the screen\"
+                                and the like do the rest
     focus N | close N | zoom N | turn N | swap N M | split N SIDE [KIND]
     tell N TEXT                 asks the coding agent in pane N TEXT, a line and Enter, once it
                                 says it waits: never a shell, nor an agent at work or at a prompt.

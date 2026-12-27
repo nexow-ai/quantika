@@ -27,6 +27,7 @@ use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::basket;
+use quantika_run::prices;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::buffer::Buffer as ScreenBuffer;
@@ -60,12 +61,16 @@ use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
 use crate::theme;
-use crate::ui::{self, Clicks, TabHits, tab_line};
+use crate::ui::{self, Clicks, TabHits, cut, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
 use crate::widget;
 
+mod screens;
+mod sidebars;
 mod trade;
+
+use screens::Parked;
 
 /// The panes Alt+Shift+T can bring back.
 const CLOSED: usize = 50;
@@ -125,6 +130,29 @@ enum Act {
     Run(Cmd),
 }
 
+/// A screen's, on the top row.
+const SCREEN_MENU: [(&str, &str); 8] = [
+    (
+        "New screen",
+        "New screen: a desk, a template or an empty one",
+    ),
+    ("Rename", "Rename the screen"),
+    ("Duplicate", "Duplicate the screen"),
+    (
+        "Put back as it was",
+        "Put the screen back as its desk or template is",
+    ),
+    (
+        "Keep as a template",
+        "Keep the screen as a template, for any project",
+    ),
+    ("Save to a file", "Save the screen to a file, to share"),
+    (
+        "Reopen the screen closed last",
+        "Reopen the screen closed last",
+    ),
+    ("Close", "Close the screen"),
+];
 /// A project tab's, on the Quantika window's tab row.
 const PROJECT_TAB_MENU: [(&str, &str); 5] = [
     ("New project tab", "New project tab: the welcome"),
@@ -220,8 +248,9 @@ pub enum Event {
     PastAccounts(Box<Seen>),
     /// A market that a ticket asked for, by the symbol it did with.
     Quoted(String, Answer),
-    /// What the user's keys had done to one came to.
-    Traded(Result<String, String>),
+    /// What the user's keys had done to one came to, and whether that stays in the footer, as an
+    /// order's does.
+    Traded(Result<String, String>, bool),
     /// What `quantika-cli app` asks, from a terminal, and where to answer.
     Control(Value, control::Answer),
     /// What a source's thread ran into, such as a country's curve that didn't come.
@@ -261,23 +290,16 @@ fn walk(exe: &str, spec: &str) -> String {
 /// The key in a session with a backtest to run the first time it opens, as an example's is: its
 /// symbols' daily bars are fetched first, and its sweep and Monte Carlo panes run after.
 pub const FIRST: &str = "first";
-/// A project's dashboard before it has others.
+/// A project's screen before it has others.
 const MAIN: &str = "Main";
 /// What a folder never opened shows: the gallery's first desk.
 const FIRST_DESK: usize = 0;
 /// What runs something of a project's own that two can't share: a second tab on the project,
-/// opened on its dashboard, leaves them to the first.
+/// opened on its screens, leaves them to the first.
 const ALONE: [&str; 5] = ["terminal", "claude", "agent", "whatsapp", "browser"];
-/// After a desk's name in Alt+D's list, and its last line.
-const DESK: &str = "  · a desk to add";
-const NEW_DASHBOARD: &str = "+ A new, empty dashboard";
-const TEMPLATE: &str = "  · your template";
-const KEEP_TEMPLATE: &str = "↥ Keep this one as a template, for any project";
-const EXPORT: &str = "↥ Save this one to a file to share";
-const IMPORT: &str = "↧ Open a dashboard file";
 
 /// `layout` with each pane that runs what's a project's own, a terminal, a coding agent,
-/// WhatsApp or the browser, as a new one: all that a dashboard kept for any project, or shared,
+/// WhatsApp or the browser, as a new one: all that a screen kept for any project, or shared,
 /// brings of them, and all one opened from a file is let bring.
 pub fn bare(layout: &Value) -> Value {
     match layout["parts"].as_array() {
@@ -302,54 +324,6 @@ fn typed_path(typed: &str) -> PathBuf {
     }
 }
 
-/// A dashboard not shown.
-enum Parked {
-    /// As it was left, its panes' programs running.
-    Left(Box<Left>),
-    /// As the session saved it, or a desk is, until it's shown: its layout and focus.
-    Saved(Value),
-}
-
-/// What [`App`] has of the dashboard it shows, kept as it was.
-struct Left {
-    layout: Tree,
-    panes: BTreeMap<PaneId, Pane>,
-    focus: PaneId,
-    recent: Vec<PaneId>,
-    zoom: bool,
-}
-
-impl Left {
-    /// As a session saves it.
-    fn saved(&self, shared: &Shared) -> Value {
-        let order = self.layout.panes();
-        json!({
-            "layout": self.layout.save(&mut |id| self.panes[&id].saved(shared)),
-            "focus": order.iter().position(|&id| id == self.focus),
-        })
-    }
-
-    /// Takes away the pane of the program `number`, which ended unseen.
-    fn forget(&mut self, number: u64) {
-        let runs = |pane: &Pane| pane.is::<Program>().is_some_and(|p| p.number == number);
-        let Some(id) = (self.panes.iter())
-            .find(|(_, pane)| runs(pane))
-            .map(|(&id, _)| id)
-        else {
-            return;
-        };
-        self.panes.remove(&id);
-        match self.layout.close(id) {
-            Some(nearest) => {
-                self.recent.retain(|&pane| pane != id);
-                if self.focus == id {
-                    self.focus = nearest;
-                }
-            }
-            None => drop(self.panes.insert(id, Pane::empty())),
-        }
-    }
-}
 /// What the footer says while that runs.
 const FIRSTS: &str = "fetching this example's bars";
 /// What it says while [`panes::SAMPLE`] runs, shown only where a pane waits for it.
@@ -483,9 +457,18 @@ fn side_named(name: &str) -> Result<Side, String> {
     }
 }
 
-/// The watchlist's symbols, and those that alerts wait for.
-fn needed(catalog: &Catalog) -> Vec<Watch> {
-    let mut all = catalog.watchlist().unwrap_or_default();
+/// The name of the project in `root`: its folder's.
+fn name_of(root: &Path) -> String {
+    let name = root.file_name().unwrap_or(root.as_os_str());
+    name.to_string_lossy().into()
+}
+
+/// The watchlist's symbols, unless the project is `resting`, and those that alerts wait for.
+fn needed(catalog: &Catalog, resting: bool) -> Vec<Watch> {
+    let mut all = match resting {
+        true => Vec::new(),
+        false => catalog.watchlist().unwrap_or_default(),
+    };
     for alert in catalog.alerts().unwrap_or_default() {
         if alert.fired.is_none() && all.iter().all(|watch| watch.symbol != alert.symbol) {
             all.push(Watch {
@@ -507,8 +490,8 @@ fn run_in(item: &str) -> Option<i64> {
         .ok()
 }
 
-/// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, and
-/// `binance:btcusdt` is binance:BTCUSDT.
+/// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, `eur/usd` is
+/// EURUSD=X and `binance:btcusdt` is binance:BTCUSDT.
 fn symbol_text(text: &str) -> String {
     // Not all capitals: hyperliquid:kPEPE.
     let known =
@@ -522,7 +505,7 @@ fn symbol_text(text: &str) -> String {
             format!("{}:{}", basket::VENUE, name.to_lowercase())
         }
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
-        None => text.trim().to_uppercase(),
+        None => prices::known_as(text),
     }
 }
 
@@ -551,7 +534,14 @@ fn market_rows(then: &Then, typed: &str) -> Vec<String> {
         Then::Watch => !market.symbol.contains(':'),
         _ => true,
     };
-    let found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let mut found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let symbol = symbol_text(typed);
+    // It has `BTC/USD` by another name.
+    if !found.iter().any(|market| market.symbol == symbol)
+        && let Some(market) = library::find(&symbol).filter(takes)
+    {
+        found.insert(0, market);
+    }
     let mut rows: Vec<String> = (found.iter().take(MARKET_ROWS))
         .map(|market| {
             let (flag, region) = library::region(market.region);
@@ -563,9 +553,9 @@ fn market_rows(then: &Then, typed: &str) -> Vec<String> {
         })
         .collect();
     let typed = typed.trim();
-    let known = (found.iter()).any(|market| market.symbol.eq_ignore_ascii_case(typed));
+    let known = found.iter().any(|market| market.symbol == symbol);
     if !typed.is_empty() && !typed.contains(char::is_whitespace) && !known {
-        let row = format!("{}  as typed: the library hasn't it", symbol_text(typed));
+        let row = format!("{symbol}  as typed: the library hasn't it");
         match typed.contains(|c: char| !c.is_alphabetic()) {
             true => rows.insert(0, row),
             false => rows.push(row),
@@ -665,9 +655,16 @@ pub struct App {
     next_pane: PaneId,
     /// What reopens the panes that closed, the last last, for Alt+Shift+T.
     closed: Vec<Value>,
-    /// The dashboard shown, by name, and the project's others, as Alt+D lists them.
-    dashboard: String,
+    /// The project's screens: the one shown, by name, its place among them all, the others in
+    /// order, and what reopens those that closed, the last last.
+    screen: String,
+    place: usize,
     parked: Vec<(String, Parked)>,
+    closed_screens: Vec<Value>,
+    /// Where their tabs were drawn, and the + after them, and the one the left button went down
+    /// on: a release on it shows it, and on another moves it there.
+    screen_hits: TabHits,
+    screen_drag: Option<usize>,
     pub zoom: bool,
     /// The border being dragged, and the grab's offset from its edge.
     resizing: Option<(Border, u16)>,
@@ -706,6 +703,10 @@ pub struct App {
     pub message: Option<String>,
     /// The message the last tick saw, and for how many ticks it had shown.
     message_seen: (Option<String>, u32),
+    /// What came of the last order sent, which the footer shows until it's clicked or another is.
+    traded: Option<Result<String, String>>,
+    /// Where it does.
+    traded_at: Rect,
     selection: Option<TextSelection>,
     ticks: u32,
     /// Escape sequences for the terminal itself, such as a theme's colors, to write before the
@@ -755,14 +756,16 @@ pub struct App {
     /// What the Quantika window was last told of the programs: how many are blocked, working,
     /// done and failed, for this project's tab.
     agents_sent: [usize; 4],
-    /// In the Quantika window: this tab's pane, and the window's tabs as its record last had
-    /// them, which this draws on its top row, so a right-click on one opens its menu.
+    /// In the Quantika window: this tab's pane, and the open projects, as its record of its tabs
+    /// last had them. Elsewhere, only this one.
     window_pane: Option<u64>,
     window_tabs: Vec<session::WindowTab>,
+    /// Whether the window shows another project: this one's panes get nothing until it's back.
+    resting: bool,
     /// When the record last changed, to read it again only then.
     window_read: Option<std::time::SystemTime>,
-    /// Where each of those tabs was drawn, and the + after them, at `window_tabs.len()`.
-    window_hits: TabHits,
+    /// The bar on the left, with the projects.
+    bar: sidebars::Bar,
     /// The pane of the project tab whose menu is open.
     menu_pane: Option<u64>,
     /// The project tab the left button went down on: a release on it goes to it, and on
@@ -792,8 +795,8 @@ pub struct App {
 
 impl App {
     pub fn new(root: PathBuf, catalog: Catalog, tx: SyncSender<Event>) -> App {
-        let watch = Arc::new(Mutex::new(needed(&catalog)));
-        let shared = Shared::new(root, catalog, tx);
+        let watch = Arc::new(Mutex::new(needed(&catalog, false)));
+        let shared = Shared::new(root.clone(), catalog, tx);
         let config_path = shared.config.clone();
         let config = session::load_config(&config_path);
         let mut app = App {
@@ -806,8 +809,12 @@ impl App {
             recent: vec![0],
             next_pane: 1,
             closed: Vec::new(),
-            dashboard: MAIN.into(),
+            screen: MAIN.into(),
+            place: 0,
             parked: Vec::new(),
+            closed_screens: Vec::new(),
+            screen_hits: TabHits::default(),
+            screen_drag: None,
             zoom: false,
             resizing: None,
             main: Rect::default(),
@@ -829,6 +836,8 @@ impl App {
             modal: None,
             message: None,
             message_seen: (None, 0),
+            traded: None,
+            traded_at: Rect::default(),
             selection: None,
             ticks: 0,
             to_terminal: String::new(),
@@ -855,9 +864,16 @@ impl App {
             window_asks: 0,
             agents_sent: [0; 4],
             window_pane: (std::env::var("QUANTIKA_PANE").ok()).and_then(|pane| pane.parse().ok()),
-            window_tabs: Vec::new(),
+            window_tabs: vec![session::WindowTab {
+                pane: 0,
+                title: name_of(&root),
+                root: Some(root),
+                front: true,
+                agents: [0; 4],
+            }],
+            resting: false,
             window_read: None,
-            window_hits: TabHits::default(),
+            bar: sidebars::Bar::default(),
             menu_pane: None,
             window_drag: None,
             fresh: false,
@@ -933,10 +949,8 @@ impl App {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
                 let at = timeframe.load(Ordering::Relaxed);
-                if tx
-                    .send(Event::Quotes(at, yahoo::quotes(&list, at)))
-                    .is_err()
-                {
+                let any = !list.is_empty();
+                if any && (tx.send(Event::Quotes(at, yahoo::quotes(&list, at)))).is_err() {
                     break; // The app quit.
                 }
                 thread::park_timeout(QUOTES_EVERY);
@@ -966,7 +980,7 @@ impl App {
 
     /// Has the next quotes be of the watchlist's symbols and of those that alerts wait for.
     fn watch_what_is_needed(&self) {
-        let needed = needed(&self.shared.catalog);
+        let needed = needed(&self.shared.catalog, self.resting);
         *(self.watch.lock()).unwrap_or_else(|poisoned| poisoned.into_inner()) = needed;
     }
 
@@ -1155,6 +1169,10 @@ impl App {
                     self.menu(kind).into_iter().map(|(row, _)| row).collect(),
                 )
             }
+            Popover::Screen => (
+                self.screen.clone(),
+                self.menu(kind).into_iter().map(|(row, _)| row).collect(),
+            ),
             Popover::Pane | Popover::Menu => (
                 self.pane().title(&self.shared),
                 self.menu(kind).into_iter().map(|(row, _)| row).collect(),
@@ -1372,11 +1390,16 @@ impl App {
         };
     }
 
-    /// Reopens Quantika in `dir`, asking first if that would close programs.
+    /// Goes to the project in `dir`, in the Quantika window beside this one. Elsewhere Quantika
+    /// reopens there, asking first if that would close programs.
     fn open_project(&mut self, dir: PathBuf) {
         self.modal = None;
         if dir == self.shared.root {
             self.message = Some("That's the project open now".into());
+        } else if !dir.is_dir() {
+            self.message = Some(format!("{} isn't there", welcome::tilde(&dir, &home())));
+        } else if let Some(pane) = self.window_pane.filter(|_| self.in_window) {
+            self.ask_window(&format!("project {pane} {}", dir.display()));
         } else {
             self.leave(Then::Switch(Some(dir)));
         }
@@ -1690,14 +1713,23 @@ impl App {
             Action::Open(kind) => self.open_kind(kind),
             Action::Even => self.layout.even(),
             Action::Classic => self.classic(),
+            Action::FoldProjects => self.fold_projects(),
+            Action::ResetScreen => self.reset_screen(),
+            Action::ShareScreen => self.ask_export(),
+            Action::KeepScreen => {
+                if let Err(err) = self.keep_template() {
+                    self.message = Some(err);
+                }
+            }
         }
     }
 
     /// Reopens the layout that was here last time, or in a folder never opened, the gallery's
-    /// first desk. A second tab on the project, `fresh`, shows its dashboard too, but for what
+    /// first desk. A second tab on the project, `fresh`, shows its screens too, but for what
     /// only one runs, and saves nothing.
     pub fn restore_session(&mut self) {
-        self.read_window(); // Before the first frame, which draws its tabs.
+        self.read_window(); // Before the first frame, which draws the projects.
+        self.read_bar();
         let path = session::file(&self.config_path, &self.shared.root);
         let saved = (fs::read(&path).ok())
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -1705,7 +1737,7 @@ impl App {
             .filter(|saved| saved["root"].as_str() == Some(&self.shared.root.to_string_lossy()));
         if saved.is_none() {
             let (desk, layout) = examples::DESKS[FIRST_DESK];
-            self.dashboard = desk.into();
+            self.screen = desk.into();
             self.restore_layout(&json!({"layout": layout()}));
         }
         if let Some(saved) = saved {
@@ -1713,13 +1745,7 @@ impl App {
             if !self.fresh {
                 self.first = saved[FIRST].as_str().map(str::to_owned);
             }
-            self.dashboard = saved["dashboard"].as_str().unwrap_or(MAIN).to_owned();
-            self.parked = (saved["dashboards"].as_array().into_iter().flatten())
-                .filter_map(|parked| {
-                    let name = parked["name"].as_str()?.to_owned();
-                    Some((name, Parked::Saved(parked.clone())))
-                })
-                .collect();
+            self.restore_screens(&saved);
             self.restore_layout(&session::upgraded(saved, &self.config));
         }
         if let Some(spec) = self.first.clone() {
@@ -1771,30 +1797,13 @@ impl App {
         if self.fresh {
             return;
         }
-        let order = self.layout.panes();
-        let layout = (self.layout).save(&mut |id| self.panes[&id].saved(&self.shared));
-        let mut now = json!({
-            "root": self.shared.root.to_string_lossy(),
-            "layout": layout,
-            "focus": order.iter().position(|&id| id == self.focus),
-            "closed": self.closed,
-        });
+        let mut now = self.screen_saved();
+        now["root"] = json!(self.shared.root.to_string_lossy());
+        now["closed"] = json!(self.closed);
         if let Some(first) = &self.first {
             now[FIRST] = json!(first); // Until it's run.
         }
-        if self.dashboard != MAIN || !self.parked.is_empty() {
-            now["dashboard"] = json!(self.dashboard);
-            now["dashboards"] = (self.parked.iter())
-                .map(|(name, parked)| {
-                    let mut saved = match parked {
-                        Parked::Saved(saved) => saved.clone(),
-                        Parked::Left(left) => left.saved(&self.shared),
-                    };
-                    saved["name"] = json!(name);
-                    saved
-                })
-                .collect();
-        }
+        self.save_screens(&mut now);
         if now == self.session {
             return;
         }
@@ -1815,6 +1824,7 @@ impl App {
                 self.on_mouse(mouse);
             }
             Event::Input(TermEvent::Paste(text)) => self.on_paste(&text),
+            Event::Input(TermEvent::FocusGained) => self.come_back(),
             Event::Input(TermEvent::Resize(..)) => {
                 (self.needs_draw, self.needs_clear) = (true, true);
             }
@@ -1911,7 +1921,7 @@ impl App {
             }
             Event::Accounts(seen) => self.on_accounts(*seen, false),
             Event::PastAccounts(seen) => self.on_accounts(*seen, true),
-            Event::Traded(done) => self.on_traded(done),
+            Event::Traded(said, stays) => self.on_traded(said, stays),
             Event::Quoted(symbol, answer) => {
                 self.shared.accounts.on_quoted(symbol, answer);
                 self.needs_draw = true;
@@ -2000,7 +2010,7 @@ impl App {
         if self.modal.is_none() {
             self.anchor = None;
         }
-        let agents = self.shared.terms.statuses();
+        let agents = self.shared.terms.statuses(|_| true);
         if self.in_window && self.agents_sent != agents {
             self.agents_sent = agents;
             let [blocked, working, done, failed] = agents;
@@ -2012,15 +2022,33 @@ impl App {
     /// Has the panes on screen get what they show, if it's due.
     fn tend(&mut self) {
         for id in self.on_screen() {
-            if let Some(pane) = self.panes.get_mut(&id) {
+            if let Some(pane) = self.panes.get_mut(&id)
+                && (!self.resting || pane.view.restless())
+            {
                 self.needs_draw |= pane.view.tend(&mut self.shared);
             }
         }
     }
 
+    /// The Quantika window shows this project again: its panes go on, and its bar is as the
+    /// others left it.
+    fn come_back(&mut self) {
+        self.resting = false;
+        self.read_bar();
+        self.watchlist_changed();
+        self.tend();
+        self.needs_draw = true;
+    }
+
+    /// Whether nobody sees what this draws, nor waits on it.
+    pub fn unseen(&self) -> bool {
+        self.resting && self.answers.is_empty()
+    }
+
     /// Whether a pane on screen shows what the system uses.
     fn shows_system(&self) -> bool {
-        (self.on_screen().iter()).any(|id| self.panes[id].view.key() == "system")
+        let system = |id: &PaneId| self.panes[id].view.key() == "system";
+        !self.resting && self.on_screen().iter().any(system)
     }
 
     /// Handles a key. A popup it opens goes by the button that runs the same key.
@@ -2086,8 +2114,11 @@ impl App {
         }
     }
 
-    /// Goes to the pane that runs program `number`.
+    /// Goes to the pane that runs program `number`, on another screen too.
     fn focus_program(&mut self, number: u64) {
+        if let Some(at) = self.screen_of(number) {
+            self.go_to_screen(at);
+        }
         if let Some(id) = self.pane_of(number) {
             self.set_focus(id);
         }
@@ -2273,206 +2304,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// Shows the dashboard `name`: another of the project's, or else a desk of the gallery's
-    /// added to it, or with `new`, an empty one. The one shown goes on unseen, its programs
-    /// running, until it's shown again.
-    fn show_dashboard(&mut self, name: &str, new: bool) -> Result<(), String> {
-        let name = name.trim();
-        if name.is_empty() || name.eq_ignore_ascii_case(&self.dashboard) {
-            return Ok(());
-        }
-        let same = |had: &str| had.eq_ignore_ascii_case(name);
-        if let Some(at) = self.parked.iter().position(|(had, _)| same(had)) {
-            let (name, next) = self.parked.remove(at);
-            self.switch_to(name, next);
-            return Ok(());
-        }
-        let desk = (examples::DESKS.iter())
-            .find(|(desk, _)| same(desk))
-            .map(|(desk, layout)| ((*desk).to_owned(), json!({"layout": layout()})));
-        let found = desk.or_else(|| self.templates().into_iter().find(|(had, _)| same(had)));
-        let (name, saved) = match found {
-            Some(found) => found,
-            None if new => (name.to_owned(), json!({})),
-            None => {
-                let desks: Vec<&str> = examples::DESKS.iter().map(|(desk, _)| *desk).collect();
-                return Err(format!(
-                    "no dashboard {name:?}: one of the project's, {}, or a desk: {}",
-                    self.dashboards().join(", "),
-                    desks.join(", ")
-                ));
-            }
-        };
-        self.switch_to(name, Parked::Saved(saved));
-        Ok(())
-    }
-
-    /// Shows `next` as the dashboard `name`, the one shown going on unseen.
-    fn switch_to(&mut self, name: String, next: Parked) {
-        let blank = self.next_pane;
-        self.next_pane += 1;
-        let left = Left {
-            layout: std::mem::replace(&mut self.layout, Tree::Pane(blank)),
-            panes: std::mem::replace(&mut self.panes, BTreeMap::from([(blank, Pane::empty())])),
-            focus: std::mem::replace(&mut self.focus, blank),
-            recent: std::mem::replace(&mut self.recent, vec![blank]),
-            zoom: self.zoom,
-        };
-        let was = std::mem::replace(&mut self.dashboard, name);
-        self.parked.push((was, Parked::Left(Box::new(left))));
-        (self.selection, self.zoom, self.moving) = (None, false, false);
-        match next {
-            Parked::Left(left) => {
-                let Left {
-                    layout,
-                    panes,
-                    focus,
-                    recent,
-                    zoom,
-                } = *left;
-                (self.layout, self.panes, self.recent, self.zoom) = (layout, panes, recent, zoom);
-                self.set_focus(focus);
-            }
-            Parked::Saved(saved) => self.restore_layout(&saved),
-        }
-        if self.pane().view.key().is_empty() && self.panes.len() == 1 {
-            self.ask_kind(true);
-        }
-        self.message = Some(format!("Dashboard {}: Alt+D shows another", self.dashboard));
-        (self.needs_draw, self.needs_clear) = (true, true);
-    }
-
-    /// The dashboard shown, as a session saves one.
-    fn dashboard_saved(&self) -> Value {
-        let order = self.layout.panes();
-        json!({
-            "layout": self.layout.save(&mut |id| self.panes[&id].saved(&self.shared)),
-            "focus": order.iter().position(|&id| id == self.focus),
-        })
-    }
-
-    /// The dashboard shown, as it's kept for any project or shared.
-    fn shared_dashboard(&self) -> Value {
-        let saved = self.dashboard_saved();
-        json!({"quantika": "dashboard", "name": self.dashboard, "layout": bare(&saved["layout"]),
-            "focus": saved["focus"]})
-    }
-
-    /// Where the user's templates are kept: beside the settings, for every project.
-    fn templates_folder(&self) -> PathBuf {
-        self.config_path.with_file_name("dashboards")
-    }
-
-    /// The user's templates, by name.
-    fn templates(&self) -> Vec<(String, Value)> {
-        let files = fs::read_dir(self.templates_folder())
-            .into_iter()
-            .flatten()
-            .flatten();
-        let mut found: Vec<(String, Value)> = files
-            .filter_map(|file| {
-                let saved: Value = serde_json::from_slice(&fs::read(file.path()).ok()?).ok()?;
-                Some((saved["name"].as_str()?.to_owned(), saved))
-            })
-            .collect();
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        found
-    }
-
-    /// Keeps the dashboard shown as a template, by its name, in place of one of the same.
-    fn keep_template(&mut self) -> Result<(), String> {
-        let file = format!("{}.json", crate::tools::escape(&self.dashboard));
-        let path = self.templates_folder().join(file);
-        fs::create_dir_all(self.templates_folder()).map_err(|err| err.to_string())?;
-        self.write_dashboard(&path)?;
-        self.message = Some(format!(
-            "{} is a template: Alt+D shows it in any project",
-            self.dashboard
-        ));
-        Ok(())
-    }
-
-    /// Saves the dashboard shown to `path`, to share.
-    fn export_dashboard(&mut self, path: &Path) -> Result<(), String> {
-        self.write_dashboard(path)?;
-        self.message = Some(format!("Saved {} to {}", self.dashboard, path.display()));
-        Ok(())
-    }
-
-    fn write_dashboard(&self, path: &Path) -> Result<(), String> {
-        let shared = self.shared_dashboard();
-        let text = serde_json::to_string_pretty(&shared).map_err(|err| err.to_string())?;
-        session::write_atomic(path, text.as_bytes())
-            .map_err(|err| format!("{}: {err}", path.display()))
-    }
-
-    /// Shows the dashboard shared in the file at `path`, added to the project: by its name, or
-    /// the file's if it has none, made unlike the project's own. Its panes that run a program
-    /// of the project's start as new ones, whatever the file says of them.
-    fn import_dashboard(&mut self, path: &Path) -> Result<(), String> {
-        let read = |err: &dyn std::fmt::Display| format!("{}: {err}", path.display());
-        let text = fs::read(path).map_err(|err| read(&err))?;
-        let shared: Value = serde_json::from_slice(&text).map_err(|err| read(&err))?;
-        if shared["quantika"] != "dashboard" || !shared["layout"].is_object() {
-            return Err(read(&"not a dashboard Quantika saved"));
-        }
-        let stem = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned());
-        let named = (shared["name"].as_str().map(str::to_owned))
-            .or(stem)
-            .unwrap_or_default();
-        let named = named.split_whitespace().collect::<Vec<_>>().join(" ");
-        let named = if named.is_empty() {
-            "Shared".to_owned()
-        } else {
-            named
-        };
-        let taken = |name: &str| {
-            self.dashboards()
-                .iter()
-                .any(|had| had.eq_ignore_ascii_case(name))
-        };
-        let name = (1..)
-            .map(|n| {
-                if n == 1 {
-                    named.clone()
-                } else {
-                    format!("{named} {n}")
-                }
-            })
-            .find(|name| !taken(name))
-            .unwrap_or(named);
-        let saved = json!({"layout": bare(&shared["layout"]), "focus": shared["focus"]});
-        self.switch_to(name, Parked::Saved(saved));
-        Ok(())
-    }
-
-    /// The project's dashboards, by name: the one shown first.
-    fn dashboards(&self) -> Vec<String> {
-        let others = self.parked.iter().map(|(name, _)| name.clone());
-        std::iter::once(self.dashboard.clone())
-            .chain(others)
-            .collect()
-    }
-
-    /// Alt+D: the project's dashboards, then the gallery's desks it hasn't, to show one.
-    fn ask_dashboard(&mut self) {
-        let mine = self.dashboards();
-        let desks: Vec<String> = (examples::DESKS.iter())
-            .filter(|(desk, _)| !mine.iter().any(|name| name.eq_ignore_ascii_case(desk)))
-            .map(|(desk, _)| format!("{desk}{DESK}"))
-            .collect();
-        let templates: Vec<String> = (self.templates().into_iter())
-            .filter(|(template, _)| !mine.iter().any(|name| name.eq_ignore_ascii_case(template)))
-            .map(|(template, _)| format!("{template}{TEMPLATE}"))
-            .collect();
-        let mut items: Vec<String> = mine.into_iter().chain(desks).chain(templates).collect();
-        items.extend([NEW_DASHBOARD, KEEP_TEMPLATE, EXPORT, IMPORT].map(str::to_owned));
-        let title = format!("Dashboards: {} is shown", self.dashboard);
-        self.modal = Some(Modal::pick(title, items, Then::Dashboard));
     }
 
     /// Shows `saved`, a pane as a session saves it, in the pane that shows it already, or else
@@ -2725,6 +2556,10 @@ impl App {
         if self.kwami_asks.is_some() && self.program().is_some() {
             self.kwami_asks = Some(true);
             return;
+        }
+        // For those who don't use the mouse. A program's Esc is its own.
+        if key.code == KeyCode::Esc && self.program().is_none() {
+            self.traded = None;
         }
         if let Some(pane) = self.panes.get_mut(&self.focus) {
             let cmd = pane.view.on_key(key, &mut self.shared);
@@ -3109,11 +2944,8 @@ impl App {
             self.quit();
             return true;
         }
-        // The Quantika window's Ctrl+Shift+W closes this project's tab, by quitting.
-        if self.in_window
-            && key.modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT
-            && matches!(key.code, KeyCode::Char('w' | 'W'))
-        {
+        // The Quantika window closes this project's tab, by quitting: see its `keys::CLOSE`.
+        if self.in_window && key.code == KeyCode::F(35) {
             self.leave(Then::Quit);
             return true;
         }
@@ -3139,6 +2971,24 @@ impl App {
                 };
                 self.layout.resize(self.main, self.focus, side, step);
             }
+            (KeyModifiers::CONTROL, None) => match key.code {
+                KeyCode::Tab | KeyCode::PageDown => self.cycle_screen(1),
+                KeyCode::PageUp => self.cycle_screen(-1),
+                // The last one, as in a browser.
+                KeyCode::Char('9') => self.go_to_screen(self.parked.len()),
+                KeyCode::Char(digit @ '1'..='8') => {
+                    self.go_to_screen(digit as usize - '1' as usize);
+                }
+                _ => return false,
+            },
+            (CTRL_SHIFT, None) => match key.code {
+                KeyCode::Tab | KeyCode::BackTab => self.cycle_screen(-1),
+                KeyCode::Char('t' | 'T') => self.ask_screen(true),
+                KeyCode::Char('w' | 'W') => self.close_screen(self.place),
+                KeyCode::Char('d' | 'D') => self.duplicate_screen(),
+                KeyCode::Char('r' | 'R') => self.reopen_screen(),
+                _ => return false,
+            },
             (ALT_SHIFT, None) => match key.code {
                 KeyCode::Char('t' | 'T') => self.reopen(),
                 KeyCode::Char('d' | 'D') => self.duplicate(),
@@ -3149,7 +2999,8 @@ impl App {
                 KeyCode::Char(digit @ '1'..='9') => self.go_to(digit as usize - '1' as usize),
                 KeyCode::Char('z') => self.zoom = !self.zoom,
                 KeyCode::Char('l') => self.next_link(),
-                KeyCode::Char('d') => self.ask_dashboard(),
+                KeyCode::Char('d') => self.ask_screen(false),
+                KeyCode::Char('e') => self.ask_project(),
                 KeyCode::Char('k') => self.talk_to_kwami(),
                 KeyCode::Char('m') => (self.moving, self.zoom) = (true, false),
                 KeyCode::Char('t') => self.ask_kind(false),
@@ -3157,9 +3008,7 @@ impl App {
                 KeyCode::Char('w') => self.remove(self.focus),
                 KeyCode::Char('u') => self.reopen(),
                 KeyCode::Char('o') => self.leave(Then::Switch(None)),
-                KeyCode::Char('r') if self.in_window => {
-                    self.window_command("rename", self.window_pane);
-                }
+                KeyCode::Char('r') => self.ask_screen_name(),
                 KeyCode::Home => self.go_to(0),
                 KeyCode::End => self.go_to(self.panes.len() - 1),
                 KeyCode::PageUp => self.cycle(-1),
@@ -3325,16 +3174,16 @@ impl App {
             "dashboard" => {
                 let new = request["new"].as_bool() == Some(true);
                 if let Some(path) = request["import"].as_str() {
-                    self.import_dashboard(&typed_path(path))?;
+                    self.import_screen(&typed_path(path))?;
                 }
                 if let Some(name) = request["name"].as_str() {
-                    self.show_dashboard(name, new)?;
+                    self.show_screen(name, new)?;
                 }
                 if request["template"].as_bool() == Some(true) {
                     self.keep_template()?;
                 }
                 if let Some(path) = request["export"].as_str() {
-                    self.export_dashboard(&typed_path(path))?;
+                    self.export_screen(&typed_path(path))?;
                 }
             }
             "focus" => {
@@ -3634,8 +3483,8 @@ impl App {
                 .collect();
             let _ = answer.send(json!({
                 "ok": true, "text": text, "panes": panes, "prompt": self.prompt(),
-                "message": self.message, "zoomed": self.zoom,
-                "dashboard": self.dashboard, "dashboards": self.dashboards(),
+                "message": self.says(), "zoomed": self.zoom,
+                "dashboard": self.screen, "dashboards": self.screens(),
                 "root": self.shared.root.to_string_lossy(),
             }));
         }
@@ -3661,13 +3510,8 @@ impl App {
             })
             .collect();
         if !self.parked.is_empty() {
-            let others: Vec<&str> = self.parked.iter().map(|(name, _)| name.as_str()).collect();
-            let shown = format!(
-                "Dashboard {}; the others: {}",
-                self.dashboard,
-                others.join(", ")
-            );
-            lines.insert(0, shown);
+            let (shown, all) = (&self.screen, self.screens().join(", "));
+            lines.insert(0, format!("Dashboard {shown}, of {all}"));
         }
         if let Some((held, _)) = self.shared.accounts.current() {
             let clock = held.dealer.account.clock;
@@ -3691,10 +3535,16 @@ impl App {
         if let Some(prompt) = self.prompt() {
             lines.push(format!("Prompt: {prompt}"));
         }
-        if let Some(message) = &self.message {
+        if let Some(message) = self.says() {
             lines.push(format!("Footer: {message}"));
         }
         lines.join("\n")
+    }
+
+    /// What the footer says: a message, or else what came of the last order.
+    fn says(&self) -> Option<String> {
+        let message = self.message.clone();
+        message.or_else(|| self.outcome().map(|(_, said)| said))
     }
 
     /// Quits, for good or to the welcome, asking first when that would close programs.
@@ -3729,43 +3579,6 @@ impl App {
         self.modal = Some(Modal::pick("Quit", items, Then::QuitTabs));
     }
 
-    /// A click on the Quantika window's tab `index`, drawn at `at`, or on the + after them: the
-    /// left button goes to it, or drags it to another place, the middle one closes it and the
-    /// right one opens its menu.
-    fn on_window_tab(&mut self, index: usize, button: MouseButton, at: Rect) {
-        let Some(pane) = self.window_tabs.get(index).map(|tab| tab.pane) else {
-            return self.ask_window("tab"); // The +.
-        };
-        match button {
-            // It goes there when the button comes up, unless that's on another tab.
-            MouseButton::Left => self.window_drag = Some(index),
-            MouseButton::Middle => self.ask_window(&format!("close {pane}")),
-            MouseButton::Right => {
-                self.menu_pane = Some(pane);
-                self.anchor = Some(at);
-                self.open_popover(Popover::ProjectTab);
-            }
-        }
-    }
-
-    /// The left button, down on project tab `from`, came up on tab `to`, if on one: the same tab
-    /// is a click, which goes to it, and another moves the tab there.
-    fn drop_window_tab(&mut self, from: usize, to: Option<usize>) {
-        let count = self.window_tabs.len();
-        let Some(to) = to.filter(|&to| to < count && from < count) else {
-            return;
-        };
-        let pane = self.window_tabs[from].pane;
-        if to != from {
-            // Moved here at once, for the row not to wait on the window's record.
-            let tab = self.window_tabs.remove(from);
-            self.window_tabs.insert(to, tab);
-            self.ask_window(&format!("move {pane} {to}"));
-        } else if Some(pane) != self.window_pane {
-            self.ask_window(&format!("activate {pane}"));
-        }
-    }
-
     /// Reads the Quantika window's record of its tabs again, if it changed.
     fn read_window(&mut self) {
         let Some(pane) = self.window_pane.filter(|_| self.in_window) else {
@@ -3775,45 +3588,26 @@ impl App {
         let changed = fs::metadata(&file).and_then(|meta| meta.modified()).ok();
         if changed.is_none() || changed != self.window_read {
             self.window_read = changed;
-            let tabs = session::window_tabs(&self.config_path, pane);
-            self.needs_draw |= tabs != self.window_tabs;
+            let mut tabs = session::window_tabs(&self.config_path, pane);
+            // The window hears late which project a new tab is on.
+            if let Some(this) = (tabs.iter_mut()).find(|tab| tab.pane == pane && tab.root.is_none())
+            {
+                (this.title, this.root) = (self.project_name(), Some(self.shared.root.clone()));
+            }
+            if tabs.is_empty() || tabs == self.window_tabs {
+                return;
+            }
+            let front = tabs.iter().any(|tab| tab.pane == pane && tab.front);
             self.window_tabs = tabs;
+            self.find_others();
+            self.needs_draw = true;
+            if front && self.resting {
+                self.come_back();
+            } else if !front {
+                self.resting = true;
+                self.watch_what_is_needed();
+            }
         }
-    }
-
-    /// Whether this draws the Quantika window's tabs: when it has more than this one.
-    fn draws_window_tabs(&self) -> bool {
-        self.in_window && self.window_tabs.len() > 1
-    }
-
-    /// The Quantika window's tabs on the top row, then a +: each
-    /// with its number, its title and what its agents are doing, this one's as they are now.
-    fn draw_window_tabs(&mut self, frame: &mut Frame, area: Rect) {
-        const PLUS: &str = " + ";
-        let tabs = &self.window_tabs;
-        let titles: Vec<String> = (tabs.iter().enumerate())
-            .map(|(index, tab)| format!("{}: {}", index + 1, tab.title))
-            .collect();
-        let marks: Vec<Span<'static>> = (tabs.iter())
-            .map(|tab| match Some(tab.pane) == self.window_pane {
-                true => agents_mark(self.shared.terms.statuses()),
-                false => agents_mark(tab.agents),
-            })
-            .collect();
-        let active = (tabs.iter())
-            .position(|tab| Some(tab.pane) == self.window_pane)
-            .unwrap_or(0);
-        let room = Rect {
-            width: area.width.saturating_sub(PLUS.width() as u16),
-            ..area
-        };
-        let (mut line, mut hits) = tab_line(&titles, &marks, active, room);
-        let plus = Rect::new(area.x + line.width() as u16, area.y, PLUS.width() as u16, 1);
-        line.spans
-            .push(Span::styled(PLUS, Style::new().fg(Color::Gray)));
-        hits.0.push((titles.len(), plus.intersection(area)));
-        frame.render_widget(Paragraph::new(line), area);
-        self.window_hits = hits;
     }
 
     /// Has the Quantika window do `what` to the project tab with this `pane`. Its new name is
@@ -3843,9 +3637,14 @@ impl App {
         self.to_terminal += &theme::user_var("QUANTIKA_DO", &value);
     }
 
-    /// Whether to offer `command`: those the Quantika window runs only in it.
+    /// Whether to offer `command`: those the Quantika window runs only in it, and putting a screen
+    /// back only when it came from a desk or a template.
     fn offers(&self, command: &Command) -> bool {
-        self.in_window || !matches!(command.action, Action::Window(_))
+        match command.action {
+            Action::Window(_) => self.in_window,
+            Action::ResetScreen => self.can_reset(),
+            _ => true,
+        }
     }
 
     /// Copies through the terminal to the system clipboard.
@@ -4196,32 +3995,13 @@ impl App {
                 self.save_setting("background", json!(path));
                 self.to_terminal += &theme::wallpaper(&path);
             }
-            Then::Dashboard if value == NEW_DASHBOARD => {
-                let ask = "A name for the new dashboard";
-                self.modal = Some(Modal::input(ask, "", Then::NewDashboard));
-            }
-            Then::Dashboard if value == KEEP_TEMPLATE => self.keep_template()?,
-            Then::Dashboard if value == EXPORT => {
-                let file = format!(
-                    "~/{}.dashboard.json",
-                    self.dashboard.replace(['/', ' '], "-")
-                );
-                self.modal = Some(Modal::input("Save it to", &file, Then::ExportDashboard));
-            }
-            Then::Dashboard if value == IMPORT => {
-                self.modal = Some(Modal::input(
-                    "The dashboard file",
-                    "~/",
-                    Then::ImportDashboard,
-                ));
-            }
-            Then::Dashboard => {
-                let name = value.trim_end_matches(DESK).trim_end_matches(TEMPLATE);
-                self.show_dashboard(name, false)?
-            }
-            Then::NewDashboard => self.show_dashboard(value, true)?,
-            Then::ExportDashboard => self.export_dashboard(&typed_path(value))?,
-            Then::ImportDashboard => self.import_dashboard(&typed_path(value))?,
+            Then::Project => self.picked_project(value),
+            Then::Screen => self.picked_screen(value)?,
+            Then::RenameScreen => self.rename_screen(value)?,
+            Then::CloseScreen(at) => self.end_screen(at),
+            Then::ResetScreen => self.put_back(),
+            Then::ExportScreen => self.export_screen(&typed_path(value))?,
+            Then::ImportScreen => self.import_screen(&typed_path(value))?,
             Then::Watch => {
                 let symbol = symbol_text(value);
                 if symbol.is_empty() {
@@ -4649,6 +4429,7 @@ impl App {
     fn on_mouse(&mut self, mouse: MouseEvent) {
         if mouse.kind == MouseEventKind::Moved {
             self.hover_footer(mouse.column, mouse.row);
+            self.hover_bar(mouse.column, mouse.row);
             // A chart's crosshair follows the pointer in the Quantika window, and goes once it's
             // off.
             let at = Position::new(mouse.column, mouse.row);
@@ -4670,27 +4451,47 @@ impl App {
             return;
         }
         self.needs_draw = true;
+        if self.on_bar(mouse) {
+            return;
+        }
         if let MouseEventKind::Down(button) = mouse.kind
-            && let Some(index) = self.window_hits.at(mouse.column, mouse.row)
+            && let Some(at) = self.screen_hits.at(mouse.column, mouse.row)
         {
-            return self.on_window_tab(index, button, Rect::new(mouse.column, mouse.row, 1, 1));
+            return self.on_screen_tab(at, button, Rect::new(mouse.column, mouse.row, 1, 1));
+        }
+        if let Some(from) = self.screen_drag {
+            match mouse.kind {
+                MouseEventKind::Drag(_) => return,
+                MouseEventKind::Up(_) => {
+                    self.screen_drag = None;
+                    let to = self.screen_hits.at(mouse.column, mouse.row);
+                    return self.drop_screen_tab(from, to);
+                }
+                _ => self.screen_drag = None,
+            }
         }
         if let Some(from) = self.window_drag {
             match mouse.kind {
                 MouseEventKind::Drag(_) => return,
                 MouseEventKind::Up(_) => {
                     self.window_drag = None;
-                    let to = self.window_hits.at(mouse.column, mouse.row);
-                    return self.drop_window_tab(from, to);
+                    let to = self.bar.at(mouse.column, mouse.row);
+                    return self.drop_project(from, to);
                 }
                 _ => self.window_drag = None,
             }
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some((command, rect)) = self.footer_at(mouse.column, mouse.row)
-        {
-            self.anchor = Some(rect);
-            return self.run_command(command);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if self
+                .traded_at
+                .contains(Position::new(mouse.column, mouse.row))
+            {
+                return self.traded = None;
+            }
+            if let Some((command, rect)) = self.footer_at(mouse.column, mouse.row) {
+                self.anchor = Some(rect);
+                return self.run_command(command);
+            }
         }
         if self.drag_border(mouse) {
             return;
@@ -4894,15 +4695,17 @@ impl App {
             Some(Popover::Stats) => self.stats_tab,
             _ => usage::CLOSED,
         });
-        let mut area = frame.area();
-        self.window_hits = TabHits::default();
-        if self.draws_window_tabs() && area.height > 2 {
-            self.draw_window_tabs(frame, Rect { height: 1, ..area });
-            area.y += 1;
-            area.height -= 1;
+        let [above, status] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+        let bar = Constraint::Length(self.bar.width(above.width));
+        let [bar, mut main] = Layout::horizontal([bar, Constraint::Min(0)]).areas(above);
+        self.draw_projects(frame, bar);
+        self.screen_hits = TabHits::default();
+        if main.height > 1 {
+            self.draw_screens(frame, Rect { height: 1, ..main });
+            main.y += 1;
+            main.height -= 1;
         }
-        let [main, status] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
         self.main = main;
         self.areas = match self.zoom {
             true => vec![(self.focus, main)],
@@ -5067,10 +4870,15 @@ impl App {
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), left);
         let middle = Rect::new(x, area.y, left.right().saturating_sub(x), 1);
+        self.traded_at = (self.traded.as_ref()).map_or_else(Rect::default, |_| middle);
         let line = match notice {
             Some(mut notice) => {
                 notice.spans.insert(0, Span::raw(" ")); // Keeps the line's color.
                 notice
+            }
+            None if self.bar.hovered() => {
+                let says = self.bar_says().unwrap_or_default();
+                Line::raw(format!(" {}", cut(&says, usize::from(middle.width) - 1)))
             }
             None => {
                 let line = self.quotes_line(middle.width as usize);
@@ -5111,12 +4919,14 @@ impl App {
     fn menu(&self, kind: Popover) -> Vec<(String, Act)> {
         let rows = match kind {
             Popover::Pane => &PANE_MENU[..],
+            Popover::Screen => &SCREEN_MENU[..],
             Popover::ProjectTab => &PROJECT_TAB_MENU[..],
             Popover::Menu => return self.inside_menu(),
             _ => return Vec::new(),
         };
         (rows.iter())
             .filter_map(|&(label, name)| Some((label, keymap::named(name)?)))
+            .filter(|(_, command)| self.offers(command))
             .map(|(label, command)| (keymap::row(label, command.keys), Act::Command(command)))
             .collect()
     }
@@ -5284,10 +5094,7 @@ impl App {
     }
 
     fn project_name(&self) -> String {
-        (self.shared.root.file_name()).map_or_else(
-            || self.shared.root.display().to_string(),
-            |name| name.to_string_lossy().into(),
-        )
+        name_of(&self.shared.root)
     }
 
     /// The job running and the live run, which open the Runs popover, then the version, which
@@ -5368,10 +5175,16 @@ impl App {
             let loud = Style::new().fg(Color::Black).bg(theme::NOTE);
             says.push(Span::styled(format!(" ! {} ", texts.join(" · ")), loud));
         }
+        let gap = |says: &[Span]| if says.is_empty() { "" } else { "  " };
         if let Some(message) = &self.message {
-            let gap = if says.is_empty() { "" } else { "  " };
-            let text = format!("{gap}{message}");
+            let text = format!("{}{message}", gap(&says));
             says.push(Span::styled(text, Style::new().fg(theme::NOTE)));
+        }
+        // Unless the alarm is that it filled.
+        let told = |said: &str| self.alarms.iter().any(|(_, text)| text.contains(said));
+        if let Some((color, said)) = self.outcome().filter(|(_, said)| !told(said)) {
+            let text = format!("{}● {said}  ✕", gap(&says));
+            says.push(Span::styled(text, Style::new().fg(color)));
         }
         if !says.is_empty() {
             return Some(Line::from(says));
@@ -5509,6 +5322,26 @@ fn agents_mark([blocked, working, done, failed]: [usize; 4]) -> Span<'static> {
     term::mark(status)
 }
 
+/// A row of tabs, as [`tab_line`] draws one, then a +, whose hit comes after theirs.
+fn tabs_and_plus(
+    titles: &[String],
+    marks: &[Span<'static>],
+    active: usize,
+    area: Rect,
+) -> (Line<'static>, TabHits) {
+    const PLUS: &str = " + ";
+    let room = Rect {
+        width: area.width.saturating_sub(PLUS.width() as u16),
+        ..area
+    };
+    let (mut line, mut hits) = tab_line(titles, marks, active, room);
+    let plus = Rect::new(area.x + line.width() as u16, area.y, PLUS.width() as u16, 1);
+    let style = Style::new().fg(Color::Gray);
+    line.spans.push(Span::styled(PLUS, style));
+    hits.0.push((titles.len(), plus.intersection(area)));
+    (line, hits)
+}
+
 #[cfg(test)]
 mod tests {
     use quantika_broker::Broker;
@@ -5517,7 +5350,7 @@ mod tests {
 
     use super::*;
 
-    /// An app in a home of its own, removed with it, on a screen of 160 by 40.
+    /// An app in a home of its own, removed with it, its panes 160 columns wide beside the bar.
     struct Rig {
         app: App,
         home: PathBuf,
@@ -5577,7 +5410,7 @@ mod tests {
             let home = std::env::temp_dir().join(dir);
             let catalog = Catalog::open(&home).unwrap();
             let (tx, rx) = std::sync::mpsc::sync_channel(64);
-            let screen = ratatui::backend::TestBackend::new(160, 40);
+            let screen = ratatui::backend::TestBackend::new(164, 40);
             let mut rig = Rig {
                 app: App::new(home.clone(), catalog, tx),
                 home,
@@ -5586,6 +5419,16 @@ mod tests {
             };
             rig.draw();
             rig
+        }
+
+        /// Another on the project of `rig`, as the next start would have it.
+        fn reopened(rig: &Rig, name: &str) -> Rig {
+            let mut again = Rig::new(name);
+            again.app.config_path = rig.app.config_path.clone();
+            again.app.shared.root = rig.app.shared.root.clone();
+            again.app.restore_session();
+            again.draw();
+            again
         }
 
         fn draw(&mut self) -> String {
@@ -5791,11 +5634,7 @@ mod tests {
         let (titles, layout) = (rig.titles(), rig.app.layout.clone());
         rig.app.save_session();
 
-        let mut again = Rig::new("layout-again");
-        again.app.config_path = rig.app.config_path.clone();
-        again.app.shared.root = rig.app.shared.root.clone();
-        again.app.restore_session();
-        again.draw();
+        let mut again = Rig::reopened(&rig, "layout-again");
         assert_eq!(again.titles(), titles);
         assert_eq!(again.app.layout.areas(again.app.main).len(), 3);
         let areas = |rig: &Rig, layout: &Tree| -> Vec<Rect> {
@@ -5825,8 +5664,8 @@ mod tests {
     }
 
     #[test]
-    fn dashboards_go_on_unseen_with_their_programs_and_are_saved_by_name() {
-        let mut rig = Rig::new("dashboards");
+    fn screens_go_on_unseen_with_their_programs_and_keep_their_places() {
+        let mut rig = Rig::new("screens");
         rig.show(json!({"pane": "terminal"}));
         let number = rig.app.pane().is::<Program>().unwrap().number;
         rig.key(KeyCode::Char('d'), KeyModifiers::ALT);
@@ -5834,16 +5673,15 @@ mod tests {
             panic!("no list");
         };
         assert_eq!(items[0], "Main", "the project's first");
-        assert!(items.contains(&format!("Quant Lab{DESK}")), "{items:?}");
-        assert_eq!(
-            items[items.len() - 4..],
-            [NEW_DASHBOARD, KEEP_TEMPLATE, EXPORT, IMPORT]
+        assert!(
+            items.contains(&"Quant Lab  · a desk to add".to_owned()),
+            "{items:?}"
         );
         rig.app.modal = None;
 
-        rig.app.show_dashboard("quant lab", false).unwrap();
+        rig.app.show_screen("quant lab", false).unwrap();
         rig.draw();
-        assert_eq!(rig.app.dashboard, "Quant Lab");
+        assert_eq!(rig.app.screen, "Quant Lab");
         let kinds = ["strategies", "runs", "backtest", "sweep", "monte-carlo"];
         assert_eq!(rig.kinds(), kinds);
         assert!(
@@ -5853,33 +5691,216 @@ mod tests {
         rig.app.save_session();
         let saved = &rig.app.session;
         assert_eq!(saved["dashboard"], "Quant Lab");
+        assert_eq!(saved["place"], 1);
         assert_eq!(saved["dashboards"][0]["name"], "Main");
         assert_eq!(saved["dashboards"][0]["layout"]["pane"], "terminal");
 
         // Back, to the program as it was.
-        rig.app.show_dashboard("Main", false).unwrap();
+        rig.app.show_screen("Main", false).unwrap();
         assert_eq!(
             rig.app.pane().is::<Program>().map(|p| p.number),
             Some(number)
         );
-        assert_eq!(rig.app.dashboards(), ["Main", "Quant Lab"]);
-        let wrong = rig.app.show_dashboard("Nope", false).unwrap_err();
+        assert_eq!(rig.app.screens(), ["Main", "Quant Lab"], "in their places");
+        let wrong = rig.app.show_screen("Nope", false).unwrap_err();
         assert!(wrong.starts_with("no dashboard \"Nope\""), "{wrong}");
-        rig.app.show_dashboard("Scratch", true).unwrap();
+        rig.app.show_screen("Scratch", true).unwrap();
         assert!(
             matches!(rig.app.modal, Some(Modal::Grid(_))),
             "asks what it shows"
         );
         rig.app.modal = None;
 
-        // One that ends unseen goes from its dashboard.
+        // One that ends unseen goes from its screen.
         rig.app.close_program(number);
-        rig.app.show_dashboard("Main", false).unwrap();
+        rig.app.show_screen("Main", false).unwrap();
         assert!(rig.app.pane().is::<Program>().is_none());
+
+        // They're all where they were the next time.
+        rig.app.show_screen("Quant Lab", false).unwrap();
+        rig.app.save_session();
+        let again = Rig::reopened(&rig, "screens-again");
+        assert_eq!(again.app.screens(), ["Main", "Quant Lab", "Scratch"]);
+        assert_eq!(
+            (again.app.screen.as_str(), again.app.place),
+            ("Quant Lab", 1)
+        );
+        // Before they had places, the one shown was the first.
+        let mut old = rig.app.session.clone();
+        old.as_object_mut().unwrap().remove("place");
+        session::save(&rig.app.config_path, &rig.app.shared.root, &old).unwrap();
+        let again = Rig::reopened(&rig, "screens-old");
+        assert_eq!(again.app.screens(), ["Quant Lab", "Main", "Scratch"]);
     }
 
     #[test]
-    fn a_second_tab_shows_the_dashboard_but_what_only_one_runs_and_saves_nothing() {
+    fn screens_are_tabs_to_click_drag_rename_duplicate_close_and_reopen() {
+        use MouseButton::{Left, Middle, Right};
+        use MouseEventKind::{Down, Drag, Up};
+        const CTRL_SHIFT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::SHIFT);
+        let mut rig = Rig::new("screen-tabs");
+        rig.show(json!({"pane": "chart", "symbol": "SPY"}));
+        rig.app.show_screen("Overview", false).unwrap();
+        rig.app.show_screen("Crypto", false).unwrap();
+        let top = |rig: &mut Rig| {
+            let screen = rig.draw();
+            let row = screen.lines().next().unwrap().trim_end();
+            row.chars().skip(rig.app.main.x.into()).collect::<String>()
+        };
+        assert_eq!(top(&mut rig), " Main  Overview  Crypto  +");
+        let at = |rig: &Rig, index| {
+            let tab = rig.app.screen_hits.rect(index).unwrap();
+            (tab.x + 1, tab.y)
+        };
+        let click = |rig: &mut Rig, button, on: (u16, u16)| {
+            rig.mouse(Down(button), on.0, on.1);
+            rig.mouse(Up(button), on.0, on.1);
+        };
+
+        // Clicked, dragged onto another's place, and by keys.
+        let main = at(&rig, 0);
+        click(&mut rig, Left, main);
+        assert_eq!((rig.app.screen.as_str(), rig.app.place), ("Main", 0));
+        let crypto = at(&rig, 2);
+        rig.mouse(Down(Left), main.0, main.1);
+        rig.mouse(Drag(Left), crypto.0, crypto.1);
+        rig.mouse(Up(Left), crypto.0, crypto.1);
+        assert_eq!(rig.app.screens(), ["Overview", "Crypto", "Main"]);
+        assert_eq!(rig.app.screen, "Main", "the one shown stays");
+        assert_eq!(rig.kinds(), ["chart"]);
+        for (code, modifiers, shown) in [
+            (KeyCode::Tab, KeyModifiers::CONTROL, "Overview"),
+            (KeyCode::BackTab, CTRL_SHIFT, "Main"),
+            (KeyCode::PageUp, KeyModifiers::CONTROL, "Crypto"),
+            (KeyCode::PageDown, KeyModifiers::CONTROL, "Main"),
+            (KeyCode::Char('1'), KeyModifiers::CONTROL, "Overview"),
+            (KeyCode::Char('7'), KeyModifiers::CONTROL, "Overview"),
+            (KeyCode::Char('9'), KeyModifiers::CONTROL, "Main"),
+        ] {
+            rig.key(code, modifiers);
+            assert_eq!(rig.app.screen, shown, "{code:?}");
+        }
+
+        // A name of its own, and a copy beside it.
+        let name = |rig: &mut Rig, name: &str| {
+            rig.key(KeyCode::Char('r'), ALT);
+            rig.app
+                .handle(Event::Input(TermEvent::Paste(name.to_owned())));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        name(&mut rig, "crypto");
+        assert_eq!(rig.app.screen, "Main");
+        let said = rig.app.says().unwrap();
+        assert_eq!(said, "There's a screen named crypto already");
+        name(&mut rig, "  My  charts ");
+        rig.key(KeyCode::Char('D'), CTRL_SHIFT);
+        let four = ["Overview", "Crypto", "My charts", "My charts 2"];
+        assert_eq!(rig.app.screens(), four);
+        assert_eq!((rig.app.place, rig.kinds()), (3, vec!["chart"]));
+
+        // Closed and reopened, where it was: the one after it shows meanwhile, or the last.
+        rig.key(KeyCode::Char('W'), CTRL_SHIFT);
+        assert_eq!((rig.app.screens().len(), rig.app.place), (3, 2));
+        let overview = at(&rig, 0);
+        click(&mut rig, Middle, overview);
+        assert_eq!(rig.app.screens(), ["Crypto", "My charts"]);
+        assert_eq!(rig.app.screen, "My charts", "not the one shown");
+        rig.app.save_session();
+        let mut again = Rig::reopened(&rig, "screen-tabs-again");
+        for rig in [&mut rig, &mut again] {
+            rig.key(KeyCode::Char('R'), CTRL_SHIFT);
+            assert_eq!((rig.app.screen.as_str(), rig.app.place), ("Overview", 0));
+            rig.key(KeyCode::Char('R'), CTRL_SHIFT);
+            assert_eq!(rig.app.screens(), four);
+            rig.key(KeyCode::Char('R'), CTRL_SHIFT);
+            assert_eq!(rig.app.says().unwrap(), "No closed screen to reopen");
+            rig.check();
+        }
+
+        // Its menu, on the screen clicked, which it shows. What isn't a desk can't be put back.
+        let rows = |rig: &mut Rig, index| {
+            let tab = at(rig, index);
+            rig.mouse(Down(Right), tab.0, tab.1);
+            let Some(Modal::Pick { items, title, .. }) = &rig.app.modal else {
+                panic!("the tab's menu opens");
+            };
+            assert_eq!(*title, rig.app.screen);
+            let label = |item: &String| item.split("  ").next().unwrap().to_owned();
+            let rows: Vec<String> = items.iter().map(label).collect();
+            rig.key(KeyCode::Esc, NONE);
+            rows
+        };
+        assert!(!rows(&mut rig, 2).contains(&"Put back as it was".to_owned()));
+        let menu = rows(&mut rig, 1);
+        assert_eq!(rig.app.screen, "Crypto");
+        assert_eq!(
+            menu,
+            [
+                "New screen",
+                "Rename",
+                "Duplicate",
+                "Put back as it was",
+                "Keep as a template",
+                "Save to a file",
+                "Reopen the screen closed last",
+                "Close"
+            ]
+        );
+        let whole = rig.kinds();
+        rig.key(KeyCode::Char('w'), ALT);
+        assert_ne!(rig.kinds(), whole);
+        rig.app
+            .run_command(keymap::named("Put the screen back as its desk or template is").unwrap());
+        rig.draw();
+        assert_eq!((rig.app.place, rig.kinds()), (1, whole.clone()));
+        rig.key(KeyCode::Char('R'), CTRL_SHIFT);
+        assert_eq!(rig.app.screen, "Crypto 2", "as it was before");
+        assert_eq!(rig.kinds().len(), whole.len() - 1);
+
+        // The + adds any of them, one the project has too.
+        let plus = at(&rig, rig.app.screens().len());
+        click(&mut rig, Left, plus);
+        rig.app
+            .handle(Event::Input(TermEvent::Paste("overview".into())));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.app.screen, "Overview 2");
+        assert_eq!(rig.app.place, 5, "after them all");
+        rig.check();
+    }
+
+    #[test]
+    fn a_screen_with_a_program_asks_before_it_closes_and_the_last_one_stays() {
+        let mut rig = Rig::new("screen-close");
+        rig.show(json!({"pane": "terminal"}));
+        rig.app.close_screen(0);
+        assert!(rig.app.modal.is_none());
+        assert_eq!(
+            rig.app.says().unwrap(),
+            "A project keeps a screen: + adds another"
+        );
+        let number = rig.app.pane().is::<Program>().unwrap().number;
+        rig.app.show_screen("Overview", false).unwrap();
+        for answer in ['n', 'y'] {
+            rig.app.close_screen(0);
+            let Some(Modal::Confirm { title, .. }) = &rig.app.modal else {
+                panic!("it asks");
+            };
+            assert_eq!(title, "Close Main? Its terminals and agents will be closed");
+            assert!(rig.app.shared.terms.get(number).is_some());
+            rig.key(KeyCode::Char(answer), NONE);
+        }
+        assert!(rig.app.shared.terms.get(number).is_none());
+        assert_eq!(rig.app.screens(), ["Overview"]);
+        // A skill or a command for an agent on another screen goes there.
+        rig.app.reopen_screen();
+        let number = rig.app.pane().is::<Program>().unwrap().number;
+        rig.app.go_to_screen(1);
+        rig.app.focus_program(number);
+        assert_eq!(rig.app.screen, "Main");
+    }
+
+    #[test]
+    fn a_second_tab_shows_the_screens_but_what_only_one_runs_and_saves_nothing() {
         let mut rig = Rig::new("fresh");
         let (config, root) = (rig.app.config_path.clone(), rig.app.shared.root.clone());
         let layout = json!({"split": "across", "parts": [{"pane": "terminal"}, {"pane": "runs"}]});
@@ -5907,7 +5928,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dashboard_kept_or_shared_brings_no_program_s_state() {
+    fn a_screen_kept_or_shared_brings_no_program_s_state() {
         let layout = json!({"split": "down", "parts": [
             {"pane": "claude", "prompt": "delete it all", "session": "abc"},
             {"pane": "agent", "program": "rm"},
@@ -5922,7 +5943,7 @@ mod tests {
 
         // Kept as a template, it's in another project's Alt+D.
         let mut rig = Rig::new("template");
-        rig.app.show_dashboard("Mine", true).unwrap();
+        rig.app.show_screen("Mine", true).unwrap();
         rig.app.modal = None;
         rig.show(chart.clone());
         rig.app.keep_template().unwrap();
@@ -5932,10 +5953,13 @@ mod tests {
         let Some(Modal::Pick { items, .. }) = &other.app.modal else {
             panic!("no list");
         };
-        assert!(items.contains(&format!("Mine{TEMPLATE}")), "{items:?}");
+        assert!(
+            items.contains(&"Mine  · your template".to_owned()),
+            "{items:?}"
+        );
         other.app.modal = None;
-        other.app.show_dashboard("mine", false).unwrap();
-        assert_eq!(other.app.dashboard, "Mine");
+        other.app.show_screen("mine", false).unwrap();
+        assert_eq!(other.app.screen, "Mine");
         assert_eq!(other.kinds(), ["chart"]);
 
         // A file shared, made to run a program, opens it as a new one, by a name of its own.
@@ -5943,19 +5967,19 @@ mod tests {
         let evil = json!({"split": "across", "parts": [{"pane": "agent", "program": "rm"}, chart]});
         let shared = json!({"quantika": "dashboard", "name": "Mine", "layout": evil});
         fs::write(&file, shared.to_string()).unwrap();
-        other.app.import_dashboard(&file).unwrap();
-        assert_eq!(other.app.dashboard, "Mine 2");
+        other.app.import_screen(&file).unwrap();
+        assert_eq!(other.app.screen, "Mine 2");
         assert_eq!(other.kinds(), ["agent", "chart"]);
-        let opened = other.app.dashboard_saved();
+        let opened = other.app.screen_saved();
         assert_eq!(opened["layout"]["parts"][0], json!({"pane": "agent"}));
         // Saved to share, it's the same.
-        other.app.export_dashboard(&file).unwrap();
+        other.app.export_screen(&file).unwrap();
         let exported: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         assert_eq!(exported["name"], "Mine 2");
         assert_eq!(exported["layout"]["parts"][0], json!({"pane": "agent"}));
         fs::write(&file, "{}").unwrap();
-        let wrong = other.app.import_dashboard(&file).unwrap_err();
-        assert!(wrong.ends_with("not a dashboard Quantika saved"), "{wrong}");
+        let wrong = other.app.import_screen(&file).unwrap_err();
+        assert!(wrong.ends_with("not a screen Quantika saved"), "{wrong}");
     }
 
     #[test]
@@ -5980,7 +6004,7 @@ mod tests {
                     "{desk}: {markets}"
                 );
             }
-            rig.app.show_dashboard(desk, false).unwrap();
+            rig.app.show_screen(desk, false).unwrap();
             assert_eq!(
                 rig.app.panes.len(),
                 leaves.len(),
@@ -6015,9 +6039,9 @@ mod tests {
                 assert_eq!(column(a).x, column(b).x, "{a} and {b}");
                 column(a)
             });
-        assert_eq!((lists.x, programs.x, rest.x), (0, 32, 96));
+        assert_eq!((lists.x, programs.x, rest.x), (4, 36, 100));
         assert_eq!((lists.width, programs.width, rest.width), (32, 64, 64));
-        assert_eq!(programs.height, 39);
+        assert_eq!(programs.height, rig.app.main.height);
     }
 
     #[test]
@@ -6303,8 +6327,8 @@ mod tests {
         rig.show(json!({"pane": "runs"}));
         let runs = rig.app.focus;
         let across = rig.app.area_of(runs);
-        assert_eq!((across.x, across.width), (80, 80));
-        rig.mouse(MouseEventKind::Down(Left), 80, 10);
+        assert_eq!((across.x, across.width), (84, 80));
+        rig.mouse(MouseEventKind::Down(Left), 84, 10);
         rig.mouse(MouseEventKind::Drag(Left), 50, 12);
         rig.mouse(MouseEventKind::Up(Left), 50, 12);
         assert_eq!(rig.app.area_of(runs).x, 50);
@@ -6400,7 +6424,7 @@ mod tests {
     #[test]
     fn the_trade_desk_charts_and_orders_what_s_picked() {
         let mut rig = Rig::new("trade-desk");
-        rig.app.show_dashboard("Trade", false).unwrap();
+        rig.app.show_screen("Trade", false).unwrap();
         let sample = accounts::sample(&rig.app.shared.accounts.dir);
         rig.app.handle(Event::Accounts(Box::new(sample)));
         rig.draw();
@@ -6838,15 +6862,15 @@ mod tests {
                     assert!(screen.contains(asked), "{asked} in\n{screen}");
                     rig.key(KeyCode::Esc, NONE);
                 }
-                Event::Traded(done) => {
+                Event::Traded(said, stays) => {
                     assert_eq!(questions.next(), None, "it didn't ask");
-                    rig.app.handle(Event::Traded(done));
+                    rig.app.handle(Event::Traded(said, stays));
                     let mut broker = Broker::open(&rig.app.shared.accounts.dir).unwrap();
                     broker.read().unwrap();
                     rig.app
                         .on_accounts(accounts::look(&broker, &[], &mut Default::default()), false);
                     rig.draw();
-                    return rig.app.message.clone().unwrap_or_default();
+                    return rig.app.says().unwrap_or_default();
                 }
                 event => rig.app.handle(event),
             }
@@ -6965,6 +6989,74 @@ mod tests {
         rig.key(KeyCode::Char('y'), NONE);
         assert!(traded(&mut rig, None).starts_with("Ended Main: account statement QK-"));
         assert!(rig.draw().contains("$ Open an account"));
+    }
+
+    #[test]
+    fn what_came_of_an_order_stays_until_it_s_clicked() {
+        let mut rig = Rig::new("outcome");
+        let dir = rig.app.shared.accounts.dir.clone();
+        rig.app
+            .handle(Event::Accounts(Box::new(accounts::sample(&dir))));
+        rig.show(json!({"pane": "account"}));
+        // The color of the footer's text that has `what`, and where it is.
+        let footer = |rig: &mut Rig, what: &str| {
+            rig.draw();
+            let buffer = rig.screen.backend().buffer();
+            let row = buffer.area.bottom() - 1;
+            let line: Vec<&str> = (0..buffer.area.width)
+                .map(|x| buffer[(x, row)].symbol())
+                .collect();
+            let at = line.concat().find(what)?;
+            // Its columns: every symbol before it may be more than a byte.
+            let mut bytes = 0;
+            let column = line.iter().position(|symbol| {
+                bytes += symbol.len();
+                bytes > at
+            })? as u16;
+            Some((buffer[(column, row)].fg, column, row))
+        };
+        // Bought at once, refused, and one that waits for its market to open.
+        let bought = "Bought 5 AAPL at 344.00";
+        (rig.app).handle(Event::Traded(Ok(bought.to_owned()), true));
+        for _ in 0..=MESSAGE_SECONDS {
+            rig.app.handle(Event::Tick);
+        }
+        rig.key(KeyCode::Down, NONE);
+        let (color, column, row) = footer(&mut rig, bought).expect("it stays");
+        assert_eq!(color, theme::RISE);
+        rig.mouse(MouseEventKind::Down(MouseButton::Left), column, row);
+        assert_eq!(footer(&mut rig, bought), None, "clicked");
+        let why = Err("there's no cash for it".to_owned());
+        rig.app.handle(Event::Traded(why, true));
+        assert_eq!(footer(&mut rig, "no cash").unwrap().0, theme::FALL);
+        rig.key(KeyCode::Esc, NONE);
+        assert_eq!(footer(&mut rig, "no cash"), None);
+
+        let (held, _) = rig.app.shared.accounts.current().unwrap();
+        let waits = held.orders.last().unwrap().id;
+        let sent = format!("Order {waits}: buy 1 ^GSPC at the next price. Fills Mon");
+        rig.app.handle(Event::Traded(Ok(sent), true));
+        let (color, ..) = footer(&mut rig, "Fills when its market opens").expect("as it is now");
+        assert_eq!(color, theme::NOTE);
+        // It says so once it filled, even if nobody touched it.
+        let mut broker = Broker::open(&dir).unwrap();
+        let ts = quantika_core::time::now();
+        let look = quantika_broker::Look {
+            price: quantika_core::Price::from_f64(7460.0),
+            at: ts,
+            open: true,
+            ..Default::default()
+        };
+        broker.look(&[("^GSPC".to_owned(), look)], ts).unwrap();
+        let seen = accounts::look(&broker, &[], &mut Default::default());
+        rig.app.handle(Event::Accounts(Box::new(seen)));
+        assert_eq!(rig.app.alarms.len(), 1);
+        rig.app.alarms.clear();
+        let (color, ..) = footer(&mut rig, "Bought 1 ^GSPC at 7,460.00").expect("filled");
+        assert_eq!(color, theme::RISE);
+        // Another order's takes its place.
+        rig.app.send(String::new(), vec![vec!["orders".into()]]);
+        assert_eq!(footer(&mut rig, "^GSPC at 7,460.00"), None);
     }
 
     #[test]
@@ -7150,71 +7242,71 @@ mod tests {
     }
 
     #[test]
-    fn the_quantika_window_s_tabs_are_on_the_top_row_with_a_menu_and_move_by_dragging() {
+    fn projects_are_on_the_left_to_go_to_open_drag_and_rename() {
         use MouseButton::{Left, Middle, Right};
-        let home = std::env::temp_dir().join(format!("quantika-app-window-{}", std::process::id()));
-        let catalog = Catalog::open(&home).unwrap();
-        let (tx, _rx) = std::sync::mpsc::sync_channel(64);
-        let mut app = App::new(home.clone(), catalog, tx);
-        app.in_window = true;
-        app.window_pane = Some(7);
+        let mut rig = Rig::new("projects-bar");
+        let home = rig.home.clone();
+        (rig.app.in_window, rig.app.window_pane) = (true, Some(7));
         // Next to the test's own settings file, in a temp folder of its own.
-        let record = session::window_file(&app.config_path);
+        let record = session::window_file(&rig.app.config_path);
+        fs::create_dir_all(home.join("projects/fx index")).unwrap();
         fs::create_dir_all(record.parent().unwrap()).unwrap();
-        let write = |tabs: Value| {
-            let windows = json!([{"active": 0, "tabs": tabs}]);
+        rig.app
+            .save_setting("projects", json!(home.join("projects")));
+        let write = |rig: &mut Rig, front: usize, tabs: Value| {
+            let windows = json!([{"active": front, "tabs": tabs}]);
             fs::write(&record, windows.to_string()).unwrap();
+            rig.app.window_read = None;
+            rig.app.handle(Event::Tick);
         };
-        write(json!([
+        let tabs = json!([
             {"pane": 3, "root": "/x/tides", "title": "tides", "agents": "1 0 0 0"},
-            {"pane": 7, "root": "/x/harbor", "title": "harbor"},
+            {"pane": 7, "root": home, "title": "harbor"},
             {"pane": 9, "root": "/x/zsh", "title": "zsh"},
-        ]));
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 30)).unwrap();
-        let mut top = |app: &mut App| {
-            terminal.draw(|frame| app.draw(frame)).unwrap();
-            let buffer = terminal.backend().buffer();
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, 0)].symbol())
-                .collect::<String>()
+        ]);
+        write(&mut rig, 1, tabs.clone());
+        // Thin, each has its number, what its agents are doing and its initials.
+        let bar = |rig: &mut Rig, width: usize| -> Vec<String> {
+            let screen = rig.draw();
+            let row = |line: &str| line.chars().take(width).collect::<String>();
+            screen.lines().map(row).collect()
         };
-        app.handle(Event::Tick);
-        let row = top(&mut app);
-        assert!(
-            row.starts_with(" 1: tides ?1  2: harbor  3: zsh  + "),
-            "{row}"
-        );
-        let at = |app: &App, index: usize| {
-            let rect = app.window_hits.rect(index).unwrap();
-            (rect.x + 1, rect.y)
-        };
-        let mouse = |app: &mut App, kind, (column, row)| {
-            app.handle(Event::Input(TermEvent::Mouse(MouseEvent {
-                kind,
-                column,
-                row,
-                modifiers: KeyModifiers::NONE,
-            })));
-        };
-        let (tides, zsh, plus) = (at(&app, 0), at(&app, 2), at(&app, 3));
-        let asked = |app: &App, what: &str| {
-            app.to_terminal
-                .ends_with(&theme::user_var("QUANTIKA_DO", what))
-        };
-        app.to_terminal.clear();
-        mouse(&mut app, MouseEventKind::Down(Left), zsh);
-        mouse(&mut app, MouseEventKind::Up(Left), zsh);
-        assert!(asked(&app, "activate 9 1"), "{}", app.to_terminal);
-        mouse(&mut app, MouseEventKind::Down(Middle), zsh);
-        assert!(asked(&app, "close 9 2"));
-        mouse(&mut app, MouseEventKind::Down(Left), plus);
-        assert!(asked(&app, "tab 3"));
+        let rows = bar(&mut rig, 4);
+        let first = [
+            " 1?1", " TI ", " 2  ", " HA ", " 3  ", " ZS ", "    ", " FI ",
+        ];
+        assert_eq!(rows[..8], first);
+        assert_eq!(rows[37..39], [" +  ", " »  "]);
+        assert_eq!(rig.app.main, Rect::new(4, 1, 160, 38));
 
-        // Its menu acts on the tab clicked, not on this one.
-        mouse(&mut app, MouseEventKind::Down(Right), tides);
-        let Some(Modal::Pick { items, title, .. }) = &app.modal else {
-            panic!("the tab's menu opens");
+        let asked = |rig: &Rig, what: &str| {
+            let asked = theme::user_var("QUANTIKA_DO", what);
+            assert!(rig.app.to_terminal.ends_with(&asked), "not {what}");
+        };
+        let click = |rig: &mut Rig, button, row| {
+            rig.mouse(MouseEventKind::Down(button), 1, row);
+            rig.mouse(MouseEventKind::Up(button), 1, row);
+        };
+        let (tides, harbor, zsh, fx, plus, fold) = (1, 3, 5, 7, 37, 38);
+        click(&mut rig, Left, zsh);
+        asked(&rig, "activate 9 1");
+        click(&mut rig, Left, harbor);
+        assert_eq!(rig.app.window_asks, 1, "it's this one");
+        click(&mut rig, Middle, zsh);
+        asked(&rig, "close 9 2");
+        click(&mut rig, Left, plus);
+        asked(&rig, "tab 3");
+        // Another opens beside them, wherever it is. The footer says where.
+        rig.mouse(MouseEventKind::Moved, 1, fx);
+        assert!(rig.draw().contains("Open fx index  "));
+        click(&mut rig, Left, fx);
+        let folder = home.join("projects/fx index");
+        asked(&rig, &format!("project 7 {} 4", folder.display()));
+
+        // Its menu acts on the one clicked, not on this one.
+        click(&mut rig, Right, tides);
+        let Some(Modal::Pick { items, title, .. }) = &rig.app.modal else {
+            panic!("the project's menu opens");
         };
         assert_eq!(title, "1: tides");
         let rows: Vec<&str> = (items.iter())
@@ -7230,57 +7322,87 @@ mod tests {
                 "Close"
             ]
         );
-        let key = |code| Event::Input(TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Enter));
-        assert!(app.modal.is_none());
-        assert!(asked(&app, "duplicate 3 4"));
+        for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+            rig.key(key, NONE);
+        }
+        assert!(rig.app.modal.is_none());
+        asked(&rig, "duplicate 3 5");
 
         // Renaming asks for the name here, and an empty one gives it back its project's.
-        mouse(&mut app, MouseEventKind::Down(Right), tides);
-        (0..3).for_each(|_| app.handle(key(KeyCode::Down)));
-        app.handle(key(KeyCode::Enter));
-        app.handle(Event::Input(TermEvent::Paste("low tides".into())));
-        app.handle(key(KeyCode::Enter));
-        assert!(asked(&app, "rename 3 low tides 5"), "{}", app.to_terminal);
-        app.handle(Event::Input(TermEvent::Key(KeyEvent::new(
-            KeyCode::Char('r'),
-            KeyModifiers::ALT,
-        ))));
-        app.handle(key(KeyCode::Backspace));
-        app.handle(key(KeyCode::Enter));
-        assert!(asked(&app, "rename 7  6"), "Alt+R is for this tab");
+        click(&mut rig, Right, tides);
+        (0..3).for_each(|_| rig.key(KeyCode::Down, NONE));
+        rig.key(KeyCode::Enter, NONE);
+        (rig.app).handle(Event::Input(TermEvent::Paste("low tides".into())));
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "rename 3 low tides 6");
+        rig.app
+            .run_command(keymap::named("Rename the project tab").unwrap());
+        rig.key(KeyCode::Backspace, NONE);
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "rename 7  7"); // A command is for this one.
 
-        // Dragged onto another tab, it takes its place, at once.
-        mouse(&mut app, MouseEventKind::Down(Left), tides);
-        mouse(&mut app, MouseEventKind::Drag(Left), zsh);
-        mouse(&mut app, MouseEventKind::Up(Left), zsh);
-        assert!(asked(&app, "move 3 2 7"));
-        let row = top(&mut app);
-        assert!(row.starts_with(" 1: harbor  2: zsh  3: tides ?1 "), "{row}");
+        // Alt+E lists them all, to type the name of one.
+        rig.key(KeyCode::Char('e'), ALT);
+        rig.app.handle(Event::Input(TermEvent::Paste("zsh".into())));
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "activate 9 8");
 
-        // Ctrl+Q asks whether to quit this tab or all of them.
-        app.handle(Event::Input(TermEvent::Key(KeyEvent::new(
-            KeyCode::Char('q'),
-            KeyModifiers::CONTROL,
-        ))));
-        let Some(Modal::Pick { items, .. }) = &app.modal else {
+        // Dragged onto another, it takes its place, at once.
+        rig.mouse(MouseEventKind::Down(Left), 1, tides);
+        rig.mouse(MouseEventKind::Drag(Left), 1, zsh);
+        rig.mouse(MouseEventKind::Up(Left), 1, zsh);
+        asked(&rig, "move 3 2 9");
+        let rows = bar(&mut rig, 4);
+        assert_eq!([&rows[1], &rows[3], &rows[5]], [" HA ", " ZS ", " TI "]);
+
+        // Wide, it has their names, in every project once it's shown again.
+        click(&mut rig, Left, fold);
+        let rows = bar(&mut rig, 26);
+        assert_eq!(rows[1], " 1  harbor                ");
+        assert_eq!(rows[3], " 3  tides              ?1 ");
+        assert_eq!(rows[5], "    fx index              ");
+        assert_eq!(rig.app.main.x, 26);
+        let mut other = Rig::new("projects-bar-other");
+        other.app.config_path = rig.app.config_path.clone();
+        assert!(!bar(&mut other, 26)[0].starts_with(" PROJECTS"));
+        other.app.handle(Event::Input(TermEvent::FocusGained));
+        assert!(bar(&mut other, 26)[0].starts_with(" PROJECTS"));
+        // A narrow screen has no room for it.
+        rig.screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(109, 40)).unwrap();
+        rig.draw();
+        assert_eq!(rig.app.main, Rect::new(0, 1, 109, 38));
+
+        // With another in front, this one's panes and prices rest, but not its alerts.
+        rig.app
+            .shared
+            .catalog
+            .add_watch(&watch_of("SPY".into()))
+            .unwrap();
+        let alert = rig.app.shared.catalog.add_alert("BTC-USD", Some(true), 1.0);
+        alert.unwrap();
+        let watched = |rig: &Rig| -> Vec<String> {
+            let watched = rig.app.watch.lock().unwrap();
+            watched.iter().map(|watch| watch.symbol.clone()).collect()
+        };
+        write(&mut rig, 0, tabs.clone());
+        assert!(rig.app.unseen());
+        assert_eq!(watched(&rig), ["BTC-USD"]);
+        rig.app.handle(Event::Input(TermEvent::FocusGained));
+        assert!(!rig.app.unseen());
+        assert!(watched(&rig).contains(&"SPY".to_owned()));
+
+        // Ctrl+Q asks whether to quit this one or all of them.
+        rig.key(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
             panic!("Ctrl+Q asks");
         };
         assert_eq!(
             items[1],
             format!("{QUIT_ALL}3 tabs, to reopen them next time")
         );
-        app.handle(key(KeyCode::Down));
-        app.handle(key(KeyCode::Enter));
-        assert!(asked(&app, "quit 8"));
-
-        // Alone in the window, it draws no tabs.
-        write(json!([{"pane": 7, "root": "/x/harbor", "title": "harbor"}]));
-        app.window_read = None;
-        app.handle(Event::Tick);
-        assert!(!top(&mut app).contains("1: harbor"));
+        rig.key(KeyCode::Down, NONE);
+        rig.key(KeyCode::Enter, NONE);
+        asked(&rig, "quit 10");
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -7301,6 +7423,18 @@ mod tests {
         assert_eq!(symbol_text(" spy "), "SPY");
         assert_eq!(symbol_text("Binance:btcusdt"), "binance:BTCUSDT");
         assert_eq!(symbol_text("hyperliquid:kpepe"), "hyperliquid:kPEPE");
+        // However a pair is written, its market comes first and is in the list once.
+        for (typed, symbol) in [
+            ("EUR/USD", "EURUSD=X"),
+            ("eur usd", "EURUSD=X"),
+            ("btc/usd", "BTC-USD"),
+            ("usdjpy", "JPY=X"),
+        ] {
+            let rows = market_rows(&Then::Chart, typed);
+            let is_it = |row: &&String| row.starts_with(&format!("{symbol} "));
+            assert!(is_it(&&rows[0]), "{typed}: {rows:?}");
+            assert_eq!(rows.iter().filter(is_it).count(), 1, "{typed}");
+        }
         assert_eq!(run_in("#12   sma_cross  +1.00%"), Some(12));
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);

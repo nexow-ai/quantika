@@ -4,7 +4,7 @@
 
 use std::thread;
 
-use quantika_core::time::{DAY, fmt_date, fmt_ts, now};
+use quantika_core::time::{DAY, fmt_date, fmt_ts, now, weekday};
 use quantika_data::calendar;
 use quantika_data::curves;
 use quantika_data::economy::{self, INDICATORS};
@@ -266,7 +266,7 @@ fn releases(code: &str) -> Result<Vec<Value>, String> {
             let time = fmt_ts(event.at);
             let mut text = format!(
                 "{} {}  {:<7}  {}",
-                crate::world::weekday(event.at),
+                weekday(event.at),
                 &time[11..],
                 event.impact.name(),
                 event.title

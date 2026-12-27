@@ -340,8 +340,8 @@ pub fn actions(symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
 }
 
 /// When the regular session of `symbol`'s market began and ends: today's, or while there's none
-/// the last.
-pub fn hours(symbol: &str) -> Result<(Ts, Ts), String> {
+/// the last or the next, and how far ahead of UTC its clock is.
+pub fn hours(symbol: &str) -> Result<(Ts, Ts, Ts), String> {
     let url = format!(
         "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=1d&interval=1d",
         escape(symbol)
@@ -349,11 +349,12 @@ pub fn hours(symbol: &str) -> Result<(Ts, Ts), String> {
     parse_hours(&get(&url)?, symbol)
 }
 
-fn parse_hours(json: &Value, symbol: &str) -> Result<(Ts, Ts), String> {
+fn parse_hours(json: &Value, symbol: &str) -> Result<(Ts, Ts, Ts), String> {
     let session = &charted(json, symbol)?["meta"]["currentTradingPeriod"]["regular"];
     let at = |key: &str| session[key].as_i64().map(|ts| ts * SECOND);
     (at("start").zip(at("end")))
         .filter(|(start, end)| start < end)
+        .map(|(start, end)| (start, end, at("gmtoffset").unwrap_or(0)))
         .ok_or_else(|| format!("{symbol}: Yahoo doesn't say when it trades"))
 }
 
@@ -808,6 +809,8 @@ fn parse_spark(json: &Value, watch: &[Watch], now: u64, timeframe: usize) -> Vec
                 (Some(start), Some(end)) => (start..end).contains(&now),
                 _ => true, // Nothing says it's closed.
             };
+            let at = meta["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
+            let open = open && !shut(&watch.symbol, at, now as Ts * SECOND);
             Some(Quote {
                 label: watch.label.clone(),
                 symbol: watch.symbol.clone(),
@@ -1011,11 +1014,62 @@ pub fn quote(symbols: &[&str]) -> Result<Vec<Snapshot>, String> {
     Ok(all)
 }
 
-/// Whether currencies trade at `now` and have since the weekend, the last time `at`.
-fn since_weekend(at: Ts, now: Ts) -> bool {
-    // From Sunday at 21:00 UTC, the earliest they start, to Friday at 22:00, the latest they stop.
-    let into = (now + 75 * time::HOUR).rem_euclid(7 * DAY);
-    into < 121 * time::HOUR && at >= now - into
+/// When the currency or the future `symbol` trades: from which times of New York's day, and for how
+/// long. None for other markets, and those that trade at all hours or by other clocks.
+///
+/// They're the ones that its bars of 2026 start and end at.
+fn sessions(symbol: &str) -> Option<&'static [(Ts, Ts)]> {
+    const H: Ts = time::HOUR;
+    const M: Ts = time::MINUTE;
+    if symbol.ends_with("=X") {
+        // From midnight on Monday in London to Friday evening.
+        return Some(&[(19 * H, 118 * H)]);
+    }
+    if symbol == "DX-Y.NYB" {
+        // The dollar's index, by its futures.
+        return Some(&[(19 * H + 45 * M, 22 * H + 15 * M)]);
+    }
+    Some(match front(symbol)?.trim_end_matches("=F") {
+        "BTC" | "ETH" | "MBT" | "MET" | "TTF" => return None,
+        "ZC" | "ZW" | "KE" | "ZS" | "ZM" | "ZL" | "ZO" => {
+            &[(9 * H + 30 * M, 4 * H + 50 * M), (20 * H, 12 * H + 45 * M)]
+        }
+        "ZR" => &[(9 * H + 30 * M, 4 * H + 50 * M), (20 * H, 2 * H)],
+        "LE" | "GF" | "HE" => &[(9 * H + 30 * M, 4 * H + 35 * M)],
+        "LBR" => &[(10 * H, 6 * H + 5 * M)],
+        "SB" => &[(3 * H + 30 * M, 9 * H + 30 * M)],
+        "KC" => &[(4 * H + 15 * M, 9 * H + 15 * M)],
+        "CC" => &[(4 * H + 45 * M, 8 * H + 45 * M)],
+        "OJ" => &[(8 * H, 6 * H)],
+        "CT" => &[(21 * H, 17 * H + 20 * M)],
+        // An hour's break a day.
+        _ => &[(18 * H, 23 * H)],
+    })
+}
+
+/// Whether `symbol`, a currency or a future last traded `at`, is shut at `now`: out of its hours,
+/// or until its first price in them. Yahoo has them always open, on a Sunday too.
+fn shut(symbol: &str, at: Ts, now: Ts) -> bool {
+    hours_at(symbol, now).is_some_and(|(start, _)| at < start)
+}
+
+/// From when to when `symbol`, a currency or a future, trades at `now`, or will next if it doesn't.
+/// None for those whose hours aren't known. Holidays aren't.
+pub fn hours_at(symbol: &str, now: Ts) -> Option<(Ts, Ts)> {
+    let sessions = sessions(symbol)?;
+    let zone = time::new_york(now);
+    let today = (now + zone).div_euclid(DAY);
+    let there = (today - 6..today + 7)
+        .flat_map(|day| (sessions.iter()).map(move |(from, long)| (day * DAY + from, *long)));
+    // An evening's is the next day's. A currency's is the whole week's.
+    let starts = |at: Ts| match symbol.ends_with("=X") {
+        true => time::weekday(at) == "Sun",
+        false => !["Sat", "Sun"].contains(&time::weekday(at + 7 * time::HOUR)),
+    };
+    (there.filter(|(start, _)| starts(*start)))
+        .map(|(start, long)| (start - time::new_york(start - zone), long))
+        .map(|(start, long)| (start, start + long))
+        .find(|(_, end)| *end > now)
 }
 
 /// The quotes in Yahoo's answer, at unix time `now` in nanoseconds.
@@ -1028,11 +1082,9 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
         .filter_map(|row| {
             let symbol = row["symbol"].as_str()?;
             let at = row["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
-            // Currencies are always `REGULAR` to it, on a Sunday too.
-            let shut = row["quoteType"] == "CURRENCY" && !since_weekend(at, now);
             let delay = row["exchangeDataDelayedBy"].as_u64().unwrap_or(0);
             let zone = row["gmtOffSetMilliseconds"].as_i64().unwrap_or(0) * SECOND / 1000;
-            let open = row["marketState"] == "REGULAR" && !shut;
+            let open = row["marketState"] == "REGULAR" && !shut(symbol, at, now);
             let last = number(row, "regularMarketPrice");
             let day = |key| some(row, key).filter(|_| row["quoteType"] != "OPTION");
             let (price, at, open) = match (row["quoteType"] == "OPTION", some(row, "ask")) {
@@ -1381,6 +1433,43 @@ mod tests {
     }
 
     #[test]
+    fn currencies_and_futures_trade_by_new_york_s_clock() {
+        let at = |text: &str| time::parse_rfc3339(&format!("{text}:00Z")).unwrap();
+        let trades = |symbol: &str, now: &str| {
+            let (start, end) = hours_at(symbol, at(now)).unwrap();
+            [start, end].map(|ts| time::fmt_rfc3339(ts)[5..16].to_owned())
+        };
+        // On a Sunday, 2026-12-27: the futures before currencies, and grains.
+        let sunday = "2026-12-27T17:00";
+        for (symbol, hours) in [
+            ("ES=F", ["12-27T23:00", "12-28T22:00"]),
+            ("ESH27.CME", ["12-27T23:00", "12-28T22:00"]),
+            ("EURUSD=X", ["12-28T00:00", "01-01T22:00"]),
+            ("ZC=F", ["12-28T01:00", "12-28T13:45"]),
+            ("CT=F", ["12-28T02:00", "12-28T19:20"]),
+            ("KC=F", ["12-28T09:15", "12-28T18:30"]),
+            ("LE=F", ["12-28T14:30", "12-28T19:05"]),
+            ("DX-Y.NYB", ["12-28T00:45", "12-28T23:00"]),
+        ] {
+            assert_eq!(trades(symbol, sunday), hours, "{symbol}");
+            assert!(shut(symbol, at("2026-12-24T19:00"), at(sunday)), "{symbol}");
+        }
+        // While they trade, in the day's break and in the one that grains have, and on a Friday.
+        let gold = |now: &str| trades("GC=F", now)[0].clone();
+        assert_eq!(gold("2026-12-28T21:59"), "12-27T23:00");
+        assert_eq!(gold("2026-12-28T22:00"), "12-28T23:00");
+        assert_eq!(trades("ZC=F", "2026-12-28T13:50")[0], "12-28T14:30");
+        assert_eq!(gold("2027-01-01T22:30"), "01-03T23:00");
+        // Summer's time starts in between.
+        assert_eq!(gold("2027-03-12T23:00"), "03-14T22:00");
+        assert_eq!(trades("EURUSD=X", "2026-07-04T12:00")[0], "07-05T23:00");
+        // These do at all hours, and those by their exchange's.
+        for symbol in ["BTC=F", "BTC-USD", "AAPL"] {
+            assert_eq!(hours_at(symbol, at(sunday)), None, "{symbol}");
+        }
+    }
+
+    #[test]
     fn a_currency_is_open_from_the_week_s_first_price_to_friday_evening() {
         let at = |text: &str| time::parse_rfc3339(text).unwrap();
         let open = |last: &str, now: &str| {
@@ -1498,9 +1587,12 @@ mod tests {
         ]}});
         let watch = defaults();
         let one = json!({ "chart": { "result": [{ "meta": {
-            "currentTradingPeriod": { "regular": { "start": 100, "end": 200 } },
+            "currentTradingPeriod": { "regular": { "start": 100, "end": 200, "gmtoffset": -50 } },
         }}]}});
-        assert_eq!(parse_hours(&one, "SPY"), Ok((100 * SECOND, 200 * SECOND)));
+        assert_eq!(
+            parse_hours(&one, "SPY"),
+            Ok((100 * SECOND, 200 * SECOND, -50 * SECOND))
+        );
         let quotes = parse_spark(&json, &watch, 150, D1);
         let got: Vec<_> = (quotes.iter())
             .map(|q| (q.label.as_str(), q.price_text(), q.change_text(), q.open))
