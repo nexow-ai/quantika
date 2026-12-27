@@ -1,8 +1,8 @@
 # The app
 
-`quantika-cli` with no command is the terminal app: a project folder on screen, its screens on the
-top row, each in panes you split as you like, showing a chart, a list, a run, a live account, a
-shell or a coding agent.
+`quantika-cli` with no command is the terminal app: your projects on the left, and the one shown
+with its screens on the top row, each in panes you split as you like, showing a chart, a list, a
+run, a live account, a shell or a coding agent.
 `quantika` is the same app in a window of its own. Everything below works in both, except where
 it says the window.
 
@@ -10,28 +10,23 @@ it says the window.
 
 ```sh
 quantika-cli [FOLDER]     # the app, in any terminal
-quantika [FOLDER]         # the app, in its own window, a project per tab
+quantika [FOLDER]         # the app, in its own window, with many projects open
 ```
 
 `quantika-cli` needs a terminal. Started in a folder, it opens that folder as a project. Started
 with no folder from the home folder or `/`, as a desktop icon starts it, it opens the project you
 worked in last, or else the welcome.
 
-`quantika` is a window that runs `quantika-cli` in a pty per tab, drawn with OpenGL; it links none
-of Quantika's other crates. A second `quantika` hands its folder to the one already running, which
-opens it in a new window. The window keeps its tabs in `~/.config/quantika/window.json` and
-reopens them the next time it starts from its icon. It opens with a short intro and its sound,
-unless `config.json` has `"intro": false`.
+`quantika` is a window that runs a `quantika-cli` in a pty for each project, drawn with OpenGL; it
+links none of Quantika's other crates. A second `quantika` hands its folder to the one already
+running, which opens it in a new window. The window keeps its projects in
+`~/.config/quantika/window.json` and reopens them the next time it starts from its icon. It opens
+with a short intro and its sound, unless `config.json` has `"intro": false`.
 
 Charts, surfaces, globes and pictures are drawn in real pixels in the Quantika window, kitty,
 iTerm2 and terminals that take sixel, and in half blocks elsewhere.
 
 ### The window's keys
-
-With more than one project open, `quantika-cli` draws their tabs over its [screens](#screens), each
-with what its agents are doing. A click goes to a project, a drag moves it, a middle click closes
-it, a right click opens its menu (new, reopen, duplicate, rename and close), and the `+` after them
-opens another.
 
 | Keys | What they do |
 |---|---|
@@ -42,12 +37,30 @@ opens another.
 | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Larger text, smaller text, its own size |
 | `Ctrl+Shift+V`, `Shift+Insert` | Paste |
 | `Alt+Enter` | Full screen, and back to a smaller window |
-| `Ctrl+Q` | Quits, asking whether to quit this tab or all of them when there are others |
+| `Ctrl+Q` | Quits, asking whether to quit this project or all of them when there are others |
 
 A file dropped on the window pastes its path, as in a terminal. Closing the window from the desktop
 asks first, as `Ctrl+Q` does; asked twice, it closes.
 
 ## Projects
+
+### The bar on the left
+
+Your projects are on the left of any screen of 110 columns or more: the open ones first, then the
+ones you worked in last and the rest of your projects folder. Thin, the bar has their initials, and
+over an open one's its number and what its agents are doing, with the
+[marks](#terminals-and-coding-agents) their panes have: `?2` is two that wait on you. `»`, at the
+bottom, makes it wide, with their names, and `«` thin again, in every project.
+
+A click goes to a project, or opens it. A drag moves an open one, a middle click closes it, and a
+right click opens its menu: new, reopen, duplicate, rename and close. The `+` opens the welcome, for
+a new project or any folder. The footer says where the project under the mouse is. `Alt+E` lists
+them all, to filter by typing, on a narrower screen too.
+
+In the window, each open project is a `quantika-cli` of its own: its terminals, agents, live run and
+accounts go on while another is in front, and its alerts still tell you. Its panes get nothing new
+until it's back, but for WhatsApp's, which tells of new messages. In a terminal there's one at a
+time: opening another closes this one, asking first if it runs a terminal or an agent.
 
 ### The welcome and the projects folder
 
@@ -68,8 +81,8 @@ A new project starts with a `strategies/` folder, an `AGENTS.md` that tells the 
 working in it where its code goes and how to drive the app, and a `CLAUDE.md` that points Claude
 Code to it. It opens on the markets, a chart of the S&P 500 and the world's news.
 
-The footer's Project popover switches between projects: the recent ones, another folder through
-the welcome, and in the window a new tab or window. Its first row, `Switch from a shell`, opens a
+The footer's Project popover goes to a project too: the recent ones, another folder through the
+welcome, and in the window a new tab or window. Its first row, `Switch from a shell`, opens a
 shell: `cd` somewhere, then `Ctrl+O` opens that folder as the project, and `Esc` closes the shell.
 It also opens the project in the file manager and copies its path.
 
