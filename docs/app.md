@@ -692,31 +692,26 @@ as a Google sign-in, a passkey or picking a file. Closing that window brings the
 
 ## VPN
 
-The VPN pane turns VPNs on and off for the whole computer, each through its own official Linux
-program: free ones first, Proton VPN, Windscribe, AdGuard VPN, Cloudflare WARP and Tailscale (out
-through a machine of yours), then paid ones, Mullvad, IVPN, NordVPN, ExpressVPN and Private
-Internet Access, and last your own WireGuard and OpenVPN connections saved in NetworkManager. Its
-top line says where the internet sees this computer, from Cloudflare's public trace page, and
-which VPN is on. It's checked every 30 seconds while the pane shows, and after each command.
+The VPN pane is [vpn-cli](https://github.com/alexcolls/vpn-cli), version 3 or newer, in a terminal of
+its own. It lists every VPN with an official Linux program, free and paid, VPN Gate's free servers,
+your own WireGuard and OpenVPN files, and what NetworkManager has saved, and turns one on for the whole
+computer. Its top lines say where the internet sees you and which VPN is on. `Enter` turns the one
+selected on or off, or installs it, `b` turns on the one that works best from where you are, `l` asks
+for a place, `s` signs in, `a` adds a file of yours, `m` measures one and `k` is the kill switch. What
+else it does, such as sending one app or one site its own way, is in its README and works in any
+terminal.
 
-`Enter`, or a row's number, `1` to `9` then `0`, does what comes next: shows a missing one's
-official installer and runs it once you say yes, or opens the page to download a paid one, or
-turns it on, or off. `l` lists its countries, asks for one and goes there, `s` signs in, `a` adds
-a WireGuard `.conf` or OpenVPN `.ovpn` file of yours to NetworkManager, off until you turn it on,
-and `r` checks again. Each command runs in a terminal in the pane, so what it asks, `sudo`'s
-password among it, goes straight to the VPN's own program; one that fails leaves its message
-until `Enter`. Nothing is kept: closing the pane, or the app, leaves each VPN as it is.
+Where vpn-cli isn't installed, or is older, the pane shows its installer, and `Enter` or `y` runs it
+there. It puts one file in `~/.local/bin`, checked against its published checksum. What a VPN asks,
+`sudo`'s password among it, goes straight to its own program. Tailscale's sign-in finishes in the
+browser, and its page opens by itself. `q` closes vpn-cli and `Enter` opens it again; closing it, the
+pane or the app leaves each VPN as it is.
 
-Turning on Proton VPN, Windscribe, Tailscale or Mullvad while signed out signs in first, then goes
-on. Tailscale's sign-in finishes in the browser, and its page opens by itself. Proton's, Windscribe's
-and Mullvad's Linux programs take only what's typed: a username and password, or Mullvad's account
-number, asked for in the pane.
-
-With a live run trading, or another VPN on, `Enter` first says what would happen, and a second
-`Enter` or `y` does it: a new address can drop the run's connection, and a venue that only knows
-your usual one may refuse its orders. Only your own keys work here: an agent's or Kwami's are
-refused, and a widget's frame never opens the pane. A VPN changes where you appear to be, not what
-an exchange's terms allow you to do from where you are.
+With a live run trading, the pane first says what a VPN would do to it, and `Enter` or `y` goes on: a
+new address can drop the run's connection, and a venue that only knows your usual one may refuse its
+orders. Only your own keys work here: an agent's or Kwami's are refused, and a widget's frame never
+opens the pane. A VPN changes where you appear to be, not what an exchange's terms allow you to do
+from where you are.
 
 ## The menus and the footer
 
