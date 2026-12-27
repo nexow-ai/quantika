@@ -292,8 +292,9 @@ fn walk(exe: &str, spec: &str) -> String {
 pub const FIRST: &str = "first";
 /// A project's screen before it has others.
 const MAIN: &str = "Main";
+/// What says that a saved session has Home first, which it doesn't save: before, it hadn't one.
+pub const HOME_KEY: &str = "home";
 /// What a folder never opened shows: the gallery's first desk.
-const FIRST_DESK: usize = 0;
 /// What runs something of a project's own that two can't share: a second tab on the project,
 /// opened on its screens, leaves them to the first.
 const ALONE: [&str; 5] = ["terminal", "claude", "agent", "whatsapp", "browser"];
@@ -661,6 +662,10 @@ pub struct App {
     place: usize,
     parked: Vec<(String, Parked)>,
     closed_screens: Vec<Value>,
+    /// Home's file as this project last read it or wrote it, and Home's layout as it opened from
+    /// it or was last kept, its programs left out: none, until it's opened.
+    home_seen: Value,
+    home_was: Value,
     /// Where their tabs were drawn, and the + after them, and the one the left button went down
     /// on: a release on it shows it, and on another moves it there.
     screen_hits: TabHits,
@@ -814,6 +819,8 @@ impl App {
             place: 0,
             parked: Vec::new(),
             closed_screens: Vec::new(),
+            home_seen: Value::Null,
+            home_was: Value::Null,
             screen_hits: TabHits::default(),
             screen_drag: None,
             zoom: false,
@@ -1719,9 +1726,9 @@ impl App {
         }
     }
 
-    /// Reopens the layout that was here last time, or in a folder never opened, the gallery's
-    /// first desk. A second tab on the project, `fresh`, shows its screens too, but for what
-    /// only one runs, and saves nothing.
+    /// Reopens the layout that was here last time, or in a folder never opened, a new project's
+    /// screens. A second tab on the project, `fresh`, shows its screens too, but for what only one
+    /// runs, and saves nothing.
     pub fn restore_session(&mut self) {
         self.read_window(); // Before the first frame, which draws the projects.
         self.read_bars();
@@ -1730,19 +1737,22 @@ impl App {
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             // Not another folder's, whose name came out the same.
             .filter(|saved| saved["root"].as_str() == Some(&self.shared.root.to_string_lossy()));
-        if saved.is_none() {
-            let (desk, layout) = examples::DESKS[FIRST_DESK];
-            self.screen = desk.into();
-            self.restore_layout(&json!({"layout": layout()}));
-        }
-        if let Some(saved) = saved {
+        if let Some(saved) = &saved {
             self.session = saved.clone();
             if !self.fresh {
                 self.first = saved[FIRST].as_str().map(str::to_owned);
             }
-            self.restore_screens(&saved);
-            self.restore_layout(&session::upgraded(saved, &self.config));
         }
+        let saved = saved.unwrap_or_else(|| examples::new_session(&self.shared.root));
+        self.restore_screens(&saved);
+        let mut saved = session::upgraded(saved, &self.config);
+        if self.screen == examples::HOME {
+            // As another project may have left it.
+            saved["focus"] = self.home_seen["focus"].clone();
+            saved["layout"] = self.home_seen["layout"].clone();
+        }
+        self.restore_layout(&saved);
+        self.opened_home();
         if let Some(spec) = self.first.clone() {
             self.run_first(spec);
         }
@@ -1799,6 +1809,7 @@ impl App {
             now[FIRST] = json!(first); // Until it's run.
         }
         self.save_screens(&mut now);
+        self.keep_home();
         if now == self.session {
             return;
         }
@@ -2030,7 +2041,9 @@ impl App {
     fn come_back(&mut self) {
         self.resting = false;
         self.read_bars();
-        self.wear_saved(); // Another project may have changed them meanwhile.
+        // Another project may have changed them meanwhile.
+        self.wear_saved();
+        self.reread_home();
         self.watchlist_changed();
         self.tend();
         self.needs_draw = true;
@@ -2554,6 +2567,7 @@ impl App {
     fn run(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::None => {}
+            Cmd::Chart(..) if self.home_shown() => self.on_trade_desk(cmd),
             Cmd::Chart(symbol, _, _) if self.follow_link(&symbol) => {}
             Cmd::Chart(symbol, timeframe, go) => {
                 // An economy's figures are months or years apart: weekly bars reach years back.
@@ -3598,12 +3612,16 @@ impl App {
         self.to_terminal += &theme::user_var("QUANTIKA_DO", &value);
     }
 
-    /// Whether to offer `command`: those the Quantika window runs only in it, and putting a screen
-    /// back only when it came from a desk or a template.
+    /// Whether to offer `command`: those the Quantika window runs only in it, putting a screen
+    /// back only when it came from a desk or a template, and on Home nothing it can't do.
     fn offers(&self, command: &Command) -> bool {
         match command.action {
             Action::Window(_) => self.in_window,
             Action::ResetScreen => self.can_reset(),
+            Action::KeepScreen => !self.home_shown(),
+            _ if self.home_shown() => {
+                !matches!(command.name, "Rename the screen" | "Close the screen")
+            }
             _ => true,
         }
     }
@@ -5732,18 +5750,25 @@ mod tests {
         // They're all where they were the next time.
         rig.app.show_screen("Quant Lab", false).unwrap();
         rig.app.save_session();
+        // With Home first, which a project restored has.
         let again = Rig::reopened(&rig, "screens-again");
-        assert_eq!(again.app.screens(), ["Main", "Quant Lab", "Scratch"]);
+        assert_eq!(
+            again.app.screens(),
+            ["Home", "Main", "Quant Lab", "Scratch"]
+        );
         assert_eq!(
             (again.app.screen.as_str(), again.app.place),
-            ("Quant Lab", 1)
+            ("Quant Lab", 2)
         );
         // Before they had places, the one shown was the first.
         let mut old = rig.app.session.clone();
         old.as_object_mut().unwrap().remove("place");
         session::save(&rig.app.config_path, &rig.app.shared.root, &old).unwrap();
         let again = Rig::reopened(&rig, "screens-old");
-        assert_eq!(again.app.screens(), ["Quant Lab", "Main", "Scratch"]);
+        assert_eq!(
+            again.app.screens(),
+            ["Home", "Quant Lab", "Main", "Scratch"]
+        );
     }
 
     #[test]
@@ -5833,10 +5858,16 @@ mod tests {
         rig.app.save_session();
         let mut again = Rig::reopened(&rig, "screen-tabs-again");
         for rig in [&mut rig, &mut again] {
+            // Reopened, it has Home first, and none goes before it.
+            let home = Vec::from_iter(rig.app.screens().into_iter().filter(|name| name == "Home"));
             rig.key(KeyCode::Char('R'), CTRL_SHIFT);
-            assert_eq!((rig.app.screen.as_str(), rig.app.place), ("Overview", 0));
+            let place = (rig.app.screen.as_str(), rig.app.place);
+            assert_eq!(place, ("Overview", home.len()));
             rig.key(KeyCode::Char('R'), CTRL_SHIFT);
-            assert_eq!(rig.app.screens(), four);
+            assert_eq!(
+                rig.app.screens(),
+                [home, four.map(String::from).to_vec()].concat()
+            );
             rig.key(KeyCode::Char('R'), CTRL_SHIFT);
             assert_eq!(rig.app.says().unwrap(), "No closed screen to reopen");
             rig.check();
@@ -5922,6 +5953,125 @@ mod tests {
         rig.app.go_to_screen(1);
         rig.app.focus_program(number);
         assert_eq!(rig.app.screen, "Main");
+    }
+
+    #[test]
+    fn home_is_first_in_every_project_the_same_and_stays_there() {
+        const HOME_PANES: [&str; 6] = ["world", "markets", "widget", "globe", "news", "calendar"];
+        let rig = Rig::new("home");
+        let (root, config) = (rig.app.shared.root.clone(), rig.app.config_path.clone());
+        // From before Home, with a screen of the user's that had its name.
+        let old = json!({"root": root.to_string_lossy(), "layout": {"pane": "runs"},
+            "dashboard": "Mine", "place": 1,
+            "dashboards": [{"name": "home", "layout": {"pane": "watchlist"}}]});
+        session::save(&config, &root, &old).unwrap();
+        let mut rig = Rig::reopened(&rig, "home-old");
+        assert_eq!(rig.app.screens(), ["Home", "Home 2", "Mine"]);
+        assert_eq!((rig.app.screen.as_str(), rig.app.place), ("Mine", 2));
+        assert_eq!(rig.kinds(), ["runs"]);
+
+        // It can't be closed, moved, renamed, nor have one put before it.
+        rig.app.close_screen(0);
+        assert_eq!(rig.app.says().unwrap(), screens::STAYS);
+        rig.app.move_screen(2, 0);
+        rig.app.move_screen(0, 1);
+        assert_eq!(rig.app.screens(), ["Home", "Home 2", "Mine"]);
+        rig.app.go_to_screen(0);
+        rig.draw();
+        assert_eq!(rig.kinds(), HOME_PANES);
+        let tab = rig.app.screen_hits.rect(0).unwrap();
+        rig.mouse(MouseEventKind::Down(MouseButton::Right), tab.x + 1, tab.y);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
+            panic!("its menu");
+        };
+        let cant = ["Rename", "Keep as a template", "Close"];
+        assert!(
+            !items
+                .iter()
+                .any(|row| cant.iter().any(|no| row.starts_with(no))),
+            "{items:?}"
+        );
+        rig.key(KeyCode::Esc, NONE);
+        rig.key(KeyCode::Char('r'), ALT);
+        assert!(rig.app.modal.is_none());
+        assert_eq!(rig.app.rename_screen("Mine 2"), Err(screens::STAYS.into()));
+        rig.app.show_screen("Overview", false).unwrap();
+        assert_eq!(rig.app.place, 3, "after the others");
+
+        // Saved without it, as every project keeps it, with what says it's first.
+        rig.app.go_to_screen(0);
+        rig.app.save_session();
+        let file = config.with_file_name("dashboards").join("Home.json");
+        assert!(!file.exists(), "unchanged, it's not kept");
+        let saved = rig.app.session.clone();
+        assert_eq!(
+            (&saved["home"], &saved["dashboard"]),
+            (&json!(true), &json!("Home"))
+        );
+        let names = saved["dashboards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| &one["name"]);
+        assert!(names.eq(["Home 2", "Mine", "Overview"].iter()));
+        let again = Rig::reopened(&rig, "home-again");
+        assert_eq!(again.app.screens(), ["Home", "Home 2", "Mine", "Overview"]);
+        assert_eq!((again.app.place, again.kinds()), (0, HOME_PANES.to_vec()));
+
+        // Changed in one project, it's so in another, and back in the first once it's in front.
+        rig.key(KeyCode::Char('w'), ALT);
+        rig.app.save_session();
+        assert!(file.exists());
+        let mut other = Rig::new("home-other");
+        other.app.config_path = config.clone();
+        other.app.restore_session();
+        assert_eq!(
+            other.app.screens(),
+            ["Home", "Trade", "Portfolio"],
+            "a new one's"
+        );
+        assert_eq!(other.kinds().len(), HOME_PANES.len() - 1);
+        other.app.reset_screen();
+        assert_eq!(other.kinds(), HOME_PANES, "put back as it was");
+        other.app.save_session();
+        rig.app.handle(Event::Input(TermEvent::FocusGained));
+        assert_eq!(rig.kinds(), HOME_PANES);
+        // Not a template of its own: every project has it.
+        rig.key(KeyCode::Char('d'), KeyModifiers::ALT);
+        let Some(Modal::Pick { items, .. }) = &rig.app.modal else {
+            panic!("no list");
+        };
+        assert!(
+            !items.iter().any(|item| item.contains("your template")),
+            "{items:?}"
+        );
+        rig.app.modal = None;
+
+        // What it has no pane for goes to the Trade desk, on the market asked for, and Home
+        // stays as it is.
+        let on = |rig: &Rig, kind| {
+            let pane = rig.app.panes.values().find(|pane| pane.view.key() == kind);
+            pane.and_then(|pane| pane.view.market(&rig.app.shared))
+        };
+        rig.app.run(Cmd::Chart("TLT".into(), None, true));
+        rig.draw();
+        assert_eq!(
+            (rig.app.screen.as_str(), rig.app.pane().view.key()),
+            ("Trade", "chart")
+        );
+        assert_eq!(on(&rig, "chart").as_deref(), Some("TLT"));
+        assert_eq!(on(&rig, "ticket").as_deref(), Some("TLT"), "on its link");
+        rig.app.go_to_screen(0);
+        rig.app.open_ticket();
+        rig.draw();
+        assert_eq!(
+            (rig.app.screen.as_str(), rig.app.pane().view.key()),
+            ("Trade", "ticket")
+        );
+        rig.app.go_to_screen(0);
+        rig.draw();
+        assert_eq!(rig.kinds(), HOME_PANES);
+        rig.check();
     }
 
     #[test]
@@ -6385,6 +6535,7 @@ mod tests {
                 decimals: 2,
                 change: 0.0,
                 open: true,
+                hours: None,
                 chart: Vec::new(),
             };
             let last = |symbol: &str| LastPrice {
@@ -7426,7 +7577,7 @@ mod tests {
         let book = rig.find("Order Book");
         rig.click(book);
         assert_eq!(rig.kinds(), ["watchlist", "book"]);
-        assert!(rig.app.modal.is_none() && rig.draw().contains("MARKETS 14"));
+        assert!(rig.app.modal.is_none() && rig.draw().contains("MARKETS 15"));
         // On the field, keys go to it, until a click on a pane.
         let field = rig.find("Find one");
         rig.click(field);

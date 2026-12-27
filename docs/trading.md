@@ -7,8 +7,8 @@ in them is real money. For orders at a real venue, see [Live trading](./live.md)
 
 ## Start
 
-In the app, `Alt+D` adds the Trade desk to a project, and a new one starts with it: the watchlist, a
-chart over your account, and an order. `Enter` in the Account pane opens an account, in a form
+In the app, `Alt+D` adds the Trade desk to a project, and a new one has it beside Home: the
+watchlist, a chart over your account, and an order. `Enter` in the Account pane opens an account, in a form
 that's all filled in, so your first position is two `Enter`s and an order away. In a terminal:
 
 ```sh

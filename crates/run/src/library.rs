@@ -274,6 +274,7 @@ mod tests {
             decimals: 2,
             change: 0.0,
             open: true,
+            hours: None,
             chart: vec![(0.0, 1.0); prices],
         };
         let last = |symbol: &str| yahoo::LastPrice {

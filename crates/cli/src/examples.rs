@@ -67,8 +67,54 @@ fn tool(name: &str, values: &[&str]) -> Value {
 /// A desk's name, and its layout, as a session saves one.
 pub type Desk = (&'static str, fn() -> Value);
 
+/// The screen every project starts on, the same in each: the world's markets, what moves and
+/// what's happening.
+pub const HOME: &str = "Home";
+
+/// Home as it is until the user changes it.
+pub fn home() -> Value {
+    across(
+        0.7,
+        down(
+            0.62,
+            pane("world", json!({})),
+            across(
+                0.55,
+                markets("stocks", "US", "map"),
+                tool("movers", &["stocks"]),
+            ),
+        ),
+        down(
+            0.45,
+            pane("globe", json!({})),
+            down(
+                0.5,
+                pane("news", json!({"topic": "world"})),
+                pane("calendar", json!({"region": "all", "impact": "medium"})),
+            ),
+        ),
+    )
+}
+
+/// The screens a new project has: Home, shown, then the desks to trade and to see what's held.
+pub fn new_session(root: &Path) -> Value {
+    let desk = |name: &str| {
+        let (_, layout) = DESKS.iter().find(|(desk, _)| *desk == name)?;
+        Some(json!({"name": name, "layout": layout(), "focus": 0}))
+    };
+    let mut session = session_of(root, home());
+    session[crate::app::HOME_KEY] = json!(true);
+    session["dashboard"] = json!(HOME);
+    session["place"] = json!(0);
+    session["dashboards"] = ["Trade", "Portfolio"]
+        .into_iter()
+        .filter_map(desk)
+        .collect();
+    session
+}
+
 /// The gallery's dashboards, each of what Quantika has: Alt+D adds one to a project.
-pub const DESKS: [Desk; 12] = [
+pub const DESKS: [Desk; 13] = [
     // On one link: what's picked in the watchlist or the account is what's charted and ordered.
     ("Trade", || {
         let linked = |kind, state| {
@@ -84,6 +130,22 @@ pub const DESKS: [Desk; 12] = [
                 0.56,
                 down(0.6, linked("chart", daily), linked("account", json!({}))),
                 linked("ticket", json!({"symbol": "AAPL"})),
+            ),
+        )
+    }),
+    // What the accounts hold, and how it moves together.
+    ("Portfolio", || {
+        across(
+            0.5,
+            down(
+                0.5,
+                pane("portfolio", json!({})),
+                pane("account", json!({"tab": "statement"})),
+            ),
+            down(
+                0.55,
+                pane("correlation", json!({"days": 120})),
+                pane("alerts", json!({})),
             ),
         )
     }),
@@ -264,19 +326,6 @@ pub const DESKS: [Desk; 12] = [
         )
     }),
 ];
-
-/// What a project started from the welcome shows: the markets, a chart and the news.
-pub fn dashboard() -> Value {
-    across(
-        0.45,
-        markets("indices", "US", "list"),
-        down(
-            0.6,
-            chart("^GSPC", "1d", true),
-            pane("news", json!({"topic": "world"})),
-        ),
-    )
-}
 
 /// Quant Lab's sweep and Monte Carlo: sma_cross over SPY and QQQ, once their bars have come.
 const SWEEP: &str = "sma_cross --symbols SPY,QQQ fast=5,10,20,30,40 slow=50,100,150,200,250";
