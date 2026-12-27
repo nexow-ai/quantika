@@ -320,7 +320,7 @@ impl Term {
         self.last_output = now;
     }
 
-    #[cfg(test)]
+    /// The text on its screen.
     pub fn contents(&self) -> String {
         self.parser.screen().contents()
     }
