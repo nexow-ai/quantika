@@ -4,6 +4,31 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.56.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.3...v0.56.0-dev.4) (2026-12-27)
+
+### Features
+
+* **cli:** a new face for the order panel, the account and the chart ([bdcfe6c](https://github.com/nexow-ai/quantika/commit/bdcfe6cd14bffd505b0824e5f38cacd68095aef3))
+* **cli:** an Email pane that runs email-cli, and quantika-cli email for agents ([960128a](https://github.com/nexow-ai/quantika/commit/960128adb8824f077e741a96220fe481cee1b72c))
+* **cli:** the watchlist, world board and markets list move live ([743ba39](https://github.com/nexow-ai/quantika/commit/743ba39def9ff5c0ea2fab6ba1dfbb79ba514bd6))
+* **cli:** wear Quantika Pro, with buttons, tabs and tables in the window's type ([42ee859](https://github.com/nexow-ai/quantika/commit/42ee8595b5699e7cd81e33442c2c93fe9b5e9008))
+* **window:** draw the interface's text in Inter, with shapes behind it ([32464f0](https://github.com/nexow-ai/quantika/commit/32464f00e0ee7298e215426e09bf7d06e090eb65))
+
+### Bug Fixes
+
+* **cli:** a lit button's words stand out from its color ([3af76ec](https://github.com/nexow-ai/quantika/commit/3af76ecbd755a788eb2e13d6188d05e50431a377))
+* **cli:** keep every fact in the large account and chart headers ([3a493b2](https://github.com/nexow-ai/quantika/commit/3a493b2f977327962494eb05203e3111cc705199))
+* **cli:** refuse the same hidden characters whatever Rust builds it, and scroll every question ([20dc36c](https://github.com/nexow-ai/quantika/commit/20dc36cd2c9620983b297a9a4c1fd5b50228c4db))
+
+### Documentation
+
+* the Email pane, and what agents may do with mail ([a296758](https://github.com/nexow-ai/quantika/commit/a296758ee71d3adc0329b372af146010819b6086))
+* which prices move live in the app ([3032f76](https://github.com/nexow-ai/quantika/commit/3032f76fc34dabcde0e1295d347a2eca4b0fe108))
+
+### Tests
+
+* **cli:** look for the buttons that open an account ([0f99226](https://github.com/nexow-ai/quantika/commit/0f99226b60590e4c46b74293236653cbf0930651))
+
 ## [0.56.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.2...v0.56.0-dev.3) (2026-12-27)
 
 ### Features
