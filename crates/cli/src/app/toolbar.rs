@@ -11,12 +11,13 @@ use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 
 use super::sidebars::ROOM;
-use super::App;
+use super::{App, Program};
 use crate::grid::{self, ASKS, Grid, Outcome, SECTIONS};
 use crate::keymap::{self, Action, Command, Popover};
-use crate::layout::PaneId;
+use crate::layout::{PaneId, Side};
 use crate::media::{self, Shown};
 use crate::modal::Modal;
+use crate::panes::Pane;
 use crate::{theme, widget};
 
 /// An icon's cells, as wide as the bar is.
@@ -26,6 +27,11 @@ const PANEL: u16 = 38;
 const WIDE: u16 = 150;
 /// The setting that has it stay.
 const SETTING: &str = "open_tools";
+/// How near a side of a pane something is dropped to go there, as a part of the pane: further in,
+/// it takes the pane's place.
+const EDGE: f32 = 0.25;
+/// How thick the outline of where it would go is, in pixels.
+const OUTLINE: u32 = 3;
 
 pub(super) struct Tools {
     pub(super) grid: Grid,
@@ -36,6 +42,14 @@ pub(super) struct Tools {
     stays: bool,
     /// The icons drawn so far, by their shapes and color.
     icons: HashMap<(&'static str, Color), Option<Shown>>,
+    carried: Option<Carried>,
+}
+
+/// What's dragged out of the panel, as a pane, and where it would go: on a side of another, or
+/// in its place, and the part of the screen that is.
+struct Carried {
+    pane: Value,
+    to: Option<(PaneId, Option<Side>, Rect)>,
 }
 
 impl Tools {
@@ -46,6 +60,7 @@ impl Tools {
             panel: Rect::default(),
             stays: false,
             icons: HashMap::new(),
+            carried: None,
         }
     }
 
@@ -319,13 +334,26 @@ impl App {
         self.needs_draw |= self.tools.grid.hover(over.then_some(at));
     }
 
-    /// The mouse, if it's for the panel: a click picks a card. Returns whether it was.
+    /// The mouse, if it's for the panel: a click picks a card, and a drag takes one out, to drop
+    /// on a pane. Returns whether it was.
     pub(super) fn on_panel(&mut self, mouse: MouseEvent) -> bool {
         if self.modal.is_none() && !self.tools.is_beside() {
             return false; // It closed since it was drawn.
         }
         let at = Position::new(mouse.column, mouse.row);
         let inside = self.tools.panel.contains(at);
+        if !inside && mouse.kind == MouseEventKind::Drag(MouseButton::Left) {
+            let Some(pane) = self.tools.grid.drag() else {
+                return false;
+            };
+            self.modal = None; // Out of the way of the panes.
+            self.tools.grid.hover(None);
+            self.tools.carried = Some(Carried {
+                pane,
+                to: self.drop_at(at),
+            });
+            return true;
+        }
         if !inside {
             return false;
         }
@@ -370,6 +398,137 @@ impl App {
         {
             self.anchor = Some(rect);
             self.run_command(command);
+        }
+    }
+
+    /// The mouse, while something's dragged out of the panel: let go over a pane, it goes there.
+    /// Returns whether it was.
+    pub(super) fn on_carry(&mut self, mouse: MouseEvent) -> bool {
+        let Some(carried) = self.tools.carried.take() else {
+            return false;
+        };
+        self.needs_draw = true;
+        let to = self.drop_at(Position::new(mouse.column, mouse.row));
+        match mouse.kind {
+            MouseEventKind::Drag(_) => self.tools.carried = Some(Carried { to, ..carried }),
+            MouseEventKind::Up(_) => {
+                self.tools.grid.list_all();
+                if let Some((id, side, _)) = to {
+                    self.drop_on(id, side, &carried.pane);
+                }
+            }
+            _ => return false, // Let go out of the window.
+        }
+        true
+    }
+
+    /// Where what's dropped at `at` goes. A program keeps its place: it would end.
+    fn drop_at(&self, at: Position) -> Option<(PaneId, Option<Side>, Rect)> {
+        let id = self.pane_at(at.x, at.y)?;
+        let (pane, area) = (&self.panes[&id], self.area_of(id));
+        if pane.view.key().is_empty() {
+            return Some((id, None, area));
+        }
+        let along = |at: u16, length: u16| (f32::from(at) + 0.5) / f32::from(length);
+        let (x, y) = (
+            along(at.x - area.x, area.width),
+            along(at.y - area.y, area.height),
+        );
+        let program = pane.is::<Program>().is_some();
+        let room = |side| self.layout.clone().split(self.main, id, side, 0);
+        let nearest = [
+            (Side::Left, x),
+            (Side::Right, 1.0 - x),
+            (Side::Up, y),
+            (Side::Down, 1.0 - y),
+        ]
+        .into_iter()
+        .filter(|&(side, near)| (near <= EDGE || program) && room(side))
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((side, _)) = nearest else {
+            return (!program).then_some((id, None, area));
+        };
+        let (width, height) = (area.width / 2, area.height / 2);
+        let part = match side {
+            Side::Left => Rect { width, ..area },
+            Side::Up => Rect { height, ..area },
+            Side::Right => Rect {
+                x: area.right() - width,
+                width,
+                ..area
+            },
+            Side::Down => Rect {
+                y: area.bottom() - height,
+                height,
+                ..area
+            },
+        };
+        Some((id, Some(side), part))
+    }
+
+    /// Shows `pane`, as a session saves one, on `side` of pane `id`, or else in its place.
+    fn drop_on(&mut self, id: PaneId, side: Option<Side>, pane: &Value) {
+        let id = match side {
+            Some(side) => match self.split_off(id, side, Pane::empty(), true) {
+                Some(new) => new,
+                None => return,
+            },
+            None => {
+                self.set_focus(id);
+                id
+            }
+        };
+        self.fill(id, pane, true);
+        if side.is_some() && self.panes[&id].view.key().is_empty() {
+            return self.remove(id); // It couldn't open, which it says.
+        }
+        self.run_picked();
+    }
+
+    /// What to say of what's dragged out of the panel.
+    pub(super) fn carried_says(&self) -> Option<&'static str> {
+        let (_, side, _) = match &self.tools.carried.as_ref()?.to {
+            None => return Some("Drop it on a pane"),
+            Some(to) => *to,
+        };
+        Some(match side {
+            Some(Side::Left) => "Drop it to open it on the left of this pane",
+            Some(Side::Right) => "Drop it to open it on the right of this pane",
+            Some(Side::Up) => "Drop it to open it over this pane",
+            Some(Side::Down) => "Drop it to open it under this pane",
+            None => "Drop it to open it here. Alt+Shift+T brings back what was here",
+        })
+    }
+
+    /// Outlines where what's dragged out of the panel would go.
+    pub(super) fn draw_carried(&self, frame: &mut Frame) {
+        let carried = self.tools.carried.as_ref();
+        let Some((_, _, at)) = carried.and_then(|carried| carried.to) else {
+            return;
+        };
+        // The Quantika window draws it over the pictures too.
+        let (width, height) = media::cell_size();
+        let pixels = |cells: u16, cell: u16| u32::from(cells) * u32::from(cell);
+        let (x, y) = (pixels(at.x, width), pixels(at.y, height));
+        let (wide, tall) = (pixels(at.width, width), pixels(at.height, height));
+        for line in [
+            [x, y, wide, OUTLINE],
+            [x, y + tall.saturating_sub(OUTLINE), wide, OUTLINE],
+            [x, y, OUTLINE, tall],
+            [x + wide.saturating_sub(OUTLINE), y, OUTLINE, tall],
+        ] {
+            theme::line(theme::accent(), line);
+        }
+        if theme::glassy() {
+            return;
+        }
+        let edge = |at: Rect, x: u16, y: u16| {
+            x == at.x || y == at.y || x + 1 == at.right() || y + 1 == at.bottom()
+        };
+        for spot in at.positions().filter(|spot| edge(at, spot.x, spot.y)) {
+            if let Some(cell) = frame.buffer_mut().cell_mut(spot) {
+                cell.set_bg(theme::accent());
+            }
         }
     }
 }

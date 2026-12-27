@@ -4407,6 +4407,9 @@ impl App {
             self.needs_draw |= over || self.crossed;
             self.crossed = over;
         }
+        if self.on_carry(mouse) {
+            return;
+        }
         if self.modal.is_some() {
             return self.on_modal_mouse(mouse);
         }
@@ -4719,6 +4722,7 @@ impl App {
             }
         }
         self.draw_selection(frame);
+        self.draw_carried(frame);
         self.draw_footer(frame, status);
         if let Some(Modal::Shell { term, cwd }) = &mut self.modal {
             let shown = welcome::tilde(cwd, &home());
@@ -5192,7 +5196,7 @@ impl App {
         let mode = match (self.moving, self.carrying) {
             (true, _) => Some(MOVING),
             (_, Some(_)) => Some("Drop it on another pane to swap the two"),
-            _ => None,
+            _ => self.carried_says(),
         };
         if let Some(mode) = mode {
             return Some(Line::styled(mode, Style::new().fg(theme::accent())));
@@ -7372,7 +7376,9 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_stays_beside_the_panes() {
+    fn the_panel_stays_beside_the_panes_and_drops_what_s_dragged_out_of_it() {
+        use MouseButton::Left;
+        use MouseEventKind::{Down, Drag, Up};
         let mut rig = Rig::new("tools-panel");
         rig.show(json!({"pane": "watchlist"}));
         let fold = rig.icon(|action| matches!(action, Action::FoldTools));
@@ -7391,6 +7397,41 @@ mod tests {
         rig.click((10, 10));
         assert!(rig.app.modal.is_none());
         assert_eq!(rig.app.pane().view.key(), "watchlist");
+
+        // Dragged out, it goes to the side of a pane it's near, or takes its place.
+        let drop = |rig: &mut Rig, to: (u16, u16)| {
+            let card = rig.find("  Correlation"); // Not a pane's title.
+            rig.mouse(Down(Left), card.0 + 2, card.1);
+            rig.mouse(Drag(Left), to.0, to.1);
+            assert!(rig.draw().contains("Drop it to open it"));
+            rig.mouse(Up(Left), to.0, to.1);
+        };
+        drop(&mut rig, (6, 20));
+        assert_eq!(rig.kinds(), ["correlation", "watchlist", "book"]);
+        let book = rig.app.area_of(rig.app.last_of("book").unwrap());
+        drop(
+            &mut rig,
+            (book.x + book.width / 2, book.y + book.height / 2),
+        );
+        assert_eq!(rig.kinds(), ["correlation", "watchlist", "correlation"]);
+        rig.key(KeyCode::Char('T'), ALT_SHIFT);
+        assert_eq!(
+            rig.app.pane().view.key(),
+            "book",
+            "what was there comes back"
+        );
+        // A program keeps its place, wherever on it.
+        let shell = rig.show(json!({"pane": "terminal"})).unwrap();
+        let at = rig.app.area_of(shell);
+        drop(&mut rig, (at.x + at.width / 2, at.y + at.height / 2));
+        assert!(rig.app.panes.contains_key(&shell) && rig.kinds().contains(&"terminal"));
+        // Let go off the panes, nothing opens.
+        let count = rig.app.panes.len();
+        let card = rig.find("  Correlation");
+        rig.mouse(Down(Left), card.0 + 2, card.1);
+        rig.mouse(Drag(Left), 1, 20);
+        rig.mouse(Up(Left), 1, 20);
+        assert_eq!(rig.app.panes.len(), count);
 
         // It's kept, for every project.
         rig.click(fold);

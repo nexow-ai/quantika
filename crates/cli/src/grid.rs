@@ -348,6 +348,12 @@ impl Grid {
         self.pressed.is_some()
     }
 
+    /// What the left button went down on, as a pane, to drag it out: it isn't picked then.
+    pub fn drag(&mut self) -> Option<Value> {
+        let at = self.pressed.take()?;
+        Some(self.items[*self.shown.get(at)?].pane())
+    }
+
     fn rows(&self) -> Vec<Row> {
         rows(
             &self.items,
@@ -1135,10 +1141,13 @@ mod tests {
         let up = mouse(MouseEventKind::Up(MouseButton::Left));
         assert!(matches!(grid.on_mouse(down), Outcome::None));
         assert!(matches!(grid.on_mouse(up), Outcome::Pick(pane) if pane == fifth));
-        // Let go on another, it isn't picked.
+        // Let go on another, or dragged out, it isn't picked.
         grid.on_mouse(down);
         let elsewhere = MouseEvent { column: 0, ..up };
         assert!(matches!(grid.on_mouse(elsewhere), Outcome::None));
+        grid.on_mouse(down);
+        assert_eq!(grid.drag(), Some(fifth));
+        assert!(matches!(grid.on_mouse(up), Outcome::None));
     }
 
     #[test]
