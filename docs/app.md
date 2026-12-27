@@ -257,8 +257,8 @@ time, with flags: a list with sparklines, a heat map of how far each moved over 
 month, three months, the year so far and a year, or a map of tiles sized by what each is worth or
 trades. `v` goes through the three, `]` and `[` through the kinds, `→` and `←` through the
 countries, and `/` searches the whole library. `Enter` charts the market selected, `a` adds it to
-the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation and
-`s` their signals.
+the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation,
+`s` their signals and `g` a grid of their charts.
 
 **Surface** draws in 3D the volatility options imply by strike and expiry, or a country's
 government bond yields by maturity over two years. The arrows turn and tip it, a drag does too,
@@ -282,6 +282,12 @@ how far it drifted from it since the basket last set it back, how much it moved,
 the basket's move it made, which add up to the basket's, and how closely its days went with the
 basket's. `d` tells of the last month, three, a year or all its days, `Enter` charts the row's
 member and `r` works it all out again.
+
+**Charts** is a grid of small charts, a symbol each, as many as fit, of the watchlist, a basket
+(its index, then its members) or a kind of a country's markets: `o` picks the watchlist or a
+basket, and the Markets pane's `g` opens one of its kind and country. Each says its last price
+and how much it moved over the bars shown. The arrows pick one and `Enter` charts it, at the
+grid's timeframe, which `]` and `[` change.
 
 **Tape** shows one symbol's live quote and trades as they happen, from Binance, Hyperliquid,
 Deribit or Alpaca, and OANDA's prices. `Enter` follows another symbol, `p` pauses it to read, `c` charts it,
