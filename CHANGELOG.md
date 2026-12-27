@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.53.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.53.0-dev.1...v0.53.0-dev.2) (2026-12-27)
+
+### Features
+
+* **app:** a project's screens are the tabs on its top row ([32f50fe](https://github.com/nexow-ai/quantika/commit/32f50feb4a81e11da2e25bbd88aac88cec308fcc))
+* **window:** the tabs' keys go between a project's screens ([36af8ac](https://github.com/nexow-ai/quantika/commit/36af8ac4a5b515b2b951f476f1074270d14521f0))
+
+### Bug Fixes
+
+* **data:** the watchlist's futures and currencies aren't open on weekends ([d25b1ef](https://github.com/nexow-ai/quantika/commit/d25b1ef2ba21d7e695f6149f0ee869423cf5f2ce))
+
+### Documentation
+
+* a project's screens and their keys ([dbadcfd](https://github.com/nexow-ai/quantika/commit/dbadcfd596f38775c8ac517e38507c464f73f472))
+
 ## [0.53.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.52.1...v0.53.0-dev.1) (2026-12-27)
 
 ### Features
