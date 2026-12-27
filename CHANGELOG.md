@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.56.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.1...v0.56.0-dev.2) (2026-12-27)
+
+### Features
+
+* **cli:** agents ask for a VPN, and the user confirms it ([3dc2c30](https://github.com/nexow-ai/quantika/commit/3dc2c301a9e9f5c3a746aca9af9e4189944c5dea))
+* **cli:** keep Claude panes out of vpn-cli's and email-cli's folders ([de26232](https://github.com/nexow-ai/quantika/commit/de26232a07cf48281d12d1d18a427f8d9b6be201))
+
+### Documentation
+
+* how agents ask for a VPN ([f594e09](https://github.com/nexow-ai/quantika/commit/f594e095d1caedca28d44152edd178b639923ffc))
+
 ## [0.56.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.55.0...v0.56.0-dev.1) (2026-12-27)
 
 ### Features
