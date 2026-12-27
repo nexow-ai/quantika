@@ -489,7 +489,11 @@ question, and clears the quantity, so that another `Enter` doesn't send it twice
 
 An order on a market that's open and live fills at once. Where prices come late, 15 minutes in most
 exchanges, it fills once the feed gets to the moment you sent it, at that moment's price. Where
-it's shut, it waits for the first price of the next session. The ticket says which. `Esc` clears it.
+it's shut, it waits for the first price of the next session. The ticket says which, and when that
+should be. `Esc` clears it.
+
+What came of the order stays in the footer until you click it, press `Esc` or send another: green
+once it's filled, yellow while it waits, with when it should fill, and red if it was refused.
 
 When an order that waited fills, or is refused or given up, the footer says so for 30 seconds, and
 so does a desktop notice where `notify-send` is installed. So it does for what an agent trades, and

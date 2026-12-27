@@ -27,6 +27,7 @@ use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
 use quantika_run::basket;
+use quantika_run::prices;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::buffer::Buffer as ScreenBuffer;
@@ -220,8 +221,9 @@ pub enum Event {
     PastAccounts(Box<Seen>),
     /// A market that a ticket asked for, by the symbol it did with.
     Quoted(String, Answer),
-    /// What the user's keys had done to one came to.
-    Traded(Result<String, String>),
+    /// What the user's keys had done to one came to, and whether that stays in the footer, as an
+    /// order's does.
+    Traded(Result<String, String>, bool),
     /// What `quantika-cli app` asks, from a terminal, and where to answer.
     Control(Value, control::Answer),
     /// What a source's thread ran into, such as a country's curve that didn't come.
@@ -507,8 +509,8 @@ fn run_in(item: &str) -> Option<i64> {
         .ok()
 }
 
-/// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, and
-/// `binance:btcusdt` is binance:BTCUSDT.
+/// A symbol as typed, as the catalog and the connectors name it: `spy` is SPY, `eur/usd` is
+/// EURUSD=X and `binance:btcusdt` is binance:BTCUSDT.
 fn symbol_text(text: &str) -> String {
     // Not all capitals: hyperliquid:kPEPE.
     let known =
@@ -522,7 +524,7 @@ fn symbol_text(text: &str) -> String {
             format!("{}:{}", basket::VENUE, name.to_lowercase())
         }
         Some((venue, symbol)) => format!("{}:{}", venue.to_lowercase(), symbol.to_uppercase()),
-        None => text.trim().to_uppercase(),
+        None => prices::known_as(text),
     }
 }
 
@@ -551,7 +553,14 @@ fn market_rows(then: &Then, typed: &str) -> Vec<String> {
         Then::Watch => !market.symbol.contains(':'),
         _ => true,
     };
-    let found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let mut found: Vec<&Market> = library::best(typed).into_iter().filter(takes).collect();
+    let symbol = symbol_text(typed);
+    // It has `BTC/USD` by another name.
+    if !found.iter().any(|market| market.symbol == symbol)
+        && let Some(market) = library::find(&symbol).filter(takes)
+    {
+        found.insert(0, market);
+    }
     let mut rows: Vec<String> = (found.iter().take(MARKET_ROWS))
         .map(|market| {
             let (flag, region) = library::region(market.region);
@@ -563,9 +572,9 @@ fn market_rows(then: &Then, typed: &str) -> Vec<String> {
         })
         .collect();
     let typed = typed.trim();
-    let known = (found.iter()).any(|market| market.symbol.eq_ignore_ascii_case(typed));
+    let known = found.iter().any(|market| market.symbol == symbol);
     if !typed.is_empty() && !typed.contains(char::is_whitespace) && !known {
-        let row = format!("{}  as typed: the library hasn't it", symbol_text(typed));
+        let row = format!("{symbol}  as typed: the library hasn't it");
         match typed.contains(|c: char| !c.is_alphabetic()) {
             true => rows.insert(0, row),
             false => rows.push(row),
@@ -706,6 +715,10 @@ pub struct App {
     pub message: Option<String>,
     /// The message the last tick saw, and for how many ticks it had shown.
     message_seen: (Option<String>, u32),
+    /// What came of the last order sent, which the footer shows until it's clicked or another is.
+    traded: Option<Result<String, String>>,
+    /// Where it does.
+    traded_at: Rect,
     selection: Option<TextSelection>,
     ticks: u32,
     /// Escape sequences for the terminal itself, such as a theme's colors, to write before the
@@ -829,6 +842,8 @@ impl App {
             modal: None,
             message: None,
             message_seen: (None, 0),
+            traded: None,
+            traded_at: Rect::default(),
             selection: None,
             ticks: 0,
             to_terminal: String::new(),
@@ -1911,7 +1926,7 @@ impl App {
             }
             Event::Accounts(seen) => self.on_accounts(*seen, false),
             Event::PastAccounts(seen) => self.on_accounts(*seen, true),
-            Event::Traded(done) => self.on_traded(done),
+            Event::Traded(said, stays) => self.on_traded(said, stays),
             Event::Quoted(symbol, answer) => {
                 self.shared.accounts.on_quoted(symbol, answer);
                 self.needs_draw = true;
@@ -2725,6 +2740,10 @@ impl App {
         if self.kwami_asks.is_some() && self.program().is_some() {
             self.kwami_asks = Some(true);
             return;
+        }
+        // For those who don't use the mouse. A program's Esc is its own.
+        if key.code == KeyCode::Esc && self.program().is_none() {
+            self.traded = None;
         }
         if let Some(pane) = self.panes.get_mut(&self.focus) {
             let cmd = pane.view.on_key(key, &mut self.shared);
@@ -3634,7 +3653,7 @@ impl App {
                 .collect();
             let _ = answer.send(json!({
                 "ok": true, "text": text, "panes": panes, "prompt": self.prompt(),
-                "message": self.message, "zoomed": self.zoom,
+                "message": self.says(), "zoomed": self.zoom,
                 "dashboard": self.dashboard, "dashboards": self.dashboards(),
                 "root": self.shared.root.to_string_lossy(),
             }));
@@ -3691,10 +3710,16 @@ impl App {
         if let Some(prompt) = self.prompt() {
             lines.push(format!("Prompt: {prompt}"));
         }
-        if let Some(message) = &self.message {
+        if let Some(message) = self.says() {
             lines.push(format!("Footer: {message}"));
         }
         lines.join("\n")
+    }
+
+    /// What the footer says: a message, or else what came of the last order.
+    fn says(&self) -> Option<String> {
+        let message = self.message.clone();
+        message.or_else(|| self.outcome().map(|(_, said)| said))
     }
 
     /// Quits, for good or to the welcome, asking first when that would close programs.
@@ -4686,11 +4711,17 @@ impl App {
                 _ => self.window_drag = None,
             }
         }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some((command, rect)) = self.footer_at(mouse.column, mouse.row)
-        {
-            self.anchor = Some(rect);
-            return self.run_command(command);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if self
+                .traded_at
+                .contains(Position::new(mouse.column, mouse.row))
+            {
+                return self.traded = None;
+            }
+            if let Some((command, rect)) = self.footer_at(mouse.column, mouse.row) {
+                self.anchor = Some(rect);
+                return self.run_command(command);
+            }
         }
         if self.drag_border(mouse) {
             return;
@@ -5067,6 +5098,7 @@ impl App {
         }
         frame.render_widget(Paragraph::new(Line::from(spans)), left);
         let middle = Rect::new(x, area.y, left.right().saturating_sub(x), 1);
+        self.traded_at = (self.traded.as_ref()).map_or_else(Rect::default, |_| middle);
         let line = match notice {
             Some(mut notice) => {
                 notice.spans.insert(0, Span::raw(" ")); // Keeps the line's color.
@@ -5368,10 +5400,16 @@ impl App {
             let loud = Style::new().fg(Color::Black).bg(theme::NOTE);
             says.push(Span::styled(format!(" ! {} ", texts.join(" · ")), loud));
         }
+        let gap = |says: &[Span]| if says.is_empty() { "" } else { "  " };
         if let Some(message) = &self.message {
-            let gap = if says.is_empty() { "" } else { "  " };
-            let text = format!("{gap}{message}");
+            let text = format!("{}{message}", gap(&says));
             says.push(Span::styled(text, Style::new().fg(theme::NOTE)));
+        }
+        // Unless the alarm is that it filled.
+        let told = |said: &str| self.alarms.iter().any(|(_, text)| text.contains(said));
+        if let Some((color, said)) = self.outcome().filter(|(_, said)| !told(said)) {
+            let text = format!("{}● {said}  ✕", gap(&says));
+            says.push(Span::styled(text, Style::new().fg(color)));
         }
         if !says.is_empty() {
             return Some(Line::from(says));
@@ -6838,15 +6876,15 @@ mod tests {
                     assert!(screen.contains(asked), "{asked} in\n{screen}");
                     rig.key(KeyCode::Esc, NONE);
                 }
-                Event::Traded(done) => {
+                Event::Traded(said, stays) => {
                     assert_eq!(questions.next(), None, "it didn't ask");
-                    rig.app.handle(Event::Traded(done));
+                    rig.app.handle(Event::Traded(said, stays));
                     let mut broker = Broker::open(&rig.app.shared.accounts.dir).unwrap();
                     broker.read().unwrap();
                     rig.app
                         .on_accounts(accounts::look(&broker, &[], &mut Default::default()), false);
                     rig.draw();
-                    return rig.app.message.clone().unwrap_or_default();
+                    return rig.app.says().unwrap_or_default();
                 }
                 event => rig.app.handle(event),
             }
@@ -6965,6 +7003,74 @@ mod tests {
         rig.key(KeyCode::Char('y'), NONE);
         assert!(traded(&mut rig, None).starts_with("Ended Main: account statement QK-"));
         assert!(rig.draw().contains("$ Open an account"));
+    }
+
+    #[test]
+    fn what_came_of_an_order_stays_until_it_s_clicked() {
+        let mut rig = Rig::new("outcome");
+        let dir = rig.app.shared.accounts.dir.clone();
+        rig.app
+            .handle(Event::Accounts(Box::new(accounts::sample(&dir))));
+        rig.show(json!({"pane": "account"}));
+        // The color of the footer's text that has `what`, and where it is.
+        let footer = |rig: &mut Rig, what: &str| {
+            rig.draw();
+            let buffer = rig.screen.backend().buffer();
+            let row = buffer.area.bottom() - 1;
+            let line: Vec<&str> = (0..buffer.area.width)
+                .map(|x| buffer[(x, row)].symbol())
+                .collect();
+            let at = line.concat().find(what)?;
+            // Its columns: every symbol before it may be more than a byte.
+            let mut bytes = 0;
+            let column = line.iter().position(|symbol| {
+                bytes += symbol.len();
+                bytes > at
+            })? as u16;
+            Some((buffer[(column, row)].fg, column, row))
+        };
+        // Bought at once, refused, and one that waits for its market to open.
+        let bought = "Bought 5 AAPL at 344.00";
+        (rig.app).handle(Event::Traded(Ok(bought.to_owned()), true));
+        for _ in 0..=MESSAGE_SECONDS {
+            rig.app.handle(Event::Tick);
+        }
+        rig.key(KeyCode::Down, NONE);
+        let (color, column, row) = footer(&mut rig, bought).expect("it stays");
+        assert_eq!(color, theme::RISE);
+        rig.mouse(MouseEventKind::Down(MouseButton::Left), column, row);
+        assert_eq!(footer(&mut rig, bought), None, "clicked");
+        let why = Err("there's no cash for it".to_owned());
+        rig.app.handle(Event::Traded(why, true));
+        assert_eq!(footer(&mut rig, "no cash").unwrap().0, theme::FALL);
+        rig.key(KeyCode::Esc, NONE);
+        assert_eq!(footer(&mut rig, "no cash"), None);
+
+        let (held, _) = rig.app.shared.accounts.current().unwrap();
+        let waits = held.orders.last().unwrap().id;
+        let sent = format!("Order {waits}: buy 1 ^GSPC at the next price. Fills Mon");
+        rig.app.handle(Event::Traded(Ok(sent), true));
+        let (color, ..) = footer(&mut rig, "Fills when its market opens").expect("as it is now");
+        assert_eq!(color, theme::NOTE);
+        // It says so once it filled, even if nobody touched it.
+        let mut broker = Broker::open(&dir).unwrap();
+        let ts = quantika_core::time::now();
+        let look = quantika_broker::Look {
+            price: quantika_core::Price::from_f64(7460.0),
+            at: ts,
+            open: true,
+            ..Default::default()
+        };
+        broker.look(&[("^GSPC".to_owned(), look)], ts).unwrap();
+        let seen = accounts::look(&broker, &[], &mut Default::default());
+        rig.app.handle(Event::Accounts(Box::new(seen)));
+        assert_eq!(rig.app.alarms.len(), 1);
+        rig.app.alarms.clear();
+        let (color, ..) = footer(&mut rig, "Bought 1 ^GSPC at 7,460.00").expect("filled");
+        assert_eq!(color, theme::RISE);
+        // Another order's takes its place.
+        rig.app.send(String::new(), vec![vec!["orders".into()]]);
+        assert_eq!(footer(&mut rig, "^GSPC at 7,460.00"), None);
     }
 
     #[test]
@@ -7301,6 +7407,18 @@ mod tests {
         assert_eq!(symbol_text(" spy "), "SPY");
         assert_eq!(symbol_text("Binance:btcusdt"), "binance:BTCUSDT");
         assert_eq!(symbol_text("hyperliquid:kpepe"), "hyperliquid:kPEPE");
+        // However a pair is written, its market comes first and is in the list once.
+        for (typed, symbol) in [
+            ("EUR/USD", "EURUSD=X"),
+            ("eur usd", "EURUSD=X"),
+            ("btc/usd", "BTC-USD"),
+            ("usdjpy", "JPY=X"),
+        ] {
+            let rows = market_rows(&Then::Chart, typed);
+            let is_it = |row: &&String| row.starts_with(&format!("{symbol} "));
+            assert!(is_it(&&rows[0]), "{typed}: {rows:?}");
+            assert_eq!(rows.iter().filter(is_it).count(), 1, "{typed}");
+        }
         assert_eq!(run_in("#12   sma_cross  +1.00%"), Some(12));
         assert_eq!(run_in(NEW_BACKTEST), None);
         assert_eq!(run_in(SWEEP), None);

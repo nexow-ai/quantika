@@ -7,12 +7,12 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::Instant;
 
-use quantika_broker::{Broker, amount_text};
+use quantika_broker::{Broker, Status, amount_text};
 use quantika_core::time::fmt_date;
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::format_price;
 use quantika_run::{account, past, prices};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use serde_json::{Value, json};
 
@@ -112,10 +112,7 @@ impl App {
         if news.is_empty() {
             return;
         }
-        let mut text = news[..news.len().min(TOLD)].join(" · ");
-        if news.len() > TOLD {
-            text += &format!(" · and {} more, in Account", news.len() - TOLD);
-        }
+        let mut text = told(&news);
         if had.is_some_and(|had| had.missing == [prices::CATCHING]) {
             text = format!("While you were away: {text}");
         }
@@ -162,6 +159,7 @@ impl App {
             None if self.shared.from_socket => "command",
             None => "you",
         };
+        self.traded = None;
         self.message = Some("Sending…".to_owned());
         let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());
         let changed = self.shared.accounts.changed.clone();
@@ -176,15 +174,54 @@ impl App {
                 }
             }
             changed.tell();
-            let said = said.map(|said| if done.is_empty() { said } else { done });
-            let _ = tx.send(Event::Traded(said));
+            let _ = tx.send(match said {
+                Ok(_) if !done.is_empty() => Event::Traded(Ok(done), false),
+                said => Event::Traded(said, true),
+            });
         });
     }
 
-    pub(super) fn on_traded(&mut self, done: Result<String, String>) {
-        let said = done.unwrap_or_else(|why| why);
-        self.message = Some(said.lines().collect::<Vec<_>>().join(" · "));
+    /// Takes what came of what was sent. Of an order, or if it's refused, it `stays`.
+    pub(super) fn on_traded(&mut self, said: Result<String, String>, stays: bool) {
+        self.message = None;
+        match said {
+            Ok(said) if !stays => self.message = Some(said),
+            said => self.traded = Some(said),
+        }
         self.needs_draw = true;
+    }
+
+    /// What came of the last order, as it stands by now, in the color of how that is: filled,
+    /// still waiting, or refused.
+    pub(super) fn outcome(&self) -> Option<(Color, String)> {
+        let said = match self.traded.as_ref()? {
+            Ok(said) => said,
+            Err(why) => return Some((theme::FALL, why.replace('\n', " · "))),
+        };
+        let current = self.shared.accounts.current();
+        let now = |line: &str| {
+            // Only those that didn't fill at once go by their number.
+            let (id, _) = line.strip_prefix("Order ")?.split_once(':')?;
+            let (id, (held, world)) = (id.parse::<i64>().ok()?, current?);
+            let order = held.orders.iter().find(|one| one.id == id)?;
+            let color = match order.status {
+                Status::Working => theme::NOTE,
+                Status::Filled => theme::RISE,
+                Status::Rejected => theme::FALL,
+                Status::Cancelled | Status::Expired => theme::MUTED,
+            };
+            Some((color, held.line(order, world)))
+        };
+        let as_sent = |line: &str| {
+            let waits = line.starts_with("Order ");
+            let color = if waits { theme::NOTE } else { theme::RISE };
+            (color, line.to_owned())
+        };
+        let lines = said
+            .lines()
+            .map(|line| now(line).unwrap_or_else(|| as_sent(line)));
+        let (colors, lines): (Vec<Color>, Vec<String>) = lines.unzip();
+        Some((*colors.first()?, told(&lines)))
     }
 
     /// Goes to the order ticket, for the market selected in the focused pane if there's one.
@@ -232,6 +269,7 @@ impl App {
 
     /// Has the app show the account called `name` from now on.
     fn pick_account(&mut self, name: &str) {
+        self.traded = None;
         self.shared.accounts.name = name.to_owned();
         self.save_setting("account", json!(name));
         if let Some(pane) = self.panes.get_mut(&self.focus)
@@ -348,6 +386,15 @@ impl App {
         let fits = ways.into_iter().find(|spans| width(spans) <= room);
         fits.unwrap_or_default()
     }
+}
+
+/// The first of `lines`, and how many more there are.
+fn told(lines: &[String]) -> String {
+    let mut text = lines[..lines.len().min(TOLD)].join(" · ");
+    if lines.len() > TOLD {
+        text += &format!(" · and {} more, in Account", lines.len() - TOLD);
+    }
+    text
 }
 
 /// How `held` stands, from the longest way to say it to the shortest.

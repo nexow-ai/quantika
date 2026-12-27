@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-use quantika_core::time::{DAY, HOUR, SECOND};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND};
 use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
@@ -3226,11 +3226,18 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
     let screen = rig.rows(&mut pane, 150, 30).join("\n");
     assert!(screen.contains("buy 10 AAPL at 330.00 or less"), "{screen}");
     assert!(screen.contains("4.07% away"), "{screen}");
-    let waits = screen.lines().find(|line| line.contains("buy 1 ^GSPC"));
-    assert!(
-        waits.unwrap().contains("Fills when its market opens"),
-        "{screen}"
-    );
+    let waits = |screen: &str| {
+        let line = screen.lines().find(|line| line.contains("buy 1 ^GSPC"));
+        line.unwrap().to_owned()
+    };
+    let shut = waits(&screen);
+    assert!(shut.contains("Fills when its market opens"), "{screen}");
+    // And when that is, once it's known.
+    let opens = quantika_core::time::now() + 21 * HOUR + MINUTE / 2;
+    let seen = rig.shared.accounts.seen.as_mut().unwrap();
+    seen.world.opens.insert("^GSPC".to_owned(), opens);
+    let shut = waits(&rig.rows(&mut pane, 150, 30).join("\n"));
+    assert!(shut.contains("UTC, in 21 h 0 min"), "{shut}");
     // The newest first: that one, and then the one with a price.
     rig.press(&mut pane, KeyCode::Down);
     let new = keys(&mut rig, &mut pane, 'e', "331.5").unwrap();
