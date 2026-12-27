@@ -4,6 +4,34 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.55.0](https://github.com/nexow-ai/quantika/compare/v0.54.0...v0.55.0) (2026-12-27)
+
+### Features
+
+* **cli:** flash a price that changes ([7172e93](https://github.com/nexow-ai/quantika/commit/7172e938b5e1bc994c5c6bdf1966229116f0b6b3))
+* **cli:** give each pane a flat header for a border ([db47f18](https://github.com/nexow-ai/quantika/commit/db47f184b6d589cb5953559d54d94ce7d85e5d67))
+* **cli:** Home, the first screen of every project ([0d0dfd9](https://github.com/nexow-ai/quantika/commit/0d0dfd94412fb301036632294fbf929e0f398fc5))
+* **cli:** keep green and red for prices ([d76f08a](https://github.com/nexow-ai/quantika/commit/d76f08a7714cec041209c9caff7a6f4eafa0b174))
+* **cli:** show what's selected on a softer ground ([040e64d](https://github.com/nexow-ai/quantika/commit/040e64d2b3f2ce64702438e18ada80f6a650f609))
+* **cli:** the movers tool takes US stocks ([de3f5a3](https://github.com/nexow-ai/quantika/commit/de3f5a3bc776251be3e219362e744935c5f88483))
+* **cli:** world board, every kind of market at once ([8aeaac8](https://github.com/nexow-ai/quantika/commit/8aeaac8557e269b2ada789fa494e151ebd2b2606))
+* **data:** each quote's trading session, and when a market opens ([4f6a70f](https://github.com/nexow-ai/quantika/commit/4f6a70f2f206745e335f71ce6e237f787340c4b7))
+* **desktop:** draw a flat panel behind each pane ([c8a694c](https://github.com/nexow-ai/quantika/commit/c8a694cf9674df37744a22d931eda54c50782c20))
+
+### Bug Fixes
+
+* **cli:** wear the theme another project put on ([fdba7c7](https://github.com/nexow-ai/quantika/commit/fdba7c75184b0555cf73f77d453d94c512318df0))
+
+### Documentation
+
+* add the Contributor Covenant code of conduct ([d813f73](https://github.com/nexow-ai/quantika/commit/d813f734abf6bdd9172175a386ccffe7a0d146e4))
+* describe the flat look, and what green and red are for ([a4973ba](https://github.com/nexow-ai/quantika/commit/a4973bacdb7a9650a9f0bf23be2527c122f09dda))
+* Home and the world board ([5a5c6fd](https://github.com/nexow-ai/quantika/commit/5a5c6fd808291967c6aff6b54528d3adfdd52e9e))
+
+### Chores
+
+* **github:** add bug and feature issue forms ([a2d4602](https://github.com/nexow-ai/quantika/commit/a2d46023027e454b2fb9133ac9d419e6afe2bd21))
+
 ## [0.55.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.55.0-dev.1...v0.55.0-dev.2) (2026-12-27)
 
 ### Features
