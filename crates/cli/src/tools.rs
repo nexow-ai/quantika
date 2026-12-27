@@ -12,7 +12,8 @@ use std::time::Duration;
 use quantika_core::time::now;
 use quantika_data::catalog::Watch;
 use quantika_data::library::{self, Category};
-use quantika_data::{Ticker, curves, shared_home, yahoo};
+use quantika_data::yahoo::{self, Snapshot};
+use quantika_data::{Ticker, curves, shared_home};
 use quantika_run::commands::symbol_like;
 use quantika_run::listings;
 use serde_json::{Value, json};
@@ -58,10 +59,17 @@ pub const TOOLS: &[Tool] = &[
         name: "movers",
         desk: "Crypto",
         title: "Movers",
-        about: "What moved most in a day on an exchange",
+        about: "What moved most today: coins or stocks",
         params: &[Param {
             name: "venue",
-            choices: &["binance", "binance-usdm", "hyperliquid", "deribit", "dex"],
+            choices: &[
+                "binance",
+                "binance-usdm",
+                "hyperliquid",
+                "deribit",
+                "dex",
+                STOCKS,
+            ],
             default: "",
         }],
         every: Duration::from_secs(5 * MINUTE),
@@ -383,10 +391,31 @@ fn tickers_table(title: &str, rows: &[&Ticker]) -> Value {
 /// say little.
 const MOST_TRADED: usize = 150;
 const MOVERS: usize = 15;
+/// The movers' name for the library's US stocks.
+const STOCKS: &str = "stocks";
+
+/// `quotes` as an exchange's tickers: what each trades in a day is its volume at its price.
+fn as_tickers(quotes: Vec<Snapshot>) -> Vec<Ticker> {
+    (quotes.into_iter())
+        .map(|quote| Ticker {
+            turnover: quote.volume.unwrap_or(0.0) * quote.price,
+            price: quote.price,
+            change: quote.change,
+            symbol: quote.symbol,
+            ..Ticker::default()
+        })
+        .collect()
+}
 
 fn movers(values: &[String]) -> Result<Value, String> {
-    let venue = &values[0];
-    let mut tickers = listings::tickers(venue)?;
+    let (of, mut tickers) = match values[0].as_str() {
+        STOCKS => {
+            let stocks = library::search(Some(Category::Stocks), Some("US"), "");
+            let symbols: Vec<&str> = stocks.map(|stock| stock.symbol).collect();
+            ("US stocks", as_tickers(yahoo::quote(&symbols)?))
+        }
+        venue => (venue, listings::tickers(venue)?),
+    };
     tickers.retain(|t| t.price > 0.0 && t.change.is_finite() && t.turnover.is_finite());
     tickers.sort_by(|a, b| b.turnover.total_cmp(&a.turnover));
     tickers.truncate(MOST_TRADED);
@@ -394,7 +423,7 @@ fn movers(values: &[String]) -> Result<Value, String> {
     let up: Vec<&Ticker> = tickers.iter().take(MOVERS).collect();
     let down: Vec<&Ticker> = tickers.iter().rev().take(MOVERS).collect();
     Ok(
-        json!({"title": format!("Movers on {venue}, of its {} most traded", tickers.len()),
+        json!({"title": format!("Movers: {of}, the {} most traded", tickers.len()),
               "charts": [tickers_table("Up most", &up), tickers_table("Down most", &down)]}),
     )
 }
@@ -572,6 +601,27 @@ mod tests {
                 tool.name
             );
         }
+    }
+
+    #[test]
+    fn stocks_move_among_the_most_traded_as_coins_do() {
+        let quote = |symbol: &str, price, volume, change| Snapshot {
+            symbol: symbol.into(),
+            price,
+            volume,
+            change,
+            ..Snapshot::default()
+        };
+        let tickers = as_tickers(vec![
+            quote("NVDA", 200.0, Some(1e6), 1.5),
+            quote("ZZZ", 5.0, None, 80.0),
+        ]);
+        assert_eq!((tickers[0].turnover, tickers[0].change), (2e8, 1.5));
+        assert_eq!(tickers[1].turnover, 0.0, "one that didn't trade is last");
+        assert_eq!(label(&tickers[0]), "NVDA");
+        let table = tickers_table("Up most", &[&tickers[0]]);
+        assert_eq!(table["rows"], json!([["NVDA", 200.0, 0.015, 2e8]]));
+        assert_eq!(table["open"], json!(["NVDA"]));
     }
 
     #[test]
