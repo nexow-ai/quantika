@@ -156,7 +156,7 @@ fn try_asking(root: &Path) -> Vec<String> {
 }
 
 /// `text` in lines of at most `width` columns, broken between words where it can.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let (mut line, mut used) = (String::new(), 0);

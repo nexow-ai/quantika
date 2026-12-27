@@ -1159,6 +1159,28 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
 }
 
 #[test]
+fn the_email_pane_is_email_clis_inbox_and_offers_its_installer_where_it_isnt() {
+    let desk = Desk::new("email");
+    let tui = desk.start();
+    tui.send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.send(&split(BELOW)).pick("Email");
+    tui.sees("This pane is email-cli, version 0.4.0 or newer")
+        .sees("alexcolls/email-cli --tag v0.4.0")
+        .sees("It builds email-cli here");
+    let inbox = "#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'email 0.4.0'\n\
+                 echo \"Lunch, with $# words\"; read -r _\n";
+    let path = desk.bin().join("email");
+    fs::write(&path, inbox).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    tui.send("n").sees("email-cli isn't open. Enter opens it.");
+    // The user's own shows their Gmail too.
+    tui.send(ENTER).sees("Lunch, with 0 words");
+    tui.send(ENTER)
+        .sees("email-cli has closed. Enter opens it.");
+    tui.quit();
+}
+
+#[test]
 fn the_vpn_pane_is_vpn_clis_own_list_and_offers_its_installer_where_it_isnt() {
     let desk = Desk::new("vpn");
     let tui = desk.start();

@@ -1,15 +1,21 @@
-//! The app's side of `quantika-cli vpn`: what an agent or a command has a pane's program do.
+//! The app's side of `quantika-cli vpn` and `email`: what an agent or a command has a pane's program do.
 
 use std::sync::mpsc;
 use std::thread;
 
+use ratatui::layout::Rect;
+
 use serde_json::{Value, json};
 
-use super::App;
+use super::{App, Event};
 use crate::control;
 use crate::layout::PaneId;
 use crate::panes::Companion;
-use crate::panes::companion::{Cli, path};
+use crate::panes::companion::{Cli, EMAIL, path};
+
+/// What an agent that reads the Email pane gets instead: it may show Gmail, or a private key.
+pub(super) const PRIVATE: &str = "Only the user sees this pane. quantika-cli email inbox lists the \
+                                  mail that agents may read.";
 
 impl App {
     /// Has `cli`'s program do what `request` asks. What only reads runs here, on a thread of its
@@ -42,21 +48,40 @@ impl App {
                 drop(answer.send(control::failed(control::BUSY)));
             }
             Ok(true) => {
-                let open = json!({"verb": "open", "kind": cli.key, "state": {"ask": args},
-                                  "by": request["who"]});
-                let (told, opened) = mpsc::channel();
-                self.on_control(open, told);
-                // Opened, it's told once it's drawn, which is what this doesn't wait for.
-                let answered = opened.try_recv().unwrap_or_else(|_| {
-                    said(Ok(format!(
-                        "Nothing has run yet: a new pane asks the user, and only they say yes \
-                         there. Tell them it waits. {}",
-                        cli.after
-                    )))
+                let (path, tx) = (path(&self.shared), self.shared.tx.clone());
+                thread::spawn(move || {
+                    if let Err(why) = cli.check(&args, &path) {
+                        return drop(answer.send(control::failed(&why)));
+                    }
+                    let open = json!({"verb": "open", "kind": cli.key, "state": {"ask": args}});
+                    let (told, opened) = mpsc::channel();
+                    let _ = tx.send(Event::Control(open, told));
+                    let opened = opened
+                        .recv()
+                        .unwrap_or_else(|_| control::failed("Quantika quit"));
+                    let _ = answer.send(match opened["ok"] == true {
+                        false => opened,
+                        true => said(Ok(format!(
+                            "Nothing has run yet: a new pane asks the user, and only they say yes \
+                             there. Tell them it waits. {}",
+                            cli.after
+                        ))),
+                    });
                 });
-                let _ = answer.send(answered);
             }
         }
+    }
+
+    /// The areas of the panes on the screen that only the user sees.
+    pub(super) fn private(&self) -> Vec<Rect> {
+        (self.on_screen().into_iter())
+            .filter(|id| self.is_private(*id))
+            .map(|id| self.area_of(id))
+            .collect()
+    }
+
+    pub(super) fn is_private(&self, id: PaneId) -> bool {
+        (self.panes.get(&id)).is_some_and(|pane| pane.view.key() == EMAIL.key)
     }
 
     /// Whether pane `id` asks the user what an agent or a command asked for.

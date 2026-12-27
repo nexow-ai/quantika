@@ -34,8 +34,9 @@ const RULES: &str = "You are in Quantika's terminal app, in the user's project f
     --testnet`, fails there, so ask the user to start it. Anything that trades real money waits for \
     the user to type yes in the app: never try to get around that. `quantika-cli account`, `buy`, \
     `sell`, `orders` and `close` trade virtual money, in accounts the user says yes to once each. \
-    `quantika-cli vpn` tells about the user's VPNs, and asks the user to turn one on or off: never \
-    run `vpn` itself.";
+    `quantika-cli vpn` tells about the user's VPNs, and asks the user to turn one on or off, and \
+    `quantika-cli email` reads their mail, and asks them to send one: never run `vpn` or `email` \
+    itself.";
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// A coding agent's CLI other than Claude Code, which runs as it is, offered for install first if

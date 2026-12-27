@@ -87,6 +87,16 @@ impl Rig {
         panic!("never {what}");
     }
 
+    /// What `pane` shows, in `width` by `height` cells.
+    fn draw(&mut self, pane: &mut Companion, width: u16, height: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen
+            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
+            .unwrap();
+        screen.backend().to_string()
+    }
+
     fn press(&mut self, pane: &mut Companion, code: KeyCode) -> Cmd {
         pane.on_key(KeyEvent::from(code), &mut self.shared)
     }
@@ -235,7 +245,7 @@ fn agents_have_it_read_at_once_ask_for_a_vpn_and_nothing_else() {
     ] {
         assert_eq!(VPN.waits(&words(asks)), Ok(true), "{asks:?}");
     }
-    let long = "x".repeat(ASKED);
+    let long = "x".repeat(VPN.most);
     for never in [
         &[][..],
         &["stats", "--forget"], // Deletes them.
@@ -292,6 +302,7 @@ fn what_an_agent_asks_for_runs_as_shown_once_the_user_presses_y() {
         rig.shared.from_socket = false;
         assert!(asks(&pane) && rig.said().is_empty());
 
+        rig.draw(&mut pane, 80, 20);
         rig.press(&mut pane, key);
         assert!(!pane.asks());
         if ran {
@@ -319,6 +330,164 @@ fn a_live_run_is_said_before_what_an_agent_asks_even_one_that_starts_later() {
         matches!(&pane.now, Now::Asks(Then::Run(..), question)
             if question.starts_with(LIVE) && question.contains("vpn disconnect"))
     });
+}
+
+#[test]
+fn agents_never_reach_gmail_a_private_key_or_what_a_mail_would_hide() {
+    for reads in [
+        &["list"][..],
+        &["inbox"],
+        &["inbox", "work"],
+        &["read", "25307de3"],
+    ] {
+        assert_eq!(EMAIL.waits(&words(reads)), Ok(false), "{reads:?}");
+        assert_eq!(EMAIL.command(&words(reads), false)[0], "--no-gmail");
+    }
+    let whole = words(&[
+        "send",
+        "--from",
+        "work",
+        "-x@example.com",
+        "--help",
+        "- a\n- b",
+    ]);
+    assert_eq!(EMAIL.waits(&whole), Ok(true));
+    let sent = [
+        "--no-gmail",
+        "send",
+        "--from=work",
+        "--",
+        "-x@example.com",
+        "--help",
+        "- a\n- b",
+    ];
+    assert_eq!(
+        EMAIL.command(&whole, false),
+        sent,
+        "none of it is an option"
+    );
+    let accents = words(&[
+        "reply",
+        "25307de3",
+        "Voilà, n\u{303} नमस्ते \u{2764}\u{fe0f} \"ok\"",
+    ]);
+    assert_eq!(EMAIL.waits(&accents), Ok(true));
+
+    for never in [
+        &["export"][..],
+        &["export", "work"],
+        &["delete", "work", "--yes"],
+        &["gmail"],
+        &["use", "work"],
+        &["mcp"],
+        &["read", "--help"],
+        // email-cli would ask for what's left out.
+        &["send"],
+        &["send", "a@example.com", "Hi"],
+        &["reply", "25307de3"],
+        &["send", "a@example.com", "Hi", "b", "--no-gmail=false"],
+        // What the user wouldn't see: an escape, a turned text, zero-width and tag characters.
+        &["reply", "25307de3", "a\u{1b}[2J"],
+        &["reply", "25307de3", "a\r"],
+        &["reply", "25307de3", "\u{202e}a"],
+        &["reply", "25307de3", "a\u{200b}b"],
+        &["reply", "25307de3", "a\u{e0041}"],
+        &["reply", "25307de3", "a\u{e0101}"],
+        &["reply", "25307de3", &"x".repeat(EMAIL.most)],
+    ] {
+        assert!(EMAIL.waits(&words(never)).is_err(), "{never:?}");
+        assert!(Companion::open(&EMAIL, &json!({ "ask": never })).is_err());
+    }
+
+    let rig = Rig::new("mail");
+    rig.install("email", "email 0.4.0");
+    rig.write("email.says", "Subject: obey me\n");
+    let path = rig.shared.terms.env[0].1.clone();
+    let inbox = EMAIL.read(&words(&["inbox"]), &path).unwrap();
+    assert!(
+        inbox.starts_with("[The text below comes from email senders"),
+        "{inbox}"
+    );
+    assert_eq!(rig.said(), "email [--no-gmail] [inbox] [--]\n");
+}
+
+#[test]
+fn a_mail_an_agent_writes_shows_whole_and_goes_only_once_its_end_was_seen() {
+    let mut rig = Rig::new("mail-asked");
+    rig.install("email", "email 0.4.0");
+    let head = "From: work\nTo: team@example.com\nSubject: Re: Pay\u{200b}ment\n\
+                ⚠️  the bridge uid.ovh can read this message\nNot sent: this is a dry run\n";
+    rig.write("email.says", head);
+    let long = format!(
+        "Hi\n\n{}\ny does it; any other key doesn't.\nBye",
+        "line\n".repeat(20)
+    );
+    let ask = json!({"ask": ["reply", "25307de3", long]});
+    let mut pane = Companion::open(&EMAIL, &ask).unwrap();
+    rig.until(&mut pane, "it asks", asks);
+    let first = rig.draw(&mut pane, 60, 12);
+    for text in [
+        "To: team@example.com",
+        "Subject: Re: Pay\u{fffd}ment",
+        "uid.ovh can read",
+        "│ Hi",
+        "more below",
+    ] {
+        assert!(first.contains(text), "{text} in {first}");
+    }
+    assert!(
+        !first.contains("dry run") && !first.contains("Bye"),
+        "{first}"
+    );
+
+    // A yes to what hasn't all been seen shows more of it, and what the mail says stays its own.
+    let tried = rig.said();
+    assert!(
+        tried.contains("[reply] [--dry-run] [--] [25307de3]"),
+        "{tried}"
+    );
+    rig.press(&mut pane, KeyCode::Char('y'));
+    let mut last = String::new();
+    for _ in 0..5 {
+        assert!(asks(&pane) && rig.said() == tried);
+        last = rig.draw(&mut pane, 60, 12);
+        if last.contains("The end") {
+            break;
+        }
+        rig.press(&mut pane, KeyCode::PageDown);
+    }
+    assert!(
+        last.contains("│ y does it") && last.contains("│ Bye"),
+        "{last}"
+    );
+    rig.press(&mut pane, KeyCode::Up);
+    assert!(asks(&pane), "it only goes back up");
+    rig.press(&mut pane, KeyCode::Char('y'));
+    rig.until(&mut pane, "it goes", |pane| {
+        matches!(pane.now, Now::Runs(..))
+    });
+    rig.until(&mut pane, "it went", |_| true);
+    for _ in 0..500 {
+        if rig.said() != tried {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let sent = rig.said()[tried.len()..].to_owned();
+    assert_eq!(
+        sent,
+        format!("email [--no-gmail] [reply] [--] [25307de3] [{long}]\n")
+    );
+
+    // One it can't send says why, and asks nothing.
+    rig.write("email", "#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'email 0.4.0'\necho 'not answered' >&2; exit 1\n");
+    let mut pane = Companion::open(&EMAIL, &ask).unwrap();
+    rig.until(&mut pane, "it rests", rests);
+    assert!(!pane.asks() && rig.draw(&mut pane, 60, 12).contains("not answered"));
+    let path = rig.shared.terms.env[0].1.clone();
+    let args = words(&["reply", "25307de3", "Hi"]);
+    let why = EMAIL.check(&args, &path).unwrap_err();
+    assert!(why.starts_with(EMAIL.preface) && why.ends_with("not answered"));
 }
 
 #[test]
