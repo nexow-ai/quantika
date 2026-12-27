@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use quantika_broker::{
-    AccountKind, Dealer, Kind, Ledger, Mark, Order, Product, Standing, World, amount_text,
-    price_text, qty_text,
+    AccountKind, Dealer, Kind, Ledger, Order, Product, Standing, World, amount_text, price_text,
+    qty_text,
 };
 use quantika_core::time::{MINUTE, fmt_date, fmt_span, fmt_ts, now, weekday};
 use quantika_core::{Money, Price, Qty, Side, Ts};
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use super::account::{color, dot, qty_signed};
 use super::whatsapp::wrap;
 use super::{Action, Cmd, Shared, View, Words, hint};
-use crate::accounts::Held;
+use crate::accounts::{Held, with_looks};
 use crate::form::{Field, Part};
 use crate::modal::LineInput;
 use crate::theme::{self, FALL, MUTED, RISE, Type};
@@ -249,21 +249,7 @@ impl Ticket {
                 return Err((at, why));
             }
         }
-        let mut world = world.clone();
-        let looked = world.now();
-        for (symbol, look) in &quoted.looks {
-            let mark = world.marks.0.entry(symbol.clone()).or_default();
-            // The accounts' own can be newer.
-            if look.at >= mark.look.at {
-                *mark = Mark {
-                    look: *look,
-                    looked,
-                    doubt: None,
-                };
-            }
-        }
-        let opens = found.turns(looked).filter(|_| !found.look.open);
-        (world.opens).extend(opens.map(|at| (found.ways[0].symbol.clone(), at)));
+        let world = with_looks(world, found, &quoted.looks);
         let words = self.words(held.name());
         let tried = Wanted::parse(self.side(), &words[1..], false)
             .and_then(|wanted| wanted.draft(found, &held.dealer, &world, "you"))
