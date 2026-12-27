@@ -3442,6 +3442,13 @@ fn a_ticket_says_what_its_order_would_do_and_sends_that() {
         sent,
         "sell AAPL 5 --as cfd --trail 2% --until today --account Main"
     );
+
+    // A basket's goes to the command as it is, an order a member.
+    let mut pane =
+        rig.open(json!({"pane": "ticket", "symbol": "basket:crypto", "size": "1000 USD"}));
+    shows(&mut rig, &mut pane, &["A basket: an order for each member"]);
+    let sent = words(rig.press(&mut pane, KeyCode::Enter));
+    assert_eq!(sent, "buy basket:crypto 1000 USD --account Main");
 }
 
 #[test]
