@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.6...v0.52.0-dev.7) (2026-12-27)
+
+### Features
+
+* **cli:** keep a basket's name as its file is spelled ([5244c51](https://github.com/nexow-ai/quantika/commit/5244c51ad8bc470168f34ac79a2203e3e2bf8f1b))
+* **run:** baskets, weighted indexes used like any symbol ([b42c17a](https://github.com/nexow-ai/quantika/commit/b42c17a462aacfca82baade6c2f43d4e8dbb1afb))
+
+### Documentation
+
+* baskets ([9ed2734](https://github.com/nexow-ai/quantika/commit/9ed2734455d1ebe11f6a425ffd68777f6445a721))
+
 ## [0.52.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.5...v0.52.0-dev.6) (2026-12-27)
 
 ### Bug Fixes
