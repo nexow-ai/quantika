@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:">
+<title>Quantika</title>
+<style>
+/*FONTS*/
+* { box-sizing: border-box; margin: 0; }
+html { background: #05060f; overflow: hidden; }
+body { position: absolute; height: 1080px; transform-origin: 0 0; overflow: hidden; color: #f4f7ff;
+  font: 300 16px Q, sans-serif; user-select: none; cursor: default; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 1px solid #fff; outline-offset: 3px; }
+.a { position: absolute; }
+/* Light behind the glass: soft already, so the glass needs no blur of its own, which costs a processor. */
+.au { position: absolute; border-radius: 50%; filter: blur(90px); animation: drift 18s ease-in-out infinite alternate; }
+@keyframes drift { to { transform: translate(90px, -50px) scale(1.15); } }
+.g { background: linear-gradient(150deg, #ffffff21, #ffffff08 45%, #ffffff0f); border: 1px solid #ffffff29;
+  border-top-color: #ffffff61; border-radius: 24px;
+  box-shadow: 0 18px 50px #00000047, inset 0 1px 12px #ffffff0d; }
+button.g, .g button, .big { transition: background .2s, transform .15s, color .2s; }
+button.g:hover { background: #ffffff33; }
+button:active { transform: scale(.95); }
+.pill { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px 0 6px; border-radius: 22px; white-space: nowrap; }
+.ic { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 400;
+  font-size: 14px; flex: none; border: 1px solid currentColor; background: #ffffff0a; }
+.seg { display: flex; padding: 4px; border-radius: 22px; height: 44px; }
+.seg button { min-width: 42px; padding: 0 12px; border-radius: 18px; display: grid; place-items: center; color: #b4bddb; }
+.seg button:hover { color: #fff; }
+.seg .on { background: #ffffff2b; color: #fff; box-shadow: inset 0 0 0 1px #ffffff4d; }
+svg.i { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.big { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; align-content: center;
+  gap: 4px; font-size: 22px; }
+.big:hover { transform: scale(1.05); }
+.big svg { width: 30px; height: 30px; stroke-width: 1.2; }
+.rd { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: #e8eeff; }
+.rd.g { background-color: #4a3fd65c; }
+.up { color: #7dffd0; } .down { color: #ff9dbd; }
+/* The lines. */
+.line { fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.new { stroke-dasharray: 1; animation: draw 1.6s cubic-bezier(.3, 0, .1, 1); }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.tag { transition: top .5s; } .tag b { font-weight: 300; font-size: 23px; }
+.tag .nm, .tag .x { display: none; color: #b4bddb; } .tag:hover .nm, .tag:hover .x { display: block; }
+.tag:hover { z-index: 3; }
+.x svg { width: 15px; height: 15px; }
+/* What's said and asked. */
+#say { left: calc(50% - 620px); width: 1240px; bottom: 412px; text-align: center; font-size: 32px; line-height: 1.25;
+  text-shadow: 0 2px 30px #000, 0 0 12px #000; pointer-events: none; }
+#say.kwami { color: #cfe9ff; } #say.long { font-size: 26px; } #say.more { font-size: 20px; }
+#hint { left: calc(50% - 400px); width: 800px; bottom: 384px; text-align: center; color: #a3adcf; font-size: 16px; pointer-events: none; }
+#ask { left: 50%; bottom: 362px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#ask .t { font-size: 32px; white-space: nowrap; text-shadow: 0 2px 30px #000, 0 0 12px #000; } #ask .row { display: flex; gap: 12px; align-items: center; }
+#ask .seg { height: 36px; align-items: stretch; font-size: 15px; } #ask .seg button { min-width: 38px; padding: 0 9px; border-radius: 14px; }
+#ask .seg i { font-style: normal; align-self: center; padding: 0 8px 0 12px; }
+.yes, .no { height: 46px; padding: 0 36px; border-radius: 23px; font-size: 20px; border: 1px solid #ffffff4d; background: #ffffff14; }
+.yes { border-color: #45ffb5; color: #c4ffe9; background: #1fe59638; } .yes:hover { background: #1fe59666; } .no:hover { background: #ffffff33; }
+#type { left: calc(50% - 330px); width: 660px; bottom: 404px; height: 60px; border-radius: 30px; padding: 0 28px;
+  color: #fff; font: 300 24px Q, sans-serif; text-align: center; }
+#type::placeholder { color: #aab3d2; }
+#find { width: 300px; padding: 10px; z-index: 5; background: linear-gradient(150deg, #28246af2, #15133ef2); }
+#find input { width: 100%; height: 42px; border-radius: 21px; border: 1px solid #ffffff40; background: #ffffff14; color: #fff;
+  font: 300 18px Q, sans-serif; padding: 0 16px; }
+#find button { display: flex; width: 100%; gap: 12px; align-items: center; padding: 7px 6px; border-radius: 14px; text-align: left; overflow: hidden; white-space: nowrap; }
+#find button:hover, #find .sel { background: #ffffff24; }
+/* Cards. */
+.c { padding: 13px 15px; width: 166px; height: 160px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; }
+.c .h { display: flex; justify-content: space-between; align-items: center; } .c b { font-weight: 300; font-size: 25px; }
+.short { color: #ff9dbd; font-size: 14px; margin-right: auto; padding-left: 8px; }
+/* An order that waits. */
+.wait { border-style: dashed; } .wait > svg { opacity: .4; } .wait b { color: #b4bddb; text-transform: capitalize; }
+.c .x { color: #a9b3d3; padding: 6px; margin: -6px; } .c .x:hover { color: #fff; }
+.m { width: 262px; height: 160px; padding: 5px 11px; position: relative; }
+.m small { position: absolute; left: 14px; bottom: 8px; font-size: 13px; color: #b4bddb; opacity: 0; transition: opacity .2s; }
+.m:hover small { opacity: 1; }
+rect.cell { cursor: pointer; transition: fill-opacity .3s; } rect.cell:hover { stroke-opacity: 1; stroke-width: 2; }
+#face, #waves { left: calc(50% - 215px); top: 657px; width: 430px; height: 430px; pointer-events: none; }
+#orb { left: calc(50% - 131px); top: 741px; width: 262px; height: 262px; border-radius: 50%; border: 1px solid #ffffffa6; }
+#orb.on { border-color: #7dffd0e6; }
+#pop { left: calc(50% - 100px); top: 772px; width: 200px; height: 200px; border-radius: 50%; border: 1px solid #7dffd0; opacity: 0; pointer-events: none; }
+#pop.go { animation: pop 1.4s ease-out; } @keyframes pop { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(3); opacity: 0; } }
+.hid { display: none !important; }
+@media (prefers-reduced-motion: reduce) { *, .au { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="au" style="left:-160px;top:-220px;width:900px;height:640px;background:#0b5e8c;opacity:.65"></div>
+<div class="au" style="right:-140px;top:-160px;width:820px;height:620px;background:#7a1c86;opacity:.5;animation-duration:23s"></div>
+<div class="au" style="left:calc(50% - 450px);top:660px;width:900px;height:560px;background:#3f2bb8;opacity:.6;animation-duration:15s"></div>
+<div class="au" style="left:-100px;top:760px;width:640px;height:420px;background:#0a7a6a;opacity:.38;animation-duration:20s"></div>
+<div class="au" style="right:-100px;top:720px;width:640px;height:460px;background:#a01f5c;opacity:.36;animation-duration:26s"></div>
+
+<svg id="chart" class="a" style="left:0;top:0" height="700"><defs>
+<filter id="glow" x="-5%" y="-30%" width="110%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+<linearGradient id="under" x2="0" y2="1"><stop offset="0" stop-opacity=".2"/><stop offset="1" stop-opacity="0"/></linearGradient>
+<linearGradient id="good"><stop offset="0" stop-color="#45ffb5" stop-opacity="0"/><stop offset="1" stop-color="#45ffb5" stop-opacity=".45"/></linearGradient>
+<linearGradient id="bad"><stop offset="0" stop-color="#ff3f7f" stop-opacity="0"/><stop offset="1" stop-color="#ff3f7f" stop-opacity=".5"/></linearGradient>
+</defs><g id="grid"></g><g id="plan"></g><g id="lines"></g><g id="cross"></g></svg>
+<div id="tags"></div>
+
+<div id="accounts" class="a" style="left:36px;top:26px;display:flex;gap:10px"></div>
+<div class="a" style="left:calc(50% - 250px);width:500px;top:18px;text-align:center">
+  <div id="worth" style="font-size:58px;font-weight:100;letter-spacing:-.01em;line-height:1"></div>
+  <div id="today" style="font-size:20px;margin-top:2px"></div></div>
+<div class="a" style="right:36px;top:26px;display:flex;gap:10px"><div id="shapes" class="seg g"></div><div id="ranges" class="seg g"></div></div>
+
+<div id="held" class="a" style="left:36px;bottom:36px;display:grid;grid-template-columns:repeat(3,166px);gap:12px"></div>
+<div class="a" style="right:36px;bottom:36px;display:grid;grid-template-columns:repeat(2,262px);gap:12px">
+  <div id="map" class="g m"></div><div id="surface" class="g m"></div><div id="depth" class="g m"></div><div id="ring" class="g m"></div></div>
+
+<canvas id="face" class="a" width="860" height="860"></canvas><canvas id="waves" class="a" width="860" height="860"></canvas><div id="pop" class="a"></div>
+<button id="orb" class="a" aria-label="Talk to Kwami" title="Talk to Kwami"></button>
+<div id="acts"></div>
+<div id="say" class="a" aria-live="polite"></div><div id="hint" class="a"></div>
+<input id="type" class="a g hid" placeholder="Ask or tell Kwami" aria-label="Ask or tell Kwami" maxlength="2000">
+<div id="ask" class="a hid" role="dialog"></div>
+<div id="find" class="a g hid"><input placeholder="Any market" aria-label="Find a market"><div></div></div>
+
+<script>
+'use strict';
+// Everything shown comes from Quantika through glass.set; everything touched goes back through tell.
+const tell = message => window.quantika && window.quantika(JSON.stringify(message));
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...inside) => {
+  const svg = ['svg', 'g', 'path', 'line', 'rect', 'circle', 'text', 'polygon', 'polyline'].includes(tag);
+  const made = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (name.startsWith('on')) made.addEventListener(name.slice(2), value);
+    else if (value !== null && value !== undefined && value !== false) made.setAttribute(name, value);
+  }
+  made.append(...inside.filter(one => one !== null && one !== undefined));
+  return made;
+};
+const ICONS = {
+  x: 'M6 6l12 12M18 6L6 18', shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', turn: 'M4 8h14l-4-4M20 16H6l4 4',
+  news: 'M4 5h13v14H6a2 2 0 01-2-2zM17 9h3v8a2 2 0 01-2 2M7.500 9h6M7.500 12.500h6M7.500 16h4', flask: 'M9 3h6M10 3v6l-6 11h16l-6-11V3',
+  search: 'M18 11a7 7 0 11-14 0 7 7 0 0114 0zM20 20l-4-4', up: 'M12 20V5M5 12l7-7 7 7', down: 'M12 4v15M5 12l7 7 7-7',
+  line: 'M3 17l5-7 5 4 8-10', area: 'M3 17l5-7 5 4 8-10v16H3z', plus: 'M12 5v14M5 12h14',
+};
+const icon = name => { const made = el('svg', { class: 'i', viewBox: '0 0 24 24' }, el('path', { d: ICONS[name] })); if (name === 'area') made.firstChild.setAttribute('fill', '#ffffff33'); return made; };
+const PALETTE = ['#ffb224', '#45ffb5', '#ff5fd2', '#5cc8ff', '#a996ff', '#ff7d5c', '#d9f25c', '#7fe9e0'];
+const GLYPHS = { 'BTC-USD': '₿', 'ETH-USD': 'Ξ', 'GC=F': 'Au', 'SI=F': 'Ag', 'EURUSD=X': '€', 'GBPUSD=X': '£', 'JPY=X': '¥', 'CL=F': 'Oil', '^GSPC': 'S&P', '^NDX': 'NQ' };
+const glyph = one => GLYPHS[one.symbol] || (one.label || one.symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, one.label && one.label.length <= 3 ? 3 : 1).toUpperCase();
+const colors = new Map();
+/** A market keeps its color for as long as it's on the chart. */
+const color = symbol => {
+  if (!colors.has(symbol)) {
+    const shown = new Set((now.chart?.lines || []).map(one => one.symbol));
+    for (const had of [...colors.keys()]) if (!shown.has(had) && colors.size >= PALETTE.length) colors.delete(had);
+    const taken = new Set(colors.values());
+    colors.set(symbol, PALETTE.find(one => !taken.has(one)) || PALETTE[colors.size % PALETTE.length]);
+  }
+  return colors.get(symbol);
+};
+const ic = one => el('span', { class: 'ic', style: `color:${color(one.symbol)};${glyph(one).length > 2 ? 'font-size:11px' : ''}` }, glyph(one));
+const num = (value, digits = 0) => Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const sign = value => (value < 0 ? '−' : '+');
+const signed = (value, digits = 0) => { const text = num(value, digits); return (/[1-9]/.test(text) ? sign(value) : '') + text; };
+const cash = value => signed(value, Math.abs(value) < 100 ? 2 : 0);
+const short = value => value >= 1e6 ? num(value / 1e6, 1) + 'M' : value >= 1e4 ? num(value / 1e3) + 'k' : num(value);
+const now = {};
+let W = 1920, shape = 'line', before = '', hover = null, typed = false;
+const TOP = 130, RIGHT = 330;
+let BOTTOM = 610; // Less while something's asked, below the lines.
+const end = () => W - RIGHT;
+
+/* The chart: every line from the same start, in percent. */
+/** A smooth line through every point, which never goes past one. */
+const curve = P => {
+  if (P.length < 2) return '';
+  const d = [], m = [];
+  for (let k = 0; k < P.length - 1; k++) d.push((P[k + 1][1] - P[k][1]) / ((P[k + 1][0] - P[k][0]) || 1));
+  m.push(d[0]);
+  for (let k = 1; k < d.length; k++) m.push(d[k - 1] * d[k] <= 0 ? 0 : 2 * d[k - 1] * d[k] / (d[k - 1] + d[k]));
+  m.push(d[d.length - 1]);
+  let path = `M${P[0][0].toFixed(1)},${P[0][1].toFixed(1)}`;
+  for (let k = 0; k < d.length; k++) {
+    const h = (P[k + 1][0] - P[k][0]) / 3;
+    path += `C${(P[k][0] + h).toFixed(1)},${(P[k][1] + m[k] * h).toFixed(1)} ${(P[k + 1][0] - h).toFixed(1)},${(P[k + 1][1] - m[k + 1] * h).toFixed(1)} ${P[k + 1][0].toFixed(1)},${P[k + 1][1].toFixed(1)}`;
+  }
+  return path;
+};
+let scale = null;
+const drawn = new Set();
+const chart = () => {
+  const lines = (now.chart?.lines || []).filter(one => one.points.length);
+  const plan = now.question?.draft, lead = lines[0];
+  BOTTOM = now.question ? 530 : 610;
+  if (!lines.length) { $('lines').replaceChildren(); $('tags').replaceChildren(); return; }
+  const from = Math.min(...lines.map(one => one.points[0][0])), to = Math.max(...lines.map(one => one.points.at(-1)[0]));
+  const about = plan && lines.find(one => one.symbol === plan.symbol);
+  const percent = price => ((price / (about.price / (1 + about.change / 100))) - 1) * 100;
+  const all = lines.flatMap(one => one.points.map(point => point[1])).concat(0);
+  if (about) for (const price of [plan.stop, plan.target, plan.price]) if (price) all.push(percent(price));
+  let low = Math.min(...all), high = Math.max(...all);
+  const room = Math.max(high - low, .2) * .06; low -= room; high += room;
+  const x = at => (at - from) / ((to - from) || 1) * end(), y = value => BOTTOM - (value - low) / (high - low) * (BOTTOM - TOP);
+  scale = { from, to, x, y, lines };
+  // A few round levels.
+  const rough = (high - low) / 5, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].map(n => n * ten).find(n => n >= rough);
+  const grid = [];
+  for (let level = Math.ceil(low / step) * step; level <= high; level += step) {
+    const zero = Math.abs(level) < step / 100, digits = Math.max(0, -Math.floor(Math.log10(step)));
+    grid.push(el('line', { x1: 0, x2: W, y1: y(level), y2: y(level), stroke: '#fff', opacity: zero ? .25 : .06, 'stroke-dasharray': zero ? '3 8' : null }),
+      el('text', { x: W - 24, y: y(level) - 8, fill: '#7d86a8', 'font-size': 15, 'text-anchor': 'end' }, `${zero ? '' : sign(level)}${num(level, digits)}%`));
+  }
+  $('grid').replaceChildren(...grid);
+  const made = [];
+  document.querySelector('#under stop').setAttribute('stop-color', color(lead.symbol));
+  document.querySelectorAll('#under stop')[1].setAttribute('stop-color', color(lead.symbol));
+  lines.forEach((one, k) => {
+    const P = one.points.filter((point, n, points) => !n || point[0] > points[n - 1][0]).map(([at, value]) => [x(at), y(value)]);
+    const d = curve(P), key = `${one.symbol} ${now.chart.shown}`, cls = drawn.has(key) ? 'line' : 'line new', c = color(one.symbol);
+    if (!k || shape === 'area') made.push(el('path', { d: `${d}V690H${P[0][0]}Z`, fill: k ? c : 'url(#under)', 'fill-opacity': k ? .05 : null }));
+    made.push(el('path', { class: cls, pathLength: 1, d, stroke: c, filter: 'url(#glow)', opacity: .5, style: 'stroke-width:5' }), el('path', { class: cls, pathLength: 1, d, stroke: c }));
+    const [px, py] = P.at(-1);
+    made.push(el('circle', { cx: px, cy: py, r: 4.5, fill: c }), el('circle', { cx: px, cy: py, r: 10, fill: 'none', stroke: c, 'stroke-opacity': .5 }));
+  });
+  for (const one of lines) drawn.add(`${one.symbol} ${now.chart.shown}`);
+  $('lines').replaceChildren(...made);
+  // What an order risks and makes, where it does.
+  const band = [];
+  if (about) {
+    const at = y(percent(plan.price)), left = end() - 440;
+    for (const [price, fill, stroke, amount] of [[plan.target, 'good', '#45ffb5', plan.gain], [plan.stop, 'bad', '#ff3f7f', plan.risk]]) {
+      if (!price) continue;
+      const level = y(percent(price)), over = level < at;
+      band.push(el('rect', { x: left, width: 440, y: Math.min(level, at), height: Math.abs(level - at), fill: `url(#${fill})` }),
+        el('line', { x1: left + 40, x2: end(), y1: level, y2: level, stroke, 'stroke-width': 1.3 }),
+        el('text', { x: left + 30, y: level + (over ? 2 : 14), 'text-anchor': 'end', 'font-size': 22, fill: stroke }, `${fill === 'good' ? '+' : '−'}${num(amount, amount < 100 ? 2 : 0)}`));
+    }
+  }
+  $('plan').replaceChildren(...band);
+  tags();
+};
+const at = (one, time) => { let value = one.points[0][1]; for (const [when, percent] of one.points) { if (when > time) break; value = percent; } return value; };
+const tags = () => {
+  if (!scale) return;
+  const time = hover === null ? null : scale.from + hover / end() * (scale.to - scale.from);
+  const rows = scale.lines.map(one => { const value = time === null ? one.change : at(one, time); return { one, value, top: scale.y(value) }; });
+  // None over another: pushed down, then back up from the bottom.
+  const order = [...rows].sort((a, b) => a.top - b.top);
+  order.forEach((row, k) => { row.top = Math.max(row.top, k ? order[k - 1].top + 48 : TOP - 6); });
+  for (let k = order.length - 1, floor = BOTTOM + 20; k >= 0; k--) { order[k].top = Math.min(order[k].top, floor); floor = order[k].top - 48; }
+  const lead = scale.lines[0];
+  const made = rows.map(({ one, value, top }) => el('button', {
+    class: 'a pill g tag', style: `left:${end() + 22}px;top:${top - 22}px;${one === lead ? `border-color:${color(one.symbol)}` : ''}`,
+    title: one === lead ? `${one.name}: what Sell and Buy trade` : `Trade ${one.name}`,
+    onclick: event => { if (event.isTrusted) show([one.symbol, ...names().filter(had => had !== one.symbol)]); },
+  }, ic(one), el('b', { class: value < 0 ? 'down' : '' }, `${signed(value, Math.abs(value) >= 100 ? 0 : 1)}%`),
+    el('span', { class: 'nm' }, `${one.name}  ${num(one.price, one.decimals)}`),
+    scale.lines.length > 1 ? el('span', { class: 'x', title: `Take ${one.name} off`, onclick: event => { event.stopPropagation(); show(names().filter(had => had !== one.symbol)); } }, icon('x')) : null));
+  if (scale.lines.length < 8) made.push(el('button', { class: 'a rd g', style: `left:${end() + 22}px;top:${Math.min(order.at(-1).top + 28, 642)}px;width:36px;height:36px`, title: 'Compare another market', 'aria-label': 'Compare another market', onclick: () => find(true) }, icon('plus')));
+  $('tags').replaceChildren(...made);
+  $('cross').replaceChildren(...(time === null ? [] : [
+    el('line', { x1: hover, x2: hover, y1: TOP - 20, y2: BOTTOM + 40, stroke: '#fff', opacity: .3 }),
+    ...rows.map(({ one, value }) => el('circle', { cx: hover, cy: scale.y(value), r: 5, fill: color(one.symbol) })),
+    el('text', { x: hover + (hover > end() - 140 ? -12 : 12), y: TOP - 4, 'text-anchor': hover > end() - 140 ? 'end' : 'start', fill: '#d5dcf5', 'font-size': 16 },
+      new Date(time * 1000).toLocaleString('en-GB', now.chart.shown ? { day: 'numeric', month: 'short', year: 'numeric' } : { hour: '2-digit', minute: '2-digit' })),
+  ]));
+};
+const names = () => (now.chart?.lines || []).map(one => one.symbol);
+const show = (symbols, range = now.chart.range) => tell({ do: 'chart', symbols, range });
+const lead = () => names()[0];
+
+/* The account. */
+const spark = (values, stroke, w = 134, h = 50) => {
+  if (values.length < 2) return el('svg', { width: w, height: h });
+  const low = Math.min(...values), high = Math.max(...values), span = (high - low) || 1;
+  const P = values.map((value, k) => [k * w / (values.length - 1), h - 4 - (value - low) / span * (h - 8)]);
+  return el('svg', { width: w, height: h }, el('path', { d: curve(P), fill: 'none', stroke, 'stroke-width': 1.4, 'stroke-linejoin': 'round' }));
+};
+const account = () => {
+  const has = now.account || {}, open = () => tell({ do: 'open' });
+  const all = (has.all || []).map(one => el('button', { class: 'pill g', style: one.name === has.name ? 'background:#ffffff38' : '', title: one.name, onclick: () => tell({ do: 'account', name: one.name }) },
+    el('span', { class: 'ic', style: 'color:#b3a4ff' }, one.name.slice(0, 1).toUpperCase() + (one.name.match(/\d+$/) || [''])[0]), short(one.worth)));
+  $('accounts').replaceChildren(...all, el('button', { class: 'rd g', style: 'width:44px;height:44px', title: 'Open an account of virtual money', 'aria-label': 'Open an account of virtual money', onclick: open }, icon('plus')));
+  if (has.none) {
+    $('worth').replaceChildren(el('button', { class: 'yes', style: 'font-weight:300;letter-spacing:0;margin-top:6px', onclick: open }, 'Open an account')); $('today').textContent = '';
+  } else if (has.worth !== undefined) {
+    $('worth').textContent = num(has.worth); $('worth').title = `${has.name}, virtual money, ${has.currency}`;
+    $('today').textContent = `${cash(has.today)}  ${signed(has.part, 2)}%`; $('today').className = has.today < 0 ? 'down' : 'up';
+  }
+  const held = has.positions || [], shown = held.slice(0, 6), waits = (has.waiting || []).slice(0, 6 - shown.length);
+  $('held').replaceChildren(...shown.map(one => el('div', { class: 'g c', title: `${one.name}: ${one.qty < 0 ? 'short ' : ''}${Math.abs(one.qty)}${one.stop ? ', with a stop' : ''}` },
+    el('div', { class: 'h' }, el('button', { 'aria-label': `Show ${one.name}`, onclick: () => show([one.symbol, ...names().filter(had => had !== one.symbol)].slice(0, 8)) }, ic(one)), one.qty < 0 ? el('span', { class: 'short', title: 'Short: it makes money as the price falls' }, 'Short') : '',
+      el('button', { class: 'x', title: `Close ${one.name}`, 'aria-label': `Close ${one.name}`, onclick: () => tell({ do: 'close', symbol: one.title }) }, icon('x'))),
+    spark(one.spark, color(one.symbol)), el('b', { class: one.result < 0 ? 'down' : 'up' }, one.result === null ? '' : cash(one.result)))), ...waits.map(one => el('div', { class: 'g c wait', title: `Waiting: ${one.what}` },
+    el('div', { class: 'h' }, ic(one), el('button', { class: 'x', title: 'Cancel this order', 'aria-label': `Cancel the order to ${one.what}`, onclick: () => tell({ do: 'close', symbol: `order ${one.id}` }) }, icon('x'))),
+    spark(one.spark, color(one.symbol)), el('b', {}, one.what.split(' ').slice(0, 2).join(' ')))));
+  ring(held, has.worth);
+};
+const ring = (held, worth) => {
+  const parts = held.filter(one => one.value).map(one => ({ one, part: Math.abs(one.value) / (worth || 1) }));
+  const sum = parts.reduce((total, one) => total + one.part, 0), whole = Math.max(1, sum), round = 2 * Math.PI * 54;
+  let from = 0;
+  const arcs = parts.map(({ one, part }) => { const share = part / whole; const made = el('circle', { r: 54, fill: 'none', stroke: color(one.symbol), 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-dasharray': `${Math.max(.1, share * round - 9)} ${round}`, 'stroke-dashoffset': -(from * round + 4.5) }); from += share; return made; });
+  $('ring').replaceChildren(el('svg', { width: 238, height: 150, viewBox: '-119 -75 238 150' }, el('circle', { r: 54, fill: 'none', stroke: '#fff', 'stroke-opacity': .1, 'stroke-width': 1.5 }),
+    el('g', { transform: 'rotate(-90)' }, ...arcs), el('text', { 'text-anchor': 'middle', y: 10, 'font-size': 30, 'font-weight': 100, fill: '#f4f7ff' }, `${num(sum * 100)}%`)), el('small', {}, 'Invested'));
+};
+
+/* The other charts. */
+const map = () => {
+  const cells = [], lay = (list, x, y, w, h) => {
+    if (!list.length) return;
+    if (list.length === 1) { cells.push([list[0], x, y, w, h]); return; }
+    const total = list.reduce((sum, one) => sum + one.size, 0); let part = 0, k = 0;
+    while (k < list.length - 1 && part < total / 2) part += list[k++].size;
+    const share = part / total;
+    if (w >= h) { lay(list.slice(0, k), x, y, w * share, h); lay(list.slice(k), x + w * share, y, w * (1 - share), h); }
+    else { lay(list.slice(0, k), x, y, w, h * share); lay(list.slice(k), x, y + h * share, w, h * (1 - share)); }
+  };
+  lay((now.map || []).map(one => ({ ...one, size: Math.min(4, Math.abs(one.change)) + .7 })).sort((a, b) => b.size - a.size), 0, 0, 238, 148);
+  const most = Math.max(1, ...(now.map || []).map(one => Math.abs(one.change)));
+  $('map').replaceChildren(el('svg', { width: 238, height: 148 }, ...cells.flatMap(([one, x, y, w, h]) => {
+    const c = one.change < 0 ? '#ff3f7f' : '#45ffb5', title = `${one.name} ${signed(one.change, 2)}% today`;
+    const cell = el('rect', { class: 'cell', x: x + 1.5, y: y + 1.5, width: Math.max(1, w - 3), height: Math.max(1, h - 3), rx: 6, fill: c, 'fill-opacity': .1 + Math.abs(one.change) / most * .45, stroke: c, 'stroke-opacity': .6, onclick: () => show([one.symbol, ...names().filter(had => had !== one.symbol)].slice(0, 8)) });
+    const about = document.createElementNS('http://www.w3.org/2000/svg', 'title'); about.textContent = title; cell.append(about);
+    return w > 26 && h > 18 ? [cell, el('text', { x: x + w / 2, y: y + h / 2 + 4, 'text-anchor': 'middle', 'font-size': 12, fill: '#fff', 'pointer-events': 'none' }, glyph(one))] : [cell];
+  })));
+};
+const surface = () => {
+  const rows = now.surface?.rows || []; if (rows.length < 2) return;
+  const all = rows.flat(), low = Math.min(...all), high = Math.max(...all), cols = rows[0].length, deep = rows.length;
+  const P = (a, b) => [8 + a * (150 / (cols - 1)) + b * (70 / (deep - 1)), 142 - b * (62 / (deep - 1)) - (rows[b][a] - low) / ((high - low) || 1) * 72];
+  const made = [];
+  for (let b = deep - 2; b >= 0; b--) for (let a = 0; a < cols - 1; a++) {
+    const level = (rows[b][a] - low) / ((high - low) || 1), tone = `hsl(${265 + level * 130},95%,`;
+    made.push(el('polygon', { points: [[a, b], [a + 1, b], [a + 1, b + 1], [a, b + 1]].map(([m, n]) => P(m, n).map(v => v.toFixed(1)).join()).join(' '), fill: `${tone}60%)`, 'fill-opacity': .16, stroke: `${tone}72%)`, 'stroke-width': .9 }));
+  }
+  $('surface').replaceChildren(el('svg', { width: 238, height: 148 }, ...made), el('small', {}, `US rates, ${num(low, 1)} to ${num(high, 1)}%`));
+};
+const depth = () => {
+  const book = now.depth; if (!book?.bids?.length || !book.asks.length) return;
+  const most = Math.max(book.bids.at(-1)[1], book.asks.at(-1)[1]);
+  const side = (levels, way, c) => { let d = 'M119 144'; for (const [away, sum] of levels) d += `H${(119 + way * away * 117).toFixed(1)}V${(144 - sum / most * 128).toFixed(1)}`; return el('path', { d: `${d}H${119 + way * 117}V144Z`, fill: c, 'fill-opacity': .14, stroke: c, 'stroke-width': 1.2 }); };
+  $('depth').replaceChildren(el('svg', { width: 238, height: 148 }, side(book.bids, -1, '#45ffb5'), side(book.asks, 1, '#ff3f7f')), el('small', { style: 'left:0;right:0;text-align:center;bottom:auto;top:8px' }, `${glyph(book)}  buyers and sellers`));
+};
+
+/* What's said, and what's asked. */
+const say = () => {
+  const talk = now.kwami || {}, asks = now.question, text = now.note || (asks ? '' : talk.text) || '';
+  const line = text.length > 260 ? `…${text.slice(-259)}` : text;
+  $('say').textContent = asks && !talk.busy ? '' : line; $('say').className = `a ${now.note ? 'kwami' : talk.who} ${line.length > 190 ? 'more' : line.length > 80 ? 'long' : ''}`;
+  $('say').classList.toggle('hid', typed || Boolean(asks)); $('orb').classList.toggle('on', Boolean(talk.listening));
+  $('hint').textContent = typed || asks ? '' : talk.note || (talk.listening ? 'Listening' : talk.busy ? '' : line ? '' : 'Tap Kwami to talk, or just type');
+};
+const CHOICES = { amount: [['1%', '1%'], ['5%', '5%'], ['10%', '10%'], ['25%', '25%'], ['50%', '50%']], stop: [['', '—'], ['1%', '1%'], ['3%', '3%'], ['5%', '5%'], ['10%', '10%']], target: [['', '—'], ['1R', '1×'], ['2R', '2×'], ['3R', '3×']] };
+let liked = { amount: '10%', stop: '3%', target: '2R' };
+const order = (side, change = {}, symbol = lead()) => {
+  liked = { ...liked, ...change }; if (!liked.stop) liked.target = '';
+  if (symbol) tell({ do: 'order', side, symbol, ...liked });
+};
+const ask = () => {
+  const has = now.question, box = $('ask'); box.classList.toggle('hid', typed || !has);
+  if (has && has.id !== ask.id) {
+    const answer = way => event => { if (event.isTrusted) tell({ do: way, id: has.id }); };
+    const { touched } = has, inside = [el('div', { class: 't' }, `${has.text}?`)];
+    if (touched?.side) inside.unshift(el('div', { class: 'row' }, ...[['amount', 'Size', ''], ['stop', 'Stop', 'down'], ['target', 'Target', 'up']].map(([key, name, tone]) =>
+      el('div', { class: 'seg g' }, el('i', { class: tone }, name), ...CHOICES[key].map(([value, text]) => el('button', { class: (touched[key] || '') === value ? 'on' : '', onclick: () => order(touched.side, { [key]: value }, touched.symbol) }, text))))));
+    inside.push(el('div', { class: 'row' }, el('button', { class: 'yes', onclick: answer('yes') }, has.tap ? 'Tap to confirm' : 'Yes'), el('button', { class: 'no', onclick: answer('no') }, 'No')));
+    box.replaceChildren(...inside);
+  }
+  if (!has && ask.id && now.note === 'Sending…') { $('pop').classList.remove('go'); void $('pop').offsetWidth; $('pop').classList.add('go'); }
+  ask.id = has?.id; say(); chart();
+};
+
+/* Finding a market. */
+const find = open => {
+  const box = $('find'), field = box.firstElementChild; box.classList.toggle('hid', !open);
+  if (open) { box.style.left = `${W - 336}px`; box.style.top = '84px'; field.value = ''; tell({ do: 'find', text: '' }); field.focus(); } else field.blur();
+};
+const pick = one => { find(false); show([...names(), one.symbol].slice(-8)); };
+const found = () => $('find').lastElementChild.replaceChildren(...(now.found || []).map((one, k) => el('button', { class: k ? '' : 'sel', onclick: () => pick(one) }, el('span', { class: 'ic', style: 'color:#b3a4ff;font-size:11px' }, glyph(one)), one.name)));
+$('find').firstElementChild.addEventListener('input', event => tell({ do: 'find', text: event.target.value }));
+$('find').firstElementChild.addEventListener('keydown', event => { event.stopPropagation(); if (event.key === 'Escape') find(false); if (event.key === 'Enter' && now.found?.[0]) pick(now.found[0]); });
+addEventListener('pointerdown', event => { if (!$('find').contains(event.target)) find(false); });
+
+/* Typing to Kwami, from anywhere. */
+const type = open => { typed = open; $('type').classList.toggle('hid', !open); $('ask').classList.toggle('hid', open || !now.question); if (open) $('type').focus(); else { $('type').value = ''; $('type').blur(); } say(); };
+$('type').addEventListener('keydown', event => {
+  event.stopPropagation();
+  if (event.key === 'Escape') type(false);
+  if (event.key === 'Enter') { const text = $('type').value.trim(); type(false); if (text) tell({ do: 'say', text }); }
+});
+$('type').addEventListener('blur', () => { if (!$('type').value) type(false); });
+addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === 'Escape') { if (now.question) tell({ do: 'no', id: now.question.id }); else tell({ do: 'hush' }); return; }
+  if (event.key === ' ' && document.activeElement === document.body) { event.preventDefault(); tell({ do: 'voice' }); return; }
+  if (event.key.length === 1 && event.key !== ' ') type(true);
+});
+
+/* Kwami: the glass is painted once, and its waves are the graphics chip's work, as they never rest. */
+const sphere = () => {
+  const x = $('face').getContext('2d'), C = 430, R = 262;
+  let g = x.createRadialGradient(C, C, R * .7, C, C, R * 1.6); g.addColorStop(0, 'rgba(120,110,255,.28)'); g.addColorStop(1, 'rgba(120,110,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 860, 860);
+  g = x.createRadialGradient(C - 80, C - 110, 20, C, C, R); g.addColorStop(0, 'rgba(255,255,255,.16)'); g.addColorStop(.55, 'rgba(130,140,255,.07)'); g.addColorStop(.93, 'rgba(160,190,255,.16)'); g.addColorStop(1, 'rgba(230,240,255,.4)');
+  x.fillStyle = g; x.beginPath(); x.arc(C, C, R, 0, 7); x.fill();
+  g = x.createLinearGradient(C - 150, C - 230, C + 60, C - 120); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.4, 'rgba(255,255,255,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.strokeStyle = g; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.arc(C, C, R - 20, 3.75, 5.05); x.stroke();
+};
+// Each point is how far along its line it is, which line, and of which hue: the fifth is the rings'.
+const WAVES = `attribute vec3 a; uniform float t, p, v; varying vec4 c;
+void main() {
+  float u = a.x, n = a.y, h = a.z; vec2 at;
+  if (h > 3.5) {
+    float f = fract(t * .35 + n / 3.);
+    at = (262. + f * 140.) * vec2(cos(u * 3.14159265), sin(u * 3.14159265));
+    c = vec4(.75, .78, 1., 1.) * (1. - f) * .3 * min(1., v * 2.2);
+  } else {
+    float turn = h < .5 ? 0. : h < 1.5 ? 2.1 : h < 2.5 ? 4.2 : 5.3, near = pow(max(0., 1. - u * u), 1.3);
+    at = vec2(u * 262., near * 262. * (.16 + .75 * p) * sin(u * (2.2 + h * .35) + t * (1.4 + h * .22) + turn + n * .085) * cos(t * .6 + turn + n * .05) + (n - 6.) * 2.6 * near);
+    vec3 tone = h < .5 ? vec3(.36, .88, 1.) : h < 1.5 ? vec3(.62, .55, 1.) : h < 2.5 ? vec3(1., .44, .85) : vec3(.43, 1., .78);
+    float q = 1. - abs(n - 6.) / 7.;
+    c = vec4(tone, 1.) * (.22 + .6 * q * q);
+  }
+  gl_Position = vec4(at.x / 430., -at.y / 430., 0., 1.);
+}`;
+const INSIDE = `precision mediump float; varying vec4 c; uniform float ring;
+void main() { if (ring < .5 && distance(gl_FragCoord.xy, vec2(430.)) > 260.) discard; gl_FragColor = c; }`;
+// With no graphics chip: fewer waves, and slower, as each costs the processor.
+const plain = on => {
+  const x = on.getContext('2d'), C = 430, R = 262;
+  let t = 0;
+  setInterval(() => {
+    const mood = now.kwami?.mood || 'idle', v = mood === 'idle' ? .12 : mood === 'thinking' ? .3 : .22 + (now.kwami?.level || 0) * .75;
+    t += .09 + v * .1; x.clearRect(0, 0, 860, 860); x.lineWidth = 1.5;
+    [['#5ce1ff', 0], ['#9d8bff', 2.1], ['#ff6fd8', 4.2]].forEach(([tone, turn], h) => { for (let n = 0; n < 4; n++) {
+      x.beginPath(); x.strokeStyle = tone; x.globalAlpha = .75 - n * .15;
+      for (let k = 0; k <= 40; k++) { const u = k / 20 - 1, near = Math.pow(1 - u * u, 1.3); x.lineTo(C + u * R, C + near * R * (.16 + .7 * v) * Math.sin(u * (2.2 + h * .35) + t * (1.4 + h * .22) + turn + n * .25) * Math.cos(t * .6 + turn) + (n - 2) * 7 * near); }
+      x.stroke();
+    } });
+  }, 100);
+};
+const waves = (tries = 0) => {
+  // One of its own each time: the graphics chip drops what it draws as the machine sleeps, or for good.
+  const on = $('waves').cloneNode(); $('waves').replaceWith(on);
+  const gl = tries < 3 && on.getContext('webgl', { antialias: true, powerPreference: 'low-power' });
+  if (!gl) return plain(on);
+  const began = Date.now();
+  on.addEventListener('webglcontextlost', () => { on.hidden = true; setTimeout(() => { on.hidden = false; waves(Date.now() - began > 60000 ? 0 : tries + 1); }, 1000); });
+  const made = gl.createProgram();
+  for (const [kind, text] of [[gl.VERTEX_SHADER, WAVES], [gl.FRAGMENT_SHADER, INSIDE]]) { const one = gl.createShader(kind); gl.shaderSource(one, text); gl.compileShader(one); gl.attachShader(made, one); }
+  gl.linkProgram(made); gl.useProgram(made);
+  const points = [], line = (n, h) => { for (let k = 0; k < 96; k++) points.push(k / 48 - 1, n, h, (k + 1) / 48 - 1, n, h); };
+  for (let h = 0; h < 4; h++) for (let n = 0; n < 13; n++) line(n, h);
+  const inside = points.length / 3; for (let n = 0; n < 3; n++) line(n, 4);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(made, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const [T, P, V, RING] = ['t', 'p', 'v', 'ring'].map(name => gl.getUniformLocation(made, name));
+  let v = 0, t = 0, last = 0;
+  const face = at => {
+    if (gl.isContextLost()) return;
+    requestAnimationFrame(face);
+    const mood = now.kwami?.mood || 'idle', busy = mood !== 'idle' || v > .15;
+    // Slow while it rests, whatever the display's rate.
+    if (at - last < (busy ? 15 : 31)) return;
+    const steps = Math.min(6, (at - last) / 16.7); last = at;
+    const push = mood === 'idle' ? .12 : mood === 'thinking' ? .3 : .22 + (now.kwami?.level || 0) * .75;
+    v += (push - v) * (1 - Math.pow(.88, steps)); t += steps * (mood === 'thinking' ? .035 : .013 + v * .012);
+    const speaks = mood === 'speaking';
+    gl.uniform1f(T, t); gl.uniform1f(V, v); gl.uniform1f(P, v * (1 + .35 * Math.sin(t * (speaks ? 9 : 3.1)) * (speaks ? 1 : .4)));
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1f(RING, 0); gl.drawArrays(gl.LINES, 0, inside);
+    gl.uniform1f(RING, 1); gl.drawArrays(gl.LINES, inside, points.length / 3 - inside);
+  };
+  requestAnimationFrame(face);
+};
+$('orb').addEventListener('click', event => { if (event.isTrusted) tell({ do: 'voice' }); });
+
+/* What's around it. */
+const named = () => now.chart?.lines?.[0]?.name || '';
+const ACTS = [
+  ['x', 'Close', -212, 966, () => tell({ do: 'close', symbol: lead() })], ['turn', 'Reverse', -270, 740, () => tell({ do: 'reverse', symbol: lead() })],
+  ['shield', 'Protect with a stop', -122, 1004, () => tell({ do: 'protect', symbol: lead() })],
+  ['news', 'What moves it', 66, 1004, () => tell({ do: 'say', text: `What's moving ${named()} now? Check the news.` })],
+  ['flask', 'Test an idea on it', 156, 966, () => tell({ do: 'say', text: `Backtest a simple trend strategy on ${named()} and tell me if it beat just holding it.` })],
+  ['search', 'Find what moves today', 214, 740, () => tell({ do: 'say', text: 'What moves most in the markets today? Put it on the chart.' })],
+];
+const around = () => $('acts').replaceChildren(
+  ...ACTS.map(([name, title, x, y, act]) => el('button', { class: 'a rd g', style: `left:calc(50% + ${x}px);top:${y}px`, title, 'aria-label': title, onclick: act }, icon(name))),
+  el('button', { class: 'a big', style: 'left:calc(50% - 312px);top:812px;color:#ffc2d6;border:1px solid #ff5c93;background:radial-gradient(circle at 35% 25%,#ff96b966,#ff2f7421 60%);box-shadow:0 0 50px #ff2f7447,inset 0 0 24px #ff5a9640', onclick: () => order('sell') }, icon('down'), 'Sell'),
+  el('button', { class: 'a big', style: 'left:calc(50% + 192px);top:812px;color:#c4ffe9;border:1px solid #45ffb5;background:radial-gradient(circle at 35% 25%,#96ffdc66,#1fe59621 60%);box-shadow:0 0 50px #1fe59647,inset 0 0 24px #5affbe40', onclick: () => order('buy') }, icon('up'), 'Buy'));
+const bars = () => {
+  $('shapes').replaceChildren(...['line', 'area'].map(name => el('button', { class: shape === name ? 'on' : '', title: name === 'line' ? 'Lines' : 'Filled', 'aria-label': name, onclick: () => { shape = name; bars(); chart(); } }, icon(name))));
+  $('ranges').replaceChildren(...(now.chart?.ranges || []).map((name, k) => el('button', { class: now.chart.range === k ? 'on' : '', onclick: () => show(names(), k) }, name)));
+};
+
+$('chart').addEventListener('pointermove', event => { const x = event.offsetX; hover = x < end() ? x : null; tags(); });
+$('chart').addEventListener('pointerleave', () => { hover = null; tags(); });
+const fit = () => {
+  const k = innerHeight / 1080; W = Math.max(1720, innerWidth / k); const s = Math.min(k, innerWidth / W);
+  document.body.style.width = `${W}px`; document.body.style.transform = `translate(0,${(innerHeight - 1080 * s) / 2}px) scale(${s})`;
+  $('chart').setAttribute('width', W); chart();
+};
+addEventListener('resize', fit);
+
+const DRAW = { chart: () => { bars(); chart(); }, account, map, depth, surface, found, note: ask, question: ask, kwami: say };
+window.glass = { set: (key, value) => { now[key] = value; DRAW[key]?.(); }, now };
+fit(); around(); sphere(); waves(); say();
+const ready = () => (window.quantika ? tell({ do: 'ready' }) : setTimeout(ready, 30)); ready();
+</script>
+</body>
+</html>

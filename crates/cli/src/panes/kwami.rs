@@ -93,7 +93,8 @@ impl Kwami {
         let brain = match shared.kwami.upgrade() {
             Some(brain) => brain,
             None => {
-                let brain = kwami::Kwami::start(&shared.root, &shared.quantika, shared.tx.clone());
+                let brain =
+                    kwami::Kwami::start(&shared.root, &shared.quantika, shared.tx.clone(), false);
                 let brain = Rc::new(brain);
                 shared.kwami = Rc::downgrade(&brain);
                 brain
