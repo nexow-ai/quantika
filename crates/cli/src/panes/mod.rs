@@ -11,6 +11,7 @@ mod browser;
 mod calendar;
 mod chart;
 mod charts;
+mod companion;
 mod correlation;
 mod country;
 mod data;
@@ -40,7 +41,6 @@ mod sweep;
 mod system;
 mod tape;
 mod ticket;
-mod vpn;
 mod watchlist;
 mod whatsapp;
 mod widget;
@@ -379,7 +379,7 @@ pub const KINDS: &[Kind] = &[
         about: "Free and paid VPNs, on and off",
         icon: r#"<path d="M12 3l7 3v5c0 4.500-3 8.500-7 10-4-1.500-7-5.500-7-10V6z"/><path d="M9 12l2 2 4-4"/>"#,
         glyph: "◈",
-        open: |_, _| Ok(Box::<vpn::Vpns>::default()),
+        open: |_, _| Ok(Box::new(companion::Companion::new(&companion::VPN))),
     },
     Kind {
         key: "terminal",
