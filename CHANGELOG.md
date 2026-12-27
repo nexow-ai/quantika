@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.54.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.54.0...v0.54.1-dev.1) (2026-12-27)
+
+### Documentation
+
+* add the Contributor Covenant code of conduct ([d813f73](https://github.com/nexow-ai/quantika/commit/d813f734abf6bdd9172175a386ccffe7a0d146e4))
+
+### Chores
+
+* **github:** add bug and feature issue forms ([a2d4602](https://github.com/nexow-ai/quantika/commit/a2d46023027e454b2fb9133ac9d419e6afe2bd21))
+
 ## [0.54.0](https://github.com/nexow-ai/quantika/compare/v0.53.0...v0.54.0) (2026-12-27)
 
 ### Features
