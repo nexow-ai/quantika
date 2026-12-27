@@ -16,10 +16,10 @@ use quantika_run::account::{
 use quantika_run::basket;
 use quantika_run::prices::{Market, known_as};
 use ratatui::Frame;
-use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 
 use super::account::{color, dot, qty_signed};
@@ -28,9 +28,8 @@ use super::{Action, Cmd, Shared, View, Words, hint};
 use crate::accounts::Held;
 use crate::form::{Field, Part};
 use crate::modal::LineInput;
-use crate::term::button_style;
-use crate::theme::{self, FALL, MUTED, RISE};
-use crate::ui::TabHits;
+use crate::theme::{self, FALL, MUTED, RISE, Type};
+use crate::ui;
 
 const MARKET: usize = 0;
 const SIDE: usize = 1;
@@ -50,19 +49,41 @@ const NAMES: [&str; 11] = [
 ];
 const TYPES: [&str; 5] = ["market", "limit", "stop", "stop limit", "trailing stop"];
 
-/// How wide the labels and the values are, and the least width that has room for notes after them.
-const LABEL: u16 = 15;
-const VALUE: u16 = 20;
-const WIDE: u16 = 74;
+/// How wide the labels and the fields are, and the least width that has room for notes after them.
+const LABEL: u16 = 14;
+const VALUE: u16 = 24;
+const WIDE: u16 = 78;
+/// How wide the buttons beside a price are.
+const NUDGE: u16 = 3;
+/// The least height that has room for a large price, and large buttons.
+const TALL: u16 = 18;
+/// How many to trade, a click away: of any market.
+const OPENS: &str = "Open an account";
+const SIZES: [&str; 5] = ["5%", "10%", "25%", "50%", "risk 1%"];
 
 pub struct Ticket {
     /// The market it's for, once that's typed.
     symbol: String,
     fields: Vec<Field>,
     focus: usize,
-    /// Where its fields are, and what sends it.
-    hits: TabHits,
-    send: Rect,
+    /// What a click does, and where.
+    presses: Vec<(Press, Rect)>,
+}
+
+/// What a click in it does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    /// Goes to a field.
+    Go(usize),
+    /// Picks a field's choice.
+    Choose(usize, usize),
+    /// Puts a price up, or down.
+    Nudge(usize, bool),
+    /// Fills in how many.
+    Size(&'static str),
+    /// Sends the order if that's the side it's for, or makes it that one's.
+    Trade(Side),
+    Open,
 }
 
 /// An order as it's filled in, and what it does.
@@ -73,6 +94,9 @@ struct Draft {
     after: Dealer,
     stands: Standing,
 }
+
+/// An order, or what's wrong and the field it's in.
+type Drafted = Result<Draft, (usize, String)>;
 
 impl Ticket {
     pub fn open(saved: &Value) -> Ticket {
@@ -103,8 +127,7 @@ impl Ticket {
             focus: if symbol.is_empty() { MARKET } else { SIZE },
             symbol,
             fields,
-            hits: TabHits::default(),
-            send: Rect::default(),
+            presses: Vec::new(),
         }
     }
 
@@ -163,9 +186,14 @@ impl Ticket {
 
     fn edit(&mut self, key: KeyEvent, shared: &Shared) {
         self.fields[self.focus].on_key(key);
+        self.wait_from_now(shared);
+    }
+
+    /// Starts a price to wait for from the one now, once its type of order is picked.
+    fn wait_from_now(&mut self, shared: &Shared) {
         let quoted = shared.accounts.quoted(&self.symbol);
         let found = quoted.and_then(|quoted| quoted.found.as_ref());
-        // A price to wait for starts from the one now, which typing replaces.
+        // Typing replaces it.
         if let (TYPE, Some(found)) = (self.focus, found) {
             let now = found.look.price.to_string();
             for at in [STOP, LIMIT] {
@@ -198,7 +226,7 @@ impl Ticket {
 
     /// The order it is for `held`'s account, and what it would do. An error comes with the field
     /// it's in.
-    fn draft(&self, held: &Held, world: &World, shared: &Shared) -> Result<Draft, (usize, String)> {
+    fn draft(&self, held: &Held, world: &World, shared: &Shared) -> Drafted {
         let quoted = shared.accounts.quoted(&self.symbol);
         let found = quoted.and_then(|quoted| Some((quoted, quoted.found.as_ref()?)));
         let Some((quoted, found)) = found else {
@@ -321,10 +349,7 @@ impl Ticket {
         let price = |price| price_text(price, product.decimals);
         let part = |amount: Money| {
             let equity = held.stands.equity.to_f64();
-            format!(
-                "{:.1}% of the account",
-                amount.abs().to_f64() / equity * 100.0
-            )
+            format!("{:.1}% of account", amount.abs().to_f64() / equity * 100.0)
         };
         let away = |level: Price| {
             let percent = (level.to_f64() / last.to_f64() - 1.0) * 100.0;
@@ -367,55 +392,300 @@ impl Ticket {
         }
     }
 
-    /// The market's line: its name, its price, and whether it trades.
-    fn head(&self, found: &Market, draft: Option<&Draft>, clock: Option<Ts>) -> Line<'static> {
+    /// The market's name and whether it trades, then its price.
+    fn head(&self, found: &Market, draft: Option<&Draft>, clock: Option<Ts>) -> [Line<'static>; 3] {
         let product = draft.map_or(&found.ways[0], |draft| &draft.product);
         let price = found.look.price;
-        let mut spans = vec![
-            Span::styled(product.title(), Style::new().add_modifier(Modifier::BOLD)),
-            // An option's says what it's on, and its price has no room after another name.
-            Span::styled(
-                match product.kind {
-                    Kind::Option => "  ".to_owned(),
-                    _ => format!("  {}  ", product.name),
-                },
-                Style::new().fg(MUTED),
-            ),
-            Span::raw(format!(
-                "{} {}",
-                price_text(price, product.decimals),
-                product.currency
-            )),
-        ];
+        let muted = Style::new().fg(MUTED);
+        let mut name = vec![Span::styled(product.title(), Style::new().bold())];
+        // An option's title says what it's on.
+        if product.kind != Kind::Option {
+            name.push(Span::styled(format!("  {}", product.name), muted));
+        }
+        let mut cost = vec![Span::styled(
+            format!("{} ", price_text(price, product.decimals)),
+            Style::new().bold(),
+        )];
+        cost.push(Span::styled(product.currency.clone(), muted));
         if let Some(close) = found.close {
             let change = (price.to_f64() / close.to_f64() - 1.0) * 100.0;
-            spans.push(Span::styled(format!(" {change:+.2}%"), color(change)));
+            cost.push(Span::styled(format!(" {change:+.2}%"), color(change)));
         }
-        if let Some(clock) = clock {
-            let state = format!("  at {} UTC: orders fill at the next price", fmt_ts(clock));
-            spans.push(Span::styled(state, Style::new().fg(MUTED)));
-            return Line::from(spans);
-        }
-        spans.extend([Span::raw("  "), dot(found.look.open)]);
-        let turns = found.turns(now());
-        let state = match (found.look.open, turns) {
-            (true, Some(end)) => format!("closes in {}", fmt_span(end - now())),
-            (true, None) => "open".to_owned(),
-            (false, Some(start)) => format!(
-                "shut, expected to open {} {} UTC, in {}",
-                weekday(start),
-                &fmt_ts(start)[11..],
-                fmt_span(start - now())
-            ),
-            (false, None) => "shut".to_owned(),
+        let state = match clock {
+            Some(clock) => vec![Span::raw(format!(
+                "at {} UTC: orders fill at the next price",
+                fmt_ts(clock)
+            ))],
+            None => vec![dot(found.look.open), Span::raw(trades(found))],
         };
-        let late = match found.look.delay / MINUTE {
-            0 => String::new(),
-            late => format!(", prices {late} min late"),
-        };
-        spans.push(Span::styled(state + &late, Style::new().fg(MUTED)));
-        Line::from(spans)
+        let state = Line::from(state).style(muted);
+        [Line::from(name), Line::from(cost), state]
     }
+
+    /// Puts the price in the field `at` a step up, or down: from none, a percent away.
+    fn nudge(&mut self, at: usize, up: bool, shared: &Shared) {
+        let quoted = shared.accounts.quoted(&self.symbol);
+        let Some(found) = quoted.and_then(|quoted| quoted.found.as_ref()) else {
+            return;
+        };
+        let decimals = found.ways[0].decimals;
+        let value = nudged(
+            self.fields[at].value(),
+            up,
+            found.look.price.to_f64(),
+            decimals,
+        );
+        self.fields[at].set(&value);
+        self.focus = at;
+    }
+
+    /// Draws the fields from the top of `area`, and what the order would do under them.
+    fn draw_fields(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        ready: Option<(&Held, &Drafted)>,
+        rest: Vec<Line<'static>>,
+    ) {
+        let muted = Style::new().fg(MUTED);
+        let wide = area.width >= WIDE;
+        let right = area.width.saturating_sub(LABEL);
+        // Each with how many rows it takes: a field, its choices, or what's said of it.
+        let mut rows: Vec<(usize, u16, Vec<Line>)> = Vec::new();
+        for at in self.shown() {
+            let field = &self.fields[at];
+            if at == SIDE || (at == AS && field.choices.len() < 2) {
+                continue; // The large buttons are the sides.
+            }
+            let choices: Vec<&str> = field.choices.iter().map(String::as_str).collect();
+            let height = match choices.is_empty() {
+                true => 1,
+                false => ui::chip_rows(&choices, right),
+            };
+            let (note, style) = match ready {
+                Some((held, Ok(draft))) => (self.note(at, draft, held), muted),
+                Some((_, Err((named, why)))) if *named == at => {
+                    (why.clone(), Style::new().fg(FALL))
+                }
+                _ => (String::new(), muted),
+            };
+            let room = match wide && height == 1 && choices.is_empty() {
+                true => area.width - LABEL - VALUE - 1,
+                false => right,
+            };
+            let note = wrap(&note, room.into())
+                .into_iter()
+                .filter(|line| !line.is_empty());
+            let note = note.map(|line| Line::styled(line, style)).collect();
+            rows.push((at, height, note));
+        }
+        let beside = |at: usize| wide && self.fields[at].choices.is_empty();
+        let tall = |(at, height, note): &(usize, u16, Vec<Line>)| match beside(*at) {
+            true => (*height).max(note.len() as u16),
+            false => height + note.len() as u16,
+        };
+        let all: u16 = rows.iter().map(tall).sum();
+        // A row between them, and one of quantities, where there's room.
+        let count = rows.len() as u16;
+        let sizes = all < area.height;
+        let gap = u16::from(all + 1 + count <= area.height);
+        // What's said of one takes that row, for those under it to stay where they are.
+        let height = |row: &(usize, u16, Vec<Line>)| {
+            tall(row).max(row.1 + gap) + u16::from(sizes && row.0 == SIZE)
+        };
+        // The one typed in is in sight.
+        let focus = rows.iter().position(|(at, ..)| *at == self.focus);
+        let mut first = 0;
+        if let Some(focus) = focus {
+            while first < focus && rows[first..=focus].iter().map(height).sum::<u16>() > area.height
+            {
+                first += 1;
+            }
+        }
+        let mut y = area.y;
+        for row in &rows[first..] {
+            let (at, chips, note) = (row.0, row.1, &row.2);
+            let on = focused && at == self.focus;
+            let line = Rect::new(area.x, y, area.width, 1).intersection(area);
+            y += height(row);
+            if line.is_empty() {
+                break;
+            }
+            self.presses.push((Press::Go(at), line));
+            let label = match on {
+                true => Style::new().fg(theme::accent()).bold(),
+                false => muted,
+            };
+            frame.render_widget(Line::styled(self.fields[at].label, label), line);
+            let value = Rect {
+                x: line.x + LABEL.min(line.width),
+                width: right,
+                ..line
+            };
+            if !self.fields[at].choices.is_empty() {
+                let several = Rect {
+                    height: chips,
+                    ..value
+                };
+                let field = &self.fields[at];
+                let titles: Vec<&str> = field.choices.iter().map(String::as_str).collect();
+                let chosen = field.choices.iter().position(|one| one == field.value());
+                let hits = ui::chips(frame, several.intersection(area), &titles, chosen);
+                let picks = hits
+                    .0
+                    .into_iter()
+                    .map(|(one, hit)| (Press::Choose(at, one), hit));
+                self.presses.extend(picks);
+            } else {
+                let mut edge = Rect {
+                    width: value.width.min(VALUE),
+                    ..value
+                };
+                if [STOP, LIMIT, LOSS, TARGET].contains(&at) && edge.width > 4 * NUDGE {
+                    let down = Rect {
+                        width: NUDGE,
+                        ..edge
+                    };
+                    let up = Rect {
+                        x: edge.right() - NUDGE,
+                        ..down
+                    };
+                    for (sign, spot) in [("−", down), ("+", up)] {
+                        ui::button(frame, spot, Line::raw(sign), None);
+                        self.presses.push((Press::Nudge(at, sign == "+"), spot));
+                    }
+                    edge = edge.inner(Margin::new(NUDGE, 0));
+                }
+                let inside = ui::field(frame, edge, on);
+                self.fields[at].draw(frame, inside, on);
+            }
+            let mut said = match beside(at) {
+                true => Rect {
+                    x: value.x + VALUE + 1,
+                    width: right.saturating_sub(VALUE + 1),
+                    ..line
+                },
+                false => Rect {
+                    y: line.y + chips,
+                    ..value
+                },
+            };
+            if sizes && at == SIZE {
+                let under = Rect {
+                    y: line.y + 1,
+                    ..value
+                };
+                let chosen = SIZES
+                    .iter()
+                    .position(|one| *one == self.fields[SIZE].value());
+                let hits = ui::chips(frame, under.intersection(area), &SIZES, chosen);
+                let picks = hits
+                    .0
+                    .into_iter()
+                    .map(|(one, hit)| (Press::Size(SIZES[one]), hit));
+                self.presses.extend(picks);
+                said.y += u16::from(!beside(at));
+            }
+            for line in note {
+                let row = said.intersection(area);
+                theme::typed(Type::SmallLeft, row);
+                frame.render_widget(line, row);
+                said.y += 1;
+            }
+        }
+        let rest_at = Rect { y, ..area }.intersection(area);
+        frame.render_widget(Paragraph::new(rest).wrap(Wrap { trim: false }), rest_at);
+    }
+
+    /// Draws what sells and what buys in `area`, the side the order is for lit, or with no account
+    /// what opens one.
+    fn draw_sides(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        ready: Option<Option<&Draft>>,
+    ) {
+        let half = Rect {
+            width: area.width.saturating_sub(1) / 2,
+            ..area
+        };
+        let other = Rect {
+            x: area.right() - half.width,
+            ..half
+        };
+        for (side, area, verb, color) in [
+            (Side::Sell, half, "Sell", FALL),
+            (Side::Buy, other, "Buy", RISE),
+        ] {
+            let on = self.side() == side;
+            let draft = ready.flatten().filter(|_| on);
+            let text = match draft {
+                Some(draft) => {
+                    let qty = draft.order.qty.map_or("all".to_owned(), qty_text);
+                    format!("{verb} {qty} {}", draft.product.title())
+                }
+                None => verb.to_owned(),
+            };
+            let text = match on && focused && self.focus == SIDE {
+                true => format!("‹ {text} ›"),
+                false => text,
+            };
+            let label = match ready {
+                None => Line::styled(text, MUTED),
+                Some(_) if !on => Line::styled(text, color),
+                Some(_) => Line::raw(text),
+            };
+            ui::button(frame, area, label, (on && ready.is_some()).then_some(color));
+            if ready.is_some() {
+                self.presses.push((Press::Trade(side), area));
+            }
+        }
+    }
+}
+
+/// Whether a market trades, and till when or from when, as is known.
+fn trades(found: &Market) -> String {
+    let state = match (found.look.open, found.turns(now())) {
+        (true, Some(end)) => format!(" Open, closes in {}", fmt_span(end - now())),
+        (true, None) => " Open".to_owned(),
+        (false, Some(start)) => format!(
+            " Shut, should open {} {} UTC, in {}",
+            weekday(start),
+            &fmt_ts(start)[11..],
+            fmt_span(start - now())
+        ),
+        (false, None) => " Shut".to_owned(),
+    };
+    match found.look.delay / MINUTE {
+        0 => state,
+        late => format!("{state} · {late} min late"),
+    }
+}
+
+/// `value`, a level as it's typed, a step up or down: half a percent, half an R, or about a
+/// thousandth of `price` in a round number.
+fn nudged(value: &str, up: bool, price: f64, decimals: usize) -> String {
+    let way = if up { 1.0 } else { -1.0 };
+    let (number, unit) = match value.trim() {
+        "" => ("0", "%"),
+        text => text.split_at(text.trim_end_matches(['%', 'R', 'r', ' ']).len()),
+    };
+    let Ok(number) = number.replace(',', "").parse::<f64>() else {
+        return value.to_owned();
+    };
+    if !unit.is_empty() {
+        return format!("{}{}", (number + way * 0.5).max(0.5), unit.trim());
+    }
+    let about = price.abs() * 1e-3;
+    let tenth = 10f64.powf(about.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0].map(|by| by * tenth).into_iter();
+    let step = step.min_by(|a, b| (a - about).abs().total_cmp(&(b - about).abs()));
+    let least = 10f64.powi(-(decimals as i32));
+    let step = step.unwrap_or(least).max(least);
+    let next = (number / step + way).round() * step;
+    format!("{:.*}", decimals, next.max(least))
 }
 
 /// Whether what's typed goes with any market, as `risk 1%` does and a price doesn't.
@@ -604,17 +874,11 @@ impl View for Ticket {
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
-        (self.hits, self.send) = (TabHits::default(), Rect::default());
-        let Some((held, world)) = shared.accounts.current() else {
-            let text = match shared.accounts.is_reading() {
-                true => "Reading your accounts…",
-                false => {
-                    "Trade every market with virtual money, at its real prices.\n\nEnter opens an \
-                     account."
-                }
-            };
-            return hint(frame, area, text);
-        };
+        self.presses.clear();
+        let current = shared.accounts.current();
+        if current.is_none() && shared.accounts.is_reading() {
+            return hint(frame, area, "Reading your accounts…");
+        }
         let quoted = shared.accounts.quoted(&self.symbol);
         let found = quoted.and_then(|quoted| quoted.found.as_ref());
         if let Some(found) = found {
@@ -623,96 +887,73 @@ impl View for Ticket {
             let field = &mut self.fields[AS];
             if field.choices != ways {
                 let had = field.value().to_owned();
-                let cash = held.dealer.account.kind == AccountKind::Cash;
+                let cash =
+                    current.is_some_and(|(held, _)| held.dealer.account.kind == AccountKind::Cash);
                 let usual = found.ways.iter().find(|one| !cash || one.kind.owned());
                 let usual = usual.map_or(ways[0], |one| one.kind.name());
                 field.set(ways.iter().find(|one| **one == had).unwrap_or(&usual));
                 field.choices = ways.into_iter().map(str::to_owned).collect();
             }
         }
-        let draft = self.draft(held, world, shared);
+        let account = current.map(|(held, world)| (held, self.draft(held, world, shared)));
+        let ready = account.as_ref().map(|(held, draft)| (*held, draft));
+        let draft = ready.and_then(|(_, draft)| draft.as_ref().ok());
 
         let muted = Style::new().fg(MUTED);
-        let accent = (Style::new().fg(theme::accent())).add_modifier(Modifier::BOLD);
-        let head = match (found, quoted.and_then(|quoted| quoted.why.clone())) {
-            (Some(found), _) => self.head(found, draft.as_ref().ok(), world.clock),
-            (None, _) if self.basket() => Line::styled(
+        let tall = area.height >= TALL;
+        let why = quoted.and_then(|quoted| quoted.why.clone());
+        let clock = current.and_then(|(_, world)| world.clock);
+        let one = |line: Line<'static>| [line, Line::default(), Line::default()];
+        let [name, price, state] = match (found, why) {
+            (Some(found), _) => self.head(found, draft, clock),
+            (None, _) if self.basket() => one(Line::styled(
                 "A basket: an order for each member, in its weight, at the price now",
                 muted,
-            ),
-            (None, Some(why)) => Line::styled(why, Style::new().fg(FALL)),
-            (None, None) if self.symbol.is_empty() => Line::styled("Which market?", muted),
-            (None, None) => Line::styled(format!("Looking for {}…", self.symbol), muted),
+            )),
+            (None, Some(why)) => one(Line::styled(why, Style::new().fg(FALL))),
+            (None, None) if self.symbol.is_empty() => one(Line::styled("Which market?", muted)),
+            (None, None) => one(Line::styled(format!("Looking for {}…", self.symbol), muted)),
         };
-        // A field takes two lines where its note doesn't fit beside it.
-        let wide = area.width >= WIDE;
-        let mut lines = vec![(None, head), (None, Line::default())];
-        for at in self.shown() {
-            let on = focused && at == self.focus;
-            let (marker, style) = if on { ("› ", accent) } else { ("  ", muted) };
-            let label = Span::styled(format!("{marker}{}", self.fields[at].label), style);
-            let (note, style) = match &draft {
-                Ok(draft) => (self.note(at, draft, held), muted),
-                Err((named, why)) if *named == at => (why.clone(), Style::new().fg(FALL)),
-                Err(_) => (String::new(), muted),
-            };
-            let gap = " ".repeat(usize::from(LABEL + VALUE).saturating_sub(label.width()));
-            if wide {
-                let line = Line::from(vec![label, gap.into(), Span::styled(note, style)]);
-                lines.push((Some(at), line));
-                continue;
-            }
-            lines.push((Some(at), Line::from(label)));
-            if !note.is_empty() {
-                let under = wrap(&note, usize::from(area.width).saturating_sub(4)).into_iter();
-                lines.extend(under.map(|text| (None, Line::styled(format!("    {text}"), style))));
-            }
+        // Its price is large where there's room, and what trades it always shows.
+        let [title, cost, said, _, fields, _, sides] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(if tall { 2 } else { 1 }),
+            Constraint::Length(u16::from(tall)),
+            Constraint::Length(u16::from(tall)),
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(tall)),
+            Constraint::Length(if tall { 3 } else { 1 }),
+        ])
+        .areas(area);
+        frame.render_widget(name, title);
+        ui::big(frame, cost, price);
+        theme::typed(Type::SmallLeft, said);
+        frame.render_widget(state, said);
+        let mut rest = Vec::new();
+        if let (Some((held, _)), Some(draft)) = (ready, draft) {
+            rest.extend(effect(draft, held, area.width));
+            rest.push(Line::default());
+            let funding = found.and_then(|found| found.funding);
+            let words = says(draft, held, funding).into_iter();
+            rest.extend(words.map(|line| Line::styled(line, muted)));
         }
-        if let Ok(draft) = &draft {
-            lines.push((None, Line::default()));
-            lines.extend(effect(draft, held, area.width).map(|line| (None, line)));
-        }
-        let mut hits = Vec::new();
-        let mut y = area.y;
-        for (at, line) in lines {
-            let row = Rect::new(area.x, y, area.width, 1).intersection(area);
-            frame.render_widget(line, row);
-            if let Some(at) = at {
-                let value = Rect {
-                    x: row.x + LABEL,
-                    width: (row.width.saturating_sub(LABEL)).min(VALUE - 1),
-                    ..row
+        self.draw_fields(frame, fields, focused && ready.is_some(), ready, rest);
+        match ready {
+            Some(_) => self.draw_sides(frame, sides, focused, Some(draft)),
+            None => {
+                // The sides over what opens one, in a row's place if there's only that.
+                let above = Rect {
+                    y: sides.y.saturating_sub(4),
+                    ..sides
                 };
-                let on = focused && at == self.focus;
-                self.fields[at].draw(frame, value.intersection(row), on);
-                hits.push((at, row));
+                if tall {
+                    frame.render_widget(Clear, above);
+                    self.draw_sides(frame, above, false, None);
+                }
+                ui::button(frame, sides, Line::raw(OPENS), Some(theme::accent()));
+                self.presses.push((Press::Open, sides));
             }
-            y += 1;
         }
-        self.hits = TabHits(hits);
-        let Ok(draft) = &draft else {
-            return;
-        };
-        let (side, qty) = (
-            self.side(),
-            draft.order.qty.map_or("all".to_owned(), qty_text),
-        );
-        let title = draft.product.title();
-        let verb = if side == Side::Buy { "Buy" } else { "Sell" };
-        let text = format!("  Enter  {verb} {qty} {title}  ");
-        let button = Rect {
-            y: y + 1,
-            width: text.chars().count() as u16,
-            height: 1,
-            ..area
-        };
-        self.send = button.intersection(area);
-        let color = if side == Side::Buy { RISE } else { FALL };
-        frame.render_widget(Line::styled(text, button_style().bg(color)), self.send);
-        let rest = Rect { y: y + 3, ..area };
-        let funding = found.and_then(|found| found.funding);
-        let text = Paragraph::new(says(draft, held, funding).join("\n")).style(muted);
-        frame.render_widget(text.wrap(Wrap { trim: true }), rest.intersection(area));
     }
 
     fn on_key(&mut self, key: KeyEvent, shared: &mut Shared) -> Cmd {
@@ -735,14 +976,29 @@ impl View for Ticket {
             return Cmd::None;
         }
         let at = Position::new(event.column, event.row);
-        if self.send.contains(at) {
-            return self.submit(shared);
-        }
-        if let Some(field) = self.hits.at(event.column, event.row) {
-            if field == self.focus && !self.fields[field].choices.is_empty() {
-                self.edit(KeyCode::Right.into(), shared);
+        // A button is drawn over its field's row.
+        let pressed = self
+            .presses
+            .iter()
+            .rev()
+            .find(|(_, area)| area.contains(at));
+        match pressed.map(|(press, _)| *press) {
+            Some(Press::Go(at)) => self.go(at),
+            Some(Press::Choose(at, one)) => {
+                let choice = self.fields[at].choices[one].clone();
+                self.go(at);
+                self.fields[at].set(&choice);
+                self.wait_from_now(shared);
             }
-            self.go(field);
+            Some(Press::Nudge(at, up)) => self.nudge(at, up, shared),
+            Some(Press::Size(size)) => {
+                self.go(SIZE);
+                self.fields[SIZE].set(size);
+            }
+            Some(Press::Trade(side)) if side == self.side() => return self.submit(shared),
+            Some(Press::Trade(side)) => self.fields[SIDE].set(side.name()),
+            Some(Press::Open) => return Cmd::OpenAccount,
+            None => {}
         }
         Cmd::None
     }
@@ -754,15 +1010,13 @@ impl View for Ticket {
     }
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
-        let Some((held, _)) = shared.accounts.current() else {
-            return false;
-        };
-        if self.symbol.is_empty() || shared.offline {
+        if self.symbol.is_empty() || shared.offline || shared.accounts.is_reading() {
             return false;
         }
         let size = Size::parse(self.fields[SIZE].value()).ok();
         let worth = size.as_ref().and_then(Size::currency);
-        let currencies = [Some(held.currency()), worth.filter(|one| one.len() == 3)];
+        let own = shared.accounts.current().map(|(held, _)| held.currency());
+        let currencies = [own, worth.filter(|one| one.len() == 3)];
         let currencies = currencies.into_iter().flatten().map(str::to_owned);
         let (currencies, tx) = (currencies.collect(), shared.tx.clone());
         shared.accounts.quote(&self.symbol, currencies, &tx);
@@ -785,5 +1039,24 @@ impl View for Ticket {
         // One that's filled in for the user is another.
         (saved["symbol"].is_null() || saved["symbol"] == self.symbol.as_str())
             && NAMES[1..].iter().all(|name| saved[*name].is_null())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nudged;
+
+    #[test]
+    fn a_step_is_half_a_percent_or_a_round_part_of_the_price() {
+        let up = |value: &str, price: f64, decimals| nudged(value, true, price, decimals);
+        assert_eq!(up("", 344.0, 2), "0.5%");
+        assert_eq!(up("3%", 344.0, 2), "3.5%");
+        assert_eq!(nudged("2R", false, 344.0, 2), "1.5R");
+        assert_eq!(nudged("0.5%", false, 344.0, 2), "0.5%", "it stays away");
+        assert_eq!(up("344", 344.0, 2), "344.20");
+        assert_eq!(up("1.0704", 1.0704, 4), "1.0710");
+        assert_eq!(up("87,000", 87_000.0, 2), "87100.00");
+        assert_eq!(nudged("0.00001", false, 0.00002, 8), "0.00000998");
+        assert_eq!(up("what", 344.0, 2), "what");
     }
 }

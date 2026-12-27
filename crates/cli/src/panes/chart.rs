@@ -32,6 +32,10 @@ use crate::ui::{self, TabHits, tab_line};
 
 /// The fewest bars a chart zooms in to.
 const FEWEST: usize = 10;
+/// The least height that has room for a large price over it.
+const LARGE: u16 = 14;
+/// The least width that has room for the timeframes beside that.
+const BESIDE: u16 = 78;
 
 /// An indicator's lines, a value a bar, each with its color.
 type Lines = Vec<(Vec<f64>, Color)>;
@@ -818,18 +822,34 @@ impl View for Chart {
         let (symbol, timeframe) = (self.symbol.as_str(), self.timeframe);
         let (shape, log, lowpass, window) = (self.shape, self.log, self.lowpass, self.window);
         let studies = self.studies.clone();
+        // In the window the market and its price are large, with the timeframes beside them where
+        // there's room.
+        let large = theme::glassy() && area.height >= LARGE;
+        let roomy = large && area.width >= BESIDE;
         let [frames, heading, info, plot, times] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(!roomy)),
+            Constraint::Length(if large { 2 } else { 1 }),
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
         .areas(area);
-        let labels = TIMEFRAMES.map(|(name, ..)| name.to_owned());
-        let (line, hits) = tab_line(&labels, &[], timeframe, frames);
-        self.frames = hits;
-        frame.render_widget(Paragraph::new(line), frames);
+        if roomy {
+            let labels = TIMEFRAMES.map(|(name, ..)| name);
+            let wide: usize = labels.iter().map(|label| label.len() + 3).sum();
+            let right = Rect {
+                x: heading.right().saturating_sub(wide as u16).max(heading.x),
+                width: heading.width.min(wide as u16),
+                height: 1,
+                ..heading
+            };
+            self.frames = ui::chips(frame, right, &labels, Some(timeframe));
+        } else {
+            let labels = TIMEFRAMES.map(|(name, ..)| name.to_owned());
+            let (line, hits) = tab_line(&labels, &[], timeframe, frames);
+            self.frames = hits;
+            frame.render_widget(Paragraph::new(line), frames);
+        }
 
         let (name, interval, factor) = TIMEFRAMES[timeframe];
         let key = (symbol.to_owned(), interval);
@@ -948,7 +968,41 @@ impl View for Chart {
             title.push(Span::raw(format!(" · {} {what} ", qty_signed(line.qty))));
             title.push(Span::styled(signed(line.result, own), color(made)));
         }
-        frame.render_widget(Paragraph::new(Line::from(title)), heading);
+        if large {
+            // What it did since the day before's close, as the other panes have it.
+            let day = |bar: &Bar| bar.ts.div_euclid(time::DAY);
+            let before = bars[..start + count - 1]
+                .iter()
+                .rev()
+                .find(|bar| day(bar) < day(last));
+            let mut line = vec![
+                Span::styled(format!("{symbol}  "), Style::new().bold()),
+                Span::raw(format!("{} ", price(last.close.to_f64()))),
+            ];
+            if let Some(before) = before.filter(|bar| bar.close.0 != 0) {
+                let change = (last.close.to_f64() / before.close.to_f64() - 1.0) * 100.0;
+                let style = Style::new().fg(ui::direction_color(change));
+                line.push(Span::styled(format!("{change:+.2}%"), style));
+            }
+            let first = self.frames.0.first().filter(|_| roomy);
+            let end = first.map_or(heading.right(), |(_, rect)| rect.x);
+            let at = Rect {
+                width: end.saturating_sub(heading.x + 1),
+                ..heading
+            };
+            ui::big(frame, at, Line::from(line));
+            // What else its title says goes with the bar's values.
+            title.drain(..2);
+            title.insert(
+                0,
+                Span::styled(shown_as.trim_end_matches(" · ").to_owned(), muted),
+            );
+        } else {
+            frame.render_widget(
+                Paragraph::new(Line::from(std::mem::take(&mut title))),
+                heading,
+            );
+        }
 
         // The bar under the pointer, else under the cursor, else the newest.
         let cursor = window
@@ -1019,6 +1073,10 @@ impl View for Chart {
                 values.push(Span::styled(format!("  {other} "), muted));
                 values.push(Span::styled(price(*close), Style::new().fg(*color)));
             }
+        }
+        if large {
+            values.push(Span::raw("  "));
+            values.append(&mut title);
         }
         frame.render_widget(Paragraph::new(Line::from(values)), info);
 
