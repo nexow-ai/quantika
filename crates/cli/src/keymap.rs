@@ -30,6 +30,10 @@ pub enum Action {
     Classic,
     /// Makes the projects' bar wide, or thin again.
     FoldProjects,
+    /// Opens the tools' panel at this section of what a pane can show, by its place.
+    Section(usize),
+    /// Has the tools' panel stay beside the panes, or open over them.
+    FoldTools,
     /// Puts the screen shown back as its desk or template is.
     ResetScreen,
     /// Keeps it as a template, for any project.
@@ -320,6 +324,14 @@ pub const COMMANDS: &[Command] = &[
 
     keys("Projects: go to one, or open another", "Alt+E", Here, &[(Char('e'), ALT)]),
     layout("Projects' bar: with their names, or thin", Action::FoldProjects),
+    layout("Markets: charts, lists, order books, options", Action::Section(0)),
+    layout("Crypto: what moves on its exchanges", Action::Section(1)),
+    layout("Macro: economies, news, the calendar and the globe", Action::Section(2)),
+    layout("Research: strategies, backtests and your data", Action::Section(3)),
+    layout("Trading: orders, accounts, live runs and alerts", Action::Section(4)),
+    layout("Agents: coding agents, Kwami and terminals", Action::Section(5)),
+    layout("Apps & widgets: a browser, WhatsApp, VPNs and yours", Action::Section(6)),
+    layout("Tools' panel: open beside the panes, or only its icons", Action::FoldTools),
     keys("Open another folder: the welcome", "Alt+O", Here, &[(Char('o'), ALT)]),
     window("New project tab: the welcome", "", "tab"),
     window("New window: the welcome", "", "window"),

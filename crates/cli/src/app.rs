@@ -47,7 +47,7 @@ use crate::control;
 use crate::examples;
 use crate::form::{self, Form};
 use crate::git;
-use crate::grid::{self, Grid};
+use crate::grid;
 use crate::keymap::{self, Action, Command, Place, Popover};
 use crate::layout::{Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
@@ -64,10 +64,10 @@ use crate::theme;
 use crate::ui::{self, Clicks, TabHits, cut, tab_line};
 use crate::usage;
 use crate::welcome::{self, home};
-use crate::widget;
 
 mod screens;
 mod sidebars;
+mod toolbar;
 mod trade;
 
 use screens::Parked;
@@ -764,8 +764,9 @@ pub struct App {
     resting: bool,
     /// When the record last changed, to read it again only then.
     window_read: Option<std::time::SystemTime>,
-    /// The bar on the left, with the projects.
+    /// The bar on the left, with the projects, and the one on the right, with the tools.
     bar: sidebars::Bar,
+    tools: toolbar::Tools,
     /// The pane of the project tab whose menu is open.
     menu_pane: Option<u64>,
     /// The project tab the left button went down on: a release on it goes to it, and on
@@ -874,6 +875,7 @@ impl App {
             resting: false,
             window_read: None,
             bar: sidebars::Bar::default(),
+            tools: toolbar::Tools::new(),
             menu_pane: None,
             window_drag: None,
             fresh: false,
@@ -1164,10 +1166,13 @@ impl App {
                 let title = at.map_or("Project tab".to_owned(), |at| {
                     format!("{}: {}", at + 1, tabs[at].title)
                 });
-                (
-                    title,
-                    self.menu(kind).into_iter().map(|(row, _)| row).collect(),
-                )
+                let mut rows: Vec<String> =
+                    self.menu(kind).into_iter().map(|(row, _)| row).collect();
+                // What's done with a project's folder is only for the one shown.
+                if self.menu_pane == self.window_pane {
+                    rows.extend([SHELL, REVEAL_ROOT, COPY_ROOT, ALL_PROJECTS].map(str::to_owned));
+                }
+                (title, rows)
             }
             Popover::Screen => (
                 self.screen.clone(),
@@ -1714,6 +1719,8 @@ impl App {
             Action::Even => self.layout.even(),
             Action::Classic => self.classic(),
             Action::FoldProjects => self.fold_projects(),
+            Action::Section(at) => self.open_section(at),
+            Action::FoldTools => self.fold_tools(),
             Action::ResetScreen => self.reset_screen(),
             Action::ShareScreen => self.ask_export(),
             Action::KeepScreen => {
@@ -1729,7 +1736,7 @@ impl App {
     /// only one runs, and saves nothing.
     pub fn restore_session(&mut self) {
         self.read_window(); // Before the first frame, which draws the projects.
-        self.read_bar();
+        self.read_bars();
         let path = session::file(&self.config_path, &self.shared.root);
         let saved = (fs::read(&path).ok())
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -2034,7 +2041,7 @@ impl App {
     /// others left it.
     fn come_back(&mut self) {
         self.resting = false;
-        self.read_bar();
+        self.read_bars();
         self.watchlist_changed();
         self.tend();
         self.needs_draw = true;
@@ -2177,44 +2184,6 @@ impl App {
             self.recent.insert(0, id);
         }
         Some(id)
-    }
-
-    /// Asks what the focused pane shows. Esc closes it if it's `fresh`.
-    fn ask_kind(&mut self, fresh: bool) {
-        let widgets = (widget::specs(&self.shared.root).into_iter())
-            .filter_map(|(name, spec)| Some((name, spec.ok()?)))
-            .map(|(name, spec)| (name, spec.title, spec.about))
-            .collect();
-        let grid = Grid::new(self.focus, fresh, widgets);
-        self.modal = Some(Modal::Grid(Box::new(grid)));
-    }
-
-    /// What was picked in the grid, or `None` for nothing.
-    fn answer_grid(&mut self, picked: grid::Outcome) {
-        let Some(Modal::Grid(grid)) = self.modal.take() else {
-            return;
-        };
-        let picked = match picked {
-            grid::Outcome::Pick(kind) => Some(json!({"pane": kind.key})),
-            grid::Outcome::Widget(name) => Some(json!({"pane": "widget", "widget": name})),
-            grid::Outcome::Tool(name) => Some(json!({"pane": "widget", "tool": name})),
-            grid::Outcome::None | grid::Outcome::Cancel => None,
-        };
-        match picked {
-            // The program it ran may have ended meanwhile, and its pane with it.
-            Some(saved) if !self.panes.contains_key(&grid.pane) => {
-                match saved["widget"].is_null() && saved["tool"].is_null() {
-                    true => self.open_kind(saved["pane"].as_str().unwrap_or_default()),
-                    false => drop(self.show(saved, true)),
-                }
-            }
-            Some(saved) => {
-                self.fill(grid.pane, &saved, true);
-                self.run_picked();
-            }
-            None if grid.fresh => self.remove(grid.pane),
-            None => {}
-        }
     }
 
     /// Has pane `id` show what `saved` says, in place of what it shows, which `keep` puts with
@@ -2428,16 +2397,19 @@ impl App {
         let program = ["terminal", "claude", "agent"].contains(&kind);
         match self.last_of(kind).filter(|_| !program) {
             Some(id) => self.set_focus(id),
-            None => {
-                let was_empty = self.pane().view.key().is_empty();
-                let opened = self.open_new(&json!({"pane": kind}), true).is_some();
-                if opened && !was_empty {
-                    self.run_opened();
-                }
-                if opened {
-                    self.run_picked();
-                }
+            None => self.open_beside(&json!({"pane": kind})),
+        }
+    }
+
+    /// Opens `saved` beside the focused pane, or in it if it's empty, and has it do what it opens
+    /// for.
+    fn open_beside(&mut self, saved: &Value) {
+        let was_empty = self.pane().view.key().is_empty();
+        if self.open_new(saved, true).is_some() {
+            if !was_empty {
+                self.run_opened(); // An empty one that's filled does so by itself.
             }
+            self.run_picked();
         }
     }
 
@@ -3350,7 +3322,7 @@ impl App {
         Some(match self.modal.as_ref()? {
             Modal::Input { title, .. } | Modal::Confirm { title, .. } => title.clone(),
             Modal::Pick { title, .. } => title.clone(),
-            Modal::Grid(_) => "What should this pane show?".to_owned(),
+            Modal::Grid(_) => self.grid_title(),
             Modal::Form(_) => {
                 "a form: Tab goes through it, Enter runs it, Esc closes it".to_owned()
             }
@@ -3692,9 +3664,10 @@ impl App {
                 }
                 form::Outcome::Submit => self.submit_form(),
             },
-            Modal::Grid(grid) => match grid.on_key(key) {
+            Modal::Grid(_) => match self.tools.grid.on_key(key) {
                 grid::Outcome::None => {}
-                outcome => self.answer_grid(outcome),
+                grid::Outcome::Cancel => self.answer_grid(None),
+                grid::Outcome::Pick(pane) => self.answer_grid(Some(pane)),
             },
             Modal::Input { input, .. } => match key.code {
                 KeyCode::Esc => self.modal = None,
@@ -3857,13 +3830,8 @@ impl App {
             }
             return;
         }
-        if let Some(Modal::Grid(grid)) = &mut self.modal {
-            self.needs_draw = true;
-            match grid.on_mouse(mouse) {
-                grid::Outcome::None | grid::Outcome::Cancel => {}
-                outcome => self.answer_grid(outcome),
-            }
-            return;
+        if let Some(Modal::Grid(_)) = self.modal {
+            return self.on_grid_mouse(mouse);
         }
         let tab = self.modal_tabs.at(mouse.column, mouse.row);
         let inside = (self.modal_area).contains(Position::new(mouse.column, mouse.row));
@@ -4402,7 +4370,7 @@ impl App {
             }
             Some(Modal::Shell { term, .. }) => term.paste(text),
             Some(Modal::Confirm { .. }) => {}
-            Some(Modal::Grid(grid)) => grid.paste(text),
+            Some(Modal::Grid(_)) => self.tools.grid.paste(text),
             None if in_program => self.paste_in_program(text),
             None => {
                 if let Some(pane) = self.panes.get_mut(&self.focus) {
@@ -4430,6 +4398,7 @@ impl App {
         if mouse.kind == MouseEventKind::Moved {
             self.hover_footer(mouse.column, mouse.row);
             self.hover_bar(mouse.column, mouse.row);
+            self.hover_tools(mouse.column, mouse.row);
             // A chart's crosshair follows the pointer in the Quantika window, and goes once it's
             // off.
             let at = Position::new(mouse.column, mouse.row);
@@ -4437,6 +4406,9 @@ impl App {
                 self.pixel_mouse && (self.shared.crosshairs.iter()).any(|area| area.contains(at));
             self.needs_draw |= over || self.crossed;
             self.crossed = over;
+        }
+        if self.on_carry(mouse) {
+            return;
         }
         if self.modal.is_some() {
             return self.on_modal_mouse(mouse);
@@ -4451,7 +4423,7 @@ impl App {
             return;
         }
         self.needs_draw = true;
-        if self.on_bar(mouse) {
+        if self.on_bar(mouse) || self.on_panel(mouse) {
             return;
         }
         if let MouseEventKind::Down(button) = mouse.kind
@@ -4697,9 +4669,15 @@ impl App {
         });
         let [above, status] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
-        let bar = Constraint::Length(self.bar.width(above.width));
-        let [bar, mut main] = Layout::horizontal([bar, Constraint::Min(0)]).areas(above);
+        let [bar, mut main, tools] = Layout::horizontal([
+            Constraint::Length(self.bar.width(above.width)),
+            Constraint::Min(0),
+            Constraint::Length(self.tools.width(above.width)),
+        ])
+        .areas(above);
+        self.footer.clear();
         self.draw_projects(frame, bar);
+        self.draw_tools(frame, tools);
         self.screen_hits = TabHits::default();
         if main.height > 1 {
             self.draw_screens(frame, Rect { height: 1, ..main });
@@ -4744,12 +4722,13 @@ impl App {
             }
         }
         self.draw_selection(frame);
+        self.draw_carried(frame);
         self.draw_footer(frame, status);
         if let Some(Modal::Shell { term, cwd }) = &mut self.modal {
             let shown = welcome::tilde(cwd, &home());
             (self.modal_area, self.modal_hits) = draw_shell(frame, term, &shown, self.anchor);
-        } else if let Some(Modal::Grid(grid)) = &mut self.modal {
-            self.modal_area = grid.draw(frame);
+        } else if let Some(Modal::Grid(asked)) = self.modal {
+            self.modal_area = self.draw_grid(frame, asked);
         } else if let Some(modal) = &self.modal {
             let is_set = |index, item: &str| match modal {
                 Modal::Pick {
@@ -4802,48 +4781,51 @@ impl App {
         }
     }
 
-    /// The bottom row: the buttons, then the watchlist's quotes (or instead a message, or a
-    /// mode's keys), then the job running and the version. A ▴ marks the buttons that open a
-    /// popover; the job and the version open one too.
+    /// The bottom row: how the account stands, then the watchlist's quotes (or instead a message,
+    /// or a mode's keys), then the job running, the project's branch and the version, or what the
+    /// mouse is over in the bar on the right. A screen too narrow for that bar has its menus'
+    /// buttons first, with a ▴, and the account after the quotes.
     fn draw_footer(&mut self, frame: &mut Frame, area: Rect) {
-        self.footer.clear();
+        const GAP: u16 = 2; // Between the account and the quotes.
         if area.is_empty() {
             return;
         }
-        let open = match &self.modal {
-            Some(Modal::Pick {
-                then: Then::Popover(kind),
-                ..
-            }) => Some(*kind),
-            _ => None,
-        };
-        let hovered =
-            |rect: Rect| (self.hover).is_some_and(|(x, y)| rect.contains(Position::new(x, y)));
+        let bar = self.tools.drawn();
         let mut info = self.project_info();
-        let taken: usize = info.iter().map(|(span, _)| span.width()).sum();
-        let buttons: usize = (keymap::FOOTER.iter())
-            .map(|(label, _)| label.width() + 4)
-            .sum();
+        let width = |items: &[(Span, Popover)]| -> usize {
+            items.iter().map(|(span, _)| span.width()).sum()
+        };
+        let buttons: &[(&str, &str)] = if bar { &[] } else { &keymap::FOOTER };
+        let taken: usize = buttons.iter().map(|(label, _)| label.width() + 4).sum();
         let quotes = if self.show_quotes { QUOTES_ROOM } else { 0 };
-        let room = usize::from(area.width).saturating_sub(taken + buttons + quotes);
-        let strip = self.account_strip(room).into_iter();
-        info.splice(0..0, strip.map(|span| (span, Popover::Accounts)));
-        let info_width = info.iter().map(|(span, _)| span.width()).sum::<usize>() as u16;
+        let room = usize::from(area.width).saturating_sub(width(&info) + taken + quotes);
+        let mut strip: Vec<_> = (self.account_strip(room).into_iter())
+            .map(|span| (span, Popover::Accounts))
+            .collect();
+        if !bar {
+            info.splice(0..0, std::mem::take(&mut strip));
+        }
+        let says = self.tool_says().map(|says| format!(" {says} "));
+        let info_width = says.as_ref().map_or(width(&info), |says| says.width()) as u16;
         let [left, info_area] = Layout::horizontal([
             Constraint::Min(0),
             Constraint::Length(info_width.min(area.width)),
         ])
         .areas(area);
-        let chip = Style::new().fg(Color::Black).bg(theme::accent());
-        // Not bold: terminals brighten bold black, which then fades into the accent.
-        let mut x = left.x;
-        let mut spans = Vec::new();
-        // A message or a mode's keys hide the buttons it needs the room of, until it goes.
+        // A message or a mode's keys hide what it needs the room of, until it goes.
         let notice = self.notice();
         let room = notice
             .as_ref()
             .map_or(0, |notice| notice.width() as u16 + 1);
-        for (label, name) in keymap::FOOTER {
+        let mut x = left.x;
+        if !strip.is_empty() && x + width(&strip) as u16 + GAP + room <= left.right() {
+            x = self.draw_items(frame, left, strip) + GAP;
+        }
+        let open = self.popover();
+        let chip = Style::new().fg(Color::Black).bg(theme::accent());
+        // Not bold: terminals brighten bold black, which then fades into the accent.
+        let mut spans = Vec::new();
+        for (label, name) in buttons {
             let command = keymap::named(name).expect("a footer button's command");
             let kind = match command.action {
                 Action::Popover(kind) => Some(kind),
@@ -4858,7 +4840,7 @@ impl App {
             let accent = Style::new().fg(theme::accent());
             let (style, mark_style) = if kind.is_some() && kind == open {
                 (chip, chip)
-            } else if hovered(rect) {
+            } else if self.hovers(rect) {
                 (accent.add_modifier(Modifier::BOLD), accent)
             } else {
                 (Style::new(), Style::new().fg(theme::MUTED))
@@ -4868,7 +4850,9 @@ impl App {
             self.footer.push((command, rect));
             x += width;
         }
-        frame.render_widget(Paragraph::new(Line::from(spans)), left);
+        if !spans.is_empty() {
+            frame.render_widget(Paragraph::new(Line::from(spans)), left);
+        }
         let middle = Rect::new(x, area.y, left.right().saturating_sub(x), 1);
         self.traded_at = (self.traded.as_ref()).map_or_else(Rect::default, |_| middle);
         let line = match notice {
@@ -4878,7 +4862,8 @@ impl App {
             }
             None if self.bar.hovered() => {
                 let says = self.bar_says().unwrap_or_default();
-                Line::raw(format!(" {}", cut(&says, usize::from(middle.width) - 1)))
+                let room = usize::from(middle.width).saturating_sub(1);
+                Line::raw(format!(" {}", cut(&says, room)))
             }
             None => {
                 let line = self.quotes_line(middle.width as usize);
@@ -4888,7 +4873,7 @@ impl App {
                 {
                     self.footer.push((watchlist, rect));
                 }
-                if hovered(rect) {
+                if self.hovers(rect) {
                     line.patch_style(Modifier::UNDERLINED)
                 } else {
                     line
@@ -4896,23 +4881,42 @@ impl App {
             }
         };
         frame.render_widget(Paragraph::new(line), middle);
-        let mut x = info_area.x;
+        match says {
+            Some(says) => frame.render_widget(Line::raw(says), info_area),
+            None => drop(self.draw_items(frame, info_area, info)),
+        }
+    }
+
+    /// Whether the mouse is over the item of the footer, or of the bar on the right, in `rect`.
+    fn hovers(&self, rect: Rect) -> bool {
+        (self.hover).is_some_and(|(x, y)| rect.contains(Position::new(x, y)))
+    }
+
+    /// Draws `items` along `area`, each of which opens its popover. Returns where they end.
+    fn draw_items(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        items: Vec<(Span<'static>, Popover)>,
+    ) -> u16 {
+        let mut x = area.x;
         let mut line = Vec::new();
-        for (mut span, kind) in info {
-            let width = (span.width() as u16).min(info_area.right().saturating_sub(x));
+        for (mut span, kind) in items {
+            let width = (span.width() as u16).min(area.right().saturating_sub(x));
             let rect = Rect::new(x, area.y, width, 1);
             if width > 0
                 && let Some(command) = keymap::popover_command(kind)
             {
                 self.footer.push((command, rect));
             }
-            if hovered(rect) {
+            if self.hovers(rect) {
                 span = span.patch_style(Modifier::UNDERLINED);
             }
             x += width;
             line.push(span);
         }
-        frame.render_widget(Paragraph::new(Line::from(line)), info_area);
+        frame.render_widget(Paragraph::new(Line::from(line)), area);
+        x
     }
 
     /// A right-click menu's rows, each with the command it runs. Empty for other popovers.
@@ -5192,7 +5196,7 @@ impl App {
         let mode = match (self.moving, self.carrying) {
             (true, _) => Some(MOVING),
             (_, Some(_)) => Some("Drop it on another pane to swap the two"),
-            _ => None,
+            _ => self.carried_says(),
         };
         if let Some(mode) = mode {
             return Some(Line::styled(mode, Style::new().fg(theme::accent())));
@@ -5350,7 +5354,7 @@ mod tests {
 
     use super::*;
 
-    /// An app in a home of its own, removed with it, its panes 160 columns wide beside the bar.
+    /// An app in a home of its own, removed with it, its panes 160 columns wide between the bars.
     struct Rig {
         app: App,
         home: PathBuf,
@@ -5410,7 +5414,7 @@ mod tests {
             let home = std::env::temp_dir().join(dir);
             let catalog = Catalog::open(&home).unwrap();
             let (tx, rx) = std::sync::mpsc::sync_channel(64);
-            let screen = ratatui::backend::TestBackend::new(164, 40);
+            let screen = ratatui::backend::TestBackend::new(168, 40);
             let mut rig = Rig {
                 app: App::new(home.clone(), catalog, tx),
                 home,
@@ -5456,6 +5460,29 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             })));
             self.draw();
+        }
+
+        /// The left button, pressed and let go at a cell.
+        fn click(&mut self, (column, row): (u16, u16)) {
+            self.mouse(MouseEventKind::Down(MouseButton::Left), column, row);
+            self.mouse(MouseEventKind::Up(MouseButton::Left), column, row);
+        }
+
+        /// Where `text` starts on the screen.
+        fn find(&mut self, text: &str) -> (u16, u16) {
+            let screen = self.draw();
+            let found = screen.lines().zip(0..).find_map(|(line, row)| {
+                let at = line.find(text)?;
+                Some((line[..at].chars().count() as u16, row))
+            });
+            found.unwrap_or_else(|| panic!("no {text:?} in:\n{screen}"))
+        }
+
+        /// Where the icon that does `action` is, in the bar on the right.
+        fn icon(&self, action: impl Fn(Action) -> bool) -> (u16, u16) {
+            let mut footer = self.app.footer.iter();
+            let (_, rect) = footer.find(|(command, _)| action(command.action)).unwrap();
+            (rect.x + 1, rect.y)
         }
 
         fn show(&mut self, pane: Value) -> Option<PaneId> {
@@ -5744,8 +5771,11 @@ mod tests {
         rig.app.show_screen("Crypto", false).unwrap();
         let top = |rig: &mut Rig| {
             let screen = rig.draw();
-            let row = screen.lines().next().unwrap().trim_end();
-            row.chars().skip(rig.app.main.x.into()).collect::<String>()
+            let row = screen.lines().next().unwrap().chars();
+            let between = row
+                .skip(rig.app.main.x.into())
+                .take(rig.app.main.width.into());
+            between.collect::<String>().trim_end().to_owned()
         };
         assert_eq!(top(&mut rig), " Main  Overview  Crypto  +");
         let at = |rig: &Rig, index| {
@@ -7239,6 +7269,180 @@ mod tests {
         rig.app.finish(Then::DeleteRun(7), String::new());
         assert_eq!(rig.titles(), ["Backtest"]);
         assert_eq!(rig.app.closed, [json!({"pane": "runs"})]);
+    }
+
+    #[test]
+    fn the_bar_on_the_right_opens_panes_and_menus() {
+        let mut rig = Rig::new("tools");
+        rig.show(json!({"pane": "watchlist"}));
+        assert_eq!(rig.app.main, Rect::new(4, 1, 160, 38));
+        let section = |at: usize| move |action| matches!(action, Action::Section(n) if n == at);
+        let menu = |kind| move |action| matches!(action, Action::Popover(k) if k == kind);
+
+        // A section's icon opens the panel there, over the panes, and what's picked opens beside.
+        let macro_icon = rig.icon(section(2));
+        rig.click(macro_icon);
+        let screen = rig.draw();
+        assert!(screen.contains("Opens beside 1 Watchlist"), "{screen}");
+        assert!(rig.find("MACRO 6").1 < rig.find("Economy").1);
+        assert_eq!(rig.app.main.width, 160, "the panes keep their room");
+        let economy = rig.find("Economy");
+        rig.click(economy);
+        assert_eq!(rig.kinds(), ["watchlist", "economy"]);
+        assert!(rig.app.modal.is_none());
+        // The icon again closes it, and so does a click on a pane.
+        for elsewhere in [macro_icon, (10, 10)] {
+            rig.click(macro_icon);
+            assert!(rig.app.modal.is_some());
+            rig.click(elsewhere);
+            assert!(rig.app.modal.is_none(), "{elsewhere:?}");
+        }
+        // Alt+T asks what this pane shows, in the same panel.
+        rig.key(KeyCode::Char('t'), ALT);
+        assert!(rig.draw().contains(grid::ASKS));
+        (rig.app).handle(Event::Input(TermEvent::Paste("runs".into())));
+        rig.key(KeyCode::Enter, NONE);
+        assert_eq!(rig.kinds(), ["watchlist", "runs"]);
+
+        // A menu opens on the left of its icon, and another's icon goes to that one.
+        let theme = rig.icon(menu(Popover::Theme));
+        rig.click(theme);
+        assert_eq!(rig.app.popover(), Some(Popover::Theme));
+        assert_eq!(rig.app.modal_area.right(), 164);
+        assert!(rig.app.modal_area.bottom() < 40, "over the footer");
+        let layout = rig.icon(menu(Popover::Layout));
+        rig.click(layout);
+        assert_eq!(rig.app.popover(), Some(Popover::Layout));
+        rig.click(layout);
+        assert!(rig.app.modal.is_none());
+        // The footer says what an icon does, and has how the account stands on the left.
+        rig.mouse(MouseEventKind::Moved, theme.0, theme.1);
+        let screen = rig.draw();
+        let footer = screen.lines().last().unwrap();
+        assert!(footer.starts_with(" $ Open an account"), "{footer}");
+        assert!(footer.trim_end().ends_with("accent color"), "{footer}");
+
+        // Narrow, there are no bars: the footer has the menus, and the grid is in the middle.
+        rig.screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(109, 40)).unwrap();
+        let screen = rig.draw();
+        assert_eq!(rig.app.main, Rect::new(0, 1, 109, 38));
+        assert!(
+            screen.lines().last().unwrap().contains("Layout ▴"),
+            "{screen}"
+        );
+        rig.key(KeyCode::Char('t'), ALT);
+        assert!(rig.draw().contains(&format!("╭ {} ", grid::ASKS)));
+        rig.key(KeyCode::Esc, NONE);
+        rig.check();
+    }
+
+    #[test]
+    fn the_bars_fit_screens_of_any_size() {
+        let mut rig = Rig::new("bars-fit");
+        for (width, stays, main) in [
+            (80, true, 80),
+            (109, true, 109),
+            (110, true, 102),
+            (120, false, 112),
+            (150, true, 104),
+            (160, false, 152),
+            (240, true, 194),
+        ] {
+            rig.app.config["open_tools"] = json!(stays);
+            session::save_config(&rig.app.config_path, &rig.app.config).unwrap();
+            rig.app.handle(Event::Input(TermEvent::FocusGained));
+            for height in [60, 40, 24, 8, 3, 1] {
+                let screen = ratatui::backend::TestBackend::new(width, height);
+                rig.screen = ratatui::Terminal::new(screen).unwrap();
+                rig.draw();
+                assert_eq!(rig.app.main.width, main, "of {width}×{height}");
+                // All its icons but those of a short screen, each in a place of its own.
+                let bar = width - u16::from(main < width) * 4;
+                let icons: Vec<Rect> = (rig.app.footer.iter())
+                    .map(|&(_, rect)| rect)
+                    .filter(|rect| rect.x >= bar && rect.y + 1 < height)
+                    .collect();
+                let all = if main < width { 15 } else { 0 };
+                assert!(icons.len() == all || height < 24 && icons.len() < all);
+                for (at, icon) in icons.iter().enumerate() {
+                    let over = icons[..at].iter().any(|other| other.intersects(*icon));
+                    assert!(
+                        !over && icon.bottom() < height,
+                        "{icon} of {width}×{height}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_stays_beside_the_panes_and_drops_what_s_dragged_out_of_it() {
+        use MouseButton::Left;
+        use MouseEventKind::{Down, Drag, Up};
+        let mut rig = Rig::new("tools-panel");
+        rig.show(json!({"pane": "watchlist"}));
+        let fold = rig.icon(|action| matches!(action, Action::FoldTools));
+        rig.click(fold);
+        assert_eq!(rig.app.main, Rect::new(4, 1, 122, 38));
+        // A click opens one beside the focused pane, and keys stay with the panes.
+        let book = rig.find("Order Book");
+        rig.click(book);
+        assert_eq!(rig.kinds(), ["watchlist", "book"]);
+        assert!(rig.app.modal.is_none() && rig.draw().contains("MARKETS 14"));
+        // On the field, keys go to it, until a click on a pane.
+        let field = rig.find("Find one");
+        rig.click(field);
+        (rig.app).handle(Event::Input(TermEvent::Paste("calen".into())));
+        assert!(rig.draw().contains("⌕ calen"));
+        rig.click((10, 10));
+        assert!(rig.app.modal.is_none());
+        assert_eq!(rig.app.pane().view.key(), "watchlist");
+
+        // Dragged out, it goes to the side of a pane it's near, or takes its place.
+        let drop = |rig: &mut Rig, to: (u16, u16)| {
+            let card = rig.find("  Correlation"); // Not a pane's title.
+            rig.mouse(Down(Left), card.0 + 2, card.1);
+            rig.mouse(Drag(Left), to.0, to.1);
+            assert!(rig.draw().contains("Drop it to open it"));
+            rig.mouse(Up(Left), to.0, to.1);
+        };
+        drop(&mut rig, (6, 20));
+        assert_eq!(rig.kinds(), ["correlation", "watchlist", "book"]);
+        let book = rig.app.area_of(rig.app.last_of("book").unwrap());
+        drop(
+            &mut rig,
+            (book.x + book.width / 2, book.y + book.height / 2),
+        );
+        assert_eq!(rig.kinds(), ["correlation", "watchlist", "correlation"]);
+        rig.key(KeyCode::Char('T'), ALT_SHIFT);
+        assert_eq!(
+            rig.app.pane().view.key(),
+            "book",
+            "what was there comes back"
+        );
+        // A program keeps its place, wherever on it.
+        let shell = rig.show(json!({"pane": "terminal"})).unwrap();
+        let at = rig.app.area_of(shell);
+        drop(&mut rig, (at.x + at.width / 2, at.y + at.height / 2));
+        assert!(rig.app.panes.contains_key(&shell) && rig.kinds().contains(&"terminal"));
+        // Let go off the panes, nothing opens.
+        let count = rig.app.panes.len();
+        let card = rig.find("  Correlation");
+        rig.mouse(Down(Left), card.0 + 2, card.1);
+        rig.mouse(Drag(Left), 1, 20);
+        rig.mouse(Up(Left), 1, 20);
+        assert_eq!(rig.app.panes.len(), count);
+
+        // It's kept, for every project.
+        rig.click(fold);
+        assert_eq!(rig.app.main.width, 160);
+        rig.click(fold);
+        let mut other = Rig::new("tools-panel-other");
+        other.app.config_path = rig.app.config_path.clone();
+        other.app.handle(Event::Input(TermEvent::FocusGained));
+        other.draw();
+        assert_eq!(other.app.main.width, 122);
+        rig.check();
     }
 
     #[test]

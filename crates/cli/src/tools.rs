@@ -58,7 +58,7 @@ pub const TOOLS: &[Tool] = &[
         name: "movers",
         desk: "Crypto",
         title: "Movers",
-        about: "The most traded markets of a venue that moved most in a day",
+        about: "What moved most in a day on an exchange",
         params: &[Param {
             name: "venue",
             choices: &["binance", "binance-usdm", "hyperliquid", "deribit", "dex"],
@@ -80,7 +80,7 @@ pub const TOOLS: &[Tool] = &[
         name: "curve",
         desk: "Macro",
         title: "Yield curves",
-        about: "Government bond yields: every country's by maturity, or one's against a month and a year ago",
+        about: "Countries' bond yields by maturity, now and before",
         params: &[Param {
             name: "country",
             choices: &[

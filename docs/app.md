@@ -53,9 +53,10 @@ over an open one's its number and what its agents are doing, with the
 bottom, makes it wide, with their names, and `«` thin again, in every project.
 
 A click goes to a project, or opens it. A drag moves an open one, a middle click closes it, and a
-right click opens its menu: new, reopen, duplicate, rename and close. The `+` opens the welcome, for
-a new project or any folder. The footer says where the project under the mouse is. `Alt+E` lists
-them all, to filter by typing, on a narrower screen too.
+right click opens its menu: new, reopen, duplicate, rename and close, and for the project shown its
+folder too, in a shell, in the file manager or as a path to copy. The `+` opens the welcome, for a
+new project or any folder. The footer says where the project under the mouse is. `Alt+E` lists them
+all, to filter by typing, on a narrower screen too.
 
 In the window, each open project is a `quantika-cli` of its own: its terminals, agents, live run and
 accounts go on while another is in front, and its alerts still tell you. Its panes get nothing new
@@ -81,8 +82,9 @@ A new project starts with a `strategies/` folder, an `AGENTS.md` that tells the 
 working in it where its code goes and how to drive the app, and a `CLAUDE.md` that points Claude
 Code to it. It opens on the markets, a chart of the S&P 500 and the world's news.
 
-The footer's Project popover goes to a project too: the recent ones, another folder through the
-welcome, and in the window a new tab or window. Its first row, `Switch from a shell`, opens a
+The Project menu, behind the version at the end of the footer, goes to a project too: the recent
+ones, another folder through the welcome, and in the window a new tab or window. Its first row,
+`Switch from a shell`, opens a
 shell: `cd` somewhere, then `Ctrl+O` opens that folder as the project, and `Esc` closes the shell.
 It also opens the project in the file manager and copies its path.
 
@@ -138,14 +140,29 @@ A new project opens on the Trade desk, and an empty screen on one pane, which yo
 Each pane has a number and a title on its top border, and under it a row of what its keys do, which
 a click runs too; what doesn't fit is behind its `…`.
 
+### The bar on the right
+
+All that a pane can show is on the right of any screen of 110 columns or more, in sections: Markets,
+Crypto, Macro, Research, Trading, Agents, and Apps & widgets. Each has an icon, and a click on it
+opens a panel over the panes, with a card for every [kind of pane](#panes), tool and widget of the
+project, from that section on. A click on a card opens it beside the focused pane, or in it when
+it's empty. Dragged out, a card goes where you drop it: near a side of a pane it opens there, in
+half of its room, and further in it takes its place, but for a terminal's or an agent's, which only
+make room. The outline shows where.
+
+Under them are the menus: the focused pane's keys, runs, agents, skills, the layout, the theme and
+stats. The footer says what the icon under the mouse is.
+
+`«`, at the bottom, has the panel stay open beside the panes, in every project, on screens of 150
+columns or more. `»` leaves only the icons.
+
 ### Choosing what a pane shows
 
-`Alt+Shift+` an arrow splits the focused pane that way, and a grid asks "What should this pane
-show?": a card for every [kind of pane](#panes), and for each of the project's widgets, in
-sections: Markets, Macro, Research, Trading, Agents, and Apps & widgets. Type to filter the cards,
-by name or else by what they're for, best first; the arrows move, `Enter` picks, and `Esc` closes
-the pane just split off. `Alt+T` asks again for the focused pane. In the Quantika window the
-selected card is glass, its edge glowing.
+`Alt+Shift+` an arrow splits the focused pane that way, and the same panel asks "What should this
+pane show?". Type to filter the cards, by name or else by what they're for, best first; the arrows
+move, `Tab` goes to the next section, `Enter` picks, and `Esc` closes the pane just split off.
+`Alt+T` asks again for the focused pane. A screen too narrow for the bar has the cards in the
+middle.
 
 ### Keys
 
@@ -183,7 +200,7 @@ conversation, a terminal in its folder. `Alt+Shift+D` opens a pane like the focu
 chart, to see it at another timeframe, or the same program, a terminal in the same folder or a
 Claude Code with a new conversation.
 
-The footer's Layout popover has the splits, zoom and move, and two layouts with no keys: even
+The Layout menu has the splits, zoom and move, and two layouts with no keys: even
 sizes for every pane, and classic three panes, with the lists, the programs and the rest in
 columns. In the window it also has full screen, whether full screen covers the desktop's bars
 (on by default; off, the window fills the screen up to them), and the window's opacity, from 40%
@@ -248,7 +265,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `system` | System | What the machine and Quantika are using |
 
 The key is what `layout.json` and `quantika-cli app open` call it. The keys each pane takes are
-in its row of actions, and in the Keys popover for the focused pane.
+in its row of actions, and in the Keys menu for the focused pane.
 
 ### Markets and charts
 
@@ -447,7 +464,7 @@ then, `Enter` shows another market, and it pauses when an order fills.
 
 A new backtest, sweep, Monte Carlo or live run opens a form: a field for each part of its command
 line, with the rest under More options. `Enter` runs it once the command line's own parser takes
-it; a mistake shows under its field, and the form stays open. The Runs popover opens them, and its
+it; a mistake shows under its field, and the form stays open. The Runs menu opens them, and its
 walk-forward row types the `walk` command for the last backtest at a new terminal's prompt.
 
 ### Trading
@@ -552,7 +569,7 @@ after the directory. **Agent** asks which coding agent to run: Claude Code, Code
 CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid. One that
 isn't installed offers its official installer, which runs once you click Install or type `y`. A
 reopened pane picks up its last session there, where the agent can. Claude Code starts with the
-model and effort the footer's Agent popover says, told where a project's strategies go and how to
+model and effort the Agent menu says, told where a project's strategies go and how to
 drive the app, and its pane goes on with its own conversation when it's reopened.
 
 Each runs unmodified in its own pty, signed in with its own login: Quantika never sees those
@@ -679,13 +696,13 @@ your usual one may refuse its orders. Only your own keys work here: an agent's o
 refused, and a widget's frame never opens the pane. A VPN changes where you appear to be, not what
 an exchange's terms allow you to do from where you are.
 
-## The footer
+## The menus and the footer
 
-The footer is the app's menu. Its buttons open popovers:
+The menus are icons on [the bar on the right](#the-bar-on-the-right), and on a screen too narrow
+for it, buttons in the footer:
 
-| Button | What it has |
+| Menu | What it has |
 |---|---|
-| Project | Switching and opening projects: see [Projects](#projects) |
 | Keys | The keys of the focused pane |
 | Runs | A new backtest, a sweep or Monte Carlo of the last one, a walk-forward, a live run, every run to compare, and each past run with its return, Sharpe and drawdown |
 | Agent | A new terminal or agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
@@ -694,23 +711,23 @@ The footer is the app's menu. Its buttons open popovers:
 | Theme | The theme, the accent and, in the window, the background: see [Themes and backgrounds](#themes-and-backgrounds) |
 | Stats | What the project's data holds on disk (the catalog, bars, and ticks venue by venue), and what the machine and Quantika use |
 
-After them, the footer shows the watchlist's quotes. On its right are the project's git branch,
-how far it is ahead of and behind its upstream, whether it's clean or how many files changed, the
-live run while one runs, what's working in the background, and the version: a click on them
-opens the Project popover, or for the live run and the work in the background the Runs popover.
-Before them, your account of virtual money: what it's worth, what it made today and how much of it
-its margin takes, or less where there's less room. A click on it lists your accounts, or opens one
-if you have none.
+The footer starts with your account of virtual money: what it's worth, what it made today and how
+much of it its margin takes, or less where there's less room. A click on it lists your accounts, or
+opens one if you have none. After it come the watchlist's quotes, and on the right the project's git
+branch, how far it is ahead of and behind its upstream, whether it's clean or how many files
+changed, the live run while one runs, what's working in the background, and the version: a click on
+them opens the Project menu, for switching and opening [projects](#projects), or for the live run
+and the work in the background the Runs menu.
 
 The quotes are the watchlist's: each symbol's price and its change over the watchlist's timeframe,
 green or red. Those of closed markets are gray, and all of them are when they're over three
 minutes old. They come from Yahoo every minute, take turns every three seconds when they don't all
 fit, and a click on them opens the watchlist. Messages and alerts take their place while they
-show. The Layout popover's `Show the watchlist's quotes in the footer` turns them off and on.
+show. The Layout menu's `Show the watchlist's quotes in the footer` turns them off and on.
 
 ## Themes and backgrounds
 
-The Theme popover has three tabs, which `←` and `→` switch: Theme, Accent and, in the Quantika
+The Theme menu has three tabs, which `←` and `→` switch: Theme, Accent and, in the Quantika
 window, Background. Moving through a tab shows each choice as you go, and `Enter` keeps it.
 
 There are 36 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
@@ -764,7 +781,7 @@ or else in the last used of its kind, or else in a new one; `--new` always opens
 `signals '{"category":"memes","region":"binance"}'` or `widget '{"widget":"NAME"}'`. Panes opened
 this way leave the focus where it was, with you. `app open browser '{"url":"http://localhost:3000"}'`
 shows a page, but `app keys` doesn't type in a browser pane, nor in a shell, a terminal pane's or
-the Project popover's, which runs any line outside the sandbox: only you do.
+the Project menu's, which runs any line outside the sandbox: only you do.
 
 The socket is in `$XDG_RUNTIME_DIR/quantika`, or else `~/.config/quantika/sockets`, a folder only
 you can open. It speaks JSON lines: `{"verb": "state"}` gets `{"ok": true, "text": "…"}`, or
