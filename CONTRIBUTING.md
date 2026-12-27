@@ -4,6 +4,8 @@ Quantika is open source under the [Apache License 2.0](./LICENSE). Report securi
 privately — see [SECURITY.md](./SECURITY.md). Do not open a public issue or pull request for a
 vulnerability.
 
+Everyone taking part follows the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
 ## The rules, in one paragraph
 
 Every change arrives as a pull request from a branch. Its title and every commit in it are

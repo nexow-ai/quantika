@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/nexow-ai/quantika/security/advisories/new
+    about: Report it privately. Never open a public issue for a security problem.
+  - name: Documentation
+    url: https://quantika.trade/docs/
+    about: Commands, strategies, data, live trading and the terminal app.
