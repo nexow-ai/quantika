@@ -245,7 +245,8 @@ A symbol names its venue: `SPY` is Yahoo's, `binance:BTCUSDT` Binance spot, and
 Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `1d` and `1wk`. Every country's economic figures
 are symbols too, `econ:US.CPI`, from the BIS, the OECD and the IMF, and so are government bond
 yields, `curve:US10Y`, from nine treasuries and central banks, and prediction markets' odds,
-`odds:KXGREENLAND-29` from Kalshi or `odds:SLUG` from Polymarket: charts, `bars` and backtests take
+`odds:KXGREENLAND-29` from Kalshi or `odds:SLUG` from Polymarket, and baskets of up to 50 of them,
+weighted indexes such as `basket:dollar` or a project's own: charts, `bars` and backtests take
 them like any other. The calendar is ForexFactory's, and the news Google's and Yahoo's. What
 happens where, `quantika-cli world`, is UCDP's, GDELT's, GDACS's, IMF PortWatch's, the State
 Department's and Kalshi's. See
