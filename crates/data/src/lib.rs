@@ -14,6 +14,7 @@ pub mod geo;
 pub mod hyperliquid;
 pub mod ibkr;
 pub mod library;
+pub mod live;
 pub mod news;
 pub mod oanda;
 pub mod odds;

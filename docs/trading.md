@@ -168,9 +168,12 @@ quantika-cli sell odds:KXFED-27DEC-T4.00 100     # that it doesn't
 - **Quantity** can be units (`25`), money (`5000 EUR`), a part of the account (`10%`), or what you'd
   lose at the stop loss (`risk 1%`).
 
-Quantika looks at the prices every five seconds while it's open. Closed, it misses nothing: on
-opening, it goes through each market's bars since, minute by minute for the last four weeks, and
-says what filled while you were away.
+Quantika looks at the prices every five seconds while it's open. Those of Yahoo's markets and of
+`binance:` ones also come live as they trade, and it takes them once a second: Binance's at once,
+Yahoo's two or three seconds after, a few seconds apart. Only a market that's open and not delayed
+takes them, and only those of its regular session. Closed, it misses nothing: on opening, it goes
+through each market's bars since, minute by minute for the last four weeks, and says what filled
+while you were away.
 
 ## Baskets
 

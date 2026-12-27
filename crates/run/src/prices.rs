@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use quantika_broker::{
@@ -13,6 +14,7 @@ use quantika_broker::{
 use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, fmt_ts, now, weekday};
 use quantika_core::{AssetClass, Bar, Interval, Price, Ts};
 use quantika_data::binance::{self, Market as Binance};
+use quantika_data::live::{self, Tick};
 use quantika_data::odds::{self, Question};
 use quantika_data::options::Terms;
 use quantika_data::yahoo::{self, Action, Snapshot};
@@ -25,6 +27,8 @@ use crate::past;
 
 /// How often a market is looked at while it trades.
 pub const PACE: Duration = Duration::from_secs(5);
+/// How often the prices that come live are taken, while any market does.
+const LIVE: Duration = Duration::from_secs(1);
 /// And while it's shut, or if its prices don't come more often.
 const SLOW: Ts = MINUTE;
 /// How long one that couldn't be asked about waits for the next try.
@@ -622,6 +626,8 @@ pub struct Desk {
     pub broker: Broker,
     /// When to ask again about the markets that couldn't be asked about, and the rates, by "".
     again: HashMap<String, Ts>,
+    /// The newest price that came live of each market since they were last taken.
+    pub came: HashMap<String, Tick>,
 }
 
 impl Desk {
@@ -631,6 +637,7 @@ impl Desk {
         Ok(Desk {
             broker,
             again: HashMap::new(),
+            came: HashMap::new(),
         })
     }
 
@@ -663,6 +670,7 @@ impl Desk {
         if let Some(clock) = self.broker.world().clock {
             return self.refresh_past(clock, also);
         }
+        self.take_live()?;
         self.roll(&mut said)?;
         let behind = self.catch_up(&mut said)?;
 
@@ -711,6 +719,51 @@ impl Desk {
         }
         self.foresee();
         Ok(said)
+    }
+
+    /// Takes the prices that [`Desk::came`] live of the markets that trade now and come live: those
+    /// newer than what's known. None of the rest: whether a market is open or late is what asking
+    /// says, which it is again once its prices stop.
+    fn take_live(&mut self) -> Result<(), String> {
+        let now = now();
+        let came = std::mem::take(&mut self.came).into_values();
+        let seen: Vec<(String, Look)> = came
+            .filter_map(|came| {
+                let mark = self.mark(&came.symbol)?;
+                let at = came.at.min(now);
+                let live = mark.look.open && mark.look.delay == 0 && came.regular;
+                (live && at > mark.look.at).then_some(())?;
+                let price = match came.symbol.starts_with("binance:") {
+                    true => Price::from_f64(came.price),
+                    // Yahoo's come with seven digits, as floats.
+                    false => tick(&came.symbol, marked(came.price, at).price),
+                };
+                let day = (mark.look.day)
+                    .map(|[open, high, low]| [open, high.max(price), low.min(price)]);
+                let look = Look {
+                    price,
+                    at,
+                    day,
+                    ..mark.look
+                };
+                Some((came.symbol, look))
+            })
+            .collect();
+        match seen.is_empty() {
+            true => Ok(()),
+            false => self.broker.look(&seen, now).map_err(text),
+        }
+    }
+
+    /// What of the accounts' markets could come live, and whether any does now, as it trades.
+    fn live(&self) -> (Vec<String>, bool) {
+        let mut watched = self.broker.watched();
+        watched.retain(|symbol| live::covers(symbol));
+        let trades = |symbol: &String| {
+            (self.mark(symbol)).is_some_and(|mark| mark.look.open && mark.look.delay == 0)
+        };
+        let any = watched.iter().any(trades);
+        (watched, any)
     }
 
     /// Finds out when the shut markets that orders wait for open next, for what's said of those.
@@ -1037,7 +1090,14 @@ pub const CATCHING: &str = "catching up with the markets";
 /// `tell` how they are, with why anything is missing, for as long as it says to go on. It looks
 /// again as soon as `changed` says that one of them did.
 pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[String]) -> bool) {
-    let mut desk = None;
+    let mut desk: Option<Desk> = None;
+    let came: Arc<Mutex<HashMap<String, Tick>>> = Arc::default();
+    let into = Arc::clone(&came);
+    let following = live::follow(&[], move |tick| {
+        let mut came = into.lock().unwrap_or_else(PoisonError::into_inner);
+        came.insert(tick.symbol.clone(), tick);
+        true
+    });
     loop {
         if desk.is_none() && dir.join("accounts.db").exists() {
             desk = Desk::open(dir).ok();
@@ -1050,13 +1110,20 @@ pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[
                 return;
             }
         }
+        let mut pace = PACE;
         if let Some(desk) = &mut desk {
+            desk.came = std::mem::take(&mut *came.lock().unwrap_or_else(PoisonError::into_inner));
             let said = desk.refresh(&[]).unwrap_or_else(|why| vec![why]);
             if !tell(&desk.broker, &said) {
                 return;
             }
+            let (symbols, any) = desk.live();
+            following.set(&symbols);
+            if any {
+                pace = LIVE;
+            }
         }
-        if let Err(RecvTimeoutError::Disconnected) = changed.recv_timeout(PACE) {
+        if let Err(RecvTimeoutError::Disconnected) = changed.recv_timeout(pace) {
             return;
         }
     }
@@ -1064,10 +1131,100 @@ pub fn tend(dir: &Path, changed: &Receiver<()>, mut tell: impl FnMut(&Broker, &[
 
 #[cfg(test)]
 mod tests {
-    use quantika_core::Qty;
+    use quantika_broker::{AccountKind, Order, Status};
     use quantika_core::time::{fmt_rfc3339, parse_rfc3339};
+    use quantika_core::{Money, Qty, Side};
 
     use super::*;
+
+    #[test]
+    fn a_price_that_comes_live_is_taken_where_the_market_trades_now_and_isnt_late() {
+        let dir = std::env::temp_dir().join(format!("quantika-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut desk = Desk::open(&dir).unwrap();
+        // A minute ago: no price from before an order fills it.
+        let start = now() - MINUTE;
+        let cash = Money::from_f64(100_000.0);
+        let account = (desk
+            .broker
+            .open_account("Main", "USD", AccountKind::Margin, cash, start))
+        .unwrap()
+        .id;
+        let ways = |symbol| offered(symbol, AssetClass::Equity, ("USD", 2), symbol).unwrap();
+        let look = |price, delay| Look {
+            price: Price::from_f64(price),
+            at: start - 10 * SECOND,
+            delay,
+            open: true,
+            day: Some([Price::from_f64(250.0); 3]),
+        };
+        let looks = [
+            ("AAPL".to_owned(), look(250.0, 0)),
+            ("SHEL.L".to_owned(), look(25.0, 15 * MINUTE)),
+        ];
+        desk.broker.look(&looks, start).unwrap();
+        let limit = |price| {
+            let mut order = Order::new(Side::Buy, Some(Qty::from_f64(1.0)), "you");
+            order.limit = Some(Price::from_f64(price));
+            order
+        };
+        let sent = desk
+            .broker
+            .place(account, &ways("AAPL")[0], limit(245.0), start);
+        let ordered = sent.unwrap().id;
+        let sent = desk
+            .broker
+            .place(account, &ways("SHEL.L")[0], limit(1.0), start);
+        assert_eq!(sent.unwrap().status, Status::Working);
+        assert_eq!(
+            desk.live(),
+            (vec!["AAPL".to_owned(), "SHEL.L".to_owned()], true)
+        );
+        let came = |symbol: &str, price, ago, regular| Tick {
+            symbol: symbol.to_owned(),
+            price,
+            at: now() - ago * SECOND,
+            regular,
+            change: None,
+        };
+        let take = |desk: &mut Desk, ticks: Vec<Tick>| {
+            desk.came = ticks
+                .into_iter()
+                .map(|tick| (tick.symbol.clone(), tick))
+                .collect();
+            desk.take_live().unwrap();
+            desk.mark("AAPL").unwrap().look
+        };
+        // After the session, older than what's known, or of a market that comes late: not taken.
+        assert_eq!(
+            take(&mut desk, vec![came("AAPL", 240.0, 1, false)])
+                .price
+                .to_f64(),
+            250.0
+        );
+        assert_eq!(
+            take(&mut desk, vec![came("AAPL", 240.0, 80, true)])
+                .price
+                .to_f64(),
+            250.0
+        );
+        take(&mut desk, vec![came("SHEL.L", 24.0, 1, true)]);
+        assert_eq!(desk.mark("SHEL.L").unwrap().look.price.to_f64(), 25.0);
+        // Yahoo's 32-bit float of 244.99 is 244.99000549316406: it's taken as 244.99, the limit fills.
+        let look = take(
+            &mut desk,
+            vec![came("AAPL", f64::from(244.99_f32), 1, true)],
+        );
+        assert_eq!(look.price.to_f64(), 244.99);
+        assert_eq!(
+            look.day.unwrap().map(|price| price.to_f64()),
+            [250.0, 250.0, 244.99]
+        );
+        let orders = desk.broker.store().orders(account, true).unwrap();
+        let filled = orders.iter().find(|one| one.id == ordered).unwrap();
+        assert_eq!(filled.status, Status::Filled);
+        drop(std::fs::remove_dir_all(&dir));
+    }
 
     #[test]
     fn a_shut_market_opens_when_it_last_did_on_its_next_working_day() {

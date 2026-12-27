@@ -128,6 +128,12 @@ a whole book comes with each price. No source gives a book's past:
 it starts when the tape does. Builder-deployed perpetuals, named as `hyperliquid:xyz:TSLA`, have
 their tape and book too.
 
+Apart from any tape, the prices of Yahoo's symbols and of Binance's spot ones come as they trade, one
+connection each for all that's followed: Yahoo's stream sends a market's price every few seconds, two
+or three seconds after it was that, and a stock's before and after its session marked as such;
+Binance's is halfway between its best bid and ask, each time that changes. The accounts take them
+([Trading](./trading.md)).
+
 ### What moves together
 
 The app's Correlation pane compares the daily moves of every two symbols of the watchlist, over the
