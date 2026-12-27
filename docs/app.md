@@ -115,9 +115,15 @@ its agents are doing, and at its right is the project's name, unless the bar on 
 others go on unseen, their terminals and agents running.
 
 A click shows a screen, a drag moves it to another place, a middle click closes it, and a right
-click opens its menu. The `+` after them adds one: a desk of the gallery's (Trade, Overview, Crypto,
-Equities, Rates & Macro, FX & Commodities, World, Order Flow, Quant Lab, Risk, Bots, Research), one
-of your templates, an empty one, or one that somebody shared with you as a file.
+click opens its menu. The `+` after them adds one: a desk of the gallery's (Trade, Portfolio,
+Overview, Crypto, Equities, Rates & Macro, FX & Commodities, World, Order Flow, Quant Lab, Risk,
+Bots, Research), one of your templates, an empty one, or one that somebody shared with you as a file.
+
+**Home** is the first screen of every project, and the same in each: the [World
+board](#markets-and-charts), the US stocks as a map by their day, what moved most among them, the
+globe, the world's news and this week's calendar. Change it as any screen, and the other projects
+show it as you left it when you go back to them; "Put back as it was" brings back the one above. It
+stays first, and can't be closed or renamed. A screen of yours that was called Home is Home 2.
 
 | Keys | What they do |
 |---|---|
@@ -137,7 +143,8 @@ template or a file brings none of what its terminals and agents were doing.
 
 ## The layout
 
-A new project opens on the Trade desk, and an empty screen on one pane, which you split as you like.
+A new project opens on Home, with the Trade and Portfolio desks beside it, and an empty screen on one
+pane, which you split as you like.
 Each pane's first row is its header, with its number and title. The focused one has a line in the
 accent over it, and at its right what the pane's keys do, which a click runs too; what doesn't fit
 is behind its `…`.
@@ -214,7 +221,8 @@ to 100% (70% by default).
 The layout is saved in the project's `.quantika/layout.json` as it changes, and comes back when you
 open the project again: the splits, what each pane shows, the focus, and the panes closed, for
 `Alt+Shift+T`. The other screens are in it too, under `dashboards`, the shown one's place among them
-under `place`, and those closed. A layout is a tree of splits, each `across` (side by side) or
+under `place`, and those closed. Home isn't: it's kept for every project in `dashboards/Home.json`
+next to the settings, as your templates are, and `"home": true` says that a layout has it first. A layout is a tree of splits, each `across` (side by side) or
 `down` (stacked), with the first part's share, and panes, each its kind and what it shows:
 
 ```json
@@ -303,6 +311,17 @@ keeps what's drawn on each market it shows, at every timeframe, and `!` asks for
 level nearest, so a level becomes one with `Enter`. Right-clicking draws where it was clicked. Daily bars of markets that
 close at different hours line up by the American day they went with: Tokyo's Tuesday, from
 Monday's close there, sits on New York's Monday, as it does in the Correlation pane.
+
+**World board** shows every kind of market at once. At its top are the main stock exchanges, from
+Sydney to New York, each lit while it's open, with when it closes or opens next. Under them a block
+for each part of the world's stock indices, index futures, currencies, bonds and rates, crypto,
+energy, metals, volatility and agriculture, the most important first, with as many markets as fit,
+each with its price, its day and a chart of it; a price flashes as it changes, and markets that are
+shut are dimmed. The arrows go from market to market and block to block, `Enter` or a double click
+buys or sells the one selected, `c` charts it, `a` watches it and `f` fetches its daily bars. A
+block's title, or `l`, opens the library's whole list of its kind in the board's place, as Markets
+shows it, and `Esc` goes back. Its prices come from Yahoo in one request every 5 seconds while it's
+on screen, its charts and sessions every 5 minutes, and it opens on the last ones it had.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
@@ -479,8 +498,8 @@ Simulator, Mainnet or [one of your accounts](./live.md#an-account-of-virtual-mon
 bot to run next. A Mainnet run waits for you to type `yes`, and so does the first in an account. See
 [Live trading](./live.md#the-daemon-and-the-app).
 
-A new project starts on the Trade desk: the watchlist, a chart over your account, and an order.
-`Alt+D` adds it to a project you have.
+A new project has the Trade desk beside Home: the watchlist, a chart over your account, and an
+order. `Alt+D` adds it to a project you have.
 
 **Account** shows an account of virtual money, which trades every market at its real prices, with no
 commission and a broker's accounting. `Enter` opens your first, in a form that's all filled in: a
