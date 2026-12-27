@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.52.0-dev.10](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.9...v0.52.0-dev.10) (2026-12-27)
+
+### Features
+
+* **cli:** a grid of charts of a watchlist, basket or library group ([77e23ec](https://github.com/nexow-ai/quantika/commit/77e23ec37c613eb087054c79f9e9d25a90c53ba0))
+
+### Code Refactoring
+
+* **cli:** keep as many pictures as a pane draws ([24db405](https://github.com/nexow-ai/quantika/commit/24db4058f96ac5331a977b126a6ffed12c77cfe3))
+
+### Documentation
+
+* the Charts pane ([03b9513](https://github.com/nexow-ai/quantika/commit/03b9513741259ea27896d3052c7032c032c62b5f))
+
 ## [0.52.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.52.0-dev.8...v0.52.0-dev.9) (2026-12-27)
 
 ### Features
