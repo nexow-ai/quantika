@@ -4,6 +4,19 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.55.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.55.0-dev.1...v0.55.0-dev.2) (2026-12-27)
+
+### Features
+
+* **cli:** Home, the first screen of every project ([0d0dfd9](https://github.com/nexow-ai/quantika/commit/0d0dfd94412fb301036632294fbf929e0f398fc5))
+* **cli:** the movers tool takes US stocks ([de3f5a3](https://github.com/nexow-ai/quantika/commit/de3f5a3bc776251be3e219362e744935c5f88483))
+* **cli:** world board, every kind of market at once ([8aeaac8](https://github.com/nexow-ai/quantika/commit/8aeaac8557e269b2ada789fa494e151ebd2b2606))
+* **data:** each quote's trading session, and when a market opens ([4f6a70f](https://github.com/nexow-ai/quantika/commit/4f6a70f2f206745e335f71ce6e237f787340c4b7))
+
+### Documentation
+
+* Home and the world board ([5a5c6fd](https://github.com/nexow-ai/quantika/commit/5a5c6fd808291967c6aff6b54528d3adfdd52e9e))
+
 ## [0.55.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.54.1-dev.1...v0.55.0-dev.1) (2026-12-27)
 
 ### Features
