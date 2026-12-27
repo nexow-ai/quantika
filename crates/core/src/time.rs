@@ -58,6 +58,30 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
+/// The day of the week `ts` is in, by its name's first three letters.
+pub fn weekday(ts: Ts) -> &'static str {
+    // 1970-01-01 was a Thursday.
+    ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][ts.div_euclid(DAY).rem_euclid(7) as usize]
+}
+
+/// How far ahead of UTC New York's clock is at `ts`: 5 hours behind it, and 4 from March's second
+/// Sunday to November's first.
+pub fn new_york(ts: Ts) -> Ts {
+    let (year, ..) = civil_from_days(ts.div_euclid(DAY));
+    let sunday = |month: u32, nth: i64| {
+        let first = days_from_civil(year, month, 1);
+        // 1970-01-04 was a Sunday.
+        (first + (3 - first).rem_euclid(7) + 7 * (nth - 1)) * DAY
+    };
+    // Each at 2 in the morning, on the clock until then.
+    let summer = sunday(3, 2) + 7 * HOUR..sunday(11, 1) + 6 * HOUR;
+    if summer.contains(&ts) {
+        -4 * HOUR
+    } else {
+        -5 * HOUR
+    }
+}
+
 /// Midnight UTC of `2015-01-31`.
 pub fn parse_date(text: &str) -> Option<Ts> {
     let mut parts = text.trim().splitn(3, '-');
@@ -82,6 +106,15 @@ pub fn fmt_date(ts: Ts) -> String {
 pub fn fmt_ts(ts: Ts) -> String {
     let minutes = ts.rem_euclid(DAY) / MINUTE;
     format!("{} {:02}:{:02}", fmt_date(ts), minutes / 60, minutes % 60)
+}
+
+/// How long `ts` is: `5 h 55 min`.
+pub fn fmt_span(ts: Ts) -> String {
+    match (ts / HOUR, ts % HOUR / MINUTE) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours @ ..48, minutes) => format!("{hours} h {minutes} min"),
+        (hours, _) => format!("{} days", hours / 24),
+    }
 }
 
 /// An RFC 3339 time, as web APIs write them: `2015-01-31T14:30:00Z`, or with a fraction of a
@@ -211,6 +244,23 @@ mod tests {
         assert_eq!(fmt_ts(-MINUTE), "1969-12-31 23:59");
         for bad in ["2015-02-31", "2015-13-01", "2015-1", "x", ""] {
             assert_eq!(parse_date(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn new_york_is_an_hour_closer_in_summer() {
+        let at = |text| parse_rfc3339(text).unwrap();
+        for (text, hours) in [
+            ("2026-12-27T17:00:00Z", -5),
+            ("2026-07-01T00:00:00Z", -4),
+            // March 8th and November 1st, at 2 in the morning.
+            ("2026-03-08T06:59:59Z", -5),
+            ("2026-03-08T07:00:00Z", -4),
+            ("2026-11-01T05:59:59Z", -4),
+            ("2026-11-01T06:00:00Z", -5),
+            ("2027-03-14T07:00:00Z", -4),
+        ] {
+            assert_eq!(new_york(at(text)), hours * HOUR, "{text}");
         }
     }
 

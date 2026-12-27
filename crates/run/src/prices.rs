@@ -10,7 +10,7 @@ use quantika_broker::{
     Broker, CURRENCIES, Event, Kind, Look, Mark, Product, coin_option, offered, option, outcome,
     perpetual,
 };
-use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, fmt_ts, now};
+use quantika_core::time::{DAY, HOUR, MINUTE, SECOND, fmt_ts, now, weekday};
 use quantika_core::{AssetClass, Bar, Interval, Price, Ts};
 use quantika_data::binance::{self, Market as Binance};
 use quantika_data::odds::{self, Question};
@@ -22,7 +22,6 @@ use rayon::prelude::*;
 use crate::account::rates_of;
 use crate::commands::{history, split_symbol, traded};
 use crate::past;
-use crate::world::weekday;
 
 /// How often a market is looked at while it trades.
 pub const PACE: Duration = Duration::from_secs(5);

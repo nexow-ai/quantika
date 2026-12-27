@@ -8,14 +8,13 @@ use quantika_broker::{
     AccountKind, Dealer, Kind, Ledger, Mark, Order, Product, Standing, World, amount_text,
     price_text, qty_text,
 };
-use quantika_core::time::{HOUR, MINUTE, fmt_date, fmt_ts, now};
+use quantika_core::time::{MINUTE, fmt_date, fmt_span, fmt_ts, now, weekday};
 use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_run::account::{
     Level, Size, Wanted, at_expiry, close_out, exit, order_text, signed, waits_for,
 };
 use quantika_run::basket;
 use quantika_run::prices::Market;
-use quantika_run::world::weekday;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -398,13 +397,13 @@ impl Ticket {
         spans.extend([Span::raw("  "), dot(found.look.open)]);
         let turns = found.turns(now());
         let state = match (found.look.open, turns) {
-            (true, Some(end)) => format!("closes in {}", span(end - now())),
+            (true, Some(end)) => format!("closes in {}", fmt_span(end - now())),
             (true, None) => "open".to_owned(),
             (false, Some(start)) => format!(
                 "shut, expected to open {} {} UTC, in {}",
                 weekday(start),
                 &fmt_ts(start)[11..],
-                span(start - now())
+                fmt_span(start - now())
             ),
             (false, None) => "shut".to_owned(),
         };
@@ -420,15 +419,6 @@ impl Ticket {
 /// Whether what's typed goes with any market, as `risk 1%` does and a price doesn't.
 fn goes_with_any(value: &str) -> bool {
     value.ends_with(['%', 'R', 'r'])
-}
-
-/// How long `ts` is: `5 h 55 min`.
-fn span(ts: Ts) -> String {
-    match (ts / HOUR, ts % HOUR / MINUTE) {
-        (0, minutes) => format!("{minutes} min"),
-        (hours @ ..48, minutes) => format!("{hours} h {minutes} min"),
-        (hours, _) => format!("{} days", hours / 24),
-    }
 }
 
 /// What the order changes of the account, a line each: as it is now, by how much, and after.

@@ -2,7 +2,7 @@
 //! markets and headlines are, for people, agents and the app.
 
 use quantika_core::Ts;
-use quantika_core::time::{DAY, fmt_date, fmt_ts, now};
+use quantika_core::time::{DAY, fmt_date, fmt_ts, now, weekday};
 use quantika_data::calendar::{self, Event, Impact};
 use quantika_data::curves::{self, Tenor};
 use quantika_data::economy::{self, INDICATORS, Reading};
@@ -341,12 +341,6 @@ fn world_text(asked: &[(Layer, Result<Vec<geo::Event>, String>)], all: bool, now
     }
     text += "What an event touches is an exposure, not a forecast. --json gives each one's link.";
     text
-}
-
-/// The day of the week `ts` is in, by its name's first three letters.
-pub fn weekday(ts: Ts) -> &'static str {
-    // 1970-01-01 was a Thursday.
-    ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][ts.div_euclid(DAY).rem_euclid(7) as usize]
 }
 
 /// Under each day, a line an event; the next high-impact one is marked.

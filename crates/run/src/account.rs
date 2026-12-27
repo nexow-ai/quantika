@@ -11,7 +11,9 @@ use quantika_broker::{
     Mark, Marks, Order, Product, Standing, Status, Store, Verdict, What, World, amount_text,
     opening_cash, price_text, qty_text, rate_symbol,
 };
-use quantika_core::time::{DAY, HOUR, fmt_date, fmt_rfc3339, fmt_ts, now, parse_date};
+use quantika_core::time::{
+    DAY, HOUR, fmt_date, fmt_rfc3339, fmt_ts, now, parse_date, weekday,
+};
 use quantika_core::{Money, Price, Qty, Side, Ts};
 use quantika_data::options::Terms as Contract;
 use quantika_data::{geo, yahoo};
@@ -23,7 +25,7 @@ use crate::json_or_text;
 use crate::past;
 use crate::performance::{Performance, Record, index_bars, level, performance};
 use crate::prices::{Desk, Market, known_as, market};
-use crate::world::{options, weekday};
+use crate::world::options;
 
 pub const ACCOUNT_USAGE: &str = "account [NAME] [--json]
          What an account of virtual money has: its value, cash, margin, positions and orders.
