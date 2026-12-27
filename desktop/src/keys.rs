@@ -4,9 +4,19 @@
 use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-/// What closes a project's tab, and what quits: Ctrl+Shift+W and Ctrl+Q.
-pub const CLOSE: &[u8] = b"\x1b[119;6u";
+/// What closes a project's tab: F35, which no keyboard has, as Ctrl+Shift+W closes a screen.
+pub const CLOSE: &[u8] = b"\x1b[57398u";
+/// What quits: Ctrl+Q.
 pub const QUIT: &[u8] = b"\x1b[113;5u";
+/// What goes to a project's next screen and to the one before: Ctrl+Tab and Ctrl+Shift+Tab.
+pub const NEXT_SCREEN: &[u8] = b"\x1b[9;5u";
+pub const PREVIOUS_SCREEN: &[u8] = b"\x1b[9;6u";
+
+/// What goes to a project's screen `number`, from 0: Ctrl+1 to Ctrl+9, whatever the keyboard's
+/// layout has on those keys.
+pub fn screen(number: usize) -> Vec<u8> {
+    format!("\x1b[{};5u", usize::from(b'1') + number).into_bytes()
+}
 
 /// 1 + Shift + 2 Alt + 4 Ctrl, as terminals count modifiers.
 fn modifier(mods: ModifiersState) -> u8 {
@@ -161,7 +171,13 @@ mod tests {
         assert_eq!(typed("é", "e", NONE), "é");
         assert_eq!(typed("A", "a", SHIFT), "A");
         assert_eq!(typed("c", "c", CTRL), "\x1b[99;5u");
-        assert_eq!(typed("W", "w", CTRL | SHIFT).as_bytes(), CLOSE);
+        assert_eq!(typed("W", "w", CTRL | SHIFT), "\x1b[119;6u");
+        assert_eq!(typed("3", "3", CTRL).as_bytes(), screen(2));
+        assert_eq!(named(NamedKey::Tab, CTRL).as_bytes(), NEXT_SCREEN);
+        assert_eq!(
+            named(NamedKey::Tab, CTRL | SHIFT).as_bytes(),
+            PREVIOUS_SCREEN
+        );
         assert_eq!(typed("q", "q", CTRL).as_bytes(), QUIT);
         assert_eq!(typed("1", "1", ALT), "\x1b[49;3u");
         assert_eq!(

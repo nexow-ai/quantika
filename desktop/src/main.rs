@@ -331,29 +331,49 @@ impl App {
             let pane = win.tabs.get(number).map(|tab| tab.pane);
             pane.map_or(String::new(), |pane| format!("activate {pane}"))
         };
-        // AltGr held with ← or →, or tapped before them or a number: held, it types the number's
+        // The project in front, whose screens its quantika-cli switches. The welcome has none: there
+        // the same keys go between projects.
+        let project = win.front().filter(|tab| tab.root().is_some());
+        // AltGr held with an arrow, or tapped before one or a number: held, it types the number's
         // sign. Tapped, it readies one switch.
         if let Some((at, held)) = self.altgr.take() {
             let tapped = !held && at.elapsed() < TAP;
-            match &key.logical_key {
-                Key::Named(side @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
-                    if held || tapped =>
-                {
+            let way = match &key.logical_key {
+                Key::Named(NamedKey::ArrowLeft) => Some((true, "previous")),
+                Key::Named(NamedKey::ArrowRight) => Some((true, "next")),
+                Key::Named(NamedKey::ArrowUp) => Some((false, "previous")),
+                Key::Named(NamedKey::ArrowDown) => Some((false, "next")),
+                _ => None,
+            };
+            match way.filter(|_| held || tapped) {
+                Some((screens, way)) => {
                     if held {
                         self.altgr = Some((at, held));
                     }
-                    let next = *side == NamedKey::ArrowRight;
-                    return Some(if next { "next" } else { "previous" }.into());
+                    let Some(project) = project.filter(|_| screens) else {
+                        return Some(way.into());
+                    };
+                    let next = way == "next";
+                    project.send(if next {
+                        keys::NEXT_SCREEN
+                    } else {
+                        keys::PREVIOUS_SCREEN
+                    });
+                    return Some(String::new());
                 }
-                _ if !held && at.elapsed() < TAP && !(ctrl || alt || shift) => {
+                None if tapped && !(ctrl || alt || shift) => {
                     if let Some(number) = number {
-                        return Some(go_to(number));
+                        let Some(project) = project else {
+                            return Some(go_to(number));
+                        };
+                        project.send(keys::screen(number));
+                        return Some(String::new());
                     }
                 }
-                _ => {}
+                None => {}
             }
         }
-        // Ctrl+Shift+9 goes to the last tab, as in a browser.
+        // Ctrl+Shift+9 goes to the last project, as in a browser.
         if ctrl
             && shift
             && !alt
@@ -365,6 +385,7 @@ impl App {
         let base = key.key_without_modifiers();
         let what = match (ctrl, alt, shift, &base) {
             (true, false, true, Key::Character(base)) => match base.to_lowercase().as_str() {
+                "t" | "r" | "d" | "w" if project.is_some() => return None,
                 "t" => "tab",
                 "r" => "reopen",
                 "d" => "duplicate",
@@ -380,17 +401,27 @@ impl App {
                 _ => return None,
             },
             (true, false, false, Key::Character(base)) => {
-                win.zoom(match base.as_str() {
-                    "+" | "=" => Some(1.0),
-                    "-" => Some(-1.0),
-                    "0" => None,
+                let by = match (base.as_str(), number, project) {
+                    ("+" | "=", ..) => Some(1.0),
+                    ("-", ..) => Some(-1.0),
+                    ("0", ..) => None,
+                    (_, Some(number), Some(project)) => {
+                        project.send(keys::screen(number));
+                        return Some(String::new());
+                    }
                     _ => return None,
-                });
+                };
+                win.zoom(by);
                 ""
             }
             (false, false, true, Key::Named(NamedKey::Insert)) => {
                 self.paste(window);
                 ""
+            }
+            (true, false, _, Key::Named(NamedKey::Tab | NamedKey::PageDown | NamedKey::PageUp))
+                if project.is_some() =>
+            {
+                return None;
             }
             (true, false, false, Key::Named(NamedKey::Tab | NamedKey::PageDown)) => "next",
             (true, false, true, Key::Named(NamedKey::Tab)) => "previous",
