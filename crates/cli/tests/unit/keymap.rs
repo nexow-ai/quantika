@@ -36,3 +36,13 @@ fn every_kind_of_pane_opens_from_f1_and_every_place_is_one() {
         }
     }
 }
+
+#[test]
+fn every_section_of_the_grid_has_a_command() {
+    for (at, section) in crate::grid::SECTIONS.iter().enumerate() {
+        let opens = |command: &&Command| matches!(command.action, Action::Section(n) if n == at);
+        let command = COMMANDS.iter().find(opens).expect(section.name);
+        let named = command.name.starts_with(&format!("{}: ", section.name));
+        assert!(named, "{} isn't {}", command.name, section.name);
+    }
+}

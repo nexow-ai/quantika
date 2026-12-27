@@ -28,12 +28,14 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const ENTER: &str = "\r";
 const BACKSPACE: &str = "\x7f";
 const DOWN: &str = "\x1b[B";
+const END: &str = "\x1b[F";
 const F1: &str = "\x1bOP";
 const CTRL_Q: &str = "\x11";
 const ESC: &str = "\x1b";
 /// As terminals that tell it from Tab send it.
 const CTRL_TAB: &str = "\x1b[9;5u";
-/// The rows over the panes, the screens', and the columns on their left, the projects'.
+/// The rows over the panes, the screens', and the columns on their left, the projects', as many
+/// as on their right, the tools'.
 const TOP: u16 = 1;
 const BAR: u16 = 4;
 const RIGHT: char = 'C';
@@ -163,7 +165,7 @@ impl Desk {
 
     /// The app in the project, its panes in 160 columns by 39 rows.
     fn open(&self) -> Tui {
-        Tui::open(self, BAR + 160, TOP + 39 + 1)
+        Tui::open(self, BAR + 160 + BAR, TOP + 39 + 1)
     }
 
     /// The app opened for the first time, with the watchlist picked for its first pane.
@@ -416,7 +418,10 @@ impl Tui {
     fn pick(&self, kind: &str) -> &Tui {
         self.sees(GRID).send(kind);
         self.until(&format!("the grid down to {kind}"), |text| {
-            text.contains(&format!("{GRID} {kind}"))
+            // In the panel's field, or on a narrow screen in the title.
+            [format!("⌕ {kind}"), format!("{GRID} {kind}")]
+                .iter()
+                .any(|typed| text.contains(typed))
         });
         self.send(ENTER).loses(GRID)
     }
@@ -504,14 +509,11 @@ fn the_first_time_a_grid_asks_what_to_show() {
     let desk = Desk::new("first");
     let tui = desk.open();
     tui.sees(GRID).sees("tides");
-    for option in ["Chart", "Watchlist", "Movers", "Yield curves", "Strategies"] {
-        tui.sees(option);
-    }
-    // The last section is below, at this size: the cards scroll to it.
-    for _ in 0..12 {
-        tui.send(DOWN);
-    }
-    tui.sees("Claude Code")
+    tui.sees("MARKETS").sees("Chart").sees("Watchlist");
+    // The next sections are below, at this size: the cards scroll to them.
+    tui.send("\t\t\t").sees("RESEARCH").sees("Strategies");
+    tui.send(END)
+        .sees("Claude Code")
         .sees("APPS & WIDGETS")
         .sees("System");
     // Esc leaves the pane empty, and it says how to go on.
@@ -1142,7 +1144,8 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
         tui.resize(90, 40).resize(160, 40);
         tui.until("both panes to their right borders", |text| {
             let first = text.lines().nth(TOP.into()).unwrap_or_default();
-            first.chars().nth(BAR.into()) == Some('╭') && first.trim_end().chars().count() == 160
+            let at = |column: u16| first.chars().nth(column.into());
+            at(BAR) == Some('╭') && at(160 - BAR - 1) == Some('╮')
         });
         tui.sees("sma_cross  SPY").sees("6,912.40");
     }
@@ -1248,7 +1251,7 @@ fn the_mouse_picks_drags_and_clicks() {
     let tui = desk.open();
     // A card of the grid, a quote, then an action of the chart's row.
     tui.sees(GRID).click("Live prices").loses(GRID);
-    tui.sees("6,912.40").click("BTC ");
+    tui.sees("6,912.40").click("   BTC   "); // The list's, not the footer's.
     tui.sees("BTC-USD · 1d · 299.00").sees("c Style");
     tui.click("c Style")
         .sees("BTC-USD · 1d · hollow candles · 299.00");
@@ -1261,7 +1264,7 @@ fn the_mouse_picks_drags_and_clicks() {
     // A double click on a title renames the pane.
     tui.click("2 BTC-USD").click("2 BTC-USD").sees("Rename");
     tui.send(ESC).loses("Rename");
-    tui.click("Theme ▴").sees("Quantika Steel").send(ESC);
+    tui.click(" ◐").sees("Quantika Steel").send(ESC);
     tui.loses("Quantika Steel");
     tui.quit();
 }

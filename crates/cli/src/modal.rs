@@ -14,7 +14,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use quantika_data::oanda::Env;
 
-use crate::grid::Grid;
 use crate::keymap::{Popover, split_row};
 use crate::layout::PaneId;
 use crate::oanda::Act;
@@ -258,7 +257,7 @@ pub enum Modal {
     /// A backtest's or a live run's form.
     Form(Box<crate::form::Form>),
     /// What a pane is to show.
-    Grid(Box<Grid>),
+    Grid(Option<(PaneId, bool)>),
     /// The Project popover's shell, and the folder it is in, which Ctrl+O opens as the project.
     Shell {
         term: Box<Term>,
@@ -497,7 +496,15 @@ fn draw_popover(
 
 /// Where a popup `width` by `height` opens by the button at `at`: lined up with its left edge,
 /// above it when it's in the lower half of the screen, as the footer is, and below it otherwise.
+/// By one on the screen's right edge, as the tools' bar is, it opens on its left.
 pub(crate) fn beside(at: Rect, width: u16, height: u16, screen: Rect) -> Rect {
+    if at.right() == screen.right() && at.bottom() < screen.bottom() {
+        let width = width.min(at.x - screen.x);
+        // Over the footer.
+        let height = height.min(screen.height - 1);
+        let y = at.y.min(screen.bottom() - 1 - height);
+        return Rect::new(at.x - width, y, width, height);
+    }
     let x = (at.x.min(screen.right().saturating_sub(width))).max(screen.x);
     if at.y > screen.y + screen.height / 2 {
         let bottom = at.y.clamp(screen.y, screen.bottom());
@@ -714,7 +721,7 @@ pub fn draw_modal(
             then: Then::Popover(_),
             ..
         } => return draw_popover(frame, modal, is_set, tabs, tiles),
-        // Drawn by `draw_shell` and `Grid::draw`, which change them.
+        // Drawn by `draw_shell` and `App::draw_grid`, which change what they draw.
         Modal::Shell { .. } | Modal::Grid(_) => {
             return (Rect::default(), TabHits::default(), TabHits::default());
         }

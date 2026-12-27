@@ -21,7 +21,7 @@ use crate::{session, theme, welcome};
 /// How many columns it takes, and the least a screen has with it.
 const THIN: u16 = 4;
 const WIDE: u16 = 26;
-const ROOM: u16 = 110;
+pub(super) const ROOM: u16 = 110;
 /// The setting that has it wide.
 const SETTING: &str = "wide_projects";
 /// The rows under the projects: whether there are more, the + and what makes it wide or thin.
@@ -109,11 +109,12 @@ impl App {
             .collect();
     }
 
-    /// Reads the bar's state again, which another project may have changed.
-    pub(super) fn read_bar(&mut self) {
+    /// Reads the bars' state again, which another project may have changed.
+    pub(super) fn read_bars(&mut self) {
         self.config = session::load_config(&self.config_path);
         self.bar.wide = self.config[SETTING] == true;
         self.bar.hover = None; // The mouse went elsewhere while that one was in front.
+        self.read_tools();
         self.find_others();
     }
 
