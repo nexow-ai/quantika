@@ -486,9 +486,11 @@ fn a_folder_never_opened_shows_the_trade_desk() {
         tui.sees(title);
     }
     tui.sees("SP500").sees("6,912.40");
-    // With no account yet, both of its panes say how to open one, and it's two Enters away.
+    // With no account yet, both of its panes have a button that opens one, as the footer has.
     tui.sees("No account is open")
-        .sees("Enter opens an account");
+        .until("three buttons that open an account", |screen| {
+            screen.matches("Open an account").count() == 3
+        });
     // Another screen: its tab stays where it is, shown or not, the next time too.
     tui.send(&alt('d')).sees("Screens: Trade is shown");
     tui.send("empty\r").sees(GRID).send(ESC).loses(GRID);
