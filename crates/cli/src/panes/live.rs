@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{Action, Chart, Cmd, Shared, View, right};
 use crate::chart::{Fill, Series};
 use crate::live::{Run, Update};
-use crate::theme::{FALL, MUTED, RISE};
+use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui;
 
 /// The live run offered first.
@@ -175,7 +175,7 @@ impl View for Live {
         title.push(match run.running {
             true => Span::styled(
                 format!("running {}", ago((now() - run.started) as f64 / 1e9)),
-                Style::new().fg(RISE),
+                Style::new().fg(theme::accent()),
             ),
             false => Span::styled("stopped", Style::new().fg(MUTED)),
         });

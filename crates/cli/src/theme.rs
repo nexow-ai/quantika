@@ -150,10 +150,11 @@ impl Theme {
     }
 }
 
-/// The sixteen ANSI colors all the themes share.
+/// The sixteen ANSI colors all the themes share. The cyan is the brand's, far from the green a
+/// price that goes up is in.
 const PALETTE: [&str; 16] = [
-    "#1B1D27", "#FF2E63", "#08F7BE", "#F9ED69", "#05D9E8", "#F70A8D", "#01FFC3", "#E0E5EC",
-    "#31354A", "#FF4A7A", "#2EFC8F", "#FCE588", "#4BEAFA", "#FA4DB1", "#4AFADD", "#FFFFFF",
+    "#1B1D27", "#F23F55", "#0ECB81", "#F5C451", "#4C9BFF", "#F70A8D", "#38D6EA", "#E0E5EC",
+    "#31354A", "#FF5B6E", "#3FE0A0", "#FAD988", "#7FB8FF", "#FA4DB1", "#7DEBF7", "#FFFFFF",
 ];
 
 /// The choice that gives the terminal back its own colors.
@@ -180,7 +181,8 @@ pub const ACCENTS: [(&str, Color); 6] = [
 // dark gray doesn't: it is barely lighter than most backgrounds.
 /// Text that matters less, like labels. A mid gray, so it reads on a light terminal too.
 pub const MUTED: Color = Color::Rgb(0x8A, 0x90, 0xA2);
-/// A price that went up, or down.
+/// A price that went up, or down, and so what buys and what sells. The first is for nothing else,
+/// and the second only for what failed too.
 pub const RISE: Color = Color::Green;
 pub const FALL: Color = Color::LightRed;
 /// The branch.

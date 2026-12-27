@@ -627,7 +627,7 @@ impl Welcome {
         };
         let lines = vec![
             Line::default(),
-            reading("SYS", "● ONLINE".to_owned(), Style::new().fg(theme::RISE)),
+            reading("SYS", "● ONLINE".to_owned(), accent),
             reading(
                 "LINK",
                 format!("{} recent · {} projects", count("recent"), count("project")),
@@ -744,7 +744,7 @@ impl Welcome {
         let color = match right {
             "recent" => theme::accent(),
             "git" => theme::BRANCH,
-            "new" => theme::RISE,
+            "new" => Color::Gray,
             "example" => theme::NOTE,
             _ => theme::MUTED,
         };

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{Action, Cmd, Shared, View, hint};
 use crate::app::Event;
-use crate::theme::{self, FALL, MUTED, NOTE};
+use crate::theme::{self, MUTED, NOTE};
 use crate::ui::{TabHits, tab_line};
 
 /// The regions it has a tab for, after all of them, if their releases are this week's.
@@ -44,13 +44,12 @@ const SHOWN: &[Action] = &[
     ("r Refresh", KeyCode::Char('r')),
 ];
 
-/// How much a release moves markets, as a dot's color: what a status would be.
+/// How much a release moves markets, as a dot's color.
 fn color(impact: Impact) -> Color {
     match impact {
-        Impact::High => FALL,
-        Impact::Medium => NOTE,
-        Impact::Low => Color::Gray,
-        Impact::Holiday => MUTED,
+        Impact::High => NOTE,
+        Impact::Medium => Color::Gray,
+        Impact::Low | Impact::Holiday => MUTED,
     }
 }
 
@@ -325,7 +324,7 @@ impl View for Calendar {
         if let Some(next) = next {
             said.extend([
                 Span::styled("Next ", muted),
-                Span::styled("●", Style::new().fg(FALL)),
+                Span::styled("●", Style::new().fg(color(Impact::High))),
                 Span::raw(format!(
                     " {} {} in {}",
                     library::region(next.region).0,

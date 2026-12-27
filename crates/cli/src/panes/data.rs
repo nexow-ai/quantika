@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{Action, Cmd, List, Shared, TIMEFRAMES, View, hint, muted, right};
 use crate::commands;
-use crate::theme::{self, RISE};
+use crate::theme;
 
 /// Where data comes from and orders go: name, venue as symbols are prefixed with it, what it
 /// does, and whether it's here yet. The website reads these rows.
@@ -182,7 +182,7 @@ impl Data {
                     (true, _) => ("●", "no keys"),
                 };
                 let color = match (here, state) {
-                    (true, "online" | "keys set") => RISE,
+                    (true, "online" | "keys set") => theme::accent(),
                     (true, _) => theme::NOTE,
                     (false, _) => theme::MUTED,
                 };

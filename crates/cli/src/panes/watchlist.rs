@@ -12,7 +12,7 @@ use ratatui::widgets::Cell;
 use unicode_width::UnicodeWidthStr;
 
 use super::{Action, Cmd, List, Shared, View, hint, right};
-use crate::theme::{self, MUTED, RISE};
+use crate::theme::{self, MUTED};
 use crate::ui;
 
 /// The rows: each group's title, then its quotes, by their index.
@@ -146,7 +146,7 @@ impl View for Watchlist {
                 let q = &shared.quotes[at];
                 let color = ui::direction_color(f64::from(q.direction()));
                 let dot = match q.open {
-                    true => Span::styled("●", Style::new().fg(RISE)),
+                    true => Span::raw("●"),
                     false => Span::styled("○", muted),
                 };
                 let label = match flags {

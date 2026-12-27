@@ -5111,7 +5111,7 @@ impl App {
             }
             spans.push(match git.changed {
                 0 => (
-                    Span::styled("  ✓ clean", Style::new().fg(theme::RISE)),
+                    Span::styled("  ✓ clean", Style::new().fg(theme::MUTED)),
                     Popover::Project,
                 ),
                 count => (
@@ -5122,7 +5122,7 @@ impl App {
         }
         if let Some(run) = self.shared.live.run.as_ref().filter(|run| run.running) {
             let name = run.spec.split_whitespace().next().unwrap_or_default();
-            let style = Style::new().fg(theme::RISE);
+            let style = Style::new().fg(theme::accent());
             spans.push((
                 Span::styled(format!(" ● live {name}"), style),
                 Popover::Runs,
