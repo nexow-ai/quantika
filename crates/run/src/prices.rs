@@ -116,16 +116,15 @@ fn listed(product: &Product) -> Option<&String> {
     listed.then(|| product.underlying.as_ref().unwrap_or(&product.symbol))
 }
 
-/// When the market of `product`, shut by `now`, opens next: a currency or a future as its hours
-/// say, past already if it hasn't traded since, and others at the time that their last `session`
-/// began, by a clock so far ahead of UTC, on the next day that isn't their weekend. Holidays aren't
-/// known.
-fn opens(product: &Product, now: Ts, session: impl FnOnce() -> Option<(Ts, Ts)>) -> Option<Ts> {
-    if let Some((start, _)) = yahoo::hours_at(&product.symbol, now) {
+/// When the market of `symbol`, shut by `now`, opens next: a currency or a future as its hours say,
+/// past already if it hasn't traded since, and others at the time that their last `session` began,
+/// by a clock so far ahead of UTC, on the next day that isn't their weekend. Holidays aren't known.
+pub fn opens(symbol: &str, now: Ts, session: impl FnOnce() -> Option<(Ts, Ts)>) -> Option<Ts> {
+    if let Some((start, _)) = yahoo::hours_at(symbol, now) {
         return Some(start);
     }
     let (mut start, zone) = session()?;
-    let ends = |list: &[&str]| list.iter().any(|end| product.symbol.ends_with(end));
+    let ends = |list: &[&str]| list.iter().any(|end| symbol.ends_with(end));
     let weekend = match ends(&[".SR", ".QA", ".KW", ".CA"]) {
         true => ["Fri", "Sat"],
         false => ["Sat", "Sun"],
@@ -161,7 +160,7 @@ impl Market {
         let turns = match (self.look.open, self.session) {
             (true, Some((_, end))) => Some(end),
             (true, None) => yahoo::hours_at(&one.symbol, now).map(|(_, end)| end),
-            (false, session) => opens(one, now, || Some((session?.0, self.zone))),
+            (false, session) => opens(&one.symbol, now, || Some((session?.0, self.zone))),
         };
         turns.filter(|at| *at > now)
     }
@@ -734,7 +733,7 @@ impl Desk {
         let products = ordered.iter().filter_map(|id| world.products.get(id));
         let shut: Vec<Product> = products.filter(shut).cloned().collect();
         let found = each(&shut, |one| {
-            opens(one, now, || {
+            opens(&one.symbol, now, || {
                 let (start, _, zone) = yahoo::hours(listed(one)?).ok()?;
                 Some((start, zone))
             })

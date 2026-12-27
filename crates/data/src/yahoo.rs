@@ -350,12 +350,16 @@ pub fn hours(symbol: &str) -> Result<(Ts, Ts, Ts), String> {
 }
 
 fn parse_hours(json: &Value, symbol: &str) -> Result<(Ts, Ts, Ts), String> {
-    let session = &charted(json, symbol)?["meta"]["currentTradingPeriod"]["regular"];
-    let at = |key: &str| session[key].as_i64().map(|ts| ts * SECOND);
-    (at("start").zip(at("end")))
-        .filter(|(start, end)| start < end)
-        .map(|(start, end)| (start, end, at("gmtoffset").unwrap_or(0)))
+    regular(&charted(json, symbol)?["meta"])
+        .filter(|(start, end, _)| start < end)
         .ok_or_else(|| format!("{symbol}: Yahoo doesn't say when it trades"))
+}
+
+/// The session that a chart's `meta` has, as [`hours`].
+fn regular(meta: &Value) -> Option<(Ts, Ts, Ts)> {
+    let session = &meta["currentTradingPeriod"]["regular"];
+    let at = |key: &str| session[key].as_i64().map(|ts| ts * SECOND);
+    Some((at("start")?, at("end")?, at("gmtoffset").unwrap_or(0)))
 }
 
 fn parse_actions(json: &Value, symbol: &str, from: Ts) -> Result<Vec<(Ts, Action)>, String> {
@@ -656,6 +660,8 @@ pub struct Quote {
     pub change: f64,
     /// Whether its market is in its regular session.
     pub open: bool,
+    /// That session, or the last one or the next: what [`hours`] says of it.
+    pub hours: Option<(Ts, Ts, Ts)>,
     /// Its prices over the timeframe, as (unix time, price), from the one the change is from to
     /// now's.
     pub chart: Vec<(f64, f64)>,
@@ -804,13 +810,12 @@ fn parse_spark(json: &Value, watch: &[Watch], now: u64, timeframe: usize) -> Vec
                 .map(|&(time, close)| (time as f64, close))
                 .chain([(now as f64, price)])
                 .collect();
-            let session = &meta["currentTradingPeriod"]["regular"];
-            let open = match (session["start"].as_u64(), session["end"].as_u64()) {
-                (Some(start), Some(end)) => (start..end).contains(&now),
-                _ => true, // Nothing says it's closed.
-            };
+            let hours = regular(meta);
+            let ts = now as Ts * SECOND;
+            // Nothing says it's closed, without them.
+            let open = hours.is_none_or(|(start, end, _)| (start..end).contains(&ts));
             let at = meta["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
-            let open = open && !shut(&watch.symbol, at, now as Ts * SECOND);
+            let open = open && !shut(&watch.symbol, at, ts);
             Some(Quote {
                 label: watch.label.clone(),
                 symbol: watch.symbol.clone(),
@@ -819,6 +824,7 @@ fn parse_spark(json: &Value, watch: &[Watch], now: u64, timeframe: usize) -> Vec
                 decimals: meta["priceHint"].as_u64().unwrap_or(2).min(6) as usize,
                 change,
                 open,
+                hours,
                 chart,
             })
         })

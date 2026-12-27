@@ -478,10 +478,14 @@ impl Tui {
 }
 
 #[test]
-fn a_folder_never_opened_shows_the_trade_desk() {
+fn a_folder_never_opened_shows_home_and_the_trade_desk() {
     let desk = Desk::new("trade-desk");
     fs::remove_dir_all(desk.0.join("config/quantika/sessions")).unwrap();
     let tui = desk.open();
+    tui.sees(" Home  Trade  Portfolio  + ")
+        .sees("World board")
+        .sees("New York");
+    tui.send(CTRL_TAB);
     for title in ["Watchlist", "AAPL 1d", "3 ① Account", "4 ① Order: AAPL"] {
         tui.sees(title);
     }
@@ -494,14 +498,14 @@ fn a_folder_never_opened_shows_the_trade_desk() {
     // Another screen: its tab stays where it is, shown or not, the next time too.
     tui.send(&alt('d')).sees("Screens: Trade is shown");
     tui.send("empty\r").sees(GRID).send(ESC).loses(GRID);
-    tui.sees(" Trade  Screen  + ").sees("Alt+T picks");
-    tui.send(CTRL_TAB).sees("AAPL 1d");
-    tui.send(CTRL_TAB).sees("Alt+T picks");
+    tui.sees(" Home  Trade  Portfolio  Screen  + ")
+        .sees("Alt+T picks");
+    tui.send(CTRL_TAB).sees("World board");
     tui.send(CTRL_TAB).sees("AAPL 1d");
     tui.quit();
     let tui = desk.open();
-    tui.sees(" Trade  Screen  + ").sees("AAPL 1d");
-    tui.send(CTRL_TAB).sees("Alt+T picks");
+    tui.sees(" Home  Trade  Portfolio  Screen  + ")
+        .sees("AAPL 1d");
     tui.quit();
 }
 

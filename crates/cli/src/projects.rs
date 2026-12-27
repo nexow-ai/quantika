@@ -68,9 +68,11 @@ pub fn list(config: &Path, here: &Path, open: &[PathBuf]) -> Vec<Project> {
             .unwrap_or_default();
         let modified = fs::metadata(&file).and_then(|file| file.modified()).ok();
         let since = modified.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-        // The one shown, and those that go on unseen.
+        // The one shown, and those that go on unseen, with Home, which isn't saved there.
+        let home =
+            saved[crate::app::HOME_KEY] == true && saved["dashboard"] != crate::examples::HOME;
         let screens = match saved["dashboards"].as_array() {
-            Some(others) => others.len() + 1,
+            Some(others) => others.len() + 1 + usize::from(home),
             None => usize::from(saved["layout"].is_object()),
         };
         Project {
