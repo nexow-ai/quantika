@@ -2944,6 +2944,10 @@ impl App {
                 let rows = market_rows(&Then::Compare, "");
                 self.modal = Some(Modal::pick(title, rows, Then::Compare));
             }
+            Cmd::AskBasket => {
+                let title = "Basket: Quantika's, or a project's baskets/NAME.json";
+                self.modal = Some(Modal::pick(title, basket::names(), Then::Basket));
+            }
             Cmd::AskIndicators => {
                 let on =
                     (self.pane().is::<Chart>()).map_or(Vec::new(), |chart| chart.studies.clone());
@@ -4327,6 +4331,16 @@ impl App {
                         ));
                     }
                     self.run(Cmd::ReplayBars(symbol, interval));
+                }
+            }
+            Then::Basket => {
+                let id = self.focus;
+                let pane = self
+                    .panes
+                    .get_mut(&id)
+                    .and_then(Pane::is_mut::<panes::BasketPane>);
+                if let (Some(pane), false) = (pane, value.trim().is_empty()) {
+                    pane.set_basket(value.trim().to_owned());
                 }
             }
             Then::Indicator => {
@@ -6058,6 +6072,32 @@ mod tests {
         assert_eq!(compared(&mut rig), ["QQQ"], "not its own");
         rig.key(KeyCode::Char('x'), NONE);
         assert!(compared(&mut rig).is_empty());
+    }
+
+    #[test]
+    fn a_basket_pane_asks_which_basket_and_shows_the_one_picked() {
+        let mut rig = Rig::new("basket-pick");
+        rig.app.shared.offline = true;
+        let pick = |rig: &mut Rig, typed: &str| {
+            typed.chars().for_each(|c| rig.key(KeyCode::Char(c), NONE));
+            rig.key(KeyCode::Enter, NONE);
+        };
+        // A new one asks at once, and o asks again.
+        rig.show(json!({"pane": "basket"}));
+        assert!(matches!(
+            &rig.app.modal,
+            Some(Modal::Pick {
+                then: Then::Basket,
+                ..
+            })
+        ));
+        pick(&mut rig, "big");
+        assert_eq!(rig.titles(), ["Basket big-tech"]);
+        rig.key(KeyCode::Char('o'), NONE);
+        pick(&mut rig, "gold");
+        assert_eq!(rig.titles(), ["Basket gold-silver"]);
+        let saved = rig.app.pane().saved(&rig.app.shared);
+        assert_eq!(saved["chart"]["symbol"], "basket:gold-silver");
     }
 
     #[test]
