@@ -1030,7 +1030,7 @@ pub fn mark(status: Status) -> Span<'static> {
             "?",
             (Style::new().fg(Color::Black).bg(Color::Yellow)).add_modifier(Modifier::BOLD),
         ),
-        Status::Done => ("✓", Style::new().fg(crate::theme::RISE)),
+        Status::Done => ("✓", Style::new().fg(crate::theme::accent())),
         Status::Error => ("✗", Style::new().fg(crate::theme::FALL)),
     };
     Span::styled(icon, style)

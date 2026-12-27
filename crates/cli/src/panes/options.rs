@@ -658,8 +658,9 @@ impl View for Options {
                 }
                 if index == self.row {
                     let picked = if self.put { 2 } else { 0 };
-                    styles[picked] = styles[picked].add_modifier(Modifier::REVERSED);
-                    styles[1] = styles[1].add_modifier(Modifier::REVERSED);
+                    for at in [picked, 1] {
+                        styles[at] = styles[at].patch(theme::selected());
+                    }
                 }
                 row(strike, columns, styles)
             })

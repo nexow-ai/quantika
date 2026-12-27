@@ -7,6 +7,9 @@ use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Layout};
+use ratatui::style::Color;
 
 use super::replay::{Tape, What};
 use super::*;
@@ -111,23 +114,26 @@ impl Rig {
         Pane::open(&mut self.shared, &saved).unwrap()
     }
 
-    /// The screen after drawing `pane` alone on one of `width` by `height`.
-    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+    /// The screen after drawing `pane`, which has the keys, alone on one of `width` by `height`:
+    /// its header is the first row.
+    fn screen(&mut self, pane: &mut Pane, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
-            .unwrap();
-        // Its colors too, as a selection or a line moves without a word changing.
-        format!("{:?}", terminal.backend().buffer())
+        let drawn = terminal.draw(|frame| {
+            let rows = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]);
+            let [head, area] = rows.areas(frame.area());
+            pane.draw(frame, head, area, true, &mut self.shared);
+        });
+        drawn.unwrap().buffer.clone()
+    }
+
+    /// The same, as text: its colors too, as a selection or a line moves without a word changing.
+    fn draw(&mut self, pane: &mut Pane, width: u16, height: u16) -> String {
+        format!("{:?}", self.screen(pane, width, height))
     }
 
     /// The same, as its rows of text.
     fn rows(&mut self, pane: &mut Pane, width: u16, height: u16) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| pane.draw(frame, frame.area(), true, &mut self.shared))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
+        let buffer = self.screen(pane, width, height);
         (0..height)
             .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
             .collect()
@@ -412,6 +418,37 @@ fn every_action_a_pane_names_does_something() {
             }
         }
     }
+}
+
+#[test]
+fn a_price_that_changes_flashes_which_way_it_went_and_then_stops() {
+    let mut rig = Rig::new("flash");
+    let mut pane = rig.open(json!({"pane": "watchlist"}));
+    // What's under the first digit of BTC's price, whose row isn't the selected one.
+    let ground = |rig: &mut Rig, pane: &mut Pane, price: f64| {
+        let quote = (rig.shared.quotes.iter_mut()).find(|quote| quote.symbol == "BTC-USD");
+        quote.unwrap().price = price;
+        let screen = rig.screen(pane, 60, 20);
+        let text = format!("{price:.2}");
+        let (x, y) = (0..20)
+            .flat_map(|y| (0..60).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                (text.chars().zip(x..60)).all(|(c, x)| screen[(x, y)].symbol() == c.to_string())
+            })
+            .unwrap_or_else(|| panic!("no {text} in {screen:?}"));
+        screen[(x, y)].bg
+    };
+    let still = ground(&mut rig, &mut pane, 200.0);
+    assert_eq!(still, Color::Reset, "the first price is no move");
+    let up = ground(&mut rig, &mut pane, 201.0);
+    assert_ne!(up, still);
+    assert_eq!(ground(&mut rig, &mut pane, 201.0), up, "for a moment");
+    let down = ground(&mut rig, &mut pane, 199.0);
+    assert!(down != up && down != still);
+    thread::sleep(Flashes::LAST);
+    assert!(pane.view.tend(&mut rig.shared), "it's drawn again");
+    assert_eq!(ground(&mut rig, &mut pane, 199.0), still);
+    assert!(!pane.view.tend(&mut rig.shared));
 }
 
 #[test]

@@ -143,16 +143,15 @@ fn backgrounds_are_none_the_built_in_one_and_the_wallpapers_folder() {
 }
 
 #[test]
-fn the_window_hears_of_popups_once_they_change() {
-    // Outside the window there's no glass: only the first frame says so.
-    assert_eq!(panels(), Some(user_var("QUANTIKA_GLASS", "")));
-    assert_eq!(panels(), None);
-}
-
-#[test]
-fn the_window_hears_of_lines_over_pictures_once_they_change() {
-    assert_eq!(lines(), Some(user_var("QUANTIKA_LINES", "")));
-    assert_eq!(lines(), None);
+fn the_window_hears_of_what_it_draws_around_the_text_once_that_changes() {
+    // Outside the window that's nothing: only the first frame says so.
+    let nothing = ["GLASS", "PANES", "LINES"].map(|name| user_var(&format!("QUANTIKA_{name}"), ""));
+    assert_eq!(told(), nothing.concat());
+    assert_eq!(told(), "");
+    let boxes = [Rect::new(3, 4, 30, 10), Rect::new(1, 1, 5, 5)];
+    let [r, g, b] = pixel(accent());
+    let accent = format!("#{r:02X}{g:02X}{b:02X}");
+    assert_eq!(boxes_said(&boxes), format!("{accent} 3 4 30 10 1 1 5 5"));
     let crosshair = [
         (MUTED, [300, 40, 1, 200]),
         (Color::Rgb(1, 2, 3), [0, 90, 640, 1]),
@@ -220,6 +219,29 @@ fn footer_colors_read_on_every_themes_background() {
                 "{}'s own text on {background}: {ratio:.2}",
                 theme.name
             );
+        }
+    }
+    // A selected row's prices, whose own colors stay, and its text: 3 is the least for a mark.
+    for theme in THEMES {
+        let selected = hex(theme.ground(None, SELECTED));
+        for color in [MUTED, RISE, FALL, NOTE] {
+            let ratio = contrast(&hex(color), &selected);
+            assert!(
+                ratio >= 3.0,
+                "{color:?} selected on {}: {ratio:.2}",
+                theme.name
+            );
+        }
+        let ratio = contrast(theme.foreground, &selected);
+        assert!(
+            ratio >= 4.5,
+            "{}'s own text selected: {ratio:.2}",
+            theme.name
+        );
+        for (name, accent) in ACCENTS {
+            let picked = hex(theme.ground(Some(accent), PICKED));
+            let ratio = contrast(theme.foreground, &picked);
+            assert!(ratio >= 3.0, "{}'s on {name}: {ratio:.2}", theme.name);
         }
     }
     // Chips: black text on the accent, and the palette's black.

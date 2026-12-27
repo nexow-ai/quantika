@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use crossterm::event::MouseButton;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::Span;
-use ratatui::widgets::Paragraph;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 use serde_json::{Value, json};
+use unicode_width::UnicodeWidthStr;
 
 use super::{App, agents_mark, bare, tabs_and_plus};
 use crate::examples;
@@ -21,6 +22,7 @@ use crate::layout::{PaneId, Tree};
 use crate::modal::{Modal, Then};
 use crate::panes::{Pane, Program};
 use crate::session;
+use crate::theme::MUTED;
 
 /// How many closed screens can be reopened.
 const CLOSED: usize = 10;
@@ -528,7 +530,13 @@ impl App {
             })
             .collect();
         let (line, hits) = tabs_and_plus(&titles, &marks, self.place, area);
-        frame.render_widget(Paragraph::new(line), area);
+        // The project's name at the right, if there's room and the bar beside hasn't got it whole.
+        let name = format!("{} ", self.project_name());
+        if !self.bar.names() && line.width() + name.width() < area.width.into() {
+            let name = Line::styled(name, Style::new().fg(MUTED));
+            frame.render_widget(name.right_aligned(), area);
+        }
+        frame.render_widget(line, area);
         self.screen_hits = hits;
     }
 

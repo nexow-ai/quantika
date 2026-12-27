@@ -21,7 +21,7 @@ use unicode_width::UnicodeWidthStr;
 use super::bars::{DAILY, Key};
 use super::{Action, Cmd, Shared, View, hint};
 use crate::theme::{self, FALL, MUTED, RISE};
-use crate::ui::{TabHits, tab_line};
+use crate::ui::{self, TabHits, tab_line};
 
 /// The most of a group it reads: its most important.
 const GROUP: usize = 60;
@@ -494,7 +494,7 @@ impl View for Signals {
         (saved["category"].as_str()).zip(saved["region"].as_str()) == group
     }
 
-    fn draw(&mut self, frame: &mut Frame, area: Rect, _: bool, shared: &mut Shared) {
+    fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
         (self.tabs, self.list) = (TabHits::default(), Rect::default());
         self.load(shared);
         if area.height < 3 {
@@ -561,8 +561,8 @@ impl View for Signals {
             .max((self.row + 1).saturating_sub(visible));
         let wide = body.width >= 90;
         let today = now();
-        let lines: Vec<Line> = (shown.iter().enumerate().skip(self.top).take(visible))
-            .map(|(row, (index, signal))| {
+        let lines: Vec<Line> = (shown.iter().skip(self.top).take(visible))
+            .map(|(index, signal)| {
                 let watch = &self.watch[*index];
                 let (arrow, color) = if signal.up {
                     ("▲", RISE)
@@ -571,10 +571,7 @@ impl View for Signals {
                 };
                 let filled = (signal.strength * 5.0).round() as usize;
                 let meter = format!("{}{}", "▮".repeat(filled), "▯".repeat(5 - filled));
-                let mut label = Style::new().add_modifier(Modifier::BOLD);
-                if row == self.row {
-                    label = label.add_modifier(Modifier::REVERSED);
-                }
+                let label = Style::new().add_modifier(Modifier::BOLD);
                 let mut spans = vec![
                     Span::styled(format!("{arrow} "), Style::new().fg(color)),
                     Span::styled(
@@ -614,6 +611,7 @@ impl View for Signals {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+        ui::select(frame.buffer_mut(), body, self.row - self.top, focused);
         self.list = body;
     }
 }

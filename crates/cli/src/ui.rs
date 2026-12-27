@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Row, Table};
 use unicode_width::UnicodeWidthStr;
 
-use crate::theme::{FALL, MUTED, RISE};
+use crate::theme::{self, FALL, MUTED, RISE};
 
 /// Clickable tab positions from the last draw.
 #[derive(Default)]
@@ -120,8 +120,7 @@ pub fn table<'a>(width: u16, columns: Vec<Column<'a>>, rows: Vec<Vec<Cell<'a>>>)
 
 /// A row of tab titles, scrolled so the active one is always visible. A … stands for the tabs
 /// cut off on either side, and a click on it goes to the nearest of them. A tab with a mark in
-/// `marks` shows it after its title, in the mark's colors unless the tab is the active one, on
-/// whose light ground only a mark with its own background keeps them.
+/// `marks` shows it after its title, in the mark's colors.
 pub fn tab_line(
     titles: &[String],
     marks: &[Span<'static>],
@@ -163,17 +162,13 @@ pub fn tab_line(
     for (index, title) in titles.iter().enumerate().take(end).skip(first) {
         let width = width_of(index) as u16;
         let style = if index == active {
-            Style::new().fg(Color::Black).bg(Color::Gray)
+            (Style::new().fg(theme::accent())).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
             Style::new().fg(Color::Gray)
         };
         spans.push(Span::styled(format!(" {title} "), style));
         if let Some(mark) = mark(index) {
-            let colors = match index == active && mark.style.bg.is_none() {
-                true => style,
-                false => style.patch(mark.style),
-            };
-            spans.push(Span::styled(mark.content.clone(), colors));
+            spans.push(Span::styled(mark.content.clone(), style.patch(mark.style)));
             spans.push(Span::styled(" ", style));
         }
         hits.push((index, Rect::new(x, area.y, width, 1)));
@@ -194,7 +189,7 @@ const MORE: &str = "…";
 pub fn action_row(titles: &[&str], area: Rect) -> (Line<'static>, TabHits) {
     const GAP: u16 = 2;
     let key_style = Style::new()
-        .fg(crate::theme::accent())
+        .fg(theme::accent())
         .add_modifier(Modifier::BOLD);
     let label_style = Style::new().fg(Color::Gray);
     let widths: Vec<u16> = titles.iter().map(|title| title.width() as u16).collect();
@@ -232,6 +227,34 @@ pub fn action_row(titles: &[&str], area: Rect) -> (Line<'static>, TabHits) {
         ));
     }
     (line, TabHits(hits))
+}
+
+/// Marks the row `down` rows into `area` as a pane's selected one: on a lighter ground, and after
+/// a line in the accent if the keys go to it and there's room for one.
+pub fn select(buffer: &mut Buffer, area: Rect, down: usize, focused: bool) {
+    let Some(y) = mark_row(buffer, area, down, theme::selected()) else {
+        return;
+    };
+    let before = (area.x.checked_sub(1)).and_then(|x| buffer.cell_mut((x, y)));
+    if let Some(cell) = before.filter(|cell| focused && cell.symbol() == " ") {
+        cell.set_symbol("▐").set_fg(theme::accent());
+    }
+}
+
+/// Puts the row `down` rows into `area` in `style`, but for what's on a ground of its own. Returns
+/// which row of the screen that is.
+pub fn mark_row(buffer: &mut Buffer, area: Rect, down: usize, style: Style) -> Option<u16> {
+    let down = u16::try_from(down).ok().filter(|at| *at < area.height)?;
+    let y = area.y + down;
+    for x in area.left()..area.right() {
+        // A popup's own is black, but in the Quantika window.
+        if let Some(cell) = buffer.cell_mut((x, y))
+            && matches!(cell.bg, Color::Reset | Color::Black)
+        {
+            cell.set_style(style);
+        }
+    }
+    Some(y)
 }
 
 pub fn block(title: impl Into<Line<'static>>) -> Block<'static> {
@@ -317,6 +340,31 @@ mod tests {
             .chain((0..8).map(|x| (x, 1)))
             .collect();
         assert_eq!(sent, rest);
+    }
+
+    #[test]
+    fn a_selected_row_keeps_its_colors_and_has_a_line_while_the_keys_go_to_it() {
+        let screen = Rect::new(0, 0, 9, 3);
+        let area = Rect::new(1, 0, 8, 3);
+        let mut buffer = Buffer::empty(screen);
+        buffer.set_string(1, 1, "SPY", Style::new());
+        buffer.set_string(5, 1, "▲1%", Style::new().fg(RISE));
+        buffer.set_string(8, 1, "■", Style::new().bg(Color::Red));
+        let plain = buffer.clone();
+        select(&mut buffer, area, 1, false);
+        assert_eq!(buffer[(5, 1)].fg, RISE);
+        assert_eq!(buffer[(8, 1)].bg, Color::Red, "a ground of its own stays");
+        assert_ne!(buffer[(1, 1)], plain[(1, 1)]);
+        assert_eq!(buffer[(0, 1)].symbol(), " ");
+        select(&mut buffer, area, 1, true);
+        assert_eq!(buffer[(0, 1)].symbol(), "▐");
+        // Neither another row nor one that isn't on the screen.
+        assert_eq!(buffer[(1, 0)], plain[(1, 0)]);
+        for down in [3, usize::MAX] {
+            let mut none = plain.clone();
+            select(&mut none, area, down, true);
+            assert_eq!(none, plain, "{down} rows down");
+        }
     }
 
     #[test]

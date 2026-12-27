@@ -430,8 +430,7 @@ impl Tui {
     #[track_caller]
     fn pane_at(&self, title: &str, at: (u16, u16)) -> &Tui {
         let start = Instant::now();
-        // Its border's corner is just before the title.
-        while self.find(&format!(" {title} ")) != (BAR + at.0 + 1, TOP + at.1) {
+        while self.find(&format!(" {title} ")) != (BAR + at.0, TOP + at.1) {
             assert!(
                 start.elapsed() < PATIENCE,
                 "{title:?} isn't at {at:?}:\n{}",
@@ -508,7 +507,7 @@ fn a_folder_never_opened_shows_the_trade_desk() {
 fn the_first_time_a_grid_asks_what_to_show() {
     let desk = Desk::new("first");
     let tui = desk.open();
-    tui.sees(GRID).sees("tides");
+    tui.sees(GRID);
     tui.sees("MARKETS").sees("Chart").sees("Watchlist");
     // The next sections are below, at this size: the cards scroll to them.
     tui.send("\t\t\t").sees("RESEARCH").sees("Strategies");
@@ -516,8 +515,8 @@ fn the_first_time_a_grid_asks_what_to_show() {
         .sees("Claude Code")
         .sees("APPS & WIDGETS")
         .sees("System");
-    // Esc leaves the pane empty, and it says how to go on.
-    tui.send(ESC).loses(GRID).sees("Alt+T picks");
+    // Esc leaves the pane empty, and it says how to go on. The project's name is over it.
+    tui.send(ESC).loses(GRID).sees("Alt+T picks").sees("tides");
     tui.send(&alt('t')).pick("Watchlist");
     tui.sees("SP500")
         .sees("6,912.40")
@@ -580,7 +579,8 @@ fn a_split_is_taken_back_with_esc_and_refused_when_theres_no_room() {
     // 39 columns don't hold two panes of 20.
     tui.resize(39, 24);
     tui.until("the pane at its new width", |text| {
-        (text.lines().nth(TOP.into())).is_some_and(|line| line.ends_with('╮'))
+        // Its last column is free.
+        (text.lines().nth(TOP.into())).is_some_and(|line| line.trim_end().chars().count() == 38)
     });
     tui.send(&split(RIGHT)).sees("No room to split");
     assert!(!tui.text().contains(GRID));
@@ -1142,10 +1142,12 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
     for _ in 0..20 {
         // A terminal forgets what was in the columns it loses.
         tui.resize(90, 40).resize(160, 40);
-        tui.until("both panes to their right borders", |text| {
+        tui.until("both panes to their right edges", |text| {
             let first = text.lines().nth(TOP.into()).unwrap_or_default();
-            let at = |column: u16| first.chars().nth(column.into());
-            at(BAR) == Some('╭') && at(160 - BAR - 1) == Some('╮')
+            // The header of the one with the keys has them at its right, but for a free column.
+            let right = first.chars().take((160 - BAR).into()).collect::<String>();
+            let title = first.chars().skip(BAR.into()).collect::<String>();
+            title.starts_with(" 1 ") && right.trim_end().chars().count() == 160 - 4 - 1
         });
         tui.sees("sma_cross  SPY").sees("6,912.40");
     }
@@ -1252,8 +1254,10 @@ fn the_mouse_picks_drags_and_clicks() {
     // A card of the grid, a quote, then an action of the chart's row.
     tui.sees(GRID).click("Live prices").loses(GRID);
     tui.sees("6,912.40").click("   BTC   "); // The list's, not the footer's.
-    tui.sees("BTC-USD · 1d · 299.00").sees("c Style");
-    tui.click("c Style")
+    // Its keys are in its header once it has the focus.
+    tui.sees("BTC-USD · 1d · 299.00").click("BTC-USD · 1d ·");
+    tui.sees("c Style")
+        .click("c Style")
         .sees("BTC-USD · 1d · hollow candles · 299.00");
     tui.click("g Log scale")
         .sees("BTC-USD · 1d · hollow candles · log · 299.00");

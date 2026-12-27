@@ -7,8 +7,18 @@ use serde_json::{Value, json};
 /// A pane's id, which stays its own while panes open and close around it.
 pub type PaneId = u64;
 
-/// The columns and rows a pane keeps, its border included, when there's room.
+/// The columns and rows a pane keeps, its header included, when there's room.
 pub const LEAST: (u16, u16) = (20, 6);
+
+/// What a pane at `area` has for what it shows: under its header, a column free at each side.
+pub fn inside(area: Rect) -> Rect {
+    Rect {
+        x: area.x + 1,
+        y: area.y + 1,
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(1),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
@@ -146,7 +156,8 @@ impl Tree {
         parts.iter_mut().find_map(|part| part.close(id))
     }
 
-    /// The border at `column`, `row`: the two lines of cells where neighbours' borders meet.
+    /// The border at `column`, `row`: the free columns between panes side by side, or the header of
+    /// the lower of two one over the other.
     pub fn border_at(&self, area: Rect, column: u16, row: u16) -> Option<Border> {
         let Tree::Split {
             across,
@@ -163,7 +174,7 @@ impl Tree {
             false => (second.y, row),
         };
         if area.contains(at) && !first.is_empty() && !second.is_empty() && {
-            along == edge || along + 1 == edge
+            along == edge || (*across && along + 1 == edge)
         } {
             return Some(Vec::new());
         }

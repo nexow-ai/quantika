@@ -27,7 +27,7 @@ use crate::media;
 use crate::modal::LineInput;
 use crate::soul;
 use crate::surface::Ticker;
-use crate::theme::{self, MUTED, NOTE, RISE};
+use crate::theme::{self, MUTED, NOTE};
 use crate::voice::{self, Listed, PERSONAS, Sample, Speech, VOICE, VOICES};
 
 /// Kwami's pink, of its blob.
@@ -660,7 +660,7 @@ impl Kwami {
             let mark = if chosen { "› " } else { "  " };
             spans.insert(0, Span::styled(mark, Style::new().fg(accent)));
             if on {
-                spans.push(Span::styled("  ✓", Style::new().fg(RISE)));
+                spans.push(Span::styled("  ✓", Style::new().fg(theme::accent())));
             }
             let style = match chosen {
                 true => Style::new().add_modifier(Modifier::BOLD),
@@ -771,7 +771,7 @@ impl Kwami {
                 Span::styled(voice.sounds.clone(), muted),
             ];
             if voice.id == self.voice() {
-                spans.push(Span::styled("  ✓", Style::new().fg(RISE)));
+                spans.push(Span::styled("  ✓", Style::new().fg(theme::accent())));
             }
             lines.push(Line::from(spans).style(style));
         }
@@ -1050,8 +1050,10 @@ impl View for Kwami {
             });
         }
         let (doing, color) = match mood {
-            _ if talk.listening => ("Listening · Alt+K stops", RISE),
-            _ if talk.waking && mood == Mood::Idle && !talk.busy => ("Hey Kwami, or Alt+K", RISE),
+            _ if talk.listening => ("Listening · Alt+K stops", theme::accent()),
+            _ if talk.waking && mood == Mood::Idle && !talk.busy => {
+                ("Hey Kwami, or Alt+K", theme::accent())
+            }
             Mood::Speaking => ("Speaking · Alt+K cuts in", PINK),
             Mood::Thinking => ("Thinking…", theme::accent()),
             _ if talk.busy => ("Working…", theme::accent()),
@@ -1073,7 +1075,7 @@ impl View for Kwami {
         }
         // The conversation on a card, over glass in the Quantika window, with where to write
         // at its foot.
-        theme::panel(chat);
+        theme::popup(chat);
         let edge = Style::new().fg(if focused { theme::accent() } else { MUTED });
         let card = Block::bordered()
             .border_type(BorderType::Rounded)

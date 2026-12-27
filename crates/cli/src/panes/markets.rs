@@ -27,7 +27,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::bars::Key;
 use super::job::Wait;
-use super::{Action, Cmd, List, Shared, View, keep, kept, kept_line, muted, right};
+use super::{Action, Cmd, Flashes, List, Shared, View, keep, kept, kept_line, muted, right};
 use crate::app::Event;
 use crate::heat::{Grid, Placed, Scale, legend};
 use crate::theme::{self, MUTED};
@@ -138,6 +138,7 @@ pub struct Markets {
     /// The map's tile selected, by rank.
     tile: usize,
     seen: HashMap<&'static str, Seen>,
+    flashes: Flashes,
     /// The tab it last looked for what was kept of, and when what's shown was kept, until more
     /// comes.
     looked: Option<(Category, &'static str)>,
@@ -174,6 +175,7 @@ impl Markets {
             list: List::default(),
             tile: 0,
             seen: HashMap::new(),
+            flashes: Flashes::default(),
             looked: None,
             kept: None,
             asked: HashMap::new(),
@@ -544,7 +546,7 @@ impl View for Markets {
 
     fn tend(&mut self, shared: &mut Shared) -> bool {
         let came = self.take();
-        let mut changed = came;
+        let mut changed = came | self.flashes.end();
         // What a tab of the library had is kept, to open on.
         let tab = (self.find.trim().is_empty()).then_some((self.category, self.region));
         let name =
@@ -707,7 +709,14 @@ impl Markets {
                     true => format!("{} {}", flag(m), m.label),
                     false => m.label.to_owned(),
                 };
-                let price = seen.map_or("·".to_owned(), |s| format_price(s.price, s.decimals));
+                let price = seen.map_or(Span::raw("·"), |s| {
+                    // What was kept from before isn't a move of now.
+                    let style = match self.kept {
+                        Some(_) => Style::new(),
+                        None => self.flashes.style(m.symbol, s.price),
+                    };
+                    Span::styled(format_price(s.price, s.decimals), style)
+                });
                 let change = seen.map_or(Line::raw(""), |s| {
                     Line::styled(change_text(s.change, in_points(m)), tint(s.change))
                 });

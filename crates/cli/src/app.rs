@@ -31,10 +31,10 @@ use quantika_run::prices;
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::buffer::Buffer as ScreenBuffer;
-use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr;
 
@@ -49,7 +49,7 @@ use crate::form::{self, Form};
 use crate::git;
 use crate::grid;
 use crate::keymap::{self, Action, Command, Place, Popover};
-use crate::layout::{Border, LEAST, PaneId, Side, Tree};
+use crate::layout::{self, Border, LEAST, PaneId, Side, Tree};
 use crate::live::{self, Run, Update};
 use crate::media;
 use crate::modal::{LineInput, Modal, Then, draw_modal, draw_shell, rank};
@@ -911,9 +911,6 @@ impl App {
     /// Applies the settings chosen in an earlier session.
     fn with_saved_settings(mut self) -> App {
         let config = &self.config;
-        if let Some(accent) = config["accent"].as_str() {
-            theme::set_accent(accent);
-        }
         if let Some(model) = config["claude_model"].as_str() {
             self.shared.terms.model = model.to_owned();
         }
@@ -927,18 +924,19 @@ impl App {
             .unwrap_or(yahoo::D1);
         self.timeframe.store(timeframe, Ordering::Relaxed);
         self.shared.timeframe = timeframe;
-        let theme = config["theme"]
-            .as_str()
-            .unwrap_or(theme::DEFAULT)
-            .to_owned();
-        let opacity = theme::saved_opacity(config);
-        let background = theme::saved_background(config);
-        self.set_theme(&theme);
-        if let Some(percent) = opacity {
+        self.wear_saved();
+        self
+    }
+
+    /// Puts on the saved accent, theme, background and opacity.
+    fn wear_saved(&mut self) {
+        let saved = |key: &str, or: &str| self.config[key].as_str().unwrap_or(or).to_owned();
+        theme::set_accent(&saved("accent", theme::ACCENTS[0].0));
+        self.set_theme(&saved("theme", theme::DEFAULT));
+        if let Some(percent) = theme::saved_opacity(&self.config) {
             self.set_opacity(percent);
         }
-        self.to_terminal += &theme::wallpaper(&background);
-        self
+        self.to_terminal += &theme::wallpaper(&theme::saved_background(&self.config));
     }
 
     /// Starts asking Yahoo for the watchlist's quotes, now and every [`QUOTES_EVERY`].
@@ -1661,17 +1659,7 @@ impl App {
     fn close_modal(&mut self) {
         self.modal = None;
         if std::mem::take(&mut self.previewing) {
-            theme::set_accent(
-                self.config["accent"]
-                    .as_str()
-                    .unwrap_or(theme::ACCENTS[0].0),
-            );
-            let name = self.config["theme"]
-                .as_str()
-                .unwrap_or(theme::DEFAULT)
-                .to_owned();
-            self.set_theme(&name);
-            self.to_terminal += &theme::wallpaper(&theme::saved_background(&self.config));
+            self.wear_saved();
         }
     }
 
@@ -2042,6 +2030,7 @@ impl App {
     fn come_back(&mut self) {
         self.resting = false;
         self.read_bars();
+        self.wear_saved(); // Another project may have changed them meanwhile.
         self.watchlist_changed();
         self.tend();
         self.needs_draw = true;
@@ -4488,7 +4477,7 @@ impl App {
         {
             self.set_focus(id);
             let on_title = mouse.row == self.area_of(id).y;
-            // A right-click on its title opens its menu, and a double click renames it.
+            // A right-click on its header opens its menu, and a double click renames it.
             if on_title && button == MouseButton::Right {
                 self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
                 return self.open_popover(Popover::Pane);
@@ -4498,18 +4487,18 @@ impl App {
                 self.anchor = Some(Rect::new(mouse.column, mouse.row, 1, 1));
                 return self.open_popover(Popover::Menu);
             }
+            if let Some(action) = self.pane().action_at(mouse) {
+                return match action {
+                    Some(code) => self.press(code.into()),
+                    None => self.run(Cmd::More),
+                };
+            }
             if on_title && button == MouseButton::Left && self.clicks.double(id) {
                 return self.ask_pane_name(id);
             }
             if on_title && button == MouseButton::Left {
                 self.carrying = Some(id);
                 return;
-            }
-            if let Some(action) = self.pane().action_at(mouse) {
-                return match action {
-                    Some(code) => self.press(code.into()),
-                    None => self.run(Cmd::More),
-                };
             }
         }
         self.track_selection(mouse, under);
@@ -4535,10 +4524,10 @@ impl App {
                 else {
                     return false;
                 };
-                // Between panes one over the other, the lower one's title is on the border.
+                // Between panes one over the other, the border is the lower one's header.
                 let across = self.layout.is_across(&border);
                 let edge = self.layout.edge(self.main, &border).unwrap_or(0);
-                if !across && mouse.row == edge && self.on_title(mouse) {
+                if !across && self.on_words(mouse) {
                     return false;
                 }
                 let at = if across { mouse.column } else { mouse.row };
@@ -4558,14 +4547,16 @@ impl App {
         true
     }
 
-    /// Whether the mouse is on the words of a pane's title, not the line beside them.
-    fn on_title(&self, mouse: MouseEvent) -> bool {
+    /// Whether the mouse is on a pane's title or an action beside it, not the rest of its header.
+    fn on_words(&self, mouse: MouseEvent) -> bool {
         let Some(id) = self.pane_at(mouse.column, mouse.row) else {
             return false;
         };
         let area = self.area_of(id);
         let title = self.title_of(id).width() as u16;
-        mouse.row == area.y && (area.x + 1..=area.x + title).contains(&mouse.column)
+        mouse.row == area.y
+            && ((area.x..area.x + title).contains(&mouse.column)
+                || self.panes[&id].action_at(mouse).is_some())
     }
 
     /// Pane `id`'s title, after its number: `2 SPY 1d`.
@@ -4647,7 +4638,7 @@ impl App {
         };
         let rect = (self.areas.iter())
             .find(|(id, _)| *id == selection.pane)
-            .map_or(Rect::default(), |(_, rect)| rect.inner(Margin::new(1, 1)));
+            .map_or(Rect::default(), |&(_, rect)| layout::inside(rect));
         if rect.is_empty() {
             return;
         }
@@ -4657,6 +4648,56 @@ impl App {
         if copy && !text.trim().is_empty() {
             self.message = Some(format!("Copied {} characters.", text.chars().count()));
             self.copy(text);
+        }
+    }
+
+    /// Draws the header of pane `id`, which is at `area`: its title, and what its program is doing.
+    /// Returns what's left of it for the pane's actions, if it has the focus.
+    fn draw_header(&self, frame: &mut Frame, id: PaneId, area: Rect) -> Rect {
+        /// The columns between the title, which ends in one of its own, and the actions, and those
+        /// a long title leaves for both: the actions are all behind their … then.
+        const GAP: u16 = 1;
+        const ACTIONS: u16 = GAP + 1;
+        /// How far a header's ground is from the theme's background to its text.
+        const BAND: f32 = 0.08;
+        let focused = self.focus == id;
+        theme::pane(area, focused);
+        // The last column is free: it's between this pane and the next.
+        let row = Rect {
+            width: area.width.saturating_sub(1),
+            height: area.height.min(1),
+            ..area
+        };
+        if !theme::glassy() {
+            let ground = Style::new().bg(theme::ground(None, BAND));
+            frame.buffer_mut().set_style(row, ground);
+            if area.right() < self.main.right() {
+                let edge = Rect {
+                    x: row.right(),
+                    width: 1,
+                    ..layout::inside(area)
+                };
+                let line = Style::new().fg(Color::DarkGray);
+                let line = Block::new().borders(Borders::LEFT).border_style(line);
+                frame.render_widget(line, edge);
+            }
+        }
+        let status = (self.panes[&id].is::<Program>())
+            .and_then(|program| self.shared.terms.get(program.number))
+            .map_or(Span::raw(""), |term| term::mark(term.status()));
+        let (style, kept) = match focused {
+            true => (Style::new().fg(theme::accent()).bold(), ACTIONS),
+            false => (Style::new().fg(Color::Gray), 0),
+        };
+        let room = row.width.saturating_sub(status.width() as u16 + kept);
+        let title = Span::styled(ui::cut(&self.title_of(id), room.into()), style);
+        let said = Line::from(vec![title, status]);
+        let used = (said.width() as u16 + GAP).min(row.width);
+        frame.render_widget(said, row);
+        Rect {
+            x: row.x + used,
+            width: if focused { row.width - used } else { 0 },
+            ..row
         }
     }
 
@@ -4689,36 +4730,17 @@ impl App {
             true => vec![(self.focus, main)],
             false => self.layout.areas(main),
         };
-        // The project's name, on the widest pane of the top row.
-        let named = (self.areas.iter().rev())
-            .filter(|(_, rect)| rect.y == main.y)
-            .max_by_key(|(_, rect)| rect.width)
-            .map(|&(id, _)| id);
-        let project = self.project_name();
         self.shared.crosshairs.clear();
         self.shared.covered = match self.modal {
             Some(_) => self.modal_area,
             None => Rect::default(),
         };
         for (id, area) in self.areas.clone() {
-            let focused = self.focus == id;
-            let title = self.title_of(id);
-            let status = (self.panes[&id].is::<Program>())
-                .and_then(|program| self.shared.terms.get(program.number))
-                .map_or(Span::raw(""), |term| term::mark(term.status()));
-            let mut block = pane_block(&title, status, focused);
-            if named == Some(id) {
-                block = with_name(block, title.width() as u16 + 2, area.width, &project);
-            }
-            let inner = block.inner(area);
-            frame.render_widget(block, area);
+            let head = self.draw_header(frame, id, area);
+            let focused = self.focus == id && self.modal.is_none();
             if let Some(pane) = self.panes.get_mut(&id) {
-                pane.draw(
-                    frame,
-                    inner,
-                    focused && self.modal.is_none(),
-                    &mut self.shared,
-                );
+                let inside = layout::inside(area);
+                pane.draw(frame, head, inside, focused, &mut self.shared);
             }
         }
         self.draw_selection(frame);
@@ -5122,7 +5144,7 @@ impl App {
             }
             spans.push(match git.changed {
                 0 => (
-                    Span::styled("  ✓ clean", Style::new().fg(theme::RISE)),
+                    Span::styled("  ✓ clean", Style::new().fg(theme::MUTED)),
                     Popover::Project,
                 ),
                 count => (
@@ -5133,7 +5155,7 @@ impl App {
         }
         if let Some(run) = self.shared.live.run.as_ref().filter(|run| run.running) {
             let name = run.spec.split_whitespace().next().unwrap_or_default();
-            let style = Style::new().fg(theme::RISE);
+            let style = Style::new().fg(theme::accent());
             spans.push((
                 Span::styled(format!(" ● live {name}"), style),
                 Popover::Runs,
@@ -5272,42 +5294,6 @@ impl App {
 fn opacity_in(item: &str) -> Option<u8> {
     let percent = item.strip_prefix(OPACITY)?.split('%').next()?;
     percent.parse().ok()
-}
-
-/// The bordered frame around a pane, highlighted when focused, with its title and what its
-/// program is doing.
-fn pane_block(title: &str, status: Span<'static>, focused: bool) -> Block<'static> {
-    let (border, style) = if focused {
-        (
-            Style::new().fg(theme::accent()),
-            Style::new()
-                .fg(theme::accent())
-                .add_modifier(Modifier::BOLD),
-        )
-    } else {
-        (
-            Style::new().fg(Color::DarkGray),
-            Style::new().fg(Color::Gray),
-        )
-    };
-    Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(border)
-        .title(Line::from(vec![
-            Span::styled(title.to_owned(), style),
-            status,
-        ]))
-}
-
-/// `block` with the project's name in the middle of its top border, `width` columns wide, if it
-/// fits beside a title that takes `used` of them.
-fn with_name(block: Block<'static>, used: u16, width: u16, name: &str) -> Block<'static> {
-    let name = format!(" {name} ");
-    let room = width.saturating_sub(name.width() as u16 + 2) / 2;
-    if room < used {
-        return block;
-    }
-    block.title(Line::styled(name, Style::new().fg(Color::DarkGray)).centered())
 }
 
 /// What a project's agents are doing, for its tab, from how many wait on an answer, work, are
@@ -5777,7 +5763,16 @@ mod tests {
                 .take(rig.app.main.width.into());
             between.collect::<String>().trim_end().to_owned()
         };
+        // The project's name is at the right, until the bar on the left has it whole.
+        let name = rig.app.project_name();
+        assert_eq!(
+            top(&mut rig).strip_suffix(&name).map(str::trim_end),
+            Some(" Main  Overview  Crypto  +")
+        );
+        rig.app.fold_projects();
         assert_eq!(top(&mut rig), " Main  Overview  Crypto  +");
+        rig.app.fold_projects();
+        rig.draw();
         let at = |rig: &Rig, index| {
             let tab = rig.app.screen_hits.rect(index).unwrap();
             (tab.x + 1, tab.y)
@@ -6363,7 +6358,7 @@ mod tests {
         rig.mouse(MouseEventKind::Up(Left), 50, 12);
         assert_eq!(rig.app.area_of(runs).x, 50);
 
-        // One over the other, the border is the lower one's top, beside its title.
+        // One over the other, the border is the lower one's header, beside its title.
         rig.app.split_off(runs, Side::Down, Pane::empty(), true);
         rig.draw();
         let below = rig.app.area_of(rig.app.focus);
@@ -7161,6 +7156,49 @@ mod tests {
             json!({"verb": "keys", "keys": ["alt+right", "x"]}),
         );
         assert!(refused["error"].as_str().is_some(), "{refused}");
+    }
+
+    #[test]
+    fn a_pane_s_header_has_its_title_and_its_keys_while_it_has_the_focus() {
+        let mut rig = Rig::new("header");
+        rig.show(json!({"pane": "watchlist"}));
+        let watchlist = rig.app.focus;
+        let runs = rig.show(json!({"pane": "runs"})).unwrap();
+        // The row of the screen `down` rows into a pane.
+        let row = |rig: &mut Rig, id: PaneId, down: u16| -> String {
+            let area = rig.app.area_of(id);
+            let screen = rig.draw();
+            let row = screen.lines().nth((area.y + down).into()).unwrap();
+            let row = row.chars().skip(area.x.into()).take(area.width.into());
+            row.collect()
+        };
+        let title = rig.app.title_of(watchlist);
+        let quiet = row(&mut rig, watchlist, 0);
+        assert_eq!(quiet.trim_end(), title.trim_end(), "only its title");
+        let shows = row(&mut rig, watchlist, 1);
+        assert!(shows.contains("price"), "right under it: {shows}");
+
+        // A click on a header is one on its pane, whose keys it then has, for the mouse too.
+        let area = rig.app.area_of(watchlist);
+        rig.click((area.x + 3, area.y));
+        assert_eq!(rig.app.focus, watchlist);
+        let loud = row(&mut rig, watchlist, 0);
+        assert!(loud.starts_with(&title) && loud.contains("↵ Chart"));
+        assert_eq!(row(&mut rig, watchlist, 1), shows, "nothing moves for them");
+        let runs_title = rig.app.title_of(runs);
+        assert_eq!(row(&mut rig, runs, 0).trim_end(), runs_title.trim_end());
+        let at = rig.find("a Add");
+        rig.click(at);
+        assert!(rig.app.modal.is_some(), "it asks for a symbol");
+        rig.key(KeyCode::Esc, NONE);
+
+        // A long title leaves them room.
+        rig.app.set_focus(watchlist);
+        let long = "a watchlist of everything that anybody ever traded anywhere at all".repeat(3);
+        rig.app.panes.get_mut(&watchlist).unwrap().name = Some(long);
+        let cut = row(&mut rig, watchlist, 0);
+        assert!(cut.trim_end().ends_with("… …"), "{cut}");
+        rig.check();
     }
 
     #[test]

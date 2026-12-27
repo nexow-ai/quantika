@@ -50,6 +50,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::SyncSender;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::time::{SECOND, now};
@@ -60,7 +61,7 @@ use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
 use serde_json::{Value, json};
@@ -441,7 +442,7 @@ pub trait View: Any {
         kind(self.key()).map_or_else(String::new, |kind| kind.name.to_owned())
     }
 
-    /// Its keys' names, for the row under its title. None for no row.
+    /// Its keys' names, for its header, if it has any.
     fn actions(&self) -> &'static [Action] {
         &[]
     }
@@ -866,28 +867,28 @@ impl Pane {
         Some(self.view.actions().get(index).map(|action| action.1))
     }
 
-    /// Draws it in `area`, inside its border.
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool, shared: &mut Shared) {
+    /// Draws what it shows in `area`, and its actions at the right of `head`, what its header has
+    /// left for them: nothing, unless it has the keys.
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame,
+        head: Rect,
+        area: Rect,
+        focused: bool,
+        shared: &mut Shared,
+    ) {
         self.actions = TabHits::default();
-        if area.is_empty() {
-            return;
-        }
         let actions = self.view.actions();
-        if actions.is_empty() {
-            return self.view.draw(frame, area, focused, shared);
+        if !head.is_empty() && !actions.is_empty() {
+            let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
+            let (line, mut hits) = action_row(&titles, head);
+            let aside = head.width.saturating_sub(line.width() as u16);
+            hits.0.iter_mut().for_each(|(_, rect)| rect.x += aside);
+            self.actions = hits;
+            frame.render_widget(line.right_aligned(), head);
         }
-        let row = Rect { height: 1, ..area };
-        let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
-        let (line, hits) = action_row(&titles, row);
-        self.actions = hits;
-        frame.render_widget(Paragraph::new(line), row);
-        let body = Rect {
-            y: area.y + 1,
-            height: area.height - 1,
-            ..area
-        };
-        if !body.is_empty() {
-            self.view.draw(frame, body, focused, shared);
+        if !area.is_empty() {
+            self.view.draw(frame, area, focused, shared);
         }
     }
 }
@@ -1038,12 +1039,49 @@ impl List {
             height: area.height.saturating_sub(1),
             ..area
         };
-        let highlight = match focused {
-            true => Style::new().fg(Color::Black).bg(theme::accent()),
-            false => Style::new().add_modifier(Modifier::REVERSED),
-        };
-        let table = ui::table(area.width, columns, rows).row_highlight_style(highlight);
+        let table = ui::table(area.width, columns, rows);
         frame.render_stateful_widget(table, area, &mut self.state);
+        if let Some(at) = self.state.selected() {
+            let down = at.saturating_sub(self.state.offset());
+            ui::select(frame.buffer_mut(), self.rows, down, focused);
+        }
+    }
+}
+
+/// A pane's prices that just changed, which show it for a moment: the last one drawn of each
+/// symbol, and if it moved, whether that was up and when.
+#[derive(Default)]
+struct Flashes(HashMap<String, (f64, Option<(bool, Instant)>)>);
+
+impl Flashes {
+    /// The least a flash lasts: until the next of the app's ticks after it, a second apart.
+    const LAST: Duration = Duration::from_millis(500);
+
+    /// How `symbol`'s `price` shows now: on green once it went up, or on red.
+    fn style(&mut self, symbol: &str, price: f64) -> Style {
+        let (last, moved) = (self.0.entry(symbol.to_owned())).or_insert((price, None));
+        if *last != price {
+            *moved = Some((price > *last, Instant::now()));
+            *last = price;
+        }
+        match moved {
+            Some((up, _)) => {
+                let color = if *up { theme::RISE } else { theme::FALL };
+                Style::new().bg(theme::ground(Some(color), 0.4))
+            }
+            None => Style::new(),
+        }
+    }
+
+    /// Ends those that showed long enough. Returns whether any did, for the pane to draw again.
+    fn end(&mut self) -> bool {
+        let mut ended = false;
+        for (_, moved) in self.0.values_mut() {
+            if moved.is_some_and(|(_, at)| at.elapsed() >= Flashes::LAST) {
+                (*moved, ended) = (None, true);
+            }
+        }
+        ended
     }
 }
 

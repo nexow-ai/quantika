@@ -17,7 +17,7 @@ use crate::gl::{self, Gl};
 use crate::intro::Intro;
 use crate::keys::{self, Mouse};
 use crate::paint::{Canvas, Cursor, Painter};
-use crate::tab::{Glass, Look, Size, Tab};
+use crate::tab::{Boxes, Look, Size, Tab};
 
 /// The text's size in points, and the sizes Ctrl++ and Ctrl+- stop at.
 const POINTS: f32 = 11.0;
@@ -37,7 +37,8 @@ struct Scene {
     bar: String,
     look: Look,
     opacity: f32,
-    glass: Glass,
+    glass: Boxes,
+    panes: Boxes,
 }
 
 /// What a backdrop's base was drawn for: the window's size, the look, the opacity and the
@@ -344,6 +345,7 @@ impl Win {
             look: said.look.clone(),
             opacity: said.opacity.unwrap_or(OPACITY),
             glass: said.glass.clone(),
+            panes: said.panes.clone(),
             bar,
         };
         let all = scene != self.scene;
@@ -364,15 +366,10 @@ impl Win {
             if let Some((_, base, blur)) = &self.base {
                 self.canvas.backdrop.clone_from(base);
                 let grid = ((left, top + u32::from(shift) * cell.1), cell);
-                let pixels = &mut self.canvas.backdrop;
-                backdrop::glass(
-                    pixels,
-                    size.0 as usize,
-                    &scene.glass,
-                    &scene.look,
-                    grid,
-                    *blur,
-                );
+                let (pixels, width) = (&mut self.canvas.backdrop, size.0 as usize);
+                let (look, opacity) = (&scene.look, scene.opacity);
+                backdrop::panes(pixels, width, &scene.panes, look, opacity, grid, *blur);
+                backdrop::glass(pixels, width, &scene.glass, look, grid, *blur);
             }
             self.canvas.background(0..size.1 as usize);
             self.rows.clear();

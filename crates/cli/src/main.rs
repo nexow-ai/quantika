@@ -675,13 +675,7 @@ fn event_loop(
                 ui::mark_flags(frame.buffer_mut());
             })?;
             app.answer(frame.buffer);
-            if let Some(glass) = theme::panels() {
-                execute!(stdout(), Print(glass))?;
-            }
-            if let Some(lines) = theme::lines() {
-                execute!(stdout(), Print(lines))?;
-            }
-            execute!(stdout(), EndSynchronizedUpdate)?;
+            execute!(stdout(), Print(theme::told()), EndSynchronizedUpdate)?;
             // Again, all of it, when the draw asked.
             app.needs_draw = app.needs_clear;
             drawn = Some(Instant::now());

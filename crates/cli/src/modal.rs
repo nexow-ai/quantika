@@ -20,7 +20,7 @@ use crate::oanda::Act;
 use crate::panes::Words;
 use crate::term::{Term, button_style};
 use crate::theme;
-use crate::ui::{TabHits, tab_line};
+use crate::ui::{self, TabHits, tab_line};
 use crate::usage::Tile;
 
 /// Rows the tallest popover shows before it scrolls.
@@ -448,12 +448,8 @@ fn draw_popover(
             height: 1,
             ..inner
         };
-        let (style, mark) = if row == *selected {
-            let on = Style::new().fg(Color::Black).bg(theme::accent());
-            (on, on)
-        } else {
-            (Style::new(), Style::new().fg(theme::accent()))
-        };
+        hits.push((row, rect));
+        let mark = Style::new().fg(theme::accent());
         let check = if is_set(index, item) == Some(true) {
             "✓ "
         } else {
@@ -465,31 +461,23 @@ fn draw_popover(
             line.push(Span::raw(label.to_owned()));
             let used: usize = line.iter().map(Span::width).sum::<usize>() + tag.width() + 1;
             let gap = (rect.width as usize).saturating_sub(used).max(1);
-            let tag_style = match row == *selected {
-                true => style,
-                false => Style::new().fg(theme::MUTED),
-            };
             line.push(Span::raw(" ".repeat(gap)));
-            line.push(Span::styled(tag, tag_style));
-            frame.render_widget(Paragraph::new(Line::from(line)).style(style), rect);
-            hits.push((row, rect));
-            continue;
-        }
-        let (label, keycap) = match split_row(item).filter(|_| keys) {
-            Some((label, keys)) => (label, Some(keys)),
-            None => (item.as_str(), None),
-        };
-        if row == *selected {
-            line.push(Span::raw(label.to_owned()));
+            line.push(Span::styled(tag, theme::MUTED));
         } else {
+            let (label, keycap) = match split_row(item).filter(|_| keys) {
+                Some((label, keys)) => (label, Some(keys)),
+                None => (item.as_str(), None),
+            };
             line.extend(item_spans(label));
+            if let Some(keys) = keycap {
+                let used = check.width() + label.width();
+                line.extend(keycap_spans(keys, used, rect.width as usize));
+            }
         }
-        if let Some(keys) = keycap {
-            let used = check.width() + label.width();
-            line.extend(keycap_spans(keys, used, rect.width as usize));
+        frame.render_widget(Line::from(line), rect);
+        if row == *selected {
+            ui::mark_row(frame.buffer_mut(), rect, 0, theme::picked());
         }
-        frame.render_widget(Paragraph::new(Line::from(line)).style(style), rect);
-        hits.push((row, rect));
     }
     (area, TabHits(hits), tab_hits)
 }
@@ -657,7 +645,7 @@ pub(crate) fn popup_block(title: &str) -> Block<'static> {
 pub(crate) fn draw_frame(frame: &mut Frame, block: Block, area: Rect) {
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
-    theme::panel(area);
+    theme::popup(area);
 }
 
 /// The Project popover's shell, by the button at `anchor`, with the folder it is in, `cwd`, on a
@@ -824,11 +812,6 @@ pub fn draw_modal(
                 )));
             }
             for (row, &index) in shown.iter().enumerate().skip(top).take(rows) {
-                let style = if row == *selected {
-                    Style::new().fg(Color::Black).bg(theme::accent())
-                } else {
-                    Style::new()
-                };
                 let y = inner.y + (row - top) as u16 + 1;
                 hits.push((
                     row,
@@ -847,9 +830,13 @@ pub fn draw_modal(
                     }
                     None => Line::raw(item.clone()),
                 };
-                lines.push(line.style(style));
+                lines.push(line);
             }
             frame.render_widget(Paragraph::new(lines), inner);
+            if !shown.is_empty() {
+                let down = *selected - top + 1; // Under the filter.
+                ui::mark_row(frame.buffer_mut(), inner, down, theme::picked());
+            }
             frame.set_cursor_position((inner.x + 8 + filter.width() as u16, inner.y));
         }
     }
