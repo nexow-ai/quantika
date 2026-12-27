@@ -4,6 +4,24 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.55.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.54.1-dev.1...v0.55.0-dev.1) (2026-12-27)
+
+### Features
+
+* **cli:** flash a price that changes ([7172e93](https://github.com/nexow-ai/quantika/commit/7172e938b5e1bc994c5c6bdf1966229116f0b6b3))
+* **cli:** give each pane a flat header for a border ([db47f18](https://github.com/nexow-ai/quantika/commit/db47f184b6d589cb5953559d54d94ce7d85e5d67))
+* **cli:** keep green and red for prices ([d76f08a](https://github.com/nexow-ai/quantika/commit/d76f08a7714cec041209c9caff7a6f4eafa0b174))
+* **cli:** show what's selected on a softer ground ([040e64d](https://github.com/nexow-ai/quantika/commit/040e64d2b3f2ce64702438e18ada80f6a650f609))
+* **desktop:** draw a flat panel behind each pane ([c8a694c](https://github.com/nexow-ai/quantika/commit/c8a694cf9674df37744a22d931eda54c50782c20))
+
+### Bug Fixes
+
+* **cli:** wear the theme another project put on ([fdba7c7](https://github.com/nexow-ai/quantika/commit/fdba7c75184b0555cf73f77d453d94c512318df0))
+
+### Documentation
+
+* describe the flat look, and what green and red are for ([a4973ba](https://github.com/nexow-ai/quantika/commit/a4973bacdb7a9650a9f0bf23be2527c122f09dda))
+
 ## [0.54.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.54.0...v0.54.1-dev.1) (2026-12-27)
 
 ### Documentation
