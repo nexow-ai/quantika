@@ -117,6 +117,7 @@ impl Desk {
             .args(args)
             .env_clear()
             .envs(self.env())
+            .current_dir(&self.0)
             .stdin(Stdio::null());
         // SAFETY: setsid is safe to call between fork and exec.
         unsafe {
@@ -291,6 +292,77 @@ fn a_share_is_bought_and_sold_at_its_price_and_only_while_commands_may() {
         bought && shown.contains("Bought 1 AAPL at 210.00"),
         "{shown}"
     );
+}
+
+#[test]
+fn a_basket_is_bought_as_its_members_each_in_its_own_currency_and_closed_as_them() {
+    let desk = Desk::new("basket");
+    desk.opened(now());
+    let at = (now() - 30 * SECOND) / SECOND;
+    let quote = |symbol: &str, currency: &str, price: f64, kind: &str| {
+        json!({"symbol": symbol, "currency": currency, "regularMarketPrice": price,
+            "regularMarketTime": at, "marketState": "REGULAR", "quoteType": kind,
+            "priceHint": 2, "longName": symbol})
+    };
+    let quotes = [
+        quote("AAPL", "USD", 200.0, "EQUITY"),
+        quote("SAP.DE", "EUR", 100.0, "EQUITY"),
+        quote("EUR=X", "EUR", 0.8, "CURRENCY"),
+    ];
+    let quotes = json!({"quoteResponse": {"result": quotes, "error": null}});
+    fs::write(desk.0.join("bin/quote.json"), quotes.to_string()).unwrap();
+    fs::create_dir_all(desk.0.join("baskets")).unwrap();
+    // Long Apple and short SAP.
+    let two = r#"{"start": "2024-01-01", "members": {"AAPL": 0.5, "SAP.DE": -0.5}}"#;
+    fs::write(desk.0.join("baskets/two.json"), two).unwrap();
+
+    let not_how = desk.cli(&["buy", "basket:two", "10"]).unwrap_err();
+    assert!(not_how.contains("10000 USD or 10%"), "{not_how}");
+    let not_at = desk
+        .cli(&["buy", "basket:two", "10%", "--sl", "5%"])
+        .unwrap_err();
+    assert!(not_at.contains("at the price now"), "{not_at}");
+    let none = desk
+        .cli(&["buy", "basket:three", "1000", "USD"])
+        .unwrap_err();
+    assert!(none.contains("no basket three"), "{none}");
+    assert_eq!(desk.json(&["orders", "--all"]), json!([]), "nothing went");
+
+    // 5,000 dollars each: 25 Apple at 200 dollars, and 40 SAP at 100 euros, 0.8 euros a dollar.
+    let bought = desk.json(&["buy", "basket:two", "10000", "USD"]);
+    let did = |order: &Value| {
+        (
+            order["symbol"].clone(),
+            order["side"].clone(),
+            order["qty"].clone(),
+        )
+    };
+    let did: Vec<_> = bought.as_array().unwrap().iter().map(did).collect();
+    assert_eq!(
+        did,
+        [
+            (json!("AAPL"), json!("buy"), json!(25.0)),
+            (json!("SAP.DE"), json!("sell"), json!(40.0)),
+        ]
+    );
+    let held = desk.json(&["account"])["positions"].clone();
+    let held: Vec<_> = (held.as_array().unwrap().iter())
+        .map(|one| (one["symbol"].clone(), one["qty"].clone()))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (json!("AAPL"), json!(25.0)),
+            (json!("SAP.DE"), json!(-40.0))
+        ]
+    );
+
+    let closed = desk.cli(&["close", "basket:two"]).unwrap();
+    assert!(
+        closed.contains("Sold 25 AAPL") && closed.contains("Bought 40 SAP.DE"),
+        "{closed}"
+    );
+    assert_eq!(desk.json(&["account"])["positions"], json!([]));
 }
 
 #[test]

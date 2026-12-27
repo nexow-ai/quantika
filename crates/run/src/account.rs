@@ -17,6 +17,7 @@ use quantika_data::options::Terms as Contract;
 use quantika_data::{geo, yahoo};
 use serde_json::{Value, json};
 
+use crate::basket::{self, Basket};
 use crate::commands::{later, span};
 use crate::json_or_text;
 use crate::past;
@@ -56,14 +57,16 @@ pub const ORDER_USAGE: &str =
          A future trades in whole contracts: ES=F is the month that trades most, or the one held.
          So does an option, on 100 shares: AAPL 345C 2027-02-19, with its strike, C or P and its
          last day, which options AAPL lists. One can be sold without having it. odds:TICKER is a
-         question's answer: buying it is a bet that it's right, and selling it that it's wrong.";
+         question's answer: buying it is a bet that it's right, and selling it that it's wrong.
+         basket:NAME is each of a basket's members, at its own market and in its own currency, in
+         its weight: 10000 USD or 10% of the account, at the price now.";
 pub const ORDERS_USAGE: &str = "orders [--all] [--account NAME] [--json]
          The orders that wait, and with --all those that don't any more.
     cancel ID… | cancel --all
     change ID [--qty N] [--limit P] [--stop P] [--trail P] [--sl P] [--tp P] [--until DAY]";
 pub const CLOSE_USAGE: &str = "close SYMBOL|--all [SYMBOL] [--as KIND] [--account NAME] [--json]
          Closes a position, or every one. With both, all that's on it: AAPL's shares, CFD and
-         options.";
+         options. basket:NAME closes each of its members' positions, all of each.";
 
 /// How the user is asked for a yes to what's in the words after "Type yes to". `Ok(false)` is
 /// that they can't be asked now, for another question that's open, and an error that they said no.
@@ -773,6 +776,78 @@ impl Client<'_> {
 
     fn order(&mut self, side: Side, words: &[String]) -> Result<String, String> {
         let wanted = Wanted::parse(side, words, self.all)?;
+        if let Some(basket) = basket_of(&wanted.symbol)? {
+            return self.basket(&wanted, &basket);
+        }
+        let (account, product, order) = self.drafted(&wanted)?;
+        let at = self.desk.now();
+        let placed = (self.broker().place(account, &product, order, at)).map_err(text)?;
+        self.said(&[placed])
+    }
+
+    /// A basket's members, each an order of its own in the basket's weights, all drafted before
+    /// any is sent, so that one that can't be stops them all.
+    fn basket(&mut self, wanted: &Wanted, basket: &Basket) -> Result<String, String> {
+        if wanted.terms != Terms::default() || wanted.way.is_some() || wanted.until.is_some() {
+            return Err(
+                "a basket trades at the price now, in each of its members' usual way".into(),
+            );
+        }
+        let mut drafts = Vec::new();
+        for (symbol, weight) in &basket.members {
+            let size = match &wanted.size {
+                Size::Worth(amount, currency) => {
+                    Size::Worth(amount * weight.abs(), currency.clone())
+                }
+                Size::Part(part) => Size::Part(part * weight.abs()),
+                _ => {
+                    return Err(format!(
+                        "how much of {}? 10000 USD or 10% of the account; close closes it",
+                        wanted.symbol
+                    ));
+                }
+            };
+            // A member it's short of is sold as the basket's bought.
+            let side = match (wanted.side, *weight < 0.0) {
+                (side, false) => side,
+                (Side::Buy, true) => Side::Sell,
+                (Side::Sell, true) => Side::Buy,
+            };
+            let member = Wanted {
+                side,
+                symbol: symbol.clone(),
+                size,
+                ..wanted.clone()
+            };
+            drafts.push(
+                self.drafted(&member)
+                    .map_err(|why| format!("{symbol}: {why}"))?,
+            );
+        }
+        let mut placed = Vec::new();
+        for (account, product, order) in drafts {
+            let at = self.desk.now();
+            let sent = (self.broker().place(account, &product, order, at)).map_err(text);
+            match sent {
+                Ok(order) if order.status != Status::Rejected => placed.push(order),
+                // ponytail: what went before one is refused stays, as a broker's would; told of,
+                // not undone.
+                refused => {
+                    let why = refused.map_or_else(|why| why, |order| order.reason);
+                    let went = match placed.is_empty() {
+                        true => String::new(),
+                        false => format!(". What went before it:\n{}", self.said(&placed)?),
+                    };
+                    return Err(format!("{}: {why}{went}", product.symbol));
+                }
+            }
+        }
+        self.said(&placed)
+    }
+
+    /// The account `wanted` is for, and the product and order it asks for there, with the prices
+    /// it needs looked at.
+    fn drafted(&mut self, wanted: &Wanted) -> Result<(i64, Product, Order), String> {
         let account = self.entitled(wanted.account.as_deref())?;
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
         // The month that's held is the one meant.
@@ -797,9 +872,7 @@ impl Client<'_> {
         }
         let (dealer, world) = (self.dealer(account)?, self.desk.broker.world());
         let (product, order) = wanted.draft(&found, dealer, world, self.who)?;
-        let at = self.desk.now();
-        let placed = (self.broker().place(account, &product, order, at)).map_err(text)?;
-        self.said(&[placed])
+        Ok((account, product, order))
     }
 
     /// What the orders of `account` that filled did, by their ids.
@@ -949,6 +1022,15 @@ impl Client<'_> {
             (_, [_, ..]) => Some(known_as(&symbols.join(" "))),
             _ => return Err(format!("usage: quantika-cli {CLOSE_USAGE}")),
         };
+        // A basket's are its members'.
+        let members = match symbol.as_deref().map(basket_of).transpose()?.flatten() {
+            Some(basket) => basket
+                .members
+                .into_iter()
+                .map(|(one, _)| known_as(&one))
+                .collect(),
+            None => Vec::from_iter(symbol.clone()),
+        };
         let account = self.entitled(name)?;
         let world = self.desk.broker.world();
         let held: Vec<(Product, Side)> = (self.dealer(account)?.book.positions())
@@ -967,7 +1049,7 @@ impl Client<'_> {
                     let on = self.all && one.underlying.as_ref() == Some(symbol);
                     known || on || one.title().eq_ignore_ascii_case(symbol)
                 };
-                symbol.as_ref().is_none_or(named)
+                symbol.is_none() || members.iter().any(named)
             })
             .collect();
         if held.is_empty() {
@@ -986,6 +1068,16 @@ impl Client<'_> {
             done.push(placed.map_err(|why| format!("{}: {why}", product.symbol))?);
         }
         self.said(&done)
+    }
+}
+
+/// The basket `symbol` is, if it's `basket:NAME`.
+fn basket_of(symbol: &str) -> Result<Option<Basket>, String> {
+    match symbol.split_once(':') {
+        Some((venue, name)) if venue.eq_ignore_ascii_case(basket::VENUE) => {
+            Basket::named(name).map(Some)
+        }
+        _ => Ok(None),
     }
 }
 
