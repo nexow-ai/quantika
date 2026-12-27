@@ -368,6 +368,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(whatsapp::WhatsApp::open(saved))),
     },
     Kind {
+        key: "email",
+        name: "Email",
+        about: "Your mail, encrypted or through Gmail",
+        icon: r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.500 7l8.500 6 8.500-6"/>"#,
+        glyph: "✉",
+        open: |_, saved| Ok(Box::new(Companion::open(&companion::EMAIL, saved)?)),
+    },
+    Kind {
         key: "browser",
         name: "Browser",
         about: "Any web page or app, signed in between runs",

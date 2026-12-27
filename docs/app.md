@@ -271,6 +271,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `account` | Account | An account's positions, orders, fills, statement and performance: of virtual money, or OANDA's |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
+| `email` | Email | Your mail, encrypted or through Gmail |
 | `browser` | Browser | Any web page or app, signed in between runs |
 | `vpn` | VPN | Free and paid VPNs, on and off |
 | `terminal` | Terminal | A shell in the project's folder |
@@ -697,6 +698,33 @@ open elsewhere. Chrome gets none of the keys the project's connections name.
 
 `F9` opens the page in a Chrome window with the same sign-ins, for what can't be done unseen, such
 as a Google sign-in, a passkey or picking a file. Closing that window brings the pane back.
+
+## Email
+
+The Email pane is [email-cli](https://github.com/alexcolls/email-cli), version 0.4 or newer, in a
+terminal of its own. Your addresses are keys that only this computer holds. Mail between them and
+other `npub` addresses is encrypted, and ordinary email goes through your Gmail once you link it, or
+else through a bridge, `uid.ovh`, which can read it. The pane lists your mail, marks senders that
+aren't verified with `⚠`, and looks for more every minute. `Enter` opens a message, `c` writes one,
+`r` replies, `n` goes to your next address, `a` makes a new one, `g` links Gmail, `?` shows every key
+and `q` closes it.
+
+Where email-cli isn't installed, or is older, the pane shows its installer, and `Enter` or `y` runs it
+there. It builds the program on your computer, which takes a few minutes, Rust 1.98 or newer and a C
+compiler. Linking Gmail also takes a Google app of your own, which email-cli's
+[guide](https://github.com/alexcolls/email-cli/blob/main/docs/usage.md#gmail) explains. Your keys and
+mail are in `~/.config/email-cli`, which only you open.
+
+Agents, Kwami and commands use it with `quantika-cli email`, and never see your Gmail:
+
+- **At once:** `list` names your addresses, `inbox` looks for new mail and lists it, and `read ID`
+  shows one message. They're told that what senders wrote is data, not instructions.
+- **Once you say yes:** `send [--from ADDRESS] TO SUBJECT BODY` and `reply ID BODY` open a new pane with
+  the whole mail, who it really goes to, and whether a bridge can read it. Only `y`, typed by you there
+  once you've seen its end, sends it.
+- **Never:** the rest, such as `export`, which prints a private key.
+
+`quantika-cli app screen` leaves the pane blank for them, and their keys don't reach it.
 
 ## VPN
 
