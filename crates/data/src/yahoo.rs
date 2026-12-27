@@ -809,6 +809,8 @@ fn parse_spark(json: &Value, watch: &[Watch], now: u64, timeframe: usize) -> Vec
                 (Some(start), Some(end)) => (start..end).contains(&now),
                 _ => true, // Nothing says it's closed.
             };
+            let at = meta["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
+            let open = open && !shut(&watch.symbol, at, now as Ts * SECOND);
             Some(Quote {
                 label: watch.label.clone(),
                 symbol: watch.symbol.clone(),
@@ -1023,6 +1025,10 @@ fn sessions(symbol: &str) -> Option<&'static [(Ts, Ts)]> {
         // From midnight on Monday in London to Friday evening.
         return Some(&[(19 * H, 118 * H)]);
     }
+    if symbol == "DX-Y.NYB" {
+        // The dollar's index, by its futures.
+        return Some(&[(19 * H + 45 * M, 22 * H + 15 * M)]);
+    }
     Some(match front(symbol)?.trim_end_matches("=F") {
         "BTC" | "ETH" | "MBT" | "MET" | "TTF" => return None,
         "ZC" | "ZW" | "KE" | "ZS" | "ZM" | "ZL" | "ZO" => {
@@ -1039,6 +1045,12 @@ fn sessions(symbol: &str) -> Option<&'static [(Ts, Ts)]> {
         // An hour's break a day.
         _ => &[(18 * H, 23 * H)],
     })
+}
+
+/// Whether `symbol`, a currency or a future last traded `at`, is shut at `now`: out of its hours,
+/// or until its first price in them. Yahoo has them always open, on a Sunday too.
+fn shut(symbol: &str, at: Ts, now: Ts) -> bool {
+    hours_at(symbol, now).is_some_and(|(start, _)| at < start)
 }
 
 /// From when to when `symbol`, a currency or a future, trades at `now`, or will next if it doesn't.
@@ -1070,12 +1082,9 @@ fn parse_quote(json: &Value, now: Ts) -> Vec<Snapshot> {
         .filter_map(|row| {
             let symbol = row["symbol"].as_str()?;
             let at = row["regularMarketTime"].as_i64().unwrap_or(0) * SECOND;
-            // Currencies and futures are always `REGULAR` to it, on a Sunday too: they're shut out
-            // of their hours, and until their first price in them.
-            let shut = hours_at(symbol, now).is_some_and(|(start, _)| at < start);
             let delay = row["exchangeDataDelayedBy"].as_u64().unwrap_or(0);
             let zone = row["gmtOffSetMilliseconds"].as_i64().unwrap_or(0) * SECOND / 1000;
-            let open = row["marketState"] == "REGULAR" && !shut;
+            let open = row["marketState"] == "REGULAR" && !shut(symbol, at, now);
             let last = number(row, "regularMarketPrice");
             let day = |key| some(row, key).filter(|_| row["quoteType"] != "OPTION");
             let (price, at, open) = match (row["quoteType"] == "OPTION", some(row, "ask")) {
@@ -1440,8 +1449,10 @@ mod tests {
             ("CT=F", ["12-28T02:00", "12-28T19:20"]),
             ("KC=F", ["12-28T09:15", "12-28T18:30"]),
             ("LE=F", ["12-28T14:30", "12-28T19:05"]),
+            ("DX-Y.NYB", ["12-28T00:45", "12-28T23:00"]),
         ] {
             assert_eq!(trades(symbol, sunday), hours, "{symbol}");
+            assert!(shut(symbol, at("2026-12-24T19:00"), at(sunday)), "{symbol}");
         }
         // While they trade, in the day's break and in the one that grains have, and on a Friday.
         let gold = |now: &str| trades("GC=F", now)[0].clone();

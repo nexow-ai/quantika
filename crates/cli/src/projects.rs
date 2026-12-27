@@ -23,7 +23,7 @@ pub struct Project {
     pub worked: Option<i64>,
     pub runs: Option<i64>,
     pub strategies: usize,
-    pub dashboards: usize,
+    pub screens: usize,
     /// Whether another Quantika running has it open.
     pub open: bool,
 }
@@ -69,7 +69,7 @@ pub fn list(config: &Path, here: &Path, open: &[PathBuf]) -> Vec<Project> {
         let modified = fs::metadata(&file).and_then(|file| file.modified()).ok();
         let since = modified.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
         // The one shown, and those that go on unseen.
-        let dashboards = match saved["dashboards"].as_array() {
+        let screens = match saved["dashboards"].as_array() {
             Some(others) => others.len() + 1,
             None => usize::from(saved["layout"].is_object()),
         };
@@ -77,7 +77,7 @@ pub fn list(config: &Path, here: &Path, open: &[PathBuf]) -> Vec<Project> {
             worked: since.map(|since| since.as_secs() as i64),
             runs: catalog::runs_in(&root.join(PROJECT_HOME)),
             strategies: project::names(&root).len(),
-            dashboards,
+            screens,
             open: open.contains(&root),
             tag,
             root,
@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(names(listed.clone()), ["tides copy recent", "tides recent"]);
         let tides = &listed[1];
         assert_eq!(
-            (tides.runs, tides.strategies, tides.dashboards, tides.open),
+            (tides.runs, tides.strategies, tides.screens, tides.open),
             (Some(0), 1, 2, false)
         );
         assert!(listed[0].open);

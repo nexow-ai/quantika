@@ -31,6 +31,10 @@ const DOWN: &str = "\x1b[B";
 const F1: &str = "\x1bOP";
 const CTRL_Q: &str = "\x11";
 const ESC: &str = "\x1b";
+/// As terminals that tell it from Tab send it.
+const CTRL_TAB: &str = "\x1b[9;5u";
+/// The rows over the panes: the screens'.
+const TOP: u16 = 1;
 const RIGHT: char = 'C';
 const LEFT: char = 'D';
 const ABOVE: char = 'A';
@@ -156,9 +160,9 @@ impl Desk {
         fs::read_to_string(self.bin().join("asked")).unwrap_or_default()
     }
 
-    /// The app in the project, on a screen of 160 columns by 40 rows.
+    /// The app in the project, its panes in 160 columns by 39 rows.
     fn open(&self) -> Tui {
-        Tui::open(self, 160, 40)
+        Tui::open(self, 160, 39 + TOP + 1)
     }
 
     /// The app opened for the first time, with the watchlist picked for its first pane.
@@ -416,12 +420,12 @@ impl Tui {
         self.send(ENTER).loses(GRID)
     }
 
-    /// Waits until pane `title`, like `2 Runs`, starts at `at`, a column and a row.
+    /// Waits until pane `title`, like `2 Runs`, starts at `at`, a column and a row of the panes'.
     #[track_caller]
     fn pane_at(&self, title: &str, at: (u16, u16)) -> &Tui {
         let start = Instant::now();
         // Its border's corner is just before the title.
-        while self.find(&format!(" {title} ")) != (at.0 + 1, at.1) {
+        while self.find(&format!(" {title} ")) != (at.0 + 1, at.1 + TOP) {
             assert!(
                 start.elapsed() < PATIENCE,
                 "{title:?} isn't at {at:?}:\n{}",
@@ -480,7 +484,18 @@ fn a_folder_never_opened_shows_the_trade_desk() {
     // With no account yet, both of its panes say how to open one, and it's two Enters away.
     tui.sees("No account is open")
         .sees("Enter opens an account");
-    tui.send(&alt('d')).sees("Dashboards: Trade is shown");
+    // Another screen: its tab stays where it is, shown or not, the next time too.
+    tui.send(&alt('d')).sees("Screens: Trade is shown");
+    tui.send("empty\r").sees(GRID).send(ESC).loses(GRID);
+    tui.sees(" Trade  Screen  + ").sees("Alt+T picks");
+    tui.send(CTRL_TAB).sees("AAPL 1d");
+    tui.send(CTRL_TAB).sees("Alt+T picks");
+    tui.send(CTRL_TAB).sees("AAPL 1d");
+    tui.quit();
+    let tui = desk.open();
+    tui.sees(" Trade  Screen  + ").sees("AAPL 1d");
+    tui.send(CTRL_TAB).sees("Alt+T picks");
+    tui.quit();
 }
 
 #[test]
@@ -562,7 +577,7 @@ fn a_split_is_taken_back_with_esc_and_refused_when_theres_no_room() {
     // 39 columns don't hold two panes of 20.
     tui.resize(39, 24);
     tui.until("the pane at its new width", |text| {
-        text.lines().next().is_some_and(|line| line.ends_with('╮'))
+        (text.lines().nth(TOP.into())).is_some_and(|line| line.ends_with('╮'))
     });
     tui.send(&split(RIGHT)).sees("No room to split");
     assert!(!tui.text().contains(GRID));
@@ -724,11 +739,11 @@ fn panes_swap_with_alt_m_and_by_dropping_a_title_on_another() {
     tui.pane_at("1 Runs", (0, 0))
         .pane_at("2 Watchlist", (80, 0));
     tui.send("r").send(ENTER).loses("Move: ←→↑↓");
-    let (_, below) = tui.find(" 2 Watchlist ");
+    let below = tui.find(" 2 Watchlist ").1 - TOP;
     tui.pane_at("1 Runs", (0, 0))
         .pane_at("2 Watchlist", (0, below));
     // Watchlist's title dropped on Runs puts it back on top.
-    tui.drag((3, below), (40, 5));
+    tui.drag((3, below + TOP), (40, 5));
     tui.pane_at("1 Watchlist", (0, 0))
         .pane_at("2 Runs", (0, below));
     tui.quit();
@@ -1125,7 +1140,7 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
         // A terminal forgets what was in the columns it loses.
         tui.resize(90, 40).resize(160, 40);
         tui.until("both panes to their right borders", |text| {
-            let first = text.lines().next().unwrap_or_default();
+            let first = text.lines().nth(TOP.into()).unwrap_or_default();
             first.starts_with('╭') && first.trim_end().chars().count() == 160
         });
         tui.sees("sma_cross  SPY").sees("6,912.40");

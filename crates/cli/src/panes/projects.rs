@@ -272,7 +272,7 @@ impl View for Projects {
                             .map_or(String::new(), |runs| count(runs as usize)),
                     ),
                     right(count(project.strategies)),
-                    right(count(project.dashboards)),
+                    right(count(project.screens)),
                     muted(welcome::tilde(&project.root, &home)),
                 ]
             })
@@ -283,7 +283,7 @@ impl View for Projects {
             (right("worked"), Constraint::Length(10), 2),
             (right("runs"), Constraint::Length(5), 3),
             (right("strategies"), Constraint::Length(10), 5),
-            (right("dashboards"), Constraint::Length(10), 4),
+            (right("screens"), Constraint::Length(7), 4),
             (Cell::from("folder"), Constraint::Fill(2), 6),
         ];
         self.list.draw(frame, area, focused, columns, rows);
