@@ -325,7 +325,8 @@ pub fn button(frame: &mut Frame, area: Rect, label: Line, color: Option<Color>) 
     let style = match color {
         Some(color) if glassy => {
             theme::shape(Shape::Solid, color, area);
-            Style::new().fg(Color::Black).bold()
+            // Not `Black`, which is a gray in bold.
+            Style::new().fg(Color::Rgb(11, 13, 17)).bold()
         }
         Some(color) => Style::new().fg(Color::Black).bg(color).bold(),
         None if glassy => {
