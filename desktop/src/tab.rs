@@ -12,6 +12,7 @@
 //! | `QUANTIKA_FROST` | how milky its popups' glass is, from 0 to 1 |
 //! | `QUANTIKA_WALLPAPER` | a PNG's path, or the name of ours (see `backdrop.rs`), or nothing |
 //! | `QUANTIKA_GLASS` | its popups this frame: the accent, then each one's column, row, width and height |
+//! | `QUANTIKA_PANES` | its panes, as its popups: the one with the keys first |
 //! | `QUANTIKA_LINES` | lines over its pictures, by commas: each one's color, then its x, y, width and height in pixels from the first cell's corner |
 //! | `QUANTIKA_DO` | something to do, see `App::ask`, then a count, so the same again is a change |
 //!
@@ -59,12 +60,24 @@ pub struct Glow {
     pub reach: f32,
 }
 
-/// A tab's popups, which the window draws glass behind: the accent their edges glow in, and each
-/// one's column, row, width and height.
+/// A tab's popups, which the window draws glass behind, or its panes, which it draws flat panels
+/// behind, the one with the keys first: the accent, and each one's column, row, width and height.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Glass {
-    pub glow: Rgb,
-    pub panels: Vec<[u16; 4]>,
+pub struct Boxes {
+    pub accent: Rgb,
+    pub all: Vec<[u16; 4]>,
+}
+
+impl Boxes {
+    fn heard(value: &str) -> Boxes {
+        let mut words = value.split(' ');
+        let accent = words.next().and_then(color);
+        let numbers: Vec<u16> = words.filter_map(|word| word.parse().ok()).collect();
+        Boxes {
+            accent: accent.unwrap_or_default(),
+            all: numbers.as_chunks::<4>().0.to_vec(),
+        }
+    }
 }
 
 /// A line over a tab's pictures: its color, then its x, y, width and height, in pixels.
@@ -127,7 +140,8 @@ pub struct Said {
     pub agents: String,
     /// From 0 to 1.
     pub opacity: Option<f32>,
-    pub glass: Glass,
+    pub glass: Boxes,
+    pub panes: Boxes,
     pub lines: Vec<Line>,
     pub pictures: HashMap<char, Picture>,
     drawn: u32,
@@ -180,15 +194,8 @@ impl Said {
                 }
             }
             "QUANTIKA_WALLPAPER" => self.look.wallpaper = value,
-            "QUANTIKA_GLASS" => {
-                let mut words = value.split(' ');
-                let glow = words.next().and_then(color);
-                let numbers: Vec<u16> = words.filter_map(|word| word.parse().ok()).collect();
-                self.glass = Glass {
-                    glow: glow.unwrap_or_default(),
-                    panels: numbers.as_chunks::<4>().0.to_vec(),
-                };
-            }
+            "QUANTIKA_GLASS" => self.glass = Boxes::heard(&value),
+            "QUANTIKA_PANES" => self.panes = Boxes::heard(&value),
             "QUANTIKA_LINES" => {
                 let line = |text: &str| {
                     let mut words = text.split(' ');
@@ -623,8 +630,8 @@ mod tests {
             (said.look.frost, said.look.wallpaper.as_str()),
             (0.16, "/a b.png")
         );
-        assert_eq!(said.glass.glow, [0x5B, 0xE9, 0xF5]);
-        assert_eq!(said.glass.panels, [[3, 4, 30, 10], [1, 1, 5, 5]]);
+        assert_eq!(said.glass.accent, [0x5B, 0xE9, 0xF5]);
+        assert_eq!(said.glass.all, [[3, 4, 30, 10], [1, 1, 5, 5]]);
         assert_eq!(
             said.lines,
             [
