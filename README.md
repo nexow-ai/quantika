@@ -122,12 +122,12 @@ quantika                                                     # the same, in a wi
 ## The terminal app
 
 `quantika-cli` opens a project folder on one pane, which you split as you like: `Alt+Shift+` an
-arrow splits the focused pane that way, and a grid asks what the new one shows. `Alt+T` asks again
-for the pane you're on. Drag a border to resize, or use `Ctrl+Shift+` an arrow; `Alt+` an arrow,
-`Alt+1…9` or a click goes to another pane; `Alt+Z` zooms one; `Alt+W` closes it and `Alt+Shift+T`
-reopens it. `Alt+M` moves the focused pane: each arrow swaps it with the one on that side, and `R`
-turns its split between side by side and stacked. Dragging a pane's title onto another swaps the
-two. The layout is kept with the project and comes back when you reopen it.
+arrow splits the focused pane that way, and asks what the new one shows. `Alt+T` asks again for the
+pane you're on. Drag a border to resize, or use `Ctrl+Shift+` an arrow; `Alt+` an arrow, `Alt+1…9`
+or a click goes to another pane; `Alt+Z` zooms one; `Alt+W` closes it and `Alt+Shift+T` reopens it.
+`Alt+M` moves the focused pane: each arrow swaps it with the one on that side, and `R` turns its
+split between side by side and stacked. Dragging a pane's title onto another swaps the two. The
+layout is kept with the project and comes back when you reopen it.
 
 A project has as many of these screens as you like, by name on the top row: `+` or `Ctrl+Shift+T`
 adds a ready-made one (Trade, Crypto, Rates & Macro, Quant Lab…) or an empty one, `Ctrl+Tab` and
@@ -140,7 +140,9 @@ It doesn't start empty: seven example projects come with it, made in your projec
 Lab**, where Claude Code sits beside a sweep in 3D and its Monte Carlo. Each has prompts to try in
 its `AGENTS.md`. A project you start opens on the markets, a chart and the news.
 
-A pane shows one of these:
+All that a pane can show is on a bar on the right, in sections: a click on one's icon opens its
+panel, and a card in it opens beside the pane you're on, or where you drag it. `«` has the panel
+stay open. A pane shows one of these:
 
 | Pane | What it shows |
 |---|---|
@@ -184,12 +186,13 @@ symbols, the interval and dates, a live run's mode (Test account, Simulator, Mai
 accounts of virtual money) and the rest under More options. Enter runs it once the command line's
 own parser takes it, and a mistake stays in the form, under the field it's about.
 
-The footer is the app's menu: Project, Keys, Runs (new backtest, live run, all runs to compare,
-every past run), Agent (the model and effort new Claude Code panes start with), Skills, Layout,
-Theme (36 themes, Quantika Steel until another is picked) and Stats (what the project's data holds
-on disk, ticks included, and what the machine and Quantika use), then the project's git branch and
-changes. `F1` lists every command and its keys. Terminal panes show the git branch after the
-directory in zsh and bash prompts. [The app](./docs/app.md) has every pane, key and setting.
+Under them on that bar are the menus: Keys, Runs (new backtest, live run, all runs to compare, every
+past run), Agent (the model and effort new Claude Code panes start with), Skills, Layout, Theme (36
+themes, Quantika Steel until another is picked) and Stats (what the project's data holds on disk,
+ticks included, and what the machine and Quantika use). The footer has how your account stands, the
+watchlist's quotes, and the project's git branch and changes. `F1` lists every command and its keys.
+Terminal panes show the git branch after the directory in zsh and bash prompts. [The
+app](./docs/app.md) has every pane, key and setting.
 
 ### Agents drive it, and build its charts
 
@@ -228,8 +231,8 @@ doing: a click goes to one or opens it, a right click opens its menu, and Alt+E 
 AltGr held with ↑/↓ goes between the open ones, which go on running their agents while another is in
 front. The window reopens them when it starts from its icon, and Ctrl+Q asks whether to quit one or
 all of them. The window opens in full screen, over the desktop's bars, and Alt+Enter brings it down
-to a smaller window and back. Turn off "Full screen over the desktop's bars" in the Layout popover
-to fill the screen only up to them.
+to a smaller window and back. Turn off "Full screen over the desktop's bars" in the Layout menu to
+fill the screen only up to them.
 
 ## Venues and data
 
