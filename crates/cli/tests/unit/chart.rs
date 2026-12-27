@@ -29,7 +29,9 @@ fn candles_rise_and_fall_where_their_prices_are() {
     let plot = Plot {
         bars: &bars,
         shape: Shape::Candles,
-        overlay: &[],
+        lines: &[],
+        panel: None,
+        profile: None,
         cursor: None,
         marks: &[],
         levels: &[],
@@ -90,7 +92,9 @@ fn an_indicator_s_line_is_drawn_at_its_values() {
     let plot = Plot {
         bars: &bars,
         shape: Shape::Candles,
-        overlay: &[12.0, 12.0],
+        lines: &[(vec![12.0, 12.0], OVERLAY)],
+        panel: None,
+        profile: None,
         cursor: None,
         marks: &[],
         levels: &[],
@@ -129,7 +133,9 @@ fn bars_still_to_come_leave_their_room_empty_and_fills_are_marked_on_theirs() {
     let plot = Plot {
         bars: &[bar(10.0, 20.0), bar(20.0, 10.0)],
         shape: Shape::Candles,
-        overlay: &[],
+        lines: &[],
+        panel: None,
+        profile: None,
         cursor: None,
         axis: Axis::new((10.0, 20.0), false),
         marks: &[buy],
@@ -211,7 +217,9 @@ fn each_shape_draws_its_own_way() {
         let plot = Plot {
             bars: &bars,
             shape,
-            overlay: &[],
+            lines: &[],
+            panel: None,
+            profile: None,
             cursor: None,
             marks: &[],
             levels: &[],
@@ -242,4 +250,45 @@ fn each_shape_draws_its_own_way() {
         assert_eq!(Shape::named(shape.name()), Some(shape));
     }
     assert_eq!(Shape::Area.next(), Shape::Candles);
+}
+
+#[test]
+fn an_oscillator_goes_under_the_prices_and_a_profile_along_their_right() {
+    let bars = [bar(10.0, 20.0), bar(20.0, 10.0)];
+    let profile = Profile {
+        low: 10.0,
+        high: 20.0,
+        rows: vec![1.0, 4.0],
+        control: 1,
+        area: (1, 1),
+    };
+    let lines = [(vec![50.0, 50.0], Color::Cyan)];
+    let plot = Plot {
+        bars: &bars,
+        shape: Shape::Line,
+        lines: &[],
+        panel: Some(Panel {
+            lines: &lines,
+            bars: &[],
+            guides: &[],
+            range: (0.0, 100.0),
+        }),
+        profile: Some(&profile),
+        cursor: None,
+        marks: &[],
+        levels: &[],
+        room: 0,
+        axis: Axis::new((10.0, 20.0), false),
+    };
+    let image = render(&plot, 100, 100).unwrap();
+    let (prices, under) = heights(100, true);
+    assert!(prices < prices_height(100) && under > 0.0);
+    // Its line, halfway down the panel, a quarter across.
+    assert_eq!(
+        at(&image, 25, (prices + under / 2.0) as u32),
+        theme::pixel(Color::Cyan)
+    );
+    // The most traded row, at the top, reaches a quarter of the way in from the right.
+    let row = (prices / 4.0) as u32;
+    assert!(image.get_pixel(90, row).0[3] > 0 && image.get_pixel(60, row).0[3] == 0);
 }

@@ -5,6 +5,7 @@
 
 use image::RgbaImage;
 use quantika_core::{Bar, Price};
+use quantika_engine::indicators::Profile;
 use ratatui::style::Color;
 use resvg::tiny_skia::{
     FillRule, Paint, PathBuilder, Pixmap, Rect as Area, Stroke, StrokeDash, Transform,
@@ -17,6 +18,8 @@ pub const OVERLAY: Color = Color::Yellow;
 
 /// The share of the height the volume takes, at the bottom.
 const VOLUME: f32 = 0.18;
+/// The share an oscillator's panel takes, between the prices and the volume.
+const PANEL: f32 = 0.24;
 
 /// How a chart draws its bars.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -144,13 +147,28 @@ pub fn heikin_ashi(bars: &[Bar]) -> Vec<Bar> {
 pub struct Plot<'a> {
     pub bars: &'a [Bar],
     pub shape: Shape,
-    pub overlay: &'a [f64],
+    /// Indicators' lines over the prices, a value a bar, broken where one isn't finite.
+    pub lines: &'a [(Vec<f64>, Color)],
+    /// An oscillator's, under the prices.
+    pub panel: Option<Panel<'a>>,
+    /// How much traded at each price, along the right.
+    pub profile: Option<&'a Profile>,
     pub cursor: Option<usize>,
     pub axis: Axis,
     pub marks: &'a [Mark],
     /// Prices with a dashed line all across, each in its color.
     pub levels: &'a [(f64, Color)],
     pub room: usize,
+}
+
+/// An oscillator's lines, a value a bar, on a scale of its own under the prices.
+pub struct Panel<'a> {
+    pub lines: &'a [(Vec<f64>, Color)],
+    /// A bar a value, from zero up in green or down in red: MACD's histogram.
+    pub bars: &'a [f64],
+    /// Dashed across: 20 and 80 for a stochastic.
+    pub guides: &'a [f64],
+    pub range: (f64, f64),
 }
 
 /// The prices `bars` span, low and high, with a little room over and under them.
@@ -299,7 +317,14 @@ pub fn lines(
 
 /// How many of `height`'s pixels, from the top, the prices take: the volume is under them.
 pub fn prices_height(height: u32) -> f32 {
-    height as f32 * (1.0 - VOLUME)
+    heights(height, false).0
+}
+
+/// How many of `height`'s pixels the prices take from the top, and then an oscillator's panel,
+/// if it has one, over the volume.
+pub fn heights(height: u32, panel: bool) -> (f32, f32) {
+    let panel = if panel { height as f32 * PANEL } else { 0.0 };
+    (height as f32 * (1.0 - VOLUME) - panel, panel)
 }
 
 /// `plot` drawn `width` by `height` pixels.
@@ -308,7 +333,7 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
     let bars = plot.bars;
     if let (Some(first), Some(last)) = (bars.first(), bars.last()) {
         let (w, h) = (width as f32, height as f32);
-        let prices = prices_height(height);
+        let (prices, under) = heights(height, plot.panel.is_some());
         let step = w / bars.len().max(plot.room) as f32;
         let x = |index: usize| (index as f32 + 0.5) * step;
         let y = |price: f64| plot.axis.down(price) as f32 * prices;
@@ -319,7 +344,7 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
             .map(|bar| bar.volume.to_f64())
             .fold(0.0, f64::max);
         if most > 0.0 {
-            let room = (h - prices) * 0.9;
+            let room = (h - prices - under) * 0.9;
             for (index, bar) in bars.iter().enumerate() {
                 let tall = (bar.volume.to_f64() / most) as f32 * room;
                 fill(
@@ -330,6 +355,32 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
                     tall,
                     color(bar),
                     90,
+                );
+            }
+        }
+
+        if let Some(profile) = plot.profile {
+            let most = profile.rows.iter().copied().fold(0.0, f64::max);
+            let tall = (profile.high - profile.low) / profile.rows.len() as f64;
+            for (at, &traded) in profile.rows.iter().enumerate() {
+                let bottom = profile.low + at as f64 * tall;
+                let (top, bottom) = (y(bottom + tall), y(bottom));
+                let wide = (traded / most) as f32 * w * 0.25;
+                let color = if at == profile.control {
+                    OVERLAY
+                } else {
+                    MUTED
+                };
+                let inside = (profile.area.0..=profile.area.1).contains(&at);
+                let alpha = if inside { 110 } else { 45 };
+                fill(
+                    &mut pixmap,
+                    w - wide,
+                    top + 0.5,
+                    wide,
+                    bottom - top - 1.0,
+                    color,
+                    alpha,
                 );
             }
         }
@@ -408,20 +459,42 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
             }
         }
 
-        let mut path = PathBuilder::new();
-        for (index, &value) in plot.overlay.iter().enumerate() {
-            match index {
-                0 => path.move_to(x(index), y(value)),
-                _ => path.line_to(x(index), y(value)),
-            }
+        for (values, color) in plot.lines {
+            trace(&mut pixmap, values, &x, &|value| y(value), *color);
         }
-        if let Some(overlay) = path.finish() {
-            let stroke = Stroke {
-                width: 1.5,
-                ..Stroke::default()
-            };
-            let paint = solid(OVERLAY, 255);
-            pixmap.stroke_path(&overlay, &paint, &stroke, Transform::identity(), None);
+        if let Some(panel) = &plot.panel {
+            let (low, high) = panel.range;
+            let y = |value: f64| prices + ((high - value) / (high - low)) as f32 * under;
+            line(&mut pixmap, (0.0, prices), (w, prices), MUTED, 90, false);
+            for &guide in panel.guides {
+                line(
+                    &mut pixmap,
+                    (0.0, y(guide)),
+                    (w, y(guide)),
+                    MUTED,
+                    120,
+                    true,
+                );
+            }
+            let zero = y(0.0).clamp(prices, prices + under);
+            for (index, &value) in panel.bars.iter().enumerate() {
+                if value.is_finite() {
+                    let (to, color) = (y(value), if value >= 0.0 { RISE } else { FALL });
+                    let left = x(index) - body / 2.0;
+                    fill(
+                        &mut pixmap,
+                        left,
+                        zero.min(to),
+                        body,
+                        (to - zero).abs(),
+                        color,
+                        160,
+                    );
+                }
+            }
+            for (values, color) in panel.lines {
+                trace(&mut pixmap, values, &x, &y, *color);
+            }
         }
 
         // White, as the candles are already green and red: which it is, its direction says.
@@ -451,6 +524,39 @@ pub fn render(plot: &Plot, width: u32, height: u32) -> Option<RgbaImage> {
         }
     }
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take_demultiplied())
+}
+
+/// `values`, one a bar at `x`, as a line in `color` at their `y`, broken where one isn't finite.
+fn trace(
+    pixmap: &mut Pixmap,
+    values: &[f64],
+    x: &dyn Fn(usize) -> f32,
+    y: &dyn Fn(f64) -> f32,
+    color: Color,
+) {
+    let mut path = PathBuilder::new();
+    let mut drawing = false;
+    for (index, &value) in values.iter().enumerate() {
+        match value.is_finite() {
+            true if drawing => path.line_to(x(index), y(value)),
+            true => path.move_to(x(index), y(value)),
+            false => {}
+        }
+        drawing = value.is_finite();
+    }
+    if let Some(path) = path.finish() {
+        let stroke = Stroke {
+            width: 1.5,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(
+            &path,
+            &solid(color, 255),
+            &stroke,
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 /// A rectangle's edge, a pixel wide, from its top-left `corner` and its `size`.

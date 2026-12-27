@@ -837,7 +837,9 @@ impl View for Replay {
         let candles = Plot {
             bars: shown,
             shape: Shape::Candles,
-            overlay: &[],
+            lines: &[],
+            panel: None,
+            profile: None,
             cursor: None,
             axis,
             marks: &marks,
@@ -849,15 +851,10 @@ impl View for Replay {
         let render = |width, height| chart::render(&candles, width, height);
         let pixels = (self.pictures).picture(frame, picture, (0, key.clone()), render);
         let color = if last.close >= last.open { RISE } else { FALL };
-        draw_prices(
-            frame,
-            (picture, wide),
-            (axis, pixels.1),
-            (close, color),
-            &price,
-        );
+        let tall = chart::prices_height(pixels.1);
+        draw_prices(frame, (picture, wide), (axis, tall), (close, color), &price);
         for &level in &levels {
-            draw_price(frame, (picture, wide), (axis, pixels.1), level, &price);
+            draw_price(frame, (picture, wide), (axis, tall), level, &price);
         }
         let columns = usize::from(picture.width);
         draw_times(frame, (times.x, times.y, picture.width), 0..0, |column| {

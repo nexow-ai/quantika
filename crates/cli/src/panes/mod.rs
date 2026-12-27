@@ -74,7 +74,7 @@ use crate::usage::Usage;
 
 pub use account::{Account, ask_cash};
 pub use bars::TIMEFRAMES;
-pub use chart::Chart;
+pub use chart::{Chart, Study};
 pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
 pub use program::Program;
@@ -499,6 +499,8 @@ pub enum Cmd {
     AskChart,
     /// Ask for the period of the chart's low-pass filter, which is this one's.
     AskLowPass(Option<usize>),
+    /// Ask which indicator to turn on or off on the focused chart.
+    AskIndicators,
     /// Ask for a line for the focused pane: what to say it is, and the one now.
     AskLine(String, String),
     AskWatch,

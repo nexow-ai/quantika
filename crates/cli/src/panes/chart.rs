@@ -8,7 +8,9 @@ use quantika_core::num::compact;
 use quantika_core::time::{fmt_date, fmt_ts, now};
 use quantika_core::{Bar, Interval, Price, Qty, Ts, resample};
 use quantika_data::yahoo::format_price;
-use quantika_engine::indicators::LowPass;
+use quantika_engine::indicators::{
+    self, Adx, Bollinger, Donchian, LowPass, Macd, Stochastic, Supertrend, Vwap,
+};
 use quantika_run::account::signed;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -22,13 +24,171 @@ use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
 use super::feed::{Feed, Trade};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
-use crate::chart::{self, Axis, Mark, Plot, Shape};
+use crate::chart::{self, Axis, Mark, Panel, Plot, Shape};
 use crate::media;
 use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui::{self, TabHits, tab_line};
 
 /// The fewest bars a chart zooms in to.
 const FEWEST: usize = 10;
+
+/// An indicator's lines, a value a bar, each with its color.
+type Lines = Vec<(Vec<f64>, Color)>;
+
+/// What a chart can draw over its prices, or under them for an oscillator, of which it has one
+/// at a time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Study {
+    Bollinger,
+    Vwap,
+    Donchian,
+    Supertrend,
+    Profile,
+    Macd,
+    Stochastic,
+    Adx,
+}
+
+impl Study {
+    pub const ALL: [Study; 8] = [
+        Study::Bollinger,
+        Study::Vwap,
+        Study::Donchian,
+        Study::Supertrend,
+        Study::Profile,
+        Study::Macd,
+        Study::Stochastic,
+        Study::Adx,
+    ];
+
+    /// As a layout saves it, and the line above the chart.
+    pub fn name(self) -> &'static str {
+        match self {
+            Study::Bollinger => "bollinger",
+            Study::Vwap => "vwap",
+            Study::Donchian => "donchian",
+            Study::Supertrend => "supertrend",
+            Study::Profile => "profile",
+            Study::Macd => "macd",
+            Study::Stochastic => "stochastic",
+            Study::Adx => "adx",
+        }
+    }
+
+    /// As the list of them says it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Study::Bollinger => "Bollinger bands: 20 bars, 2 deviations",
+            Study::Vwap => "VWAP: from each day's start",
+            Study::Donchian => "Donchian channel: the high and low of 20 bars",
+            Study::Supertrend => "Supertrend: 3 ATRs of 10 bars",
+            Study::Profile => "Volume profile: 24 rows and its value area",
+            Study::Macd => "MACD: 12, 26 and 9 bars, under the prices",
+            Study::Stochastic => "Stochastic: 14 bars and 3, under the prices",
+            Study::Adx => "ADX: 14 bars, with +DI and -DI, under the prices",
+        }
+    }
+
+    fn named(name: &str) -> Option<Study> {
+        Study::ALL.into_iter().find(|study| study.name() == name)
+    }
+
+    fn oscillator(self) -> bool {
+        matches!(self, Study::Macd | Study::Stochastic | Study::Adx)
+    }
+
+    /// Its lines over `bars` of `interval`, a value a bar, NaN until it has one, each with its
+    /// color; MACD's histogram last. None for the volume profile, which is of the bars shown.
+    fn lines(self, bars: &[Bar], interval: Interval) -> Lines {
+        let hlc = |bar: &Bar| [bar.high, bar.low, bar.close].map(Price::to_f64);
+        let nan = f64::NAN;
+        let rows: Vec<Vec<f64>> = match self {
+            Study::Bollinger => {
+                let mut bands = Bollinger::new(20, 2.0);
+                let mut each = |bar: &Bar| {
+                    bands.update(bar.close.to_f64());
+                    bands.value().map_or(vec![nan; 3], Vec::from)
+                };
+                bars.iter().map(&mut each).collect()
+            }
+            Study::Vwap => {
+                let span = if interval < Interval::D1 {
+                    quantika_core::time::DAY
+                } else {
+                    i64::MAX
+                };
+                let mut vwap = Vwap::new(span);
+                let mut each = |bar: &Bar| {
+                    let [high, low, close] = hlc(bar);
+                    vwap.update(bar.ts, high, low, close, bar.volume.to_f64());
+                    vec![vwap.value().unwrap_or(nan)]
+                };
+                bars.iter().map(&mut each).collect()
+            }
+            Study::Donchian => {
+                let mut channel = Donchian::new(20);
+                let mut each = |bar: &Bar| {
+                    channel.update(bar.high.to_f64(), bar.low.to_f64());
+                    channel.value().map_or(vec![nan; 3], Vec::from)
+                };
+                bars.iter().map(&mut each).collect()
+            }
+            Study::Supertrend => {
+                let mut trend = Supertrend::new(10, 3.0);
+                let mut each = |bar: &Bar| {
+                    let [high, low, close] = hlc(bar);
+                    trend.update(high, low, close);
+                    match trend.value() {
+                        Some((line, true)) => vec![line, nan],
+                        Some((line, false)) => vec![nan, line],
+                        None => vec![nan; 2],
+                    }
+                };
+                bars.iter().map(&mut each).collect()
+            }
+            Study::Profile => return Vec::new(),
+            Study::Macd => {
+                let mut macd = Macd::new(12, 26, 9);
+                let mut each = |bar: &Bar| {
+                    macd.update(bar.close.to_f64());
+                    macd.value().map_or(vec![nan; 3], Vec::from)
+                };
+                bars.iter().map(&mut each).collect()
+            }
+            Study::Stochastic => {
+                let mut stochastic = Stochastic::new(14, 3);
+                let mut each = |bar: &Bar| {
+                    let [high, low, close] = hlc(bar);
+                    stochastic.update(high, low, close);
+                    stochastic.value().map_or(vec![nan; 2], Vec::from)
+                };
+                bars.iter().map(&mut each).collect()
+            }
+            Study::Adx => {
+                let mut adx = Adx::new(14);
+                let mut each = |bar: &Bar| {
+                    let [high, low, close] = hlc(bar);
+                    adx.update(high, low, close);
+                    adx.value().map_or(vec![nan; 3], Vec::from)
+                };
+                bars.iter().map(&mut each).collect()
+            }
+        };
+        let colors: &[Color] = match self {
+            Study::Bollinger | Study::Donchian => &[Color::Cyan, Color::Magenta, Color::Cyan],
+            Study::Vwap => &[Color::Magenta],
+            Study::Supertrend => &[RISE, FALL],
+            Study::Macd => &[Color::Cyan, Color::Magenta, MUTED],
+            Study::Stochastic => &[Color::Cyan, Color::Magenta],
+            Study::Adx => &[Color::White, RISE, FALL],
+            Study::Profile => &[],
+        };
+        let line = |at: usize| (rows.iter()).map(|row| row[at]).collect::<Vec<f64>>();
+        (colors.iter().enumerate())
+            .map(|(at, &color)| (line(at), color))
+            .collect()
+    }
+}
 
 /// What part of a chart shows: how many bars, a column each until zoomed, how many of the newest
 /// are scrolled off to the right, and the bar the cursor is on, counted from the oldest.
@@ -110,6 +270,8 @@ pub struct Chart {
     log: bool,
     /// The period of the low-pass filter over its closes, if it has one.
     lowpass: Option<usize>,
+    /// The indicators it draws, in the order they were turned on.
+    pub studies: Vec<Study>,
     window: Window,
     pictures: Pictures,
     /// Where its bars were drawn, the first shown and how many, for clicks; and how many it has
@@ -148,6 +310,9 @@ impl Chart {
             ),
             log: saved["log"].as_bool().unwrap_or(false),
             lowpass: (saved["lowpass"].as_u64()).and_then(|n| usize::try_from(n).ok()),
+            studies: (saved["indicators"].as_array().into_iter().flatten())
+                .filter_map(|name| Study::named(name.as_str()?))
+                .collect(),
             ..Chart::default()
         }
     }
@@ -175,6 +340,17 @@ impl Chart {
     /// Draws a low-pass filter of `period` bars over it, or none.
     pub fn set_lowpass(&mut self, period: Option<usize>) {
         self.lowpass = period;
+    }
+
+    /// Turns `study` on, or off: an oscillator on turns the one it had off.
+    pub fn toggle(&mut self, study: Study) {
+        if self.studies.contains(&study) {
+            self.studies.retain(|&had| had != study);
+        } else {
+            self.studies
+                .retain(|had| !(study.oscillator() && had.oscillator()));
+            self.studies.push(study);
+        }
     }
 
     /// Goes to another timeframe, whose bars are others: its view starts afresh.
@@ -211,6 +387,7 @@ impl View for Chart {
                 ("] Longer", Char(']')),
                 ("c Style", Char('c')),
                 ("g Log scale", Char('g')),
+                ("i Indicators", Char('i')),
                 ("l Low-pass", Char('l')),
                 ("+ Zoom in", Char('+')),
                 ("- Zoom out", Char('-')),
@@ -242,6 +419,7 @@ impl View for Chart {
             KeyCode::Char('c') => self.shape = self.shape.next(),
             KeyCode::Char('g') => self.log = !self.log,
             KeyCode::Char('l') => return Cmd::AskLowPass(self.lowpass),
+            KeyCode::Char('i') => return Cmd::AskIndicators,
             KeyCode::Char('!') => return Cmd::AskAlert(Some(self.symbol.clone())),
             KeyCode::Char('b') => return Cmd::Order,
             KeyCode::Char('r') => shared.bars.refresh(&self.bars()),
@@ -315,6 +493,7 @@ impl View for Chart {
             "style": self.shape.name(),
             "log": self.log,
             "lowpass": self.lowpass,
+            "indicators": self.studies.iter().map(|study| study.name()).collect::<Vec<_>>(),
         })
     }
 
@@ -336,6 +515,7 @@ impl View for Chart {
         }
         let (symbol, timeframe) = (self.symbol.as_str(), self.timeframe);
         let (shape, log, lowpass, window) = (self.shape, self.log, self.lowpass, self.window);
+        let studies = self.studies.clone();
         let [frames, heading, info, plot, times] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
@@ -488,6 +668,26 @@ impl View for Chart {
             values.push(Span::styled(format!("  LP{period} "), muted));
             values.push(Span::styled(price(value), Style::new().fg(chart::OVERLAY)));
         }
+        // Each indicator over every bar, so it has settled by the first one shown, and its
+        // values at the bar read.
+        let traced: Vec<(Study, Lines)> = (studies.iter())
+            .map(|&study| (study, study.lines(&bars, interval)))
+            .collect();
+        let at = read.unwrap_or(start + count - 1);
+        // The profile's are along the prices.
+        for (study, lines) in traced.iter().filter(|(_, lines)| !lines.is_empty()) {
+            values.push(Span::styled(
+                format!("  {} ", study.name().to_uppercase()),
+                muted,
+            ));
+            for (line, color) in lines.iter().filter(|(line, _)| line[at].is_finite()) {
+                let text = match study.oscillator() {
+                    true => format!("{:.2} ", line[at]),
+                    false => format!("{} ", price(line[at])),
+                };
+                values.push(Span::styled(text, Style::new().fg(*color)));
+            }
+        }
         frame.render_widget(Paragraph::new(Line::from(values)), info);
 
         // The picture, drawn again only when what it shows changed.
@@ -499,7 +699,67 @@ impl View for Chart {
             }
             _ => shown,
         };
-        let axis = Axis::new(chart::reach(chart::range(painted), &mine.levels), log);
+        // Those over the prices, and the oscillator's, of the bars shown.
+        let shown_of = |line: &Vec<f64>| line[start..start + count].to_vec();
+        let mut over: Vec<(Vec<f64>, Color)> = (filtered.get(start..start + count))
+            .map(|line| vec![(line.to_vec(), chart::OVERLAY)])
+            .unwrap_or_default();
+        let mut under = None;
+        for (study, lines) in &traced {
+            let lines = lines.iter().map(|(line, color)| (shown_of(line), *color));
+            match study.oscillator() {
+                true => under = Some((*study, lines.collect::<Vec<_>>())),
+                false => over.extend(lines),
+            }
+        }
+        let histogram = match &mut under {
+            Some((Study::Macd, lines)) => lines.pop().map(|(bars, _)| bars),
+            _ => None,
+        };
+        let panel = under.as_ref().map(|(study, lines)| {
+            let values = (lines.iter().flat_map(|(line, _)| line))
+                .chain(histogram.iter().flatten())
+                .copied()
+                .filter(|value| value.is_finite());
+            let range = match study {
+                Study::Macd => {
+                    let (low, high) = values.fold((0.0, 0.0), |(low, high): (f64, f64), value| {
+                        (low.min(value), high.max(value))
+                    });
+                    let room = ((high - low) * 0.1).max(1e-9);
+                    (low - room, high + room)
+                }
+                _ => (0.0, 100.0),
+            };
+            let guides: &[f64] = match study {
+                Study::Macd => &[0.0],
+                Study::Stochastic => &[20.0, 80.0],
+                _ => &[25.0],
+            };
+            Panel {
+                lines,
+                bars: histogram.as_deref().unwrap_or_default(),
+                guides,
+                range,
+            }
+        });
+        let profile = (studies.contains(&Study::Profile))
+            .then(|| indicators::profile(shown, 24))
+            .flatten();
+        // Room for the indicators over the prices too.
+        let mut reach = mine.levels.clone();
+        let over_values = over.iter().flat_map(|(line, _)| line).copied();
+        let (least, most) = (over_values.filter(|value| value.is_finite())).fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(least, most), value| (least.min(value), most.max(value)),
+        );
+        reach.extend(
+            [(least, MUTED), (most, MUTED)]
+                .into_iter()
+                .filter(|(v, _)| v.is_finite()),
+        );
+        let axis = Axis::new(chart::reach(chart::range(painted), &reach), log);
+        let (tall, _) = chart::heights(pixels.1, panel.is_some());
         let after = bars.get(start + count).map_or(Ts::MAX, |bar| bar.ts);
         let marks: Vec<Mark> = (mine.fills.iter())
             .filter(|(ts, ..)| (first.ts..after).contains(ts))
@@ -510,14 +770,16 @@ impl View for Chart {
             })
             .collect();
         let drawn = format!(
-            "chart {key:?} {shape:?} {log} {lowpass:?} {last:?} {start} {count} {cursor:?} {:?} {}",
+            "chart {key:?} {shape:?} {log} {lowpass:?} {studies:?} {last:?} {start} {count} {cursor:?} {:?} {}",
             mine.levels,
             marks.len()
         );
         let candles = Plot {
             bars: painted,
             shape,
-            overlay: filtered.get(start..start + count).unwrap_or_default(),
+            lines: &over,
+            panel,
+            profile: profile.as_ref(),
             cursor: cursor.map(|at| at - start),
             axis,
             marks: &marks,
@@ -530,44 +792,32 @@ impl View for Chart {
         (self.pictures).picture(frame, picture, (0, drawn), render);
         self.plot = Some((picture, start, count));
         let last = (last.close.to_f64(), ui::direction_color(change));
-        draw_prices(frame, (picture, wide), (axis, pixels.1), last, &price);
+        draw_prices(frame, (picture, wide), (axis, tall), last, &price);
         for &level in &mine.levels {
-            draw_price(frame, (picture, wide), (axis, pixels.1), level, &price);
+            draw_price(frame, (picture, wide), (axis, tall), level, &price);
         }
         // The live bid and ask: lines the window draws over the picture, so a tick draws no
         // picture again, and their prices beside it, the last price over them where they meet.
         if let Some([bid, _, ask, _]) = quote {
-            let prices = f64::from(chart::prices_height(pixels.1));
+            let prices = f64::from(tall);
             for (value, color) in [(bid, RISE), (ask, FALL)] {
                 let y = axis.down(value) * prices;
                 if shared.covered.is_empty() && (0.0..prices).contains(&y) {
                     theme::line(color, [corner.0, corner.1 + y as u32, pixels.0, 1]);
                 }
-                draw_price(
-                    frame,
-                    (picture, wide),
-                    (axis, pixels.1),
-                    (value, color),
-                    &price,
-                );
+                draw_price(frame, (picture, wide), (axis, tall), (value, color), &price);
             }
-            draw_price(frame, (picture, wide), (axis, pixels.1), last, &price);
+            draw_price(frame, (picture, wide), (axis, tall), last, &price);
         }
         // The crosshair, and its price and time on the axes.
         let crossed = pointer.zip(hovered).map(|((_, y), at)| {
             let middle = ((at as f32 + 0.5) * step) as u32;
             theme::line(MUTED, [corner.0 + middle, corner.1, 1, pixels.1]);
             theme::line(MUTED, [corner.0, corner.1 + y, pixels.0, 1]);
-            let prices = f64::from(chart::prices_height(pixels.1));
+            let prices = f64::from(tall);
             if f64::from(y) < prices {
                 let value = axis.price(f64::from(y) / prices);
-                draw_price(
-                    frame,
-                    (picture, wide),
-                    (axis, pixels.1),
-                    (value, MUTED),
-                    &price,
-                );
+                draw_price(frame, (picture, wide), (axis, tall), (value, MUTED), &price);
             }
             let text = when(&bars[start + at]);
             let wide = (text.len() as u16).min(picture.width);
@@ -638,11 +888,11 @@ fn forming(bars: &mut Vec<Bar>, span: Ts, trades: &[Trade], quote: Option<[f64; 
 }
 
 /// Prices down the right of `picture`, `wide` columns wide, by `axis`, on every few rows of the
-/// prices' part of its `pixels`, and the last one in its color.
+/// `tall` pixels of the picture its prices take, and the last one in its color.
 pub(super) fn draw_prices(
     frame: &mut Frame,
     (picture, wide): (Rect, u16),
-    (axis, pixels): (Axis, u32),
+    (axis, pixels): (Axis, f32),
     last: (f64, Color),
     price: &dyn Fn(f64) -> String,
 ) {
@@ -656,17 +906,17 @@ pub(super) fn draw_prices(
     draw_price(frame, (picture, wide), (axis, pixels), last, price);
 }
 
-/// How many rows tall the prices are in a picture `pixels` tall.
-fn rows(pixels: u32) -> f64 {
+/// How many rows tall prices `pixels` tall are.
+fn rows(pixels: f32) -> f64 {
     let (_, cell) = media::cell_size();
-    f64::from(chart::prices_height(pixels)) / f64::from(cell.max(1))
+    f64::from(pixels) / f64::from(cell.max(1))
 }
 
 /// The price `value` on its row of what [`draw_prices`] draws, in black on its color.
 pub(super) fn draw_price(
     frame: &mut Frame,
     (picture, wide): (Rect, u16),
-    (axis, pixels): (Axis, u32),
+    (axis, pixels): (Axis, f32),
     (value, color): (f64, Color),
     price: &dyn Fn(f64) -> String,
 ) {

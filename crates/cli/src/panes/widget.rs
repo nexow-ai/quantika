@@ -1023,7 +1023,9 @@ impl Drawing<'_, '_> {
         let plot = Plot {
             bars,
             shape: chart::Shape::Candles,
-            overlay: &[],
+            lines: &[],
+            panel: None,
+            profile: None,
             cursor: None,
             axis: Axis::new(chart::range(bars), false),
             marks: &[],
