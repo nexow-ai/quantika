@@ -531,6 +531,14 @@ impl Term {
         }
     }
 
+    /// Where the program's cursor is, if it shows one.
+    pub fn cursor(&self) -> Option<(u16, u16)> {
+        let screen = self.parser.screen();
+        let shows = !screen.hide_cursor() && screen.scrollback() == 0 && !self.scroll_mode;
+        let (row, col) = screen.cursor_position();
+        shows.then_some((col, row))
+    }
+
     /// Draws the screen into `area`, sized to fit it.
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         self.resize(area.height, area.width);
@@ -542,8 +550,7 @@ impl Term {
         hidden.hide();
         frame.render_widget(PseudoTerminal::new(&Shown(screen)).cursor(hidden), area);
         crate::ui::join_flags(frame.buffer_mut(), area);
-        if focused && !screen.hide_cursor() && screen.scrollback() == 0 && !self.scroll_mode {
-            let (row, col) = screen.cursor_position();
+        if focused && let Some((col, row)) = self.cursor() {
             frame.set_cursor_position((
                 area.x + col.min(area.width - 1),
                 area.y + row.min(area.height - 1),
@@ -1006,6 +1013,11 @@ impl Terminals {
     /// Brings the programs' guesses up to `now`. Returns whether one changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         (self.list.iter_mut()).fold(false, |changed, term| term.tick(now) | changed)
+    }
+
+    /// The number of the program whose terminal is `id`.
+    pub fn number_of(&self, id: u64) -> Option<u64> {
+        (self.list.iter().find(|term| term.id == id)).map(|term| term.number)
     }
 
     pub fn on_output(&mut self, id: u64, bytes: &[u8]) {

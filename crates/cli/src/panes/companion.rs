@@ -33,7 +33,7 @@ pub struct Cli {
     /// The oldest version that does what the pane needs of it.
     oldest: [u32; 3],
     /// Its own installer, run with `sh -c`, and what to know of it.
-    install: &'static str,
+    pub install: &'static str,
     needs: &'static str,
     /// How an address starts that it prints for the user to sign in at, opened as it shows; none
     /// where it opens it itself.
@@ -203,7 +203,7 @@ impl Cli {
     }
 
     /// What the program is run with to do `args`, or, `tried`, to say how it would.
-    fn command(&self, args: &[String], tried: bool) -> Vec<String> {
+    pub fn command(&self, args: &[String], tried: bool) -> Vec<String> {
         let mut words: Vec<String> = self.with.iter().map(|&word| word.to_owned()).collect();
         if self.key != EMAIL.key {
             words.extend_from_slice(args);
@@ -220,7 +220,7 @@ impl Cli {
 
     /// What to ask the user before `program` does `args`: the command, or the mail, as email-cli
     /// says it would go, or why it wouldn't.
-    fn question(&self, program: &Path, args: &[String], path: &str) -> Result<String, String> {
+    pub fn question(&self, program: &Path, args: &[String], path: &str) -> Result<String, String> {
         if self.key != EMAIL.key {
             let words = self.words(args);
             return Ok(format!(
@@ -268,6 +268,16 @@ impl Cli {
         (self.said(&program, &self.command(args, false), path))
             .map(told)
             .map_err(told)
+    }
+
+    /// Where its program is on `path`.
+    pub fn found(&self, path: &str) -> Result<PathBuf, String> {
+        find(self, path).ok_or_else(|| format!("{} isn't here, or is too old", self.name))
+    }
+
+    /// What the program says to `words`, which the user has it do.
+    pub fn does(&self, words: &[String], path: &str) -> Result<String, String> {
+        self.said(&self.found(path)?, words, path)
     }
 
     /// What `program` says to `words`, with no terminal to ask anything on.
@@ -721,7 +731,12 @@ fn open_new(start: &str, text: &str, opened: &mut Vec<String>) {
 /// The PATH the programs are looked for on: the app's, and where their installers put them,
 /// should that not be on it. A test's is its own alone: nothing there runs the user's.
 pub fn path(shared: &Shared) -> String {
-    let set = (shared.terms.env.iter()).find(|(key, _)| key == "PATH");
+    path_of(&shared.terms.env)
+}
+
+/// The same, of what the programs' environment is.
+pub fn path_of(env: &[(String, String)]) -> String {
+    let set = env.iter().find(|(key, _)| key == "PATH");
     if let Some((_, path)) = set {
         return path.clone();
     }
