@@ -1,0 +1,386 @@
+//! What the glass screen's panels ask for. Most is Quantika's own commands' `--json`, each run in
+//! a process of its own by one of a few threads, so that a panel shows what `quantika-cli news`
+//! prints; the rest is read here. All of it reads or works something out: what trades, pays or
+//! changes something goes through the screen, which asks the user.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use quantika_core::time::{DAY, SECOND, fmt_date, now};
+use quantika_data::Watch;
+use quantika_data::yahoo::{self, Quote};
+use quantika_run::project::{self, Running};
+use serde_json::{Value, json};
+
+use super::{Words, lock, named};
+
+/// The commands a panel may run. `fetch` and `backtest` keep what they find in the project, and
+/// none trades, pays or signs in.
+const READS: [&str; 20] = [
+    "backtest",
+    "bars",
+    "calendar",
+    "country",
+    "curves",
+    "economy",
+    "fetch",
+    "library",
+    "ls",
+    "mc",
+    "news",
+    "options",
+    "portfolio",
+    "quote",
+    "search",
+    "strategies",
+    "sweep",
+    "tickers",
+    "walk",
+    "world",
+];
+/// And what they may of the accounts.
+const ACCOUNT: [&str; 4] = ["list", "performance", "records", "statement"];
+/// How many are asked at once.
+const AT_ONCE: usize = 4;
+/// How long most may take. What works on the past has no limit, and ends as its panel is closed.
+const PATIENCE: Duration = Duration::from_secs(60);
+const LONG: [&str; 5] = ["backtest", "fetch", "mc", "sweep", "walk"];
+/// How often a stream's lines are handed over, at most.
+const STREAM_EVERY: Duration = Duration::from_millis(200);
+/// The points a small chart has, at most.
+const POINTS: usize = 120;
+
+/// The threads that find what the panels ask for, and what's on its way to the page.
+pub struct Tools {
+    asked: Sender<(u64, Words)>,
+    says: Sender<String>,
+    scripts: Receiver<String>,
+    running: Arc<Mutex<HashMap<u64, Running>>>,
+}
+
+impl Drop for Tools {
+    fn drop(&mut self) {
+        self.leave_all();
+    }
+}
+
+impl Tools {
+    pub fn new() -> Tools {
+        let (asked, asks) = mpsc::channel::<(u64, Words)>();
+        let (says, scripts) = mpsc::channel();
+        let (asks, running) = (Arc::new(Mutex::new(asks)), Arc::default());
+        for _ in 0..AT_ONCE {
+            let (asks, says) = (Arc::clone(&asks), says.clone());
+            let running: Arc<Mutex<HashMap<u64, Running>>> = Arc::clone(&running);
+            thread::spawn(move || {
+                loop {
+                    let next = lock(&asks).recv();
+                    let Ok((id, words)) = next else { return };
+                    let script = match answer(id, &words, &running) {
+                        Ok(found) => format!("glass.got({id},{found})"),
+                        Err(why) => format!("glass.got({id},null,{})", json!(why)),
+                    };
+                    lock(&running).remove(&id);
+                    if says.send(script).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        Tools {
+            asked,
+            says,
+            scripts,
+            running,
+        }
+    }
+
+    /// Finds what `words` ask for, and hands it to the page as the answer to `id`.
+    pub fn get(&self, id: u64, words: Words) {
+        let _ = self.asked.send((id, words));
+    }
+
+    /// Hands the page `symbol`'s live quotes, book and trades as they come, until it's left.
+    pub fn follow(&self, id: u64, symbol: &str) {
+        let says = self.says.clone();
+        let started = start(&["tape", symbol, "--json"]);
+        let asked = match started {
+            Ok(asked) => asked,
+            Err(why) => return drop(says.send(format!("glass.ended({id},{})", json!(why)))),
+        };
+        lock(&self.running).insert(id, asked.running());
+        thread::spawn(move || {
+            let came = Mutex::new((Vec::<String>::new(), Instant::now()));
+            let ended = asked.follow(|line, trouble| {
+                let mut came = lock(&came);
+                let line = match trouble {
+                    true => json!({"trouble": line}).to_string(),
+                    // Only what's JSON goes into a script.
+                    false if serde_json::from_str::<Value>(line).is_ok() => line.to_owned(),
+                    false => return,
+                };
+                // A book is whole each time, so the last is all there is to show.
+                if line.starts_with("{\"book\"") {
+                    came.0.retain(|had| !had.starts_with("{\"book\""));
+                }
+                came.0.push(line);
+                if came.1.elapsed() >= STREAM_EVERY {
+                    let lines = std::mem::take(&mut came.0).join(",");
+                    came.1 = Instant::now();
+                    let _ = says.send(format!("glass.heard({id},[{lines}])"));
+                }
+            });
+            let why = ended.err().unwrap_or_else(|| "It ended".into());
+            let _ = says.send(format!("glass.ended({id},{})", json!(why)));
+        });
+    }
+
+    /// Ends what `id` asked for.
+    pub fn leave(&self, id: u64) {
+        let running = lock(&self.running).remove(&id);
+        if let Some(running) = running {
+            running.cancel();
+        }
+    }
+
+    /// Ends all that's asked for: the page is another now.
+    pub fn leave_all(&self) {
+        for (_, running) in lock(&self.running).drain() {
+            running.cancel();
+        }
+    }
+
+    /// What's for the page, to run there.
+    pub fn scripts(&self) -> impl Iterator<Item = String> + '_ {
+        self.scripts.try_iter()
+    }
+}
+
+fn start(words: &[&str]) -> Result<project::Asked, String> {
+    let quantika = std::env::current_exe().map_err(|err| err.to_string())?;
+    let root: PathBuf = std::env::current_dir().map_err(|err| err.to_string())?;
+    project::start(&quantika, &root, words)
+}
+
+/// Whether a panel may have `words` run.
+fn may(words: &[String]) -> bool {
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    READS.contains(&word(0)) || word(0) == "account" && ACCOUNT.contains(&word(1))
+}
+
+/// What `words` come to, as JSON.
+fn answer(
+    id: u64,
+    words: &[String],
+    running: &Mutex<HashMap<u64, Running>>,
+) -> Result<String, String> {
+    let first = words.first().map_or("", String::as_str);
+    if first == "spark" {
+        return spark(&words[1..]).map(|found| found.to_string());
+    }
+    if !may(words) {
+        return Err(format!("{first} isn't for a panel"));
+    }
+    let args: Vec<&str> = words.iter().map(String::as_str).collect();
+    let asked = start(&args)?;
+    let process = asked.running();
+    lock(running).insert(id, process.clone());
+    if !LONG.contains(&first) {
+        thread::spawn(move || {
+            thread::sleep(PATIENCE);
+            process.cancel();
+        });
+    }
+    let said = asked.answer()?;
+    match args.contains(&"--json") {
+        // Checked, as it goes into a script.
+        true => serde_json::from_str::<Value>(&said)
+            .map(|_| said.trim().to_owned())
+            .map_err(|_| format!("{first} said something else than was asked")),
+        false => Ok(json!(said).to_string()),
+    }
+}
+
+/// The prices of `words`' symbols over the first of them, a place in [`yahoo::TIMEFRAMES`].
+fn spark(words: &[String]) -> Result<Value, String> {
+    let timeframe = words.first().and_then(|word| word.parse::<usize>().ok());
+    let timeframe = timeframe.filter(|at| *at < yahoo::TIMEFRAMES.len());
+    let timeframe = timeframe.ok_or("no such range")?;
+    // A venue's own aren't Yahoo's to ask for.
+    let ours = words[1..].iter().filter(|word| !word.contains(':'));
+    let watch: Vec<_> = ours.map(|symbol| named(symbol)).collect();
+    let (quotes, _) =
+        yahoo::quotes(&watch, timeframe).ok_or("No prices: is there a connection?")?;
+    Ok(quotes.iter().map(quote_json).collect())
+}
+
+fn quote_json(one: &Quote) -> Value {
+    let every = one.chart.len().div_ceil(POINTS).max(1);
+    let last = one.chart.len().saturating_sub(1);
+    let points: Vec<(i64, f64)> = (one.chart.iter().enumerate())
+        .filter(|(at, _)| at % every == 0 || *at == last)
+        .map(|(_, (at, price))| (*at as i64, *price))
+        .collect();
+    json!({
+        "symbol": one.symbol, "label": one.label, "name": one.name, "price": one.price,
+        "decimals": one.decimals, "change": one.change, "open": one.open, "points": points,
+    })
+}
+
+/// The bars that a venue's own market has over each of [`super::RANGES`]: how long each is, and how
+/// many days of them.
+const VENUE: [(&str, i64); 5] = [
+    ("5m", 1),
+    ("1h", 30),
+    ("1d", 91),
+    ("1d", 365),
+    ("1wk", 1826),
+];
+/// How long they're good for.
+const GOOD: Duration = Duration::from_secs(30);
+
+/// What a thread that asks for quotes keeps of the venues' own.
+pub type Venues = HashMap<(String, usize), (Instant, Quote)>;
+
+/// The chart of each of `watch` over `range`, a place in [`super::RANGES`], in their order:
+/// Yahoo's, and those of venues, countries' figures and baskets. None if nothing answers.
+pub fn quotes(watch: &[Watch], range: usize, had: &mut Venues) -> Option<Vec<Quote>> {
+    let (venues, yahoos): (Vec<Watch>, Vec<Watch>) =
+        (watch.iter().cloned()).partition(|one| one.symbol.contains(':'));
+    let mut found = match yahoos.is_empty() {
+        true => Vec::new(),
+        false => yahoo::quotes(&yahoos, super::RANGES[range].1)?.0,
+    };
+    had.retain(|_, (at, _)| at.elapsed() < GOOD);
+    let quotes = thread::scope(|scope| {
+        let asked: Vec<_> = (venues.iter())
+            .filter(|one| !had.contains_key(&(one.symbol.clone(), range)))
+            .map(|one| scope.spawn(|| bars(one, range)))
+            .collect();
+        let quotes = asked
+            .into_iter()
+            .filter_map(|one| one.join().ok().flatten());
+        quotes.collect::<Vec<_>>()
+    });
+    for one in quotes {
+        had.insert((one.symbol.clone(), range), (Instant::now(), one));
+    }
+    let kept = (venues.iter()).filter_map(|one| had.get(&(one.symbol.clone(), range)));
+    found.extend(kept.map(|(_, one)| one.clone()));
+    let place = |one: &Quote| watch.iter().position(|had| had.symbol == one.symbol);
+    found.sort_by_key(place);
+    Some(found)
+}
+
+/// `one`'s chart over `range`, by the `quantika-cli bars` that has every venue's.
+fn bars(one: &Watch, range: usize) -> Option<Quote> {
+    let (mut interval, mut days) = VENUE[range];
+    if one.symbol.starts_with("econ:") {
+        // A figure comes once a month, or a quarter.
+        (interval, days) = ("1d", days.max(730));
+    } else if one.symbol.starts_with("basket:") && range == 0 {
+        (interval, days) = ("1h", 2);
+    }
+    let since = now() - days * DAY;
+    let from = fmt_date(since);
+    let words = [
+        "bars",
+        &one.symbol,
+        "--interval",
+        interval,
+        "--from",
+        &from,
+        "--json",
+    ];
+    let said = start(&words).ok()?.answer().ok()?;
+    let said: Value = serde_json::from_str(&said).ok()?;
+    let chart: Vec<(f64, f64)> = (said["bars"].as_array()?.iter())
+        .filter_map(|bar| Some((bar[0].as_f64()?, bar[4].as_f64()?)))
+        .filter(|(at, _)| *at >= (since / SECOND) as f64)
+        .collect();
+    let (first, last) = (chart.first()?.1, chart.last()?.1);
+    let decimals = |price: f64| {
+        let text = price.to_string();
+        text.split_once('.').map_or(0, |(_, after)| after.len())
+    };
+    let most = chart.iter().map(|(_, price)| decimals(*price)).max();
+    Some(Quote {
+        label: one.label.clone(),
+        symbol: one.symbol.clone(),
+        name: one.name.clone(),
+        price: last,
+        decimals: most.unwrap_or(2).clamp(2, 6),
+        change: if first == 0.0 {
+            0.0
+        } else {
+            (last / first - 1.0) * 100.0
+        },
+        open: true,
+        hours: None,
+        chart,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_runs_only_what_reads() {
+        let words = |text: &str| -> Words { text.split(' ').map(str::to_owned).collect() };
+        for reads in [
+            "news AAPL --json",
+            "account performance Main",
+            "sweep sma_cross",
+        ] {
+            assert!(may(&words(reads)), "{reads}");
+        }
+        for acts in [
+            "buy AAPL 1",
+            "close --all",
+            "orders cancel --all",
+            "live sma_cross --mainnet",
+            "account agents on",
+            "account deposit 5",
+            "account",
+            "keys set x",
+            "vpn connect",
+            "email send",
+            "glass",
+            "",
+        ] {
+            assert!(!may(&words(acts)), "{acts}");
+            assert!(
+                answer(1, &words(acts), &Mutex::default()).is_err(),
+                "{acts}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_small_chart_keeps_its_ends() {
+        let chart = (0..1000).map(|at| (f64::from(at), f64::from(at))).collect();
+        let one = Quote {
+            label: "A".into(),
+            symbol: "A".into(),
+            name: "A".into(),
+            price: 999.0,
+            decimals: 2,
+            change: 1.0,
+            open: true,
+            hours: None,
+            chart,
+        };
+        let made = quote_json(&one);
+        let points = made["points"].as_array().unwrap();
+        assert!(points.len() <= POINTS + 1);
+        assert_eq!(
+            (points[0][0].as_i64(), points.last().unwrap()[1].as_f64()),
+            (Some(0), Some(999.0))
+        );
+    }
+}

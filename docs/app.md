@@ -48,18 +48,26 @@ asks first, as `Ctrl+Q` does; asked twice, it closes.
 `--window`: a chart of markets as lines from the same start, with tools in panels around it, your
 accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromium, Brave or Edge.
 
-- **Tools.** The icons on the left open and close them: the watchlist, the order panel, the market
-  depth of a coin, the day's heat map, the US rates and the portfolio. Drag the edge of a side to
-  resize it. What's open, and how big, is kept.
+- **Tools.** The icons on the left open and close them, and the last one lists every tool. Each opens
+  beside the chart, or in its place as a tab. Drag one by its head to another side, or an edge to
+  resize it. What's open, where and how big is kept.
+- **Order Book and Tape.** What rests at each price, and each trade as it comes, of the chart's first
+  market: a coin on its exchange, or the Hyperliquid perpetual of a share, metal, oil, currency or
+  index, which trades day and night and has a price of its own. A click on a price in the book puts it
+  in the order panel.
+- **Markets.** Every market Quantika knows, by kind and country, with its day: chart it, compare it,
+  trade it, or put it on the watchlist with its star.
+- **Alerts.** Set one in the panel, or right-click the chart at a price, which has orders there too.
+  You're told on the screen and the desktop while a Quantika runs.
 - **Compare.** The lines are each market's change over the range at the top left. A click in the
   watchlist charts a market, and Shift-click adds it beside those there, as the + does. The pointer
   shows what each had done by then.
 - **Trade.** The order panel trades the chart's first market: at the market, at a limit or at a
-  stop, with a stop loss and a target. It works out the size, the risk and the gain as you type, and
+  stop, with a stop loss and a target, which an order that only closes what you hold leaves out. It works out the size, the risk and the gain as you type, and
   shows them on the chart. An order goes only once you confirm it. The portfolio has your positions,
   to protect with a stop, reverse or close, the orders that wait, and those you sent.
 - **Talk.** Click Kwami, or press Space, and speak; or just type, which finds markets and tools too.
-  It compares markets, opens tools, prepares orders and closes positions, and answers from the news,
+  It compares markets, opens tools, sets alerts, prepares orders and closes positions, and answers from the news,
   the data and your backtests. It sends nothing itself: the app takes your yes or no, by touch or
   aloud, and an order that isn't answered in a minute and a half is dropped. Voice needs the same
   ElevenLabs key as Kwami's pane.

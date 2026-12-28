@@ -56,13 +56,17 @@ kbd { font: inherit; font-size: 11px; color: var(--mute); white-space: nowrap; }
   grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr) auto; }
 #left, #right { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; } #left { grid-column: 1; width: var(--left); } #right { grid-column: 3; grid-row: 1 / 3; width: var(--right); }
 #left:empty, #right:empty, #low:empty { display: none; }
-#mid { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; } #low { grid-column: 2; grid-row: 2; height: var(--low); min-width: 0; display: flex; flex-direction: column; padding-top: 8px; position: relative; }
+#left, #right { overflow: hidden auto; scrollbar-width: none; }
+#center { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; } #center > .panel { min-width: 0; }
+#tabs { display: flex; gap: 4px; padding-bottom: 6px; overflow: auto hidden; scrollbar-width: none; flex: none; } #tabs:empty { display: none; } #tabs span { display: flex; align-items: center; height: 28px; border-radius: 7px; border: 1px solid transparent; color: var(--mute); white-space: nowrap; } #tabs span > :first-child { height: 100%; padding: 0 12px; } #tabs span:hover { color: var(--text); background: #ffffff0d; } #tabs .on { color: var(--text); background: #ffffff17; border-color: var(--line); } #tabs .q { margin-right: 3px; min-width: 20px; height: 20px; }
+#low { grid-column: 2; grid-row: 2; height: var(--low); min-width: 0; display: flex; gap: 8px; padding-top: 8px; position: relative; } #low > .panel { margin: 0; min-width: 0; }
 #left { padding-right: 8px; position: relative; } #right { padding-left: 8px; position: relative; }
 .grip { position: absolute; z-index: 4; } .grip:hover, .grip.go { background: #6ea8fe66; border-radius: 3px; }
 #left > .grip { right: 2px; top: 0; bottom: 0; width: 4px; cursor: ew-resize; } #right > .grip { left: 2px; top: 0; bottom: 0; width: 4px; cursor: ew-resize; } #low > .grip { top: 2px; left: 0; right: 0; height: 4px; cursor: ns-resize; }
-.panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; } .panel + .panel { margin-top: 8px; } .panel.own { flex: none; } #right { overflow: hidden auto; scrollbar-width: none; } #right .panel:not(.own) { max-height: 420px; min-height: 190px; } .panel.drawn .body { overflow: hidden; }
+.panel { container-type: inline-size; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; } .panel + .panel { margin-top: 8px; } .panel.own { flex: none; } #right .panel:not(.own), #left .panel:not(.own) { min-height: 250px; } #right .panel:not(.own) { max-height: 520px; } .panel.drawn .body { overflow: hidden; }
 .head { display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-.head h2 { font-size: 12.5px; font-weight: 600; margin-right: auto; }
+.head h2 { font-size: 12.5px; font-weight: 600; } .ctl { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; } .ctl > .end { margin-left: auto; } #center .head h2 { font-size: 13.5px; }
+.head .q.mv { visibility: hidden; } .panel:hover .q.mv, .q.mv:focus-visible { visibility: visible; }
 .q { min-width: 24px; height: 24px; border-radius: 6px; display: inline-grid; place-items: center; color: var(--mute); padding: 0 4px; } .q:hover { color: var(--text); } .q svg.i { width: 14px; height: 14px; }
 .body { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; }
 .tabs { display: flex; gap: 2px; margin-right: auto; } .tabs button { height: 26px; padding: 0 10px; border-radius: 6px; color: var(--mute); } .tabs button:hover { color: var(--text); } .tabs .on { color: var(--text); background: #ffffff17; }
@@ -74,7 +78,7 @@ kbd { font: inherit; font-size: 11px; color: var(--mute); white-space: nowrap; }
 #chart .tagt { fill: #0a0d13; font-weight: 600; }
 #legend { position: absolute; left: 8px; right: 8px; top: 7px; height: 28px; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .leg { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px 0 6px; border-radius: 6px; white-space: nowrap; } .leg:hover { background: #ffffff12; }
-.leg:first-child { height: 28px; font-size: 14px; } .leg i, .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; display: inline-block; } .leg .q { visibility: hidden; height: 18px; min-width: 18px; } .leg:hover .q, .leg .q:focus-visible { visibility: visible; }
+.leg:first-child { height: 28px; font-size: 14px; } .leg i, .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; display: inline-block; } .leg { position: relative; } .leg .do { position: absolute; z-index: 1; left: calc(100% - 4px); display: flex; opacity: 0; pointer-events: none; background: #232b39; border-radius: 6px; } .leg:hover .do, .leg:focus-within .do { opacity: 1; pointer-events: auto; }
 
 /* Lists. */
 table { width: 100%; border-collapse: collapse; } th { position: sticky; top: 0; z-index: 1; background: #141a24; font-weight: 400; font-size: 11px; color: var(--mute); }
@@ -107,9 +111,23 @@ td .sub { color: var(--mute); margin-left: 7px; }
 #folio { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: 100%; } #folio > div:first-child { border-right: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden; } #folio > div:last-child { overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; }
 .meter { height: 5px; border-radius: 3px; background: #ffffff14; display: flex; gap: 2px; overflow: hidden; } .meter i { display: block; }
 .kv { display: grid; grid-template-columns: 1fr auto; row-gap: 3px; } .kv span:nth-child(odd) { color: var(--mute); } .kv span:nth-child(even) { text-align: right; }
-#low { container: low / inline-size; } @container low (max-width: 1190px) { #folio .w1 { display: none; } } @container low (max-width: 900px) { #folio .w2 { display: none; } #folio { grid-template-columns: 200px minmax(0, 1fr); } } @container low (max-width: 700px) { #folio { grid-template-columns: minmax(0, 1fr); } #folio > div:first-child { display: none; } }
+@container (max-width: 1190px) { #folio .w1 { display: none; } } @container (max-width: 900px) { #folio .w2 { display: none; } #folio { grid-template-columns: 200px minmax(0, 1fr); } } @container (max-width: 700px) { #folio { grid-template-columns: minmax(0, 1fr); } #folio > div:first-child { display: none; } }
 .acts { display: inline-flex; gap: 2px; } rect.cell { cursor: pointer; } rect.cell:hover { stroke-opacity: 1; }
 #menu { position: absolute; z-index: 9; top: 50px; left: 48px; min-width: 250px; padding: 5px 0; }
+/* What tools share. */
+.seg { display: flex; border: 1px solid var(--line); border-radius: 7px; padding: 1px; flex: none; } .seg button { height: 22px; padding: 0 8px; border-radius: 5px; color: var(--mute); white-space: nowrap; } .seg button:hover { color: var(--text); } .seg .on { background: #ffffff1c; color: var(--text); }
+.chip { height: 24px; padding: 0 9px; border-radius: 12px; border: 1px solid var(--line); color: var(--mute); white-space: nowrap; flex: none; } .chip:hover { color: var(--text); background: #ffffff0d; } .chip.on { color: var(--text); background: #6ea8fe2e; border-color: #6ea8fe66; } .chip i { font-style: normal; color: var(--dim); margin-left: 5px; }
+.wrap { display: flex; flex-wrap: wrap; gap: 5px; } .btn { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid #ffffff24; white-space: nowrap; } .btn:hover { background: #ffffff14; } .btn.main { background: #6ea8fe33; border-color: #6ea8fe80; } .btn:disabled { color: var(--dim); cursor: default; background: none; }
+input.in, select.in { height: 26px; border-radius: 7px; border: 1px solid #ffffff24; background: #00000038; padding: 0 9px; min-width: 0; user-select: text; font: inherit; color: inherit; color-scheme: dark; } select.in { padding: 0 4px; } select.in option { background: #1b2230; }
+.big { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 8px; padding: 10px 12px; } .card { border: 1px solid var(--line); border-radius: 9px; background: #ffffff08; padding: 9px 10px; text-align: left; display: grid; gap: 5px; position: relative; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 96px; } .card:hover { border-color: #ffffff38; background: #ffffff10; } .card .t { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .card .t b { flex: none; max-width: 70%; } .card .t b, .card .t span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .card .t :last-child { margin-left: auto; flex: none; }
+.card .do { position: absolute; right: 6px; bottom: 6px; display: none; gap: 3px; } .card:hover .do, .card:focus-within .do { display: flex; } .do button { height: 22px; padding: 0 8px; border-radius: 5px; background: #2a3344; font-size: 11.5px; } .do .buy { background: #1c6b51; } .do .sell { background: #7c2c3a; } .do .q { background: #2a3344; color: var(--text); } .star svg { fill: none; } .star.on { color: #f0c26a; } .star.on svg { fill: currentColor; }
+.split { display: grid; grid-template-columns: 168px minmax(0, 1fr); height: 100%; } .split > :first-child { border-right: 1px solid var(--line); overflow: auto; scrollbar-width: none; padding: 6px 0; } .split > :last-child { overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; } .side-row { display: flex; width: 100%; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-left: 2px solid transparent; text-align: left; } .side-row span { margin-left: auto; color: var(--dim); } .side-row:hover { background: #ffffff0d; } .side-row.on { background: #6ea8fe1f; border-left-color: var(--blue); }
+@container (max-width: 560px) { .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .split > :first-child { display: flex; border: 0; padding: 0; } .side-row { width: auto; border: 0; } }
+.lad { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; height: 19px; padding: 0 12px; width: 100%; text-align: right; position: relative; contain: strict; } .lad > :first-child { text-align: left; } .lad i { position: absolute; right: 0; top: 1px; bottom: 1px; width: 100%; transform-origin: right; opacity: .17; } .lad:hover { background: #ffffff14; } .lad span { position: relative; }
+.two-tone { display: flex; height: 5px; border-radius: 3px; overflow: hidden; gap: 2px; } .two-tone i { background: var(--up); } .two-tone i + i { background: var(--down); }
+#tip { position: fixed; z-index: 20; pointer-events: none; padding: 7px 10px; border-radius: 7px; background: #232b39f7; border: 1px solid #ffffff24; max-width: 320px; line-height: 1.5; } #tip b { display: block; } #tip div { display: flex; gap: 14px; justify-content: space-between; } #tip div span:first-child { color: var(--mute); }
+#all { position: absolute; z-index: 9; top: 64px; left: 54px; width: min(1080px, calc(100vw - 80px)); max-height: calc(100vh - 80px); overflow: auto; padding: 14px 16px 16px; } #all h3 { font-size: 11px; font-weight: 400; color: var(--mute); margin: 12px 0 6px; } #all h3:first-child { margin-top: 0; } #all section { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 4px; } .app { display: grid; grid-template-columns: 34px 1fr; gap: 0 8px; align-items: center; text-align: left; padding: 7px 8px; border-radius: 8px; } .app:hover { background: #ffffff12; } .app.on { background: #6ea8fe24; } .app svg { grid-row: 1 / 3; justify-self: center; color: #b9c4d8; } .app small { color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1500px) { #who .w1 { display: none; } } @media (max-width: 1250px) { #bar .w2 { display: none; } }
 </style>
 </head>
@@ -125,10 +143,10 @@ td .sub { color: var(--mute); margin-left: 7px; }
 </header>
 <nav id="dock" aria-label="Tools"></nav>
 <main id="desk"><section id="left"></section>
-  <section id="mid" class="g panel"><div class="head"><div id="ranges" class="tabs"></div><button class="q" id="fill" title="Line or filled"></button><button class="q" id="more" title="Compare another market"></button></div>
-    <div class="body"><svg id="chart"></svg><div id="legend"></div></div></section>
+  <section id="center"><div id="tabs"></div><section id="mid" class="g panel"><div class="head"><div id="ranges" class="tabs"></div><button class="q" id="fill" title="Line or filled"></button><button class="q" id="more" title="Compare another market"></button></div>
+    <div class="body"><svg id="chart"></svg><div id="legend"></div></div></section></section>
   <section id="low"></section><section id="right"></section></main>
-<div id="menu" class="pop hid"></div>
+<div id="menu" class="pop hid"></div><div id="all" class="pop hid"></div><div id="tip" class="hid"></div>
 
 <script>
 'use strict';
@@ -150,21 +168,24 @@ const ICONS = {
   x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', down: 'M6 9l6 6 6-6', shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', turn: 'M4 8h14l-4-4M20 16H6l4 4',
   area: 'M3 17l5-7 5 4 8-10M3 21h18', watch: 'M4 6h16M4 12h16M4 18h10', order: 'M7 20V6M3 10l4-4 4 4M17 4v14M13 14l4 4 4-4',
   account: 'M12 3a9 9 0 109 9h-9zM15 3.500a9 9 0 015.500 5.500H15z', depth: 'M3 20V9h3v4h3v4h3v3M21 20V6h-3v5h-3v5h-3', map: 'M4 4h9v9H4zM13 4h7v6h-7zM4 13h9v7H4zM13 10h7v10h-7z', surface: 'M3 19c4 0 5-12 9-12s5 6 9 6M3 21h18',
+  star: 'M12 4l2.500 5.200 5.700.7-4.200 3.900 1.100 5.600L12 16.600l-5.100 2.800 1.100-5.600-4.200-3.900 5.700-.7z', all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', move: 'M12 4v16M4 12h16M12 4l-2.500 2.500M12 4l2.500 2.500M12 20l-2.500-2.500M12 20l2.500-2.500M4 12l2.500-2.500M4 12l2.500 2.500M20 12l-2.500-2.500M20 12l-2.500 2.500', bell: 'M6 16.500V11a6 6 0 0112 0v5.500l1.500 2h-15zM10 21h4', again: 'M20 12a8 8 0 11-2.500-5.800M20 4v4h-4',
 };
-const icon = name => el('svg', { class: 'i', viewBox: '0 0 24 24' }, el('path', { d: ICONS[name] }));
+/** The terminal's panes, by their keys: what each is called, is for, and its icon. */
+const PANES = /*PANES*/;
+const icon = name => { const made = el('svg', { class: 'i', viewBox: '0 0 24 24' }); if (ICONS[name]) made.append(el('path', { d: ICONS[name] })); else made.innerHTML = PANES[name]?.icon || ''; return made; };
 const button = (name, title, act, cls = 'q') => el('button', { class: cls, title, 'aria-label': title, onclick: act }, icon(name));
 const num = (value, digits = 0) => Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const plain = (value, digits = 0) => (value < 0 ? '−' : '') + num(value, digits);
 const signed = (value, digits = 2) => { const text = num(value, digits); return (/[1-9]/.test(text) ? (value < 0 ? '−' : '+') : '') + text; };
 const tone = value => (value < 0 ? 'down' : value > 0 ? 'up' : 'mute');
 const percent = (value, digits = 2) => el('span', { class: tone(value) }, `${signed(value, digits)}%`);
-const PALETTE = ['#6ea8fe', '#f0b84a', '#36cfc9', '#e58bc0', '#a591f5', '#f08a5d', '#b5d269', '#a8b3c7'];
+const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 const colors = new Map();
 /** A market keeps its color for as long as it's on the chart. */
 const color = symbol => {
   if (!colors.has(symbol)) {
     const shown = new Set(names());
-    for (const had of [...colors.keys()]) if (!shown.has(had) && colors.size >= PALETTE.length) colors.delete(had);
+    for (const had of [...colors.keys()]) if (!shown.has(had)) colors.delete(had);
     const taken = new Set(colors.values());
     colors.set(symbol, PALETTE.find(one => !taken.has(one)) || PALETTE[colors.size % PALETTE.length]);
   }
@@ -180,32 +201,152 @@ const chartIt = (symbol, beside) => show(beside ? [...names(), symbol] : [symbol
 const price = one => now.live?.[one.symbol] ?? one.price;
 const change = one => (one.price ? ((1 + one.change / 100) * price(one) / one.price - 1) * 100 : one.change);
 
-/* The desk: which tools are open, where, and how big. */
-const TOOLS = {
-  watch: { name: 'Watchlist', at: 'left' }, order: { name: 'Order', at: 'right', own: true }, depth: { name: 'Market depth', at: 'right', drawn: true },
-  map: { name: 'Heat map', at: 'right', drawn: true }, surface: { name: 'US rates', at: 'right', drawn: true }, account: { name: 'Portfolio', at: 'low' },
+/* What a panel asks Quantika for: what one of its commands says, or a market's trades as they come. */
+const waits = new Map(), hears = new Map(); let asked = 0;
+const get = (...words) => new Promise((well, badly) => { asked += 1; waits.set(asked, [well, badly]); tell({ do: 'get', id: asked, words: words.map(String) }); });
+const had = new Map();
+/** What `words` say: as it was last asked for, and asked again once it's `every` seconds old, with `name` drawn as it comes. */
+const need = (name, words, every) => {
+  const key = words.join('\n'); let one = had.get(key);
+  if (!one) { had.set(key, one = { at: 0 }); if (had.size > 90) had.delete(had.keys().next().value); }
+  if (!one.busy && Date.now() - one.at > every * 1000) {
+    one.busy = true;
+    get(...words).then(value => { one.value = value; one.why = null; }, why => { one.why = why; }).then(() => { one.busy = false; one.at = Date.now(); draw(name); });
+  }
+  return one;
 };
+/** Says that `one` isn't here yet, or why it won't be. Returns whether there's nothing to show. */
+const lacks = (on, one, what) => {
+  if (one.value !== undefined && one.value !== null) return false;
+  on.replaceChildren(el('div', { class: 'none' }, one.why && !one.busy ? [el('div', { style: 'margin-bottom:10px' }, one.why), el('button', { class: 'btn', onclick: () => { one.at = 0; redraw(); } }, 'Try again')] : `Getting ${what}…`));
+  return true;
+};
+
+/* The desk: which tools are open, where, and how big. */
+const TOOLS = {}, GROUPS = ['Trade', 'Markets', 'World', 'Strategies', 'Apps'];
+/** A tool: where it opens, its group, and `draw`, which fills its panel. `find` takes words Kwami or the user has for it. */
+const tool = (key, has) => { const pane = PANES[has.pane || key] || {}; TOOLS[key] = { name: pane.name, about: pane.about, ...has }; };
 const kept = (() => { try { return JSON.parse(localStorage.desk); } catch { return null; } })() || { open: ['watch', 'order', 'depth', 'map', 'account'], size: {} };
+kept.at ||= {}; kept.with ||= {}; kept.mid ||= 'chart';
 const keep = () => { localStorage.desk = JSON.stringify(kept); };
-const parts = {};
+/** What the user chose in a tool, which stays as they left it. */
+const mine = (name, first) => (kept.with[name] = { ...first, ...kept.with[name] });
+const parts = {}, drawn = {};
+const place = name => kept.at[name] || TOOLS[name].at;
+const opened = at => kept.open.filter(name => TOOLS[name] && place(name) === at);
+const body = name => (kept.open.includes(name) && TOOLS[name] && (place(name) !== 'mid' || kept.mid === name) ? parts[name]?.lastElementChild : null);
+const draw = name => { const on = body(name); if (!on) return; if (down) { later.add(name); return; } drawn[name] = Date.now(); const top = on.scrollTop; TOOLS[name].draw(on); on.scrollTop = top; };
+const redraw = () => { for (const name of kept.open) draw(name); };
+/** The controls in a tool's head, made anew only as `key` changes, so that a field being typed in stays. */
+const heads = (name, key, make) => { const at = parts[name].querySelector('.ctl'); if (at.dataset.key === String(key)) return; at.dataset.key = String(key); at.replaceChildren(...make().filter(Boolean)); };
+const seg = (all, value, act) => el('div', { class: 'seg' }, all.map(one => { const [key, text] = Array.isArray(one) ? one : [one, one]; return el('button', { class: key === value ? 'on' : '', 'aria-pressed': String(key === value), onclick: () => act(key) }, text); }));
+const chips = (all, value, act) => all.map(([key, text, count]) => el('button', { class: `chip ${key === value ? 'on' : ''}`, 'aria-pressed': String(key === value), onclick: () => act(key) }, text, count !== undefined && el('i', {}, count)));
+const pick = (all, value, act, label) => { const made = el('select', { class: 'in', 'aria-label': label, onchange: () => act(made.value) }, all.map(one => { const [key, text] = Array.isArray(one) ? one : [one, one]; return el('option', { value: key, selected: String(key) === String(value) }, text); })); return made; };
+const seek = (hint, value, act) => { let soon = 0; return el('input', { class: 'in', placeholder: hint, 'aria-label': hint, value: value || '', spellcheck: false, oninput: event => { clearTimeout(soon); const text = event.target.value; soon = setTimeout(() => act(text.trim()), 250); } }); };
+const panel = name => {
+  if (parts[name]) return parts[name];
+  const has = TOOLS[name], inside = el('div', { class: 'body' });
+  parts[name] = el('div', { class: `g panel ${has.own ? 'own' : ''} ${has.drawn ? 'drawn' : ''}` }, el('div', { class: 'head' }, !has.bare && el('h2', {}, has.name), el('div', { class: 'ctl' }), button('move', `Move ${has.name}`, event => shift(name, event.currentTarget), 'q mv'), button('x', `Close ${has.name}`, () => toggle(name, false))), inside);
+  // Dragged by its head to another side.
+  parts[name].firstElementChild.addEventListener('pointerdown', event => {
+    if (event.target.closest('button, input, select')) return;
+    const head = event.currentTarget, from = [event.clientX, event.clientY]; head.setPointerCapture(event.pointerId);
+    const side = move => (Math.hypot(move.clientX - from[0], move.clientY - from[1]) < 40 ? null : move.clientX < innerWidth * .2 ? 'left' : move.clientX > innerWidth * .8 ? 'right' : move.clientY > innerHeight * .68 ? 'low' : 'mid');
+    head.onpointermove = move => { const at = side(move); hint(move, at && `To the ${{ left: 'left', right: 'right', low: 'bottom', mid: 'middle' }[at]}`); };
+    head.onpointerup = up => { head.onpointermove = head.onpointerup = null; hint(); const at = side(up); if (at) settle(name, at); };
+  });
+  if (has.drawn) new ResizeObserver(() => draw(name)).observe(inside);
+  return parts[name];
+};
+/** A line or two beside the pointer. */
+const hint = (event, ...said) => {
+  const box = $('tip'), show = Boolean(event && said[0]); box.classList.toggle('hid', !show); if (!show) return;
+  box.replaceChildren(...said.flat().map(one => (Array.isArray(one) ? el('div', {}, one.map(part => el('span', {}, part))) : one)));
+  const { width, height } = box.getBoundingClientRect(); box.style.left = `${event.clientX + 16 + width > innerWidth ? event.clientX - width - 12 : event.clientX + 16}px`; box.style.top = `${Math.min(event.clientY + 14, innerHeight - height - 8)}px`;
+};
+/** Has `made` say `lines()` while the pointer is on it. */
+const tips = (made, lines) => { made.addEventListener('pointermove', event => { const said = lines(event); hint(event, ...(said || [])); }); made.addEventListener('pointerleave', () => hint()); return made; };
+const settle = (name, at) => { kept.at[name] = at; if (at === 'mid') kept.mid = name; keep(); desk(); };
+const shift = (name, by) => { popup(by, [['mid', 'Middle'], ['left', 'Left'], ['right', 'Right'], ['low', 'Bottom']].map(([at, text]) => [text, place(name) === at ? 'Here' : '', () => settle(name, at)])); };
+/** A small menu under `by`: rows of a name, a note and what it does. */
+const popup = (by, rows) => {
+  const box = $('menu'), at = by.getBoundingClientRect ? by.getBoundingClientRect() : { left: by.clientX, bottom: by.clientY };
+  box.replaceChildren(...rows.filter(Boolean).map(([name, note, act]) => el('button', { class: 'opt', onclick: () => { box.classList.add('hid'); act(); } }, el('span', {}, name), el('span', {}, note)))); box.classList.remove('hid');
+  const { width, height } = box.getBoundingClientRect(); box.style.left = `${Math.max(4, Math.min(at.left, innerWidth - width - 8))}px`; box.style.top = `${Math.min(at.bottom + 4, innerHeight - height - 8)}px`;
+};
 const desk = () => {
   for (const [side, value] of Object.entries(kept.size)) document.documentElement.style.setProperty(`--${side}`, `${value}px`);
-  for (const at of ['left', 'low', 'right']) {
-    const open = Object.keys(TOOLS).filter(name => TOOLS[name].at === at && kept.open.includes(name));
-    $(at).replaceChildren(...open.map(name => {
-      if (!parts[name]) {
-        const inside = el('div', { class: 'body' });
-        parts[name] = el('div', { class: `g panel ${TOOLS[name].own ? 'own' : ''} ${TOOLS[name].drawn ? 'drawn' : ''}` }, el('div', { class: 'head' }, el('h2', {}, TOOLS[name].name), button('x', `Close ${TOOLS[name].name}`, () => toggle(name))), inside);
-        if (TOOLS[name].drawn) new ResizeObserver(() => DRAW[name]()).observe(inside);
-      }
-      return parts[name];
-    }), ...(open.length ? [grip(at)] : []));
-  }
-  $('dock').replaceChildren(...Object.entries(TOOLS).map(([name, tool]) => el('button', { class: kept.open.includes(name) ? 'on' : '', 'aria-label': tool.name, 'aria-pressed': String(kept.open.includes(name)), onclick: () => toggle(name) }, icon(name))));
-  for (const name of kept.open) DRAW[name]?.();
+  for (const at of ['left', 'low', 'right']) { const open = opened(at); $(at).replaceChildren(...open.map(panel), ...(open.length ? [grip(at)] : [])); }
+  const mids = opened('mid'); if (kept.mid !== 'chart' && !mids.includes(kept.mid)) kept.mid = 'chart';
+  $('tabs').replaceChildren(...(mids.length ? ['chart', ...mids] : []).map(name => el('span', { class: kept.mid === name ? 'on' : '' }, el('button', { onclick: () => { kept.mid = name; keep(); desk(); } }, name === 'chart' ? 'Chart' : TOOLS[name].name), name !== 'chart' && button('x', `Close ${TOOLS[name].name}`, () => toggle(name, false)))));
+  $('mid').classList.toggle('hid', kept.mid !== 'chart');
+  while ($('mid').nextElementSibling) $('mid').nextElementSibling.remove();
+  if (kept.mid !== 'chart') $('center').append(panel(kept.mid));
+  const docked = Object.keys(TOOLS).filter(name => TOOLS[name].group === 'Trade' || kept.open.includes(name));
+  $('dock').replaceChildren(...docked.map(name => el('button', { class: kept.open.includes(name) ? 'on' : '', 'aria-label': TOOLS[name].name, 'aria-pressed': String(kept.open.includes(name)), onclick: () => toggle(name, !(kept.open.includes(name) && (place(name) !== 'mid' || kept.mid === name))) }, icon(name))),
+    el('button', { style: 'margin-top:auto', 'aria-label': 'All tools', 'aria-haspopup': 'dialog', onclick: () => every() }, icon('all')));
+  feed(); redraw(); tell({ do: 'panels', open: kept.open });
 };
-const toggle = (name, open = !kept.open.includes(name)) => { kept.open = kept.open.filter(one => one !== name); if (open) kept.open.push(name); keep(); desk(); chart(); };
-const body = name => (kept.open.includes(name) ? parts[name]?.lastElementChild : null);
+const toggle = (name, open = !kept.open.includes(name), find) => {
+  if (!TOOLS[name]) return;
+  if (open) { if (!kept.open.includes(name)) kept.open.push(name); if (place(name) === 'mid') kept.mid = name; } else kept.open = kept.open.filter(one => one !== name);
+  if (open && find && TOOLS[name].find) TOOLS[name].find(find);
+  keep(); desk(); chart(); if (open) parts[name].scrollIntoView({ block: 'nearest' });
+};
+/** Every tool, by what it's for. */
+const every = (open = $('all').classList.contains('hid')) => {
+  $('all').classList.toggle('hid', !open); if (!open) return;
+  $('all').replaceChildren(...GROUPS.flatMap(group => { const of = Object.entries(TOOLS).filter(([, has]) => has.group === group); return of.length ? [el('h3', {}, group), el('section', {}, of.map(([name, has]) => el('button', { class: `app ${kept.open.includes(name) ? 'on' : ''}`, onclick: () => { toggle(name, true); every(false); } }, icon(name), el('b', {}, has.name), el('small', {}, has.about))))] : []; }));
+};
+// A click is lost if what's under it is made anew before the button is up: that waits.
+let down = false; const later = new Set();
+addEventListener('pointerdown', event => { down = true; if (!$('all').contains(event.target) && !event.target.closest('#dock')) every(false); }, true);
+for (const up of ['pointerup', 'pointercancel', 'blur']) addEventListener(up, () => { down = false; if (later.size) setTimeout(() => { const all = [...later]; later.clear(); for (const key of all) (DRAW[key] || draw)(key); }, 0); }, true);
+setInterval(() => { if (document.hidden) return; for (const name of kept.open) if (TOOLS[name]?.every && Date.now() - (drawn[name] || 0) > TOOLS[name].every * 1000) draw(name); feed(); }, 2000);
+
+/* The live trades and book of a market, shared by the panels that show them. */
+const feeds = new Map();
+const PERPS = { 'GC=F': 'GOLD', 'SI=F': 'SILVER', 'CL=F': 'CL', 'BZ=F': 'BRENTOIL', 'NG=F': 'NATGAS', 'HG=F': 'COPPER', 'PL=F': 'PLATINUM', 'PA=F': 'PALLADIUM', '^GSPC': 'SP500', 'ES=F': 'SP500', '^NDX': 'XYZ100', 'NQ=F': 'XYZ100', '^N225': 'JP225', '^NSEI': 'NIFTY', 'EURUSD=X': 'EUR', 'GBPUSD=X': 'GBP', 'JPY=X': 'JPY' };
+/** The market whose trades are public that goes with `symbol`: a coin's on Binance, or another's perpetual on Hyperliquid. */
+const feedOf = symbol => {
+  if (!symbol) return null;
+  if (symbol.includes(':')) return /^(binance|binance-usdm|binance-coinm|hyperliquid|deribit|alpaca|oanda):/.test(symbol) ? symbol : null;
+  if (symbol.endsWith('-USD')) return `binance:${symbol.slice(0, -4)}USDT`;
+  return PERPS[symbol] ? `hyperliquid:xyz:${PERPS[symbol]}` : /^[A-Z]{1,5}$/.test(symbol) ? `hyperliquid:xyz:${symbol}` : null;
+};
+const feedName = symbol => { const [venue, ...rest] = symbol.split(':'), name = rest.at(-1); return venue === 'hyperliquid' && rest.length > 1 ? `${name} perpetual, Hyperliquid` : `${name.replace(/USDT$/, '/USDT')}, ${venue[0].toUpperCase()}${venue.slice(1)}`; };
+const feed = () => {
+  const wanted = new Set(kept.open.filter(name => TOOLS[name]?.feeds && body(name)).map(() => feedOf(lead()?.symbol)).filter(Boolean));
+  for (const [symbol, one] of feeds) if (!wanted.has(symbol)) { hears.delete(one.id); feeds.delete(symbol); tell({ do: 'leave', id: one.id }); }
+  for (const symbol of wanted) {
+    if (feeds.has(symbol)) continue;
+    asked += 1; const one = { id: asked, symbol, trades: [], seconds: [], bars: [], decimals: 0 }; feeds.set(symbol, one); tell({ do: 'follow', id: asked, symbol });
+    hears.set(asked, { ended: why => { one.why = why; fed(); }, heard: lines => {
+      for (const line of lines) {
+        if (line.trouble) one.why = line.trouble; else one.why = null;
+        if (line.history) { one.step = line.history.step / 1e9; one.bars = line.history.bars.map(bar => ({ at: bar.ts / 1e9, open: +bar.open, high: +bar.high, low: +bar.low, close: +bar.close, volume: +bar.volume, bought: bar.bought === null ? null : +bar.bought })); one.trades.push(...(line.history.trades || []).map(trade => ({ at: trade.ts / 1e9, price: +trade.price, qty: +trade.qty, side: trade.side }))); }
+        if (line.quote) one.quote = [+line.quote.bid, +line.quote.bid_qty, +line.quote.ask, +line.quote.ask_qty];
+        if (line.book) {
+          one.decimals = Math.max(one.decimals, ...line.book.bids.slice(0, 8).map(level => (level[0].split('.')[1] || '').length));
+          one.bids = line.book.bids.map(level => [+level[0], +level[1]]); one.asks = line.book.asks.map(level => [+level[0], +level[1]]);
+          const at = Math.floor(Date.now() / 1000), last = one.seconds.at(-1), kept = { at, bids: one.bids, asks: one.asks }; if (last?.at === at) one.seconds[one.seconds.length - 1] = kept; else one.seconds.push(kept); if (one.seconds.length > 900) one.seconds.shift();
+        }
+        if (line.trades) { for (const trade of line.trades) one.trades.push({ at: trade.ts / 1e9, price: +trade.price, qty: +trade.qty, side: trade.side }); if (one.trades.length > 4000) one.trades.splice(0, 1000); }
+      }
+      fed();
+    } });
+  }
+};
+const fed = () => { for (const name of kept.open) if (TOOLS[name]?.feeds) draw(name); };
+/** The feed that goes with the chart's first market, or null once it's said on `on` that there's none. */
+const feeding = (on, what) => {
+  const one = lead(), symbol = feedOf(one?.symbol), has = feeds.get(symbol);
+  if (has && (has.bids || has.trades.length)) return has;
+  const others = [['BTC-USD', 'Bitcoin'], ['ETH-USD', 'Ethereum'], ['NVDA', 'Nvidia'], ['TSLA', 'Tesla'], ['GC=F', 'Gold']].filter(([other]) => other !== one?.symbol);
+  if (!one || (symbol && !has?.why)) on.replaceChildren(el('div', { class: 'none' }, `Getting ${what}…`));
+  else on.replaceChildren(el('div', { class: 'none' }, el('div', { style: 'margin-bottom:10px' }, `No free source has ${one.name}'s live ${what.replace('the ', '')}. These have one:`), el('div', { class: 'wrap', style: 'justify-content:center' }, others.map(([other, name]) => el('button', { class: 'chip', onclick: () => chartIt(other) }, name)))));
+  return null;
+};
 const grip = at => {
   const made = el('div', { class: 'grip' });
   made.addEventListener('pointerdown', event => {
@@ -269,6 +410,8 @@ const chart = () => {
     }
     made.push(el('line', { x1: left, x2: end, y1: at, y2: at, stroke: '#e4e8f1', opacity: .6, 'stroke-dasharray': '4 3' }));
   }
+  // The first market's alerts, where they wait.
+  for (const one of now.alerts || []) if (!one.fired && one.symbol === lines[0].symbol) { const value = (one.price / (lines[0].price / (1 + lines[0].change / 100)) - 1) * 100; if (value > low && value < high) made.push(el('line', { x1: 0, x2: end, y1: y(value), y2: y(value), stroke: '#f0c26a', opacity: .7, 'stroke-dasharray': '2 4' }), el('text', { class: 'lvl', x: 8, y: y(value) - 5, style: 'fill:#f0c26a' }, `Alert ${num(one.price, lines[0].decimals)}`)); }
   const first = color(lines[0].symbol);
   made.push(el('defs', {}, el('linearGradient', { id: 'under', x2: 0, y2: 1 }, el('stop', { offset: 0, 'stop-color': first, 'stop-opacity': .22 }), el('stop', { offset: 1, 'stop-color': first, 'stop-opacity': 0 }))));
   const tags = [];
@@ -284,7 +427,7 @@ const chart = () => {
   for (const { one, value, at } of tags) made.push(el('rect', { x: end + 2, y: at - 8, width: RIGHT - 4, height: 16, rx: 3, fill: color(one.symbol) }), el('text', { class: 'tagt', x: end + RIGHT / 2, y: at + 4, 'text-anchor': 'middle' }, `${signed(value, Math.abs(value) >= 100 ? 0 : 2)}%`));
   made.push(el('g', { id: 'cross' }));
   $('chart').replaceChildren(...made);
-  scale = { from, to, x, y, lines, end, foot, H }; cross();
+  scale = { from, to, x, y, lines, end, foot, H, value: at => low + (foot - at) / (foot - HEAD) * (high - low) }; cross();
 };
 const cross = () => {
   if (!scale) return;
@@ -295,7 +438,7 @@ const cross = () => {
     const value = time === null ? one.change : at(one)[1], then = time === null ? price(one) : price(one) / (1 + one.change / 100) * (1 + value / 100);
     if (time !== null) made.push(el('circle', { cx: x(at(one)[0]), cy: y(value), r: 3.5, fill: color(one.symbol) }));
     return el('div', { class: 'leg' }, el('i', { style: `background:${color(one.symbol)}` }), el('button', { title: k ? `Trade ${one.name}` : one.name, onclick: () => show([one.symbol, ...names()]) }, k ? one.name : el('b', {}, one.name)), (!k || end > 900) && num(then, one.decimals), percent(value),
-      lines.length > 1 && button('x', `Take ${one.name} off`, () => show(names().filter(had => had !== one.symbol))));
+      el('span', { class: 'do' }, !one.symbol.includes(':') && star(one), lines.length > 1 && button('x', `Take ${one.name} off`, () => show(names().filter(had => had !== one.symbol)))));
   }));
   if (time !== null) made.unshift(el('line', { x1: hover, x2: hover, y1: HEAD, y2: foot, stroke: '#fff', opacity: .28, 'stroke-dasharray': '3 3' }), el('rect', { x: Math.min(Math.max(hover - 52, 0), end - 104), y: H - 21, width: 104, height: 18, rx: 4, fill: '#2a3344' }),
     el('text', { x: Math.min(Math.max(hover, 52), end - 52), y: H - 8, 'text-anchor': 'middle', style: 'fill:#e4e8f1' }, new Date(time * 1000).toLocaleString('en-GB', now.chart.shown ? { day: 'numeric', month: 'short', year: 'numeric' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' })));
@@ -304,10 +447,20 @@ const cross = () => {
 $('chart').addEventListener('pointermove', event => { hover = scale && event.offsetX < scale.end - 14 ? event.offsetX : null; cross(); });
 $('chart').addEventListener('pointerleave', () => { hover = null; cross(); });
 new ResizeObserver(() => chart()).observe($('chart'));
+// At a price: an order there, or an alert.
+$('chart').addEventListener('contextmenu', event => {
+  event.preventDefault(); if (!scale || event.offsetX > scale.end || event.offsetY < HEAD || event.offsetY > scale.foot) return;
+  const one = scale.lines[0], at = one.price / (1 + one.change / 100) * (1 + scale.value(event.offsetY) / 100), text = num(at, one.decimals), below = at < price(one), set = (side, kind) => priced(side, at, kind);
+  popup(event, [[`Buy ${one.label} at ${text}`, below ? 'Limit' : 'Stop', () => set('buy', below ? 'limit' : 'stop')], [`Sell ${one.label} at ${text}`, below ? 'Stop' : 'Limit', () => set('sell', below ? 'stop' : 'limit')], [`Alert me at ${text}`, '', () => tell({ do: 'alert', symbol: one.symbol, price: +at.toFixed(one.decimals) })]]);
+});
+/** The order panel, set to `side` at the price `at`. */
+const priced = (side, at, kind = 'limit') => { if (!kept.open.includes('order')) toggle('order', true); alter({ side, kind, price: at.toFixed(lead().decimals) }); };
 const bars = () => $('ranges').replaceChildren(...(now.chart?.ranges || []).map((name, k) => el('button', { class: now.chart.range === k ? 'on' : '', onclick: () => show(names(), k) }, name)));
 $('fill').append(icon('area')); $('fill').onclick = () => { filled = !filled; chart(); };
 $('more').append(icon('plus')); $('more').onclick = () => { beside = true; field.focus(); field.placeholder = 'Compare with…'; };
 
+/** Puts a market on the watchlist, or takes it off. */
+const star = one => { const on = (now.watch || []).some(had => had.symbol === one.symbol); return button('star', on ? `Take ${one.name} off the watchlist` : `Put ${one.name} on the watchlist`, event => { event.stopPropagation(); tell({ do: 'star', symbol: one.symbol, on: !on }); }, `q star ${on ? 'on' : ''}`); };
 const spark = (values, w, h, stroke = values.at(-1) < values[0] ? '#f2576b' : '#2fc48d') => {
   const made = el('svg', { width: w, height: h }); if (values.length < 2) return made;
   const every = Math.ceil(values.length / w), P = values.filter((_, k) => k % every === 0 || k === values.length - 1), low = Math.min(...P), span = (Math.max(...P) - low) || 1;
@@ -347,7 +500,7 @@ const ticks = () => {
 };
 
 /* The order. */
-const ticket = { side: 'buy', kind: 'market', price: '', amount: '10%', stop: '3%', target: '2R', key: 0 };
+const ticket = { side: 'buy', kind: 'market', price: '', amount: '10%', stop: '3%', target: '2R', key: Date.now() };
 const PRESETS = { amount: ['1%', '5%', '10%', '25%'], stop: ['', '1%', '3%', '5%'], target: ['', '1R', '2R', '3R'] };
 const terms = () => ({ side: ticket.side, symbol: lead()?.symbol, amount: ticket.amount, stop: ticket.stop, target: ticket.stop || !/r$/i.test(ticket.target) ? ticket.target : '', limit: ticket.kind === 'limit' ? ticket.price : '', at: ticket.kind === 'stop' ? ticket.price : '' });
 let soon = 0;
@@ -359,7 +512,7 @@ const confirm = asks => {
   return [el('div', {}, `${asks.text}?`), draft && sums(draft),
     el('div', { class: 'confirm' }, el('button', { class: `go ${/^(sell|close)/i.test(asks.text) ? 'sell' : ''}`, onclick: answer('yes') }, asks.tap ? 'Tap to confirm real money' : 'Confirm'), el('button', { class: 'no', onclick: answer('no') }, 'Cancel'))];
 };
-const sums = draft => { const cash = (value, sign = '') => (value === null ? '–' : `${sign}${num(value, 2)} ${draft.currency}`); return el('div', { class: 'sum' }, el('span', {}, 'Quantity'), el('span', {}, draft.qty), el('span', {}, 'Value'), el('span', {}, cash(draft.worth)), el('span', {}, 'Risk at stop'), el('span', { class: draft.risk === null ? 'why' : 'down' }, draft.risk === null ? 'No stop' : cash(draft.risk, '−')), el('span', {}, 'Gain at target'), el('span', { class: draft.gain === null ? '' : 'up' }, cash(draft.gain, '+'))); };
+const sums = draft => { const cash = (value, sign = '') => (value === null ? '–' : `${sign}${num(value, 2)} ${draft.currency}`); return el('div', { class: 'sum' }, el('span', {}, 'Quantity'), el('span', {}, draft.qty), el('span', {}, 'Value'), el('span', {}, cash(draft.worth)), ...(draft.closes ? [el('span', {}, 'What it does'), el('span', {}, 'Closes what you hold')] : [el('span', {}, 'Risk at stop'), el('span', { class: draft.risk === null ? 'why' : 'down' }, draft.risk === null ? 'No stop' : cash(draft.risk, '−')), el('span', {}, 'Gain at target'), el('span', { class: draft.gain === null ? '' : 'up' }, cash(draft.gain, '+'))])); };
 const order = again => {
   const on = body('order'), one = lead(); if (!on) return;
   if (one?.symbol !== order.of) { order.of = one?.symbol; ticket.price = ''; attempt(); again = true; }
@@ -394,7 +547,7 @@ const who = () => {
     fig(`Value, ${has.currency}`, num(has.worth, 2)), fig('Today', `${signed(has.today)}\u2002${signed(has.part)}%`, tone(has.today)), fig('Open result', signed(has.open), tone(has.open), 'w2'), fig('Available', num(has.free, 0), '', 'w1'));
 };
 const menu = (open = $('menu').classList.contains('hid')) => {
-  $('menu').classList.toggle('hid', !open); if (!open) return;
+  $('menu').classList.toggle('hid', !open); if (!open) return; $('menu').style.left = '48px'; $('menu').style.top = '50px';
   $('menu').replaceChildren(...now.account.all.map(one => el('button', { class: `opt ${one.name === now.account.name ? 'sel' : ''}`, onclick: () => { tell({ do: 'account', name: one.name }); menu(false); } }, el('span', {}, one.name), el('span', {}, num(one.worth, 2)))), el('button', { class: 'opt', onclick: () => { tell({ do: 'open' }); menu(false); } }, icon('plus'), el('span', { style: 'margin:0;color:inherit' }, 'Open another, with virtual money')));
 };
 addEventListener('pointerdown', event => { if (!$('menu').contains(event.target) && !event.target.closest('#pick')) menu(false); });
@@ -403,12 +556,11 @@ const portfolio = () => {
   const on = body('account'); if (!on) return;
   const has = now.account || {}, held = [...(has.positions || [])].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)), waits = has.waiting || [];
   const TABS = [['positions', `Positions ${held.length}`], ['waiting', `Waiting orders ${waits.length}`], ['orders', 'Order history']];
-  parts.account.firstElementChild.replaceChildren(el('div', { class: 'tabs', style: 'margin-left:-6px' }, TABS.map(([name, text]) => el('button', { class: tab === name ? 'on' : '', onclick: () => { tab = name; portfolio(); } }, text))),
-    held.length > 1 && tab === 'positions' ? el('button', { class: 'q', style: 'padding:0 8px', onclick: () => tell({ do: 'close', symbol: 'all' }) }, 'Close all') : '', button('x', 'Close Portfolio', () => toggle('account')));
+  heads('account', `${tab} ${held.length} ${waits.length}`, () => [el('div', { class: 'tabs', style: 'margin-left:-6px' }, TABS.map(([name, text]) => el('button', { class: tab === name ? 'on' : '', onclick: () => { tab = name; portfolio(); } }, text))),
+    held.length > 1 && tab === 'positions' && el('button', { class: 'q', style: 'padding:0 8px', onclick: () => tell({ do: 'close', symbol: 'all' }) }, 'Close all')]);
   if (has.worth === undefined) return on.replaceChildren(el('div', { class: 'none' }, has.none ? 'Open an account of virtual money to start trading.' : 'Reading your accounts…'));
   const sum = held.reduce((total, one) => total + Math.abs(one.value || 0), 0), share = one => Math.abs(one.value || 0) / (has.worth || 1) * 100, days = has.days.map(one => one[1]);
   const market = one => el('td', {}, el('button', { title: `Chart ${one.name}`, onclick: () => chartIt(one.symbol) }, el('span', {}, one.title || one.name), el('span', { class: 'sub' }, one.title && one.title !== one.name ? one.name : '')));
-  const table = (heads, rows, none) => (rows.length ? el('table', {}, el('thead', {}, el('tr', {}, heads.map(([name, cls]) => el('th', { class: cls }, name)))), el('tbody', {}, rows)) : el('div', { class: 'none' }, none));
   const at = (value, one) => (value === null ? '–' : plain(value, one.decimals));
   const lists = {
     positions: () => table([['Market'], ['Quantity'], ['Entry', 'w2'], ['Price'], ['Day', 'w1'], ['Value'], ['Share', 'w2'], ['Result'], ['%'], ['Stop', 'w2'], ['Target', 'w2'], ['']], held.map(one => el('tr', {}, market(one), el('td', { class: one.qty < 0 ? 'down' : '' }, `${one.qty < 0 ? 'Short ' : ''}${Math.abs(one.qty).toLocaleString('en-US', { maximumFractionDigits: 6 })}`), el('td', { class: 'w2' }, at(one.entry, one)), el('td', {}, at(one.price, one)), el('td', { class: 'w1' }, spark(one.spark, 60, 18)),
@@ -422,6 +574,7 @@ const portfolio = () => {
     el('div', { class: 'kv' }, el('span', {}, 'Invested'), el('span', {}, `${num(sum / (has.worth || 1) * 100, 1)}%`), el('span', {}, 'Available'), el('span', {}, plain(has.free, 2)), el('span', {}, 'Margin in use'), el('span', {}, num(has.used, 2)), el('span', {}, 'Open result'), el('span', { class: tone(has.open) }, signed(has.open)), el('span', {}, 'Closed result'), el('span', { class: tone(has.closed) }, signed(has.closed)), el('span', {}, 'Since opened'), percent((has.worth / (has.paid || 1) - 1) * 100))), el('div', {}, lists[tab]())));
 };
 const account = () => { who(); portfolio(); order(); };
+const table = (names, rows, none) => (rows.length ? el('table', {}, el('thead', {}, el('tr', {}, names.map(([name, cls]) => el('th', { class: cls }, name)))), el('tbody', {}, rows)) : el('div', { class: 'none' }, none));
 
 /* The other charts. */
 const sized = on => { const box = on.getBoundingClientRect(); return [Math.max(120, box.width), Math.max(90, box.height)]; };
@@ -491,18 +644,18 @@ addEventListener('keydown', event => {
   if (event.target.tagName === 'INPUT') { if (event.key === 'Escape') event.target.blur(); return; }
   if (event.key === 'k' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); field.focus(); return; }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key === 'Escape') { if (now.question) tell({ do: 'no', id: now.question.id }); else { tell({ do: 'hush' }); dismissed = drop.said || ''; menu(false); drop(); } return; }
+  if (event.key === 'Escape') { if (now.question) tell({ do: 'no', id: now.question.id }); else { tell({ do: 'hush' }); dismissed = drop.said || ''; menu(false); every(false); drop(); } return; }
   if (event.key === ' ' && event.target === document.body) { event.preventDefault(); dismissed = ''; tell({ do: 'voice' }); return; }
   if (event.key.length === 1 && event.key !== ' ') field.focus();
 });
 addEventListener('pointerdown', event => { if (!$('ask').contains(event.target) && !now.question) { dismissed = drop.said || ''; drop(); } });
 $('orb').addEventListener('click', event => { if (event.isTrusted) { dismissed = ''; $('orb').blur(); tell({ do: 'voice' }); } });
-// Its face: three waves, ten times a second while it rests.
+// Its face: three waves, four times a second while it rests.
 {
   const x = $('orb').firstChild.getContext('2d'); let t = 0, v = .1, last = 0;
   const face = at => {
-    const mood = now.kwami?.mood || 'idle', idle = mood === 'idle'; setTimeout(() => requestAnimationFrame(face), idle ? 100 : 30);
-    const steps = Math.min(6, (at - last) / 16.7); last = at; v += ((idle ? .16 : mood === 'thinking' ? .42 : .3 + (now.kwami?.level || 0) * .7) - v) * .2; t += steps * (mood === 'thinking' ? .09 : .03 + v * .05);
+    const mood = now.kwami?.mood || 'idle', idle = mood === 'idle'; setTimeout(() => requestAnimationFrame(face), idle ? 250 : 30);
+    const steps = Math.min(15, (at - last) / 16.7); last = at; v += ((idle ? .16 : mood === 'thinking' ? .42 : .3 + (now.kwami?.level || 0) * .7) - v) * .2; t += steps * (mood === 'thinking' ? .09 : .03 + v * .05);
     x.clearRect(0, 0, 68, 68); x.lineWidth = 2.2; x.globalCompositeOperation = 'lighter';
     [['#5cd6ff', 0], ['#8f86ff', 2.1], ['#f07ac8', 4.2]].forEach(([tint, turn], h) => { x.strokeStyle = tint; x.beginPath(); for (let k = 0; k <= 24; k++) { const u = k / 12 - 1; x.lineTo(34 + u * 32, 34 + Math.pow(1 - u * u, 1.3) * 30 * (.2 + v) * Math.sin(u * (2.4 + h * .5) + t * (1.4 + h * .3) + turn)); } x.stroke(); });
   };
@@ -511,11 +664,22 @@ $('orb').addEventListener('click', event => { if (event.isTrusted) { dismissed =
 const clock = () => { const at = new Date(), open = (now.watch || []).filter(one => one.open).length, all = (now.watch || []).length; $('clock').replaceChildren(el('span', { class: `w2 ${Object.keys(now.live || {}).length ? 'on' : ''}` }, el('i'), all ? `${open} of ${all} markets open` : 'Connecting'), el('span', {}, at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }))); };
 setInterval(clock, 10000);
 
+tool('watch', { pane: 'watchlist', at: 'left', group: 'Trade', draw: () => watch() });
+tool('order', { pane: 'ticket', at: 'right', own: true, group: 'Trade', draw: () => order(true) });
+tool('account', { name: 'Portfolio', about: 'Your positions, orders and results', bare: true, at: 'low', group: 'Trade', draw: () => portfolio() });
+tool('depth', { name: 'Market depth', about: 'Who buys and sells a coin near its price', at: 'right', drawn: true, group: 'Trade', draw: () => depth() });
+tool('map', { name: 'Heat map', about: 'The day of the main markets', at: 'right', drawn: true, group: 'Markets', draw: () => map() });
+tool('surface', { name: 'US rates', about: 'Every maturity over a year', at: 'right', drawn: true, group: 'World', draw: () => surface() });
+/*TOOLS*/
 const DRAW = {
-  chart: () => { bars(); chart(); order(); if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, surface, watch: () => { watch(); clock(); }, live: ticks, order: () => order(true),
+  chart: () => { bars(); chart(); order(); draw('alerts'); if (feed.of !== lead()?.symbol) { feed.of = lead()?.symbol; feed(); for (const name of kept.open) if (TOOLS[name]?.led) draw(name); } if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, surface, watch: () => { watch(); clock(); }, live: ticks, alerts: () => { draw('alerts'); chart(); },
   tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); }, kwami: drop,
 };
-window.glass = { set: (key, value) => { now[key] = value; DRAW[key]?.(); }, tool: toggle, now };
+window.glass = {
+  set: (key, value) => { now[key] = value; if (down) later.add(key); else DRAW[key]?.(); }, tool: toggle, now,
+  got: (id, value, why) => { const one = waits.get(id); waits.delete(id); if (one) { if (why) one[1](why); else one[0](value); } },
+  heard: (id, lines) => hears.get(id)?.heard(lines), ended: (id, why) => hears.get(id)?.ended(why),
+};
 desk(); clock(); drop();
 const ready = () => (window.quantika ? tell({ do: 'ready' }) : setTimeout(ready, 30)); ready();
 </script>
