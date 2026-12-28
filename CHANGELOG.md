@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.56.1-dev.2](https://github.com/nexow-ai/quantika/compare/v0.56.1-dev.1...v0.56.1-dev.2) (2026-12-28)
+
+### Documentation
+
+* **contributing:** say prereleases get no GitHub Release ([06092b1](https://github.com/nexow-ai/quantika/commit/06092b1d7bb9b5720d6a9971db3eb56f0377f499))
+
+### Continuous Integration
+
+* **release:** create a GitHub Release for stable versions only ([0166a13](https://github.com/nexow-ai/quantika/commit/0166a1332269999191e5479ca346cf8b37e45a59))
+
 ## [0.56.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.56.0...v0.56.1-dev.1) (2026-12-28)
 
 ### Bug Fixes
