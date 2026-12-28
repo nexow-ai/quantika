@@ -310,12 +310,12 @@ pub fn make(symbol: &str, expiry: Option<Ts>, now: Ts) -> Result<Made, String> {
     };
     let given = chain.fill_greeks(rate.unwrap_or(0.0), now);
     let greeks = match (given, on_yahoo, rate) {
-        (true, ..) => "greeks the venue's".to_owned(),
+        (true, ..) => "greeks from the venue".to_owned(),
         (false, true, Some(rate)) => {
-            format!("greeks Black-Scholes', at ^IRX's {:.2}%", rate * 100.0)
+            format!("greeks by Black-Scholes, at a {:.2}% rate", rate * 100.0)
         }
-        (false, true, None) => "greeks Black-Scholes', at 0%: no ^IRX".to_owned(),
-        (false, false, _) => "greeks Black's, off each expiry's future".to_owned(),
+        (false, true, None) => "greeks by Black-Scholes, at a 0% rate: none was found".to_owned(),
+        (false, false, _) => "greeks by Black's model, off each expiry's future".to_owned(),
     };
     Ok(Made { chain, greeks })
 }
