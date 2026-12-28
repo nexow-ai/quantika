@@ -481,7 +481,7 @@ impl View for World {
 
 /// Each country's stock market's move today, in percent, by its ISO code: the first index of
 /// the library's of each.
-fn moves() -> Result<HashMap<String, f64>, String> {
+pub fn moves() -> Result<HashMap<String, f64>, String> {
     let indices: Vec<(&str, &str)> = (geo::countries().iter())
         .filter_map(|country| Some((country.code, geo::market(Category::Indices, country.code)?)))
         .collect();

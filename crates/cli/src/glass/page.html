@@ -48,7 +48,7 @@ kbd { font: inherit; font-size: 11px; color: var(--mute); white-space: nowrap; }
 
 /* The tools. */
 #dock { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; }
-#dock button { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: var(--mute); position: relative; }
+#dock button { width: 34px; flex: 0 1 34px; min-height: 0; border-radius: 8px; display: grid; place-items: center; color: var(--mute); position: relative; }
 #dock button:hover { background: #ffffff12; color: var(--text); } #dock button.on { color: #fff; background: #6ea8fe2e; }
 #dock button::after { content: attr(aria-label); position: absolute; left: 42px; z-index: 9; padding: 5px 9px; border-radius: 6px; background: #232b39; color: var(--text); white-space: nowrap; opacity: 0; pointer-events: none; }
 #dock button:hover::after, #dock button:focus-visible::after { opacity: 1; }
@@ -137,6 +137,10 @@ input.in, select.in { height: 26px; border-radius: 7px; border: 1px solid #fffff
 .release { display: grid; grid-template-columns: 3px 40px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; min-height: 30px; padding: 4px 12px; border-bottom: 1px solid #ffffff0a; } .release i { align-self: stretch; border-radius: 2px; } .release small { color: var(--mute); font-size: 10.5px; } .block .release { margin: 0 -12px; }
 .levels { display: flex; align-items: center; gap: 3px; } .levels i { width: 16px; height: 8px; border-radius: 2px; } .levels i:last-of-type { margin-right: 7px; } .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 5px; } .facts button { display: grid; gap: 1px; text-align: left; padding: 7px 8px; border-radius: 7px; background: #ffffff0a; } .facts button:hover { background: #ffffff17; } .facts b { font-size: 15px; } .facts small { color: var(--mute); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .odds { display: grid; gap: 9px; } .odds button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; text-align: left; } .odds button:hover span { text-decoration: underline; } .odds .meter { grid-column: 1 / 3; }
+.chain { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 38%); height: 100%; } .chain > div { overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; } .chain > div + div { border-left: 1px solid var(--line); } @container (max-width: 760px) { .chain { grid-template-columns: minmax(0, 1fr); height: auto; } .chain > div + div { border-left: 0; border-top: 1px solid var(--line); } }
+.days { display: flex; gap: 5px; overflow-x: auto; padding: 10px 12px; scrollbar-width: none; } .days .chip { flex: none; } .opt-table { width: 100%; border-collapse: collapse; table-layout: fixed; } .opt-table th { position: sticky; top: 0; background: #151b27; font-weight: 400; color: var(--mute); font-size: 11px; height: 26px; z-index: 2; text-align: center; } .opt-table td { text-align: center; height: 27px; border-bottom: 1px solid #ffffff0a; position: relative; white-space: nowrap; overflow: hidden; } .opt-table td.can { cursor: pointer; } .opt-table td.can:hover { background: #ffffff14; } .opt-table td.in-the { background: #338ced14; } .opt-table td.held { background: #338ced3d; } .opt-table td.opt-3 { font-weight: 500; color: #fff; } .opt-table td.opt-1, .opt-table td.opt-2 { color: #b9c4d8; } .opt-table .strike { background: #ffffff0f; font-weight: 600; } .opt-table tr.money td { border-top: 1px solid #f0c26a99; } .oi i { position: absolute; top: 6px; bottom: 6px; opacity: .28; border-radius: 2px; } .oi span { position: relative; color: #b9c4d8; }
+.fact { display: grid; gap: 1px; padding: 7px 8px; border-radius: 7px; background: #ffffff0a; } .held-one { padding: 12px; border-top: 1px solid var(--line); } .btn.side-buy { background: #2fc48d2e; border-color: #2fc48d80; color: #8ff0cb; } .btn.side-sell { background: #f2576b2e; border-color: #f2576b80; color: #ffb3bc; }
+.world { display: grid; grid-template-columns: minmax(0, 1fr) 300px; height: 100%; } .events { overflow: auto; border-left: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; } @container (max-width: 700px) { .world { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 40%; } .events { border-left: 0; border-top: 1px solid var(--line); } } .event { border-bottom: 1px solid #ffffff0a; } .event.on { background: #338ced1f; } .event > button { display: grid; grid-template-columns: 9px 1fr; gap: 2px 9px; width: 100%; text-align: left; padding: 8px 12px; line-height: 1.4; } .event > button:hover { background: #ffffff0d; } .event .dot { margin: 5px 0 0; border-radius: 50%; } .event small { grid-column: 2; color: var(--mute); font-size: 11px; } .event .more { padding: 0 12px 10px 30px; }
 #tip { position: fixed; z-index: 20; pointer-events: none; padding: 7px 10px; border-radius: 7px; background: #232b39f7; border: 1px solid #ffffff24; max-width: 320px; line-height: 1.5; } #tip b { display: block; } #tip div { display: flex; gap: 14px; justify-content: space-between; } #tip div span:first-child { color: var(--mute); }
 #all { position: absolute; z-index: 9; top: 64px; left: 54px; width: min(1080px, calc(100vw - 80px)); max-height: calc(100vh - 80px); overflow: auto; padding: 14px 16px 16px; } #all h3 { font-size: 11px; font-weight: 400; color: var(--mute); margin: 12px 0 6px; } #all h3:first-child { margin-top: 0; } #all section { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 4px; } .app { display: grid; grid-template-columns: 34px 1fr; gap: 0 8px; align-items: center; text-align: left; padding: 7px 8px; border-radius: 8px; } .app:hover { background: #ffffff12; } .app.on { background: #6ea8fe24; } .app svg { grid-row: 1 / 3; justify-self: center; color: #b9c4d8; } .app small { color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1500px) { #who .w1 { display: none; } } @media (max-width: 1250px) { #bar .w2 { display: none; } }
@@ -291,7 +295,7 @@ const desk = () => {
   for (const at of ['left', 'low', 'right']) { const open = opened(at); $(at).replaceChildren(...open.map(panel), ...(open.length ? [grip(at)] : [])); }
   const mids = opened('mid'); if (kept.mid !== 'chart' && !mids.includes(kept.mid)) kept.mid = 'chart';
   $('tabs').replaceChildren(...(mids.length ? ['chart', ...mids] : []).map(name => el('span', { class: kept.mid === name ? 'on' : '' }, el('button', { onclick: () => { kept.mid = name; keep(); desk(); } }, name === 'chart' ? 'Chart' : TOOLS[name].name), name !== 'chart' && button('x', `Close ${TOOLS[name].name}`, () => toggle(name, false)))));
-  $('mid').classList.toggle('hid', kept.mid !== 'chart');
+  $('tabs').querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); $('mid').classList.toggle('hid', kept.mid !== 'chart');
   while ($('mid').nextElementSibling) $('mid').nextElementSibling.remove();
   if (kept.mid !== 'chart') $('center').append(panel(kept.mid));
   const docked = Object.keys(TOOLS).filter(name => TOOLS[name].group === 'Trade' || kept.open.includes(name));
@@ -398,7 +402,9 @@ const chart = () => {
   const lines = (now.chart?.lines || []).filter(one => one.points.length).map(one => ({ ...one, points: live(one), change: change(one) }));
   if (!lines.length || W < 80 || H < 60) { $('chart').replaceChildren(); $('legend').replaceChildren(el('span', { class: 'mute' }, now.chart ? 'Getting prices…' : '')); scale = null; return; }
   const from = Math.min(...lines.map(one => one.points[0][0])), to = Math.max(...lines.map(one => one.points.at(-1)[0])), end = W - RIGHT, foot = H - FOOT;
-  const plan = now.question?.draft || (body('order') && now.tried?.key === ticket.key ? now.tried?.draft : null), about = plan && lines.find(one => one.symbol === plan.symbol);
+  const plan = now.question?.draft || (body('order') && now.tried?.key === ticket.key ? now.tried?.draft : null), of_ = plan && lines.find(one => one.symbol === plan.symbol), ratio = of_ && (plan.stop || plan.target) / of_.price,
+    // Not where the market quotes in another money than the order's, as Deribit's options in coins.
+    about = ratio > .1 && ratio < 10 ? of_ : null;
   const part = value => (value / (price(about) / (1 + about.change / 100)) - 1) * 100;
   const all = lines.flatMap(one => one.points.map(point => point[1])).concat(0);
   if (about) for (const one of [plan.stop, plan.target, plan.price]) if (one) all.push(part(one));
@@ -603,13 +609,6 @@ const map = () => {
     return [el('rect', { class: 'cell', x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, h - 2), rx: 3, fill: c, 'fill-opacity': .14 + Math.abs(one.change) / most * .5, stroke: c, 'stroke-opacity': 0, onclick: () => chartIt(one.symbol) }, el('title', {}, `${one.name} ${signed(one.change)}%`)),
       w > 44 && h > 30 && el('text', { x: x + w / 2, y: y + h / 2 - 1, 'text-anchor': 'middle', 'font-size': 11.5, fill: '#fff', 'pointer-events': 'none' }, one.label), w > 44 && h > 30 && el('text', { x: x + w / 2, y: y + h / 2 + 13, 'text-anchor': 'middle', 'font-size': 11, fill: '#ffffffb3', 'pointer-events': 'none' }, `${signed(one.change)}%`)]; })));
 };
-const surface = () => {
-  const on = body('surface'), rows = now.surface?.rows || []; if (!on) return; if (rows.length < 2) return on.replaceChildren(el('div', { class: 'none' }, 'Getting the curves…'));
-  const [W, H] = sized(on), all = rows.flat(), low = Math.min(...all), high = Math.max(...all), cols = rows[0].length, deep = rows.length, made = [];
-  const P = (a, b) => [14 + a * (W * .66 / (cols - 1)) + b * (W * .24 / (deep - 1)), H - 30 - b * (H * .34 / (deep - 1)) - (rows[b][a] - low) / ((high - low) || 1) * H * .42];
-  for (let b = deep - 2; b >= 0; b--) for (let a = 0; a < cols - 1; a++) { const hue = `hsl(${215 - (rows[b][a] - low) / ((high - low) || 1) * 170},70%,`; made.push(el('polygon', { points: [[a, b], [a + 1, b], [a + 1, b + 1], [a, b + 1]].map(([m, n]) => P(m, n).map(v => v.toFixed(1)).join()).join(' '), fill: `${hue}50%)`, 'fill-opacity': .22, stroke: `${hue}62%)`, 'stroke-width': .8 })); }
-  on.replaceChildren(el('svg', { width: W, height: H - 2, style: 'display:block' }, made, el('text', { x: 14, y: H - 10, 'font-size': 11, fill: '#8e97ab' }, `Every maturity over a year, ${num(low, 2)} to ${num(high, 2)}%`)));
-};
 const depth = () => {
   const on = body('depth'), book = now.depth; if (!on) return; if (!book?.bids?.length || !book.asks.length) return on.replaceChildren(el('div', { class: 'none' }, 'Getting the order book…'));
   const [W, H] = sized(on), mid = W / 2, most = Math.max(book.bids.at(-1)[1], book.asks.at(-1)[1]), foot = H - 24;
@@ -681,10 +680,9 @@ tool('order', { pane: 'ticket', at: 'right', own: true, group: 'Trade', draw: ()
 tool('account', { name: 'Portfolio', about: 'Your positions, orders and results', bare: true, at: 'low', group: 'Trade', draw: () => portfolio() });
 tool('depth', { name: 'Market depth', about: 'Who buys and sells a coin near its price', at: 'right', drawn: true, group: 'Trade', draw: () => depth() });
 tool('map', { name: 'Heat map', about: 'The day of the main markets', at: 'right', drawn: true, group: 'Markets', draw: () => map() });
-tool('surface', { name: 'US rates', about: 'Every maturity over a year', at: 'right', drawn: true, group: 'World', draw: () => surface() });
 /*TOOLS*/
 const DRAW = {
-  chart: () => { bars(); chart(); order(); draw('alerts'); if (feed.of !== lead()?.symbol) { feed.of = lead()?.symbol; feed(); for (const name of kept.open) if (TOOLS[name]?.led) draw(name); } if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, surface, watch: () => { watch(); clock(); }, live: ticks, alerts: () => { draw('alerts'); chart(); },
+  chart: () => { bars(); chart(); order(); draw('alerts'); if (feed.of !== lead()?.symbol) { feed.of = lead()?.symbol; feed(); for (const name of kept.open) if (TOOLS[name]?.led) draw(name); } if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, watch: () => { watch(); clock(); }, live: ticks, alerts: () => { draw('alerts'); chart(); },
   tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); }, kwami: drop,
 };
 window.glass = {

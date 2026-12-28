@@ -11,9 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use quantika_core::Ts;
 use quantika_core::time::{DAY, Interval, SECOND, fmt_date, now};
 use quantika_data::Watch;
+use quantika_data::geo;
 use quantika_data::library::{self, Category};
+use quantika_data::options::{Contract, Greeks};
 use quantika_data::yahoo::{self, Quote};
 use quantika_run::basket::{self, Basket};
 use quantika_run::project::{self, Running};
@@ -22,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::{Words, lock, named};
 use crate::panes::signals::{KINDS, scan};
+use crate::panes::{globe, options, surface};
 
 /// The commands a panel may run. `fetch` and `backtest` keep what they find in the project, and
 /// none trades, pays or signs in.
@@ -232,6 +236,14 @@ fn own(first: &str, words: &[String]) -> Option<Result<Value, String>> {
         "baskets" => Ok((basket::names().iter())
             .filter_map(|name| Some(json!([name, Basket::named(name).ok()?.title])))
             .collect()),
+        "chain" => chain(word(0), word(1).parse::<Ts>().ok().map(|at| at * SECOND)),
+        "surface" => surface::make(word(0), now()).map(|made| {
+            json!({"xs": made.mesh.xs, "ys": made.mesh.ys, "zs": made.mesh.zs, "z": made.z,
+                "columns": made.columns, "rows": made.rows, "decimals": made.decimals,
+                "about": made.about})
+        }),
+        "land" => Ok(land()),
+        "moves" => globe::moves().map(|moves| json!(moves)),
         "basket" => made_of(word(0), word(1).parse().unwrap_or(365)),
         _ => return None,
     })
@@ -293,6 +305,58 @@ fn signals(words: &[String]) -> Result<Value, String> {
         return Err("No prices: is there a connection?".into());
     }
     Ok(json!({"of": watch.len(), "markets": found}))
+}
+
+/// `symbol`'s options that end at `expiry`, or at the first a week or more away: a row for each
+/// strike, of it, its call and its put.
+fn chain(symbol: &str, expiry: Option<Ts>) -> Result<Value, String> {
+    let made = options::make(symbol, expiry, now())?;
+    let chain = &made.chain;
+    let has = |at: &Ts| !chain.expiring(*at).is_empty();
+    let ready: Vec<Ts> = chain.expiries.iter().copied().filter(has).collect();
+    let shown =
+        (expiry.filter(|at| ready.contains(at))).or_else(|| options::opening(&ready, now()));
+    let shown = shown.ok_or_else(|| format!("{symbol} has no options"))?;
+    let one = |contract: Option<&Contract>| {
+        contract.map(|one| {
+            let greek = |of: fn(&Greeks) -> f64| one.greeks.as_ref().map(of);
+            json!({"symbol": one.symbol, "bid": one.bid, "ask": one.ask, "last": one.last,
+                "mark": one.mark, "iv": one.iv, "volume": one.volume,
+                "open": one.open_interest, "underlying": one.underlying,
+                "delta": greek(|g| g.delta), "gamma": greek(|g| g.gamma),
+                "vega": greek(|g| g.vega), "theta": greek(|g| g.theta)})
+        })
+    };
+    let rows = chain.strikes_at(shown).into_iter();
+    let rows: Vec<Value> = rows
+        .map(|(at, call, put)| json!([at, one(call), one(put)]))
+        .collect();
+    let seconds = |at: &Ts| at / SECOND;
+    Ok(
+        json!({"price": chain.price, "currency": chain.currency, "greeks": made.greeks,
+        "expiries": chain.expiries.iter().map(seconds).collect::<Vec<_>>(),
+        "expiry": seconds(&shown), "rows": rows}),
+    )
+}
+
+/// Every country's code, name, middle and outlines, to a hundredth of a degree.
+fn land() -> Value {
+    let near = |x: f64| (x * 100.0).round() / 100.0;
+    (geo::countries().iter())
+        .map(|one| {
+            let rings = one.rings.iter().map(|ring| {
+                let points = ring.iter().map(|&(lon, lat)| [near(lon), near(lat)]);
+                points.collect::<Vec<_>>()
+            });
+            json!([
+                one.code,
+                one.name,
+                one.lat,
+                one.lon,
+                rings.collect::<Vec<_>>()
+            ])
+        })
+        .collect()
 }
 
 /// What the basket `name` is made of, and what it and each of its members did over `days`.
