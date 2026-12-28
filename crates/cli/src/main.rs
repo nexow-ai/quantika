@@ -72,8 +72,8 @@ use app::{App, Event};
 const USAGE: &str = "usage:
   quantika-cli [FOLDER]         the terminal app, in a project folder
   quantika-cli glass [FOLDER] [--window]
-                                the glass screen: lines that compare markets, and Kwami to trade
-                                by voice. Full screen, or in a window
+                                the glass screen, which `quantika` opens: lines that compare
+                                markets, and Kwami to trade by voice. Full screen, or in a window
   quantika-cli fetch SYMBOL… [--interval 1d] [--from YYYY-MM-DD]
                                 Yahoo's SPY, or binance:BTCUSDT, binance-usdm:BTCUSDT,
                                 hyperliquid:BTC, deribit:BTC-PERPETUAL, dex:solana:POOL,

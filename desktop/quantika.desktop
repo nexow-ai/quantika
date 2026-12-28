@@ -7,3 +7,8 @@ Icon=quantika
 Terminal=false
 Categories=Office;Finance;
 StartupWMClass=quantika
+Actions=terminal;
+
+[Desktop Action terminal]
+Name=Terminal version
+Exec=@BIN@/quantika --terminal

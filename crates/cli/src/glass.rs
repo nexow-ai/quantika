@@ -7,10 +7,17 @@
 //! or aloud, as [`says`] understands it. Claude can only prepare one: no tool of its gives the yes.
 //! What trades real money takes a touch, never a spoken yes.
 
+mod apps;
+mod own;
+mod tools;
+
 use std::collections::HashMap;
-use std::fs::DirBuilder;
+use std::fs::{DirBuilder, File};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
@@ -18,32 +25,110 @@ use std::time::{Duration, Instant};
 
 use base64ct::{Base64, Encoding};
 use quantika_broker::{Dealer, Order, World, amount_text, qty_text};
-use quantika_core::time::{DAY, SECOND, now};
+use quantika_core::time::SECOND;
 use quantika_core::{Money, Price, Qty, Side};
 use quantika_data::book::Book;
 use quantika_data::catalog::Watch;
-use quantika_data::curves::{self, Tenor};
 use quantika_data::live::{self, Following};
-use quantika_data::yahoo::{self, Quote};
+use quantika_data::yahoo::{self, LastPrice, Quote};
+use quantika_data::{Alert, Catalog};
 use quantika_data::{binance, library};
 use quantika_run::account::{self, Wanted};
-use quantika_run::prices;
+use quantika_run::live::{self as running, Run};
+use quantika_run::{commands, prices};
 use serde_json::{Value, json};
 
+use self::apps::Apps;
+use self::tools::Tools;
 use crate::accounts::{self, Held, Seen, with_looks};
-use crate::app::Event;
+use crate::alerts;
+use crate::app::{self, Event};
 use crate::blob::Mood;
 use crate::browser::{Chrome, Page};
 use crate::control;
 use crate::kwami::{Kwami, Said};
-use crate::session;
+use crate::panes::companion::{self, Cli, EMAIL};
+use crate::panes::{self, live::LiveRun};
+use crate::{session, usage};
 
 /// How far back the chart goes, each by its place in [`yahoo::TIMEFRAMES`].
 pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 7), ("5Y", 9)];
 /// What's on it the first time: something of each kind of market.
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
-/// The panels around the chart, by their names in the page.
-pub const TOOLS: [&str; 6] = ["watch", "order", "depth", "map", "surface", "account"];
+/// The panels around the chart, by their names in the page. Those that are the terminal's too go by
+/// its panes' keys, and have their icons.
+pub const TOOLS: [&str; 41] = [
+    "watch",
+    "markets",
+    "order",
+    "account",
+    "book",
+    "tape",
+    "depth",
+    "alerts",
+    "options",
+    "liquidity",
+    "footprint",
+    "map",
+    "globe",
+    "world",
+    "charts",
+    "signals",
+    "correlation",
+    "basket",
+    "news",
+    "calendar",
+    "economy",
+    "country",
+    "surface",
+    "strategies",
+    "data",
+    "backtest",
+    "replay",
+    "sweep",
+    "monte-carlo",
+    "runs",
+    "live",
+    "agent",
+    "terminal",
+    "email",
+    "whatsapp",
+    "vpn",
+    "browser",
+    "widget",
+    "projects",
+    "portfolio",
+    "system",
+];
+
+/// What each panel shows, for Kwami.
+pub fn about() -> String {
+    let about = TOOLS.map(|key| {
+        let pane = panes::KINDS.iter().find(|kind| kind.key == key);
+        let about = match key {
+            "watch" => "the watchlist",
+            "order" => "the order panel",
+            "account" => "the portfolio: positions, orders and results",
+            "depth" => "who buys and sells a coin near its price",
+            "map" => "the heat map of the day",
+            _ => pane.map_or("", |kind| kind.about),
+        };
+        format!("{key}: {about}")
+    });
+    about.join("; ")
+}
+
+/// The page's own scripts, which it can't load from files.
+const SCRIPTS: [&str; 8] = [
+    include_str!("glass/charts.js"),
+    include_str!("glass/trade.js"),
+    include_str!("glass/options.js"),
+    include_str!("glass/world.js"),
+    include_str!("glass/globe.js"),
+    include_str!("glass/lab.js"),
+    include_str!("glass/apps.js"),
+    include_str!("glass/own.js"),
+];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
 /// The markets of the day's map.
@@ -54,20 +139,46 @@ const MAP: [&str; 14] = [
 const QUOTES_EVERY: Duration = Duration::from_secs(5);
 /// How long an order waits for its yes: its price is old by then.
 const WAITS: Duration = Duration::from_secs(90);
+
+/// How long a second start waits for the screen that's open to come to the front: it may be opening.
+const SHOWS: Duration = Duration::from_secs(20);
+
+/// What the screen keeps for its next start, in its own folder beside the settings.
+const KEPT: &str = "screen.json";
 /// How often the day's prices are asked for whole: those that trade come live between.
 const DAY_EVERY: Duration = Duration::from_secs(15);
 /// How often the page is told the live prices, at most.
 const LIVE_EVERY: Duration = Duration::from_millis(250);
+/// How often it's told how the live run goes, and one that something else started is looked for.
+const RUN_EVERY: Duration = Duration::from_secs(1);
+/// How much of the live run's log and of its curve the page is told.
+const SAID: usize = 200;
+const CURVE: usize = 600;
+/// How many of Claude Code's conversations are kept to go on with.
+const TALKS: usize = 6;
 /// How many of the account's orders the page lists.
 const ORDERS: usize = 40;
-const FONTS: [(u16, &[u8]); 2] = [
+/// The interface's font, and M, the terminals'.
+const FONTS: [(&str, u16, &[u8]); 4] = [
     (
+        "Q",
         400,
         include_bytes!("../../../desktop/fonts/Inter-Regular.ttf"),
     ),
     (
+        "Q",
         600,
         include_bytes!("../../../desktop/fonts/Inter-SemiBold.ttf"),
+    ),
+    (
+        "M",
+        400,
+        include_bytes!("../../../desktop/fonts/FiraCode-Light.ttf"),
+    ),
+    (
+        "M",
+        700,
+        include_bytes!("../../../desktop/fonts/FiraCode-Bold.ttf"),
     ),
 ];
 
@@ -98,6 +209,8 @@ struct Draft {
     risk: Option<f64>,
     gain: Option<f64>,
     currency: String,
+    /// Whether it only closes what's held, or some of it.
+    closes: bool,
 }
 
 /// What the screen asks the user.
@@ -117,6 +230,12 @@ enum Then {
     /// A command on the accounts, and who asked for it.
     Trade(Words, &'static str),
     Answer(control::Answer),
+    /// Deletes a kept run.
+    Forget(i64),
+    /// What an agent asks one of the programs with a panel to do.
+    Run(&'static Cli, Words),
+    /// Goes to another project, or quits, which ends the programs that run here.
+    Leave(Option<PathBuf>),
 }
 
 struct Glass {
@@ -141,9 +260,22 @@ struct Glass {
     live: Arc<Mutex<HashMap<String, f64>>>,
     following: Option<Following>,
     lived: Instant,
+    /// The strategy that trades live, where the project's runs are, and when it was last told.
+    running: Arc<Mutex<LiveRun>>,
+    home: Option<PathBuf>,
+    ran: Instant,
+    /// The programs in the panels, and what came of the last mail that was sent.
+    apps: Apps,
+    sent: Value,
+    /// Claude Code's last conversations here, the newest first.
+    talks: Vec<String>,
+    /// The project to go to, once it's to, or none to quit.
+    next: Option<Option<PathBuf>>,
+    /// What the computer does, and which of the System panel's tabs it's for.
+    usage: Value,
+    measured: usize,
     /// The coin's book, which changes too often to go through `jobs`: each has all worked out anew.
     depth: Arc<Mutex<Value>>,
-    surface: Value,
     question: Option<Question>,
     asked: u64,
     /// What came of the last order, for Kwami and for a line on the screen.
@@ -152,6 +284,13 @@ struct Glass {
     found: Value,
     /// What the order in the panel would be, before it's asked for.
     tried: Value,
+    /// Which of them was asked for last.
+    trying: Value,
+    /// What the panels ask for, and the user's alerts.
+    tools: Tools,
+    alerts: Vec<Alert>,
+    /// The panels that are open, by their names.
+    open: Vec<String>,
     kept: PathBuf,
     /// What Kwami's conversation last showed.
     spoke: Value,
@@ -164,7 +303,7 @@ struct Glass {
 /// Runs the screen: `glass [FOLDER] [--window]`.
 pub fn command(args: &[String]) -> Result<(), String> {
     let mut folder = None;
-    let mut full = true;
+    let mut full = session::load_config(&session::config_path())["full_screen"] != false;
     for arg in args {
         match arg.as_str() {
             "--window" => full = false,
@@ -172,40 +311,58 @@ pub fn command(args: &[String]) -> Result<(), String> {
             path => folder = Some(PathBuf::from(path)),
         }
     }
-    let here = std::env::current_dir().map_err(|err| err.to_string())?;
-    let root = match folder {
-        Some(folder) => folder,
-        None if session::nowhere(&here) => {
-            let recent = session::recent(&session::config_path()).into_iter().next();
-            recent.unwrap_or(here)
-        }
-        None => here,
-    };
-    let root = root.canonicalize().ok().filter(|root| root.is_dir());
-    let root = root.ok_or("no such folder")?;
-    std::env::set_current_dir(&root).map_err(|err| err.to_string())?;
-    run(&root, full)
-}
-
-fn run(root: &Path, full: bool) -> Result<(), String> {
     let wrong = |err: std::io::Error| err.to_string();
+    let here = std::env::current_dir().map_err(wrong)?;
+    let folder = folder.or_else(|| (!session::nowhere(&here)).then_some(here));
+    let folder = match folder {
+        Some(folder) => {
+            let found = folder.canonicalize().ok().filter(|root| root.is_dir());
+            Some(found.ok_or("no such folder")?)
+        }
+        None => None,
+    };
     let dir = session::config_path().with_file_name("glass");
     let made = DirBuilder::new().recursive(true).mode(0o700).create(&dir);
     made.map_err(wrong)?;
+    // One screen at a time, as they'd share a Chrome: another start shows the one that's open.
+    let one = File::create(dir.join("lock")).map_err(wrong)?;
+    if one.try_lock().is_err() {
+        let until = Instant::now() + SHOWS;
+        while !control::show(folder.as_deref()) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(250));
+        }
+        return Ok(());
+    }
+    let root = match folder {
+        Some(folder) => folder,
+        None => own::last(&session::load_config(&dir.join(KEPT)))?,
+    };
+    std::env::set_current_dir(&root).map_err(wrong)?;
+    run(&root, &dir, full)
+}
+
+fn run(root: &Path, dir: &Path, full: bool) -> Result<(), String> {
+    let wrong = |err: std::io::Error| err.to_string();
     let page = dir.join("page.html");
     session::write_atomic(&page, html().as_bytes()).map_err(wrong)?;
     let (tx, events) = mpsc::sync_channel(32);
     let (jobs, done) = mpsc::channel::<Job>();
     // For the commands Kwami runs, which ask here for a yes.
-    let _listening = control::listen(tx.clone()).map_err(wrong)?;
+    let listening = control::listen(tx.clone()).map_err(wrong)?;
+    usage::watch(tx.clone(), false);
     let url = format!("file://{}", page.display());
     let (chrome, page) = Chrome::screen(&dir.join("profile"), &url, full, &tx);
     let quantika = std::env::current_exe().map_err(wrong)?;
     let (changed, look) = mpsc::channel();
-    let kept = dir.join("screen.json");
+    let kept = dir.join(KEPT);
     let saved = session::load_config(&kept);
+    let apps = Apps::new(root, tx.clone());
     let kwami = Kwami::start(root, &quantika, tx, true);
-    let mut glass = Glass::new((chrome, page), kwami, jobs.clone(), changed, kept);
+    let mut glass = Glass::new((chrome, page), kwami, jobs.clone(), changed, kept, apps);
+    let talks = saved["talks"].as_array().into_iter().flatten();
+    glass.talks = talks
+        .filter_map(|one| one.as_str().map(str::to_owned))
+        .collect();
     glass.account = saved["account"].as_str().unwrap_or_default().to_owned();
     let range = saved["range"].as_u64().unwrap_or(2) as usize;
     let symbols: Vec<String> = (saved["symbols"].as_array().into_iter().flatten())
@@ -215,9 +372,7 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         true => FIRST.map(str::to_owned).to_vec(),
         false => symbols,
     };
-    glass.watch = quantika_run::catalog()
-        .and_then(|catalog| catalog.watchlist().map_err(|err| err.to_string()))
-        .unwrap_or_default();
+    glass.read_lists();
     let came = glass.live.clone();
     glass.following = Some(live::follow(&[], move |tick| {
         if tick.regular {
@@ -239,19 +394,20 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         });
     });
     depths(glass.want.clone(), glass.depth.clone());
-    thread::spawn(move || {
-        // ponytail: once, as the day's yields come once a day; ask again if it stays open for days.
-        if let Ok(tenors) = curves::yields("US", now() - 366 * DAY, None) {
-            let surface = surface(&tenors);
-            let _ = jobs.send(Box::new(move |glass| glass.surface = surface));
-        }
-    });
     loop {
         match events.recv_timeout(Duration::from_millis(33)) {
-            Ok(Event::Control(request, answer)) => glass.control(&request, answer),
-            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            // What more a program printed goes with it, in one drawing.
+            Ok(event) => {
+                glass.on_event(event);
+                events
+                    .try_iter()
+                    .take(256)
+                    .for_each(|event| glass.on_event(event));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        glass.apps.terms.tick(Instant::now());
         for job in done.try_iter() {
             job(&mut glass);
             glass.stale = true;
@@ -262,8 +418,11 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         };
         for told in told {
             if let Ok(told) = serde_json::from_str::<Value>(&told) {
+                // What a panel asks for changes nothing here.
+                let asks = ["get", "follow", "leave", "term", "browse"]
+                    .contains(&told["do"].as_str().unwrap_or_default());
+                glass.stale |= !asks;
                 glass.on_touch(&told);
-                glass.stale = true;
             }
         }
         let over = |one: &Question| one.since.elapsed() > WAITS;
@@ -278,36 +437,56 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
                 false => Ok(()),
             };
         }
-        if gone {
+        if gone || glass.next.is_some() {
             break;
         }
         glass.show();
     }
-    Ok(())
+    let Some(Some(next)) = glass.next.take() else {
+        return Ok(());
+    };
+    // Its Chrome closes first: the next one uses the same profile.
+    drop(glass);
+    drop(listening);
+    let mut again = Command::new(quantika);
+    again.arg("glass").arg(&next);
+    if !full {
+        again.arg("--window");
+    }
+    Err(format!("{}: {}", next.display(), again.exec()))
 }
 
 /// The page, with its fonts inside: a file can't load another.
 fn html() -> String {
-    let faces = FONTS.map(|(weight, font)| {
+    let faces = FONTS.map(|(name, weight, font)| {
         let font = Base64::encode_string(font);
         format!(
-            "@font-face{{font-family:Q;font-weight:{weight};\
+            "@font-face{{font-family:{name};font-weight:{weight};\
              src:url(data:font/ttf;base64,{font})}}"
         )
     });
-    include_str!("glass/page.html").replace("/*FONTS*/", &faces.concat())
+    let panes = panes::KINDS.iter().map(|kind| {
+        let about = json!({"name": kind.name, "about": kind.about, "icon": kind.icon});
+        (kind.key.to_owned(), about)
+    });
+    let panes: serde_json::Map<String, Value> = panes.collect();
+    include_str!("glass/page.html")
+        .replace("/*FONTS*/", &faces.concat())
+        .replace("/*PANES*/", &json!(panes).to_string())
+        .replace("/*TOOLS*/", &SCRIPTS.concat())
 }
 
 /// Asks for the prices that are wanted, every few seconds and when it's woken.
 fn poll(want: Arc<Mutex<Want>>, jobs: Sender<Job>) -> thread::Thread {
     let poller = thread::spawn(move || {
         let mut had: Option<(Instant, Vec<Watch>)> = None;
+        let mut venues = HashMap::new();
         loop {
             let wanted = lock(&want).clone();
             let (range, day) = (wanted.range, wanted.day.clone());
-            let chart = yahoo::quotes(&wanted.chart, RANGES[range].1);
+            let chart = tools::quotes(&wanted.chart, range, &mut venues);
             let sent = jobs.send(Box::new(move |glass| match chart {
-                Some((chart, _)) => (glass.chart, glass.charted) = (chart, range),
+                Some(chart) => (glass.chart, glass.charted) = (chart, range),
                 None => glass.note = "No prices: is there a connection?".into(),
             }));
             if sent.is_err() {
@@ -320,7 +499,10 @@ fn poll(want: Arc<Mutex<Want>>, jobs: Sender<Job>) -> thread::Thread {
                 if old && let Some((quotes, _)) = yahoo::quotes(&day, yahoo::D1) {
                     let quotes = quotes.into_iter().map(|one| (one.symbol.clone(), one));
                     let quotes: Vec<_> = quotes.collect();
-                    let _ = jobs.send(Box::new(move |glass| glass.day.extend(quotes)));
+                    let _ = jobs.send(Box::new(move |glass| {
+                        glass.day.extend(quotes);
+                        glass.ring();
+                    }));
                     had = Some((Instant::now(), day));
                 }
                 thread::park_timeout(QUOTES_EVERY);
@@ -381,16 +563,6 @@ fn depth(symbol: &str, book: &Book) -> Value {
         "bids": side(&mut book.bids.iter().rev()),
         "asks": side(&mut book.asks.iter()),
     })
-}
-
-/// A year of yields, a row for each of some weeks, the oldest first, and a column a maturity.
-fn surface(tenors: &[Tenor]) -> Value {
-    let rows: Vec<Vec<f64>> = (0..14)
-        .map(|week| now() - (13 - week) * 28 * DAY)
-        .map(|day| tenors.iter().filter_map(|tenor| tenor.on(day)).collect())
-        .filter(|row: &Vec<f64>| row.len() == tenors.len() && row.len() > 1)
-        .collect();
-    json!({"names": tenors.iter().map(|one| &one.name).collect::<Vec<_>>(), "rows": rows})
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -462,9 +634,11 @@ fn named(text: &str) -> Watch {
     let look = || {
         matches(text).into_iter().next().unwrap_or_else(|| {
             let symbol = prices::known_as(text);
+            // A venue's own goes by what it calls it: TSLA of hyperliquid:xyz:TSLA.
+            let label = symbol.rsplit(':').next().unwrap_or(&symbol).to_owned();
             Watch {
-                label: symbol.clone(),
-                name: symbol.clone(),
+                name: label.clone(),
+                label,
                 symbol,
             }
         })
@@ -550,6 +724,45 @@ pub fn answers(text: &str, spoke: &str) -> bool {
 
 /// The order that `words` are, as it would be in `dealer`'s account at the price now, and what to ask
 /// of it.
+/// `words` with no stop and no target.
+fn without_exits(words: &[String]) -> Words {
+    let mut bare = Words::new();
+    let mut each = words.iter();
+    while let Some(word) = each.next() {
+        match word.as_str() {
+            "--sl" | "--tp" => drop(each.next()),
+            _ => bare.push(word.clone()),
+        }
+    }
+    bare
+}
+
+/// Whether `qty` that goes `side` only closes some or all of the `held`: it opens nothing.
+fn closes(held: Qty, side: Side, qty: Qty) -> bool {
+    let against = match side {
+        Side::Buy => held < Qty::ZERO,
+        Side::Sell => held > Qty::ZERO,
+    };
+    against && qty <= held.abs()
+}
+
+/// As [`draft`], with the words it goes by. What only closes a position can't have a stop or a target,
+/// so those the order panel has ready are left out of it, and of nothing else.
+fn drafted(dealer: &Dealer, world: &World, words: Words) -> Result<(Words, String, Draft), String> {
+    let why = match draft(dealer, world, &words) {
+        Ok((text, draft)) => return Ok((words, text, draft)),
+        Err(why) => why,
+    };
+    let bare = without_exits(&words);
+    match bare.len() < words.len() {
+        true => match draft(dealer, world, &bare) {
+            Ok((text, draft)) if draft.closes => Ok((bare, text, draft)),
+            _ => Err(why),
+        },
+        false => Err(why),
+    }
+}
+
 fn draft(dealer: &Dealer, world: &World, words: &[String]) -> Result<(String, Draft), String> {
     let side = if words[0] == "buy" {
         Side::Buy
@@ -586,6 +799,7 @@ fn draft(dealer: &Dealer, world: &World, words: &[String]) -> Result<(String, Dr
         risk: stop.map(|stop| worth(price - stop)),
         gain: target.map(|target| worth(target - price)),
         currency,
+        closes: closes(dealer.book.position(product.id).qty, side, qty),
     };
     let mut text = format!("{verb} {} {what}, {amount}", qty_text(qty));
     if order.waits() {
@@ -600,7 +814,7 @@ impl Draft {
         json!({
             "symbol": self.symbol, "qty": self.qty, "worth": self.worth, "price": self.price,
             "stop": self.stop, "target": self.target, "risk": self.risk, "gain": self.gain,
-            "currency": self.currency,
+            "currency": self.currency, "closes": self.closes,
         })
     }
 }
@@ -628,6 +842,22 @@ fn owned(words: &[&str]) -> Words {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
+/// Keeps `run` as the live run behind `stream` goes.
+fn follow(run: &Arc<Mutex<LiveRun>>, stream: UnixStream) {
+    let (attached, updated) = (Arc::clone(run), Arc::clone(run));
+    running::attach(
+        stream,
+        move |run, conn| {
+            lock(&attached).attach(run, conn);
+            true
+        },
+        move |update| {
+            lock(&updated).on_update(update);
+            true
+        },
+    );
+}
+
 impl Glass {
     fn new(
         (chrome, page): (Chrome, Page),
@@ -635,6 +865,7 @@ impl Glass {
         jobs: Sender<Job>,
         changed: Sender<()>,
         kept: PathBuf,
+        apps: Apps,
     ) -> Glass {
         Glass {
             chrome,
@@ -654,14 +885,28 @@ impl Glass {
             live: Arc::default(),
             following: None,
             lived: Instant::now(),
+            running: Arc::new(Mutex::new(LiveRun::new())),
+            home: quantika_run::catalog()
+                .ok()
+                .map(|one| one.home().to_owned()),
+            ran: Instant::now(),
+            apps,
+            sent: Value::Null,
+            talks: Vec::new(),
+            next: None,
+            usage: Value::Null,
+            measured: usage::MACHINE,
             depth: Arc::default(),
-            surface: Value::Null,
             question: None,
             asked: 0,
             last: String::new(),
             note: String::new(),
             found: Value::Null,
             tried: Value::Null,
+            trying: Value::Null,
+            tools: Tools::new(),
+            alerts: Vec::new(),
+            open: Vec::new(),
             kept,
             spoke: Value::Null,
             told: HashMap::new(),
@@ -687,6 +932,69 @@ impl Glass {
         self.want_day();
     }
 
+    /// Reads the watchlist and the alerts, which the terminal's Quantika changes too.
+    fn read_lists(&mut self) {
+        if let Ok(catalog) = quantika_run::catalog() {
+            self.watch = catalog.watchlist().unwrap_or_default();
+            self.alerts = catalog.alerts().unwrap_or_default();
+        }
+    }
+
+    /// Changes the watchlist or the alerts, and has what's on them asked for.
+    fn list(&mut self, change: impl FnOnce(&Catalog) -> quantika_data::catalog::Result<()>) {
+        let changed = quantika_run::catalog()
+            .and_then(|catalog| change(&catalog).map_err(|err| err.to_string()));
+        if let Err(why) = changed {
+            self.note = why;
+        }
+        self.read_lists();
+        self.want_day();
+    }
+
+    /// What `symbol` trades at now, and the decimals it's written with.
+    fn price(&self, symbol: &str) -> Option<(f64, usize)> {
+        let known = (self.day.get(symbol))
+            .or_else(|| self.chart.iter().find(|one| one.symbol == symbol))?;
+        let live = lock(&self.live).get(symbol).copied();
+        Some((live.unwrap_or(known.price), known.decimals))
+    }
+
+    /// Tells of the alerts whose price has come.
+    fn ring(&mut self) {
+        if self.alerts.iter().all(|one| one.fired.is_some()) {
+            return;
+        }
+        let prices = self.alerts.iter().filter_map(|one| {
+            let (price, decimals) = self.price(&one.symbol)?;
+            Some(LastPrice {
+                symbol: one.symbol.clone(),
+                price,
+                decimals,
+            })
+        });
+        let prices: Vec<LastPrice> = prices.collect();
+        let rang = quantika_run::catalog().and_then(|catalog| alerts::check(&catalog, &prices));
+        for said in rang.unwrap_or_default() {
+            alerts::notify(&said);
+            self.note = format!("Alert: {said}");
+        }
+        self.read_lists();
+    }
+
+    fn alerts_now(&self) -> Value {
+        let rows = self.alerts.iter().map(|one| {
+            let market = named(&one.symbol);
+            json!({
+                "id": one.id, "symbol": one.symbol, "label": market.label, "name": market.name,
+                "above": one.above, "price": one.price,
+                "now": self.price(&one.symbol).map(|(price, _)| price),
+                "decimals": self.price(&one.symbol).map_or(2, |(_, decimals)| decimals),
+                "fired": one.fired.map(|(at, price)| json!([at / SECOND, price])),
+            })
+        });
+        rows.collect()
+    }
+
     /// Asks for the day's quotes of the map's markets and of what's held.
     fn want_day(&mut self) {
         let held = self.held().into_iter().flat_map(|(held, world)| {
@@ -700,7 +1008,9 @@ impl Glass {
                 day.push(one.clone());
             }
         }
-        for symbol in held.collect::<Vec<_>>() {
+        let waits = self.alerts.iter().filter(|one| one.fired.is_none());
+        let waits = waits.map(|one| one.symbol.clone());
+        for symbol in held.chain(waits).collect::<Vec<_>>() {
             // A venue's own, with its prefix, isn't Yahoo's to ask for.
             if !symbol.contains(':') && !day.iter().any(|one| one.symbol == symbol) {
                 day.push(named(&symbol));
@@ -763,7 +1073,9 @@ impl Glass {
     fn keep(&mut self) {
         let want = lock(&self.want).clone();
         let symbols: Vec<&str> = want.chart.iter().map(|one| one.symbol.as_str()).collect();
-        let kept = json!({"symbols": symbols, "range": want.range, "account": self.account});
+        let root = std::env::current_dir().ok();
+        let kept = json!({"symbols": symbols, "range": want.range, "account": self.account,
+            "talks": self.talks, "root": root});
         if let Err(err) = session::write_atomic(&self.kept, kept.to_string().as_bytes()) {
             self.note = format!("The screen can't be kept: {err}");
         }
@@ -823,11 +1135,11 @@ impl Glass {
             return refuse(answer, self, why);
         };
         words.extend(owned(&["--account", held.name()]));
-        let (dealer, world, given) = (held.dealer.clone(), world.clone(), words.clone());
+        let (dealer, world) = (held.dealer.clone(), world.clone());
         self.spawn(
-            move || draft(&dealer, &world, &given),
+            move || drafted(&dealer, &world, words),
             move |glass, drafted| {
-                let (text, draft) = match drafted {
+                let (words, text, draft) = match drafted {
                     Ok(drafted) => drafted,
                     Err(why) => return refuse(answer, glass, why),
                 };
@@ -836,7 +1148,8 @@ impl Glass {
                 let says = [
                     risk.map(|risk| format!("It risks {} at its stop.", money(risk))),
                     gain.map(|gain| format!("It makes {} at its target.", money(gain))),
-                    risk.is_none().then(|| "It has no stop.".to_owned()),
+                    (risk.is_none() && !draft.closes).then(|| "It has no stop.".to_owned()),
+                    draft.closes.then(|| "It closes what they hold.".to_owned()),
                 ];
                 let says: Vec<String> = says.into_iter().flatten().collect();
                 let told = format!(
@@ -862,16 +1175,23 @@ impl Glass {
     /// Works out what the order in the panel would be, for the page: nothing's asked nor sent.
     fn try_order(&mut self, touched: &Value) {
         let key = touched["key"].clone();
+        self.trying = key.clone();
         let Some((held, world)) = self.held() else {
             self.tried = json!({"key": key, "why": "Open an account to trade"});
             return;
         };
         let (dealer, world, words) = (held.dealer.clone(), world.clone(), order_words(touched));
         self.spawn(
-            move || draft(&dealer, &world, &words),
+            move || drafted(&dealer, &world, words),
             move |glass, drafted| {
+                // They changed it since, and the answer to that may have come first.
+                if glass.trying != key {
+                    return;
+                }
                 glass.tried = match drafted {
-                    Ok((text, draft)) => json!({"key": key, "text": text, "draft": draft.json()}),
+                    Ok((_, text, draft)) => {
+                        json!({"key": key, "text": text, "draft": draft.json()})
+                    }
                     Err(why) => json!({"key": key, "why": why}),
                 };
             },
@@ -905,6 +1225,22 @@ impl Glass {
                     false => control::failed("not run: the user said no in Quantika"),
                 });
                 return said(answer, if yes { "Going." } else { "Left it." });
+            }
+            Then::Run(cli, args) => {
+                if yes && let Err(why) = self.apps.run(cli, &cli.command(&args, false), false) {
+                    self.note = why;
+                }
+                return said(answer, if yes { "Going." } else { "Left it." });
+            }
+            Then::Leave(to) => {
+                self.next = yes.then_some(to);
+                return said(answer, if yes { "Going." } else { "Left it." });
+            }
+            Then::Forget(id) => {
+                if yes {
+                    self.list(|catalog| catalog.delete_run(id));
+                }
+                return said(answer, if yes { "It's gone." } else { "Left it." });
             }
             Then::Trade(..) if !yes => {
                 self.last = format!("The user said no to: {}", question.text);
@@ -1058,6 +1394,15 @@ impl Glass {
             Err(why) => control::failed(&why),
         };
         let verb = word("verb");
+        // Another start of it, by anyone: it opens a folder as this one's user does.
+        if !ours && verb == "show" {
+            self.chrome.send(&self.page, "Page.bringToFront", json!({}));
+            let (root, here) = (PathBuf::from(word("root")), std::env::current_dir());
+            if root.is_dir() && here.is_ok_and(|here| here != root) {
+                self.on_project("open", root, String::new());
+            }
+            return drop(answer.send(json!({"ok": true})));
+        }
         if !ours {
             let pid = request["pid"]
                 .as_u64()
@@ -1075,6 +1420,11 @@ impl Glass {
                     self.ask(what, None, Value::Null, true, Then::Answer(answer));
                 }
                 "trade" => self.trade(request, answer),
+                one if Cli::of(one).is_some() => {
+                    if let Some(cli) = Cli::of(one) {
+                        self.companion(cli, request, answer);
+                    }
+                }
                 _ => drop(answer.send(control::failed("no verb for the glass screen"))),
             };
         }
@@ -1097,10 +1447,10 @@ impl Glass {
                 self.want_chart(&symbols, range);
                 let chart = lock(&self.want).chart.clone();
                 self.spawn(
-                    move || yahoo::quotes(&chart, RANGES[range].1),
+                    move || tools::quotes(&chart, range, &mut HashMap::new()),
                     move |glass, quotes| {
                         let said = match quotes {
-                            Some((chart, _)) => {
+                            Some(chart) => {
                                 (glass.chart, glass.charted) = (chart, range);
                                 glass.on_chart()
                             }
@@ -1145,11 +1495,27 @@ impl Glass {
                 };
                 let _ = answer.send(reply(said));
             }
+            // Neither trades: done at once.
+            act @ ("alert" | "star") => {
+                let mut touched = request.clone();
+                touched["do"] = json!(act);
+                self.note.clear();
+                self.on_touch(&touched);
+                let said = match self.note.is_empty() {
+                    true => Ok(self.state()),
+                    false => Err(self.note.clone()),
+                };
+                let _ = answer.send(reply(said));
+            }
             "tool" => {
                 let open = request["open"].as_bool().unwrap_or(true);
                 let said = match TOOLS.iter().find(|name| **name == word("name")) {
                     Some(name) => {
-                        let script = format!("window.glass&&glass.tool({}, {open})", json!(name));
+                        let script = format!(
+                            "window.glass&&glass.tool({}, {open}, {})",
+                            json!(name),
+                            json!(word("find"))
+                        );
                         let params = json!({"expression": script});
                         self.chrome.send(&self.page, "Runtime.evaluate", params);
                         Ok(format!(
@@ -1200,13 +1566,212 @@ impl Glass {
         );
     }
 
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Control(request, answer) => self.control(&request, answer),
+            Event::Copy(text) => {
+                self.evaluate(&format!("navigator.clipboard.writeText({})", json!(text)));
+            }
+            Event::Usage(usage) => {
+                self.usage = own::tiles(&usage, self.measured == usage::QUANTIKA);
+            }
+            event => drop(self.apps.on_event(event)),
+        }
+    }
+
+    fn evaluate(&self, script: &str) {
+        let params = json!({"expression": script});
+        self.chrome.send(&self.page, "Runtime.evaluate", params);
+    }
+
+    /// Measures what the computer does only while the panel that shows it is open.
+    fn measure(&self) {
+        let open = self.open.iter().any(|name| name == "system");
+        usage::show(match open && self.measured != usage::DATA {
+            true => self.measured,
+            false => usage::CLOSED,
+        });
+    }
+
+    /// Goes to the project in `to`, or quits, once its user agrees if that ends any program.
+    fn leave(&mut self, to: Option<PathBuf>) {
+        let programs = self.apps.list();
+        let on = programs.as_array().into_iter().flatten();
+        let on = on.filter(|one| one["ended"] != true).count();
+        if on == 0 {
+            self.next = Some(to);
+            return;
+        }
+        let what = match &to {
+            Some(root) => {
+                let name = root.file_name().unwrap_or_default().to_string_lossy();
+                format!("Open {name}")
+            }
+            None => "Quit".to_owned(),
+        };
+        let s = if on == 1 { "" } else { "s" };
+        let text = format!("{what}, which ends the {on} program{s} running in the panels here");
+        self.ask(text, None, Value::Null, false, Then::Leave(to));
+    }
+
+    /// Fills the screen, or comes down from it to a window, and starts that way from now on.
+    fn fill(&mut self) {
+        let jobs = self.jobs.clone();
+        let ask = "Browser.getWindowForTarget";
+        self.chrome.ask(&self.page, ask, json!({}), move |said| {
+            let Ok(said) = said else { return };
+            let _ = jobs.send(Box::new(move |glass| {
+                let full = said["bounds"]["windowState"] != "fullscreen";
+                let state = if full { "fullscreen" } else { "normal" };
+                let to = json!({"windowId": said["windowId"], "bounds": {"windowState": state}});
+                glass
+                    .chrome
+                    .send(&glass.page, "Browser.setWindowBounds", to);
+                let path = session::config_path();
+                let mut config = session::load_config(&path);
+                config["full_screen"] = json!(full);
+                if let Err(why) = session::save_config(&path, &config) {
+                    glass.note = why;
+                }
+            }));
+        });
+    }
+
+    /// Goes to the project in `root`, shows its folder, or changes it as `act` says.
+    fn on_project(&mut self, act: &str, root: PathBuf, name: String) {
+        match act {
+            "folder" => drop(crate::term::open_url(&root.to_string_lossy())),
+            "open" if !root.is_dir() => self.note = "That folder is gone".into(),
+            "open" => self.leave(Some(root)),
+            _ => {
+                let act = act.to_owned();
+                self.spawn(
+                    move || own::project(&act, &root, &name),
+                    |glass, said| glass.note = said.unwrap_or_else(|why| why),
+                );
+            }
+        }
+    }
+
     /// Does what the user touched on the page.
     fn on_touch(&mut self, touched: &Value) {
         let word = |key: &str| touched[key].as_str().unwrap_or_default().to_owned();
         let symbol = word("symbol");
         match touched["do"].as_str().unwrap_or_default() {
             // The page has just been opened, or again.
-            "ready" => self.told.clear(),
+            "ready" => {
+                self.told.clear();
+                self.tools.leave_all();
+                self.apps.forget();
+            }
+            // Typed and pressed in a program's terminal.
+            "term" => {
+                let act = word("act");
+                self.apps.on_touch(&act, touched);
+            }
+            "start" => match self.apps.start(touched) {
+                Ok(()) => self.remember(),
+                Err(why) => self.note = why,
+            },
+            "chats" => {
+                if let Err(why) = self.apps.chat(touched) {
+                    self.note = why;
+                }
+            }
+            "mail" => self.send_mail(touched),
+            "browse" => {
+                if let Err(why) = self.apps.site.on_touch(touched) {
+                    self.note = why;
+                    self.stale = true;
+                }
+            }
+            "project" => self.on_project(&word("act"), PathBuf::from(word("root")), word("name")),
+            "trust" => {
+                let path = session::config_path();
+                let mut config = session::load_config(&path);
+                if let Ok(root) = std::env::current_dir() {
+                    app::trust(&mut config, &root);
+                }
+                if let Err(why) = session::save_config(&path, &config) {
+                    self.note = why;
+                }
+            }
+            "widget" => {
+                let id = touched["id"].as_u64().unwrap_or_default();
+                self.tools.widget(id, &word("name"));
+            }
+            "measure" => {
+                self.measured = match word("of").as_str() {
+                    "machine" => usage::MACHINE,
+                    "quantika" => usage::QUANTIKA,
+                    _ => usage::DATA,
+                };
+                self.usage = Value::Null;
+                self.measure();
+            }
+            // What a panel shows: what a command says, or a market's trades as they come.
+            "get" => {
+                let words = touched["words"].as_array().into_iter().flatten();
+                let words = words.filter_map(|word| word.as_str().map(str::to_owned));
+                let id = touched["id"].as_u64().unwrap_or_default();
+                self.tools.get(id, words.collect());
+            }
+            "follow" => {
+                let id = touched["id"].as_u64().unwrap_or_default();
+                self.tools.follow(id, &symbol);
+            }
+            "leave" => self.tools.leave(touched["id"].as_u64().unwrap_or_default()),
+            "panels" => {
+                let open = touched["open"].as_array().into_iter().flatten();
+                self.open = open
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect();
+                self.measure();
+            }
+            "star" => {
+                let one = named(&symbol);
+                let on = touched["on"] != false;
+                self.list(|catalog| match on {
+                    true => catalog.add_watch(&one),
+                    false => catalog.remove_watch(&one.symbol),
+                });
+            }
+            "alert" => {
+                let price = touched["price"].as_f64().filter(|price| price.is_finite());
+                let Some(price) = price else {
+                    self.note = "An alert needs a price".into();
+                    return;
+                };
+                let symbol = named(&symbol).symbol;
+                let now = self.price(&symbol).map(|(now, _)| now);
+                let above = now.filter(|now| *now != price).map(|now| now < price);
+                self.list(|catalog| catalog.add_alert(&symbol, above, price).map(drop));
+            }
+            act @ ("unalert" | "realert") => {
+                let id = touched["id"].as_i64().unwrap_or_default();
+                self.list(|catalog| match act {
+                    "unalert" => catalog.remove_alert(id),
+                    _ => catalog.renew_alert(id),
+                });
+            }
+            "forget" => {
+                let id = touched["id"].as_i64().unwrap_or_default();
+                let what = format!("Delete run {id}, with its trades, for good");
+                self.ask(what, None, Value::Null, false, Then::Forget(id));
+            }
+            "golive" => {
+                if let Err(why) = self.go_live(&word("spec")) {
+                    self.note = why;
+                }
+            }
+            "halt" => self.note = lock(&self.running).stop(),
+            // Only a page of the web, in the user's own browser.
+            "web" => {
+                let url = word("url");
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    let _ = crate::term::open_url(&url);
+                }
+            }
             "chart" => {
                 let symbols: Vec<String> = (touched["symbols"].as_array().into_iter().flatten())
                     .filter_map(|symbol| symbol.as_str().map(str::to_owned))
@@ -1289,8 +1854,131 @@ impl Glass {
             }
             "voice" => self.kwami.voice(),
             "hush" => self.kwami.stop(),
+            "full" => self.fill(),
+            "quit" => self.leave(None),
             _ => {}
         }
+    }
+
+    /// Keeps Claude Code's conversations here, to go on with later.
+    fn remember(&mut self) {
+        let programs = self.apps.terms.programs();
+        for id in programs.into_iter().filter_map(|one| one.session) {
+            if !self.talks.contains(&id) {
+                self.talks.insert(0, id);
+            }
+        }
+        self.talks.truncate(TALKS);
+        self.keep();
+    }
+
+    /// Sends the mail the user wrote, as they saw it would go.
+    fn send_mail(&mut self, touched: &Value) {
+        let mail = touched["mail"].as_array().into_iter().flatten();
+        let mail: Words = mail
+            .filter_map(|word| word.as_str().map(str::to_owned))
+            .collect();
+        let words = tools::send(&mail, false);
+        self.sent = json!({"busy": true});
+        self.spawn(
+            move || EMAIL.does(&words, &companion::path_of(&[])),
+            |glass, done| {
+                glass.sent = match done {
+                    Ok(said) => json!({"ok": true, "said": said}),
+                    Err(why) => json!({"why": why}),
+                };
+            },
+        );
+    }
+
+    /// What an agent that runs here asks vpn-cli or email-cli: what only reads is answered, and
+    /// the rest waits for the user's touch.
+    fn companion(&mut self, cli: &'static Cli, request: &Value, answer: control::Answer) {
+        let args = request["args"].as_array().into_iter().flatten();
+        let args: Words = args
+            .filter_map(|arg| arg.as_str().map(str::to_owned))
+            .collect();
+        let path = companion::path_of(&[]);
+        let said = |said: Result<String, String>| match said {
+            Ok(text) => json!({"ok": true, "text": text}),
+            Err(why) => control::failed(&why),
+        };
+        match cli.waits(&args) {
+            Err(why) => drop(answer.send(control::failed(&why))),
+            Ok(false) => {
+                thread::spawn(move || drop(answer.send(said(cli.read(&args, &path)))));
+            }
+            Ok(true) if self.question.is_some() => {
+                drop(answer.send(control::failed(control::BUSY)));
+            }
+            Ok(true) => {
+                let asked = args.clone();
+                self.spawn(
+                    move || cli.question(&cli.found(&path)?, &args, &path),
+                    move |glass, question| {
+                        let _ = answer.send(match question {
+                            Err(why) => control::failed(&why),
+                            // Another came first while this one was worked out.
+                            Ok(_) if glass.question.is_some() => control::failed(control::BUSY),
+                            Ok(question) => {
+                                let then = Then::Run(cli, asked);
+                                glass.ask(question, None, Value::Null, true, then);
+                                said(Ok(format!(
+                                    "Nothing has run yet: the screen asks the user, and only they \
+                                     say yes there. Tell them it waits. {}",
+                                    cli.after
+                                )))
+                            }
+                        });
+                    },
+                );
+            }
+        }
+    }
+
+    /// Starts the live run `spec` describes, which goes on when this screen closes. One with real
+    /// money, or the first on an account, asks here for the user's yes before it trades.
+    fn go_live(&mut self, spec: &str) -> Result<(), String> {
+        let home = self.home.clone().ok_or("no project to run it in")?;
+        let words: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
+        commands::live_spec(&words)?;
+        if lock(&self.running).is_running() {
+            return Err("A strategy trades already: stop it first".into());
+        }
+        let run = Arc::clone(&self.running);
+        panes::live::launch(&home, &words, move |served| match served {
+            Ok(stream) => follow(&run, stream),
+            Err(why) => drop(lock(&run).on_update(running::Update::Done(Err(why)))),
+        })
+        .map_err(|err| format!("Couldn't start it: {err}"))?;
+        lock(&self.running).run = Some(Run::new(spec.to_owned()));
+        Ok(())
+    }
+
+    /// The live run as far as it has gone.
+    fn run_now(&self) -> Value {
+        // One may have been started from a terminal, or before this screen.
+        if !lock(&self.running).is_running()
+            && let Some(home) = &self.home
+            && let Ok(stream) = UnixStream::connect(running::socket(home))
+        {
+            follow(&self.running, stream);
+        }
+        let live = lock(&self.running);
+        let Some(run) = &live.run else {
+            return Value::Null;
+        };
+        let snap = run.snap.as_ref().map(|snap| {
+            json!({"at": snap.at / SECOND, "equity": snap.equity, "holdings": snap.holdings,
+                "orders": snap.orders, "lag": snap.lag.map(|lag| lag as f64 / 1e6)})
+        });
+        let curve = run.equity.iter().step_by(run.equity.len() / CURVE + 1);
+        let curve: Vec<Value> = curve
+            .map(|(at, equity)| json!([at / SECOND, equity]))
+            .collect();
+        let said = &run.log[run.log.len().saturating_sub(SAID)..];
+        json!({"spec": run.spec, "started": run.started / SECOND, "running": run.running,
+            "start": run.start, "snap": snap, "equity": curve, "log": said})
     }
 
     /// What the chart shows, in words.
@@ -1358,6 +2046,17 @@ impl Glass {
                 question.text
             ));
         }
+        for one in self.alerts.iter().filter(|one| one.fired.is_none()) {
+            let decimals = self.price(&one.symbol).map_or(2, |(_, decimals)| decimals);
+            said.push(format!(
+                "Alert {}: {}.",
+                one.id,
+                alerts::tell(one, decimals)
+            ));
+        }
+        if !self.open.is_empty() {
+            said.push(format!("Panels open: {}.", self.open.join(", ")));
+        }
         if !self.last.is_empty() {
             said.push(self.last.clone());
         }
@@ -1384,24 +2083,45 @@ impl Glass {
                 json!({"symbol": one.symbol, "label": one.label, "name": one.name, "change": one.change})
             });
             all.push(("map", map.collect()));
-            all.push(("surface", self.surface.clone()));
             all.push(("found", self.found.clone()));
             all.push(("tried", self.tried.clone()));
             all.push(("watch", self.watch_now()));
+            all.push(("alerts", self.alerts_now()));
             all.push(("note", json!(self.note)));
             all.push(("question", self.question_now()));
+            all.push(("sent", self.sent.clone()));
+            all.push(("talks", json!(self.talks)));
         }
         if self.lived.elapsed() >= LIVE_EVERY {
             self.lived = Instant::now();
             all.push(("live", json!(*lock(&self.live))));
             all.push(("depth", lock(&self.depth).clone()));
         }
+        if self.ran.elapsed() >= RUN_EVERY {
+            self.ran = Instant::now();
+            all.push(("run", self.run_now()));
+        }
+        all.push(("terms", self.apps.list()));
+        if self.open.iter().any(|one| one == "whatsapp") {
+            all.push(("whatsapp", self.apps.chats()));
+        }
+        if self.open.iter().any(|one| one == "browser") {
+            all.push(("browser", self.apps.site.state()));
+            if let Some(script) = self.apps.site.script() {
+                self.evaluate(&script);
+            }
+        }
+        all.push(("usage", self.usage.clone()));
+        for script in self.apps.scripts(&self.open) {
+            self.evaluate(&script);
+        }
+        for script in self.tools.scripts() {
+            self.evaluate(&format!("window.glass&&{script}"));
+        }
         for (key, value) in all {
             let text = value.to_string();
             if self.told.get(key) != Some(&text) {
-                let script = format!("window.glass&&glass.set({}, {text})", json!(key));
-                let params = json!({"expression": script});
-                self.chrome.send(&self.page, "Runtime.evaluate", params);
+                self.evaluate(&format!("window.glass&&glass.set({}, {text})", json!(key)));
                 self.told.insert(key, text);
             }
         }
@@ -1415,6 +2135,7 @@ impl Glass {
         json!({
             "id": question.id, "text": question.text, "draft": draft,
             "touched": question.touched, "tap": question.tap,
+            "run": matches!(question.then, Then::Run(..)),
         })
     }
 
@@ -1610,10 +2331,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quantika-glass-{}", std::process::id()));
         let (tx, _events) = mpsc::sync_channel(8);
         let chrome = Chrome::screen(&dir, "file:///page", false, &tx);
+        let apps = Apps::new(&dir, tx.clone());
         let kwami = Kwami::start(&dir, Path::new("quantika-cli"), tx, true);
         let ((jobs, done), (changed, _look)) = (mpsc::channel(), mpsc::channel());
         (
-            Glass::new(chrome, kwami, jobs, changed, dir.join("screen.json")),
+            Glass::new(chrome, kwami, jobs, changed, dir.join("screen.json"), apps),
             done,
         )
     }
@@ -1644,6 +2366,27 @@ mod tests {
         glass.on_touch(&json!({"do": "yes", "id": id}));
         assert_eq!(answered.try_recv().unwrap()["ok"], true);
         assert!(glass.question.is_none());
+    }
+
+    #[test]
+    fn it_quits_at_a_touch_and_opens_the_folder_of_another_start() {
+        let (mut glass, _done) = screen();
+        glass.on_touch(&json!({"do": "quit"}));
+        assert_eq!(glass.next.take(), Some(None));
+
+        // Another start is no child of this one, as the socket says.
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let show = json!({"verb": "show", "root": root, "pid": 1});
+        assert_eq!(asked(&mut glass, show)["ok"], true);
+        assert_eq!(glass.next.take(), Some(Some(root.clone())));
+
+        // Without a folder, or with the one that's open, it only comes to the front.
+        for root in [Value::Null, json!(std::env::current_dir().unwrap())] {
+            let show = json!({"verb": "show", "root": root, "pid": 1});
+            assert_eq!(asked(&mut glass, show)["ok"], true);
+            assert_eq!(glass.next, None);
+        }
+        assert_eq!(own::last(&json!({"root": root})), Ok(root));
     }
 
     #[test]
@@ -1736,6 +2479,26 @@ mod tests {
     }
 
     #[test]
+    fn only_what_opens_nothing_goes_without_its_stop() {
+        let qty = |units: f64| Qty::from_f64(units);
+        assert!(closes(qty(10.0), Side::Sell, qty(10.0)) && closes(qty(-3.0), Side::Buy, qty(1.0)));
+        for (held, side, wanted) in [
+            (0.0, Side::Sell, 1.0),
+            (0.0, Side::Buy, 1.0),
+            (10.0, Side::Sell, 10.5),
+            (10.0, Side::Buy, 1.0),
+            (-3.0, Side::Sell, 1.0),
+        ] {
+            assert!(!closes(qty(held), side, qty(wanted)), "{held} {wanted}");
+        }
+        let words = owned(&[
+            "sell", "SAP.DE", "5", "--sl", "3%", "--limit", "9", "--tp", "2R",
+        ]);
+        let bare = owned(&["sell", "SAP.DE", "5", "--limit", "9"]);
+        assert_eq!(without_exits(&words), bare);
+    }
+
+    #[test]
     fn what_an_order_would_be_is_worked_out_and_never_asked_nor_sent() {
         let (mut glass, done) = screen();
         let order = json!({"do": "try", "key": 3, "side": "buy", "symbol": "AAPL", "amount": "1"});
@@ -1749,10 +2512,29 @@ mod tests {
 
     #[test]
     fn the_page_has_every_tool_kwami_can_open() {
-        let page = include_str!("glass/page.html");
+        let page = html();
         for tool in TOOLS {
-            assert!(page.contains(&format!(" {tool}: {{ name: ")), "{tool}");
+            assert!(page.contains(&format!("\ntool('{tool}', {{ ")), "{tool}");
+            assert!(about().contains(&format!("{tool}: ")), "{tool}");
         }
+        assert_eq!(page.matches("\ntool('").count(), TOOLS.len());
+        assert!(!page.contains("/*TOOLS*/") && !page.contains("/*PANES*/"));
+    }
+
+    /// The scripts are one: a name made twice in them leaves the whole screen blank.
+    #[test]
+    fn no_name_of_the_page_s_is_made_twice() {
+        let page = html();
+        let name = |line: &str| {
+            let line = (line.strip_prefix("const ")).or_else(|| line.strip_prefix("let "))?;
+            let end = line.find(|c: char| !c.is_alphanumeric() && c != '_')?;
+            (end > 0).then(|| line[..end].to_owned())
+        };
+        let mut made: Vec<String> = page.lines().filter_map(name).collect();
+        assert!(made.len() > 100);
+        made.sort();
+        let twice: Vec<_> = made.windows(2).filter(|two| two[0] == two[1]).collect();
+        assert!(twice.is_empty(), "{twice:?}");
     }
 
     #[test]

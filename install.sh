@@ -26,6 +26,12 @@ has cc || has gcc || has clang || die "A C compiler is missing (SQLite is built 
 # Claude Code panes run their commands in a sandbox, and don't start without one.
 has bwrap && has socat || printf '\033[33m!\033[0m %s\n' "Claude Code panes need bubblewrap and socat, the sandbox that keeps your keys from their commands: sudo apt install bubblewrap socat" >&2
 
+chrome=
+for name in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge microsoft-edge-stable; do
+  if has "$name"; then chrome=$name; fi
+done
+[ -n "$chrome" ] || printf '\033[33m!\033[0m %s\n' "Quantika's screen is drawn by Chrome, Chromium, Brave or Edge, and there's none here: until you install one, quantika opens its terminal version" >&2
+
 # Rust: the one on PATH or rustup's, else rustup, if you say so.
 if ! has cargo && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
 if ! has cargo; then
@@ -86,8 +92,8 @@ echo
 printf '  %-52s %s\n' \
   'quantika-cli fetch SPY QQQ' 'daily bars from Yahoo' \
   'quantika-cli backtest sma_cross --symbols SPY,QQQ' 'a backtest, with its metrics' \
-  'quantika-cli' 'the app, in this terminal: name a project to start one' \
-  'quantika' 'the app, in a window of its own'
+  'quantika' 'the app: charts, tools and Kwami on one screen' \
+  'quantika-cli' 'its terminal version, in this terminal'
 cat <<EOF
 
   Your strategies are Rust files in your project's strategies/ folder, compiled as they run.

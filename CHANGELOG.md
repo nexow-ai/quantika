@@ -4,6 +4,111 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.8...v0.58.0-dev.9) (2026-12-28)
+
+### Features
+
+* **desktop:** open the glass screen by default ([fbfac3a](https://github.com/nexow-ai/quantika/commit/fbfac3ab3124cb1b51383483a78a18b69484f0c8))
+* **glass:** reopen the last project, keep one screen at a time, and quit or leave full screen by a button ([cb0de91](https://github.com/nexow-ai/quantika/commit/cb0de91d28390d909679c21913aad59af3c7c285))
+
+### Documentation
+
+* say that quantika opens the glass screen ([2449895](https://github.com/nexow-ai/quantika/commit/2449895a693bdf41db79f6c80afc2cee82f69193))
+
+## [0.58.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.7...v0.58.0-dev.8) (2026-12-28)
+
+### Features
+
+* **glass:** show the run that Kwami makes in the Backtest panel ([15586b4](https://github.com/nexow-ai/quantika/commit/15586b4b7722907e53de746713065bbe1ffd5294))
+
+### Bug Fixes
+
+* **glass:** draw what's kept, and mend the options table, the runs' chart and Quantika's CPU axis ([987b80d](https://github.com/nexow-ai/quantika/commit/987b80d44ab77efbecbc24ae93aee09d98d84d73))
+* **options:** say how the greeks are worked out in plain words ([52aa3ba](https://github.com/nexow-ai/quantika/commit/52aa3ba82428db4c9897cad936e005a0c7d2588f))
+
+## [0.58.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.6...v0.58.0-dev.7) (2026-12-28)
+
+### Features
+
+* **glass:** the web, widgets, projects, broker accounts and the system on the graphical screen ([2298489](https://github.com/nexow-ai/quantika/commit/22984897f6dc7d29b64e1bc8dca0623902ed2a52))
+* **keys:** name a key in the project with --use, and ask for what each venue wants ([f9cc35e](https://github.com/nexow-ai/quantika/commit/f9cc35e8c86c6dc75a9ca0825c3ad9dd6a2914c2))
+
+### Bug Fixes
+
+* **glass:** get the older days first, so that ten years are ten years ([9769f4d](https://github.com/nexow-ai/quantika/commit/9769f4dd6260027f42ebe83437c1eb741feca381))
+
+## [0.58.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.5...v0.58.0-dev.6) (2026-12-28)
+
+### Features
+
+* **glass:** terminals, agents, mail, WhatsApp and the VPN on the graphical screen ([fc67793](https://github.com/nexow-ai/quantika/commit/fc67793efe59d0202a0c8cb6d087a42d506a90d4))
+
+### Code Refactoring
+
+* **panes:** share what the WhatsApp, mail and VPN panes do with other screens ([ce8718d](https://github.com/nexow-ai/quantika/commit/ce8718d20300d4e3a4ecbabfa9187f926fe3524e))
+
+### Documentation
+
+* **app:** describe the graphical screen's agents, mail, chats and VPN ([d0e5cc2](https://github.com/nexow-ai/quantika/commit/d0e5cc2aaa453ecd9601b5ebf03cfcc075763789))
+
+## [0.58.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.4...v0.58.0-dev.5) (2026-12-28)
+
+### Features
+
+* **glass:** add strategies, backtests, sweeps, replay, runs and live trading ([e9b8912](https://github.com/nexow-ai/quantika/commit/e9b8912f41951b24a2db3543d513a303ca083776))
+
+### Code Refactoring
+
+* **live:** start a live run in one place for every screen ([782b452](https://github.com/nexow-ai/quantika/commit/782b45247621cd8493a8030a87322d1fde4f730b))
+
+### Documentation
+
+* **app:** describe the glass screen's strategy tools ([263ac09](https://github.com/nexow-ai/quantika/commit/263ac09c8693565978d45f826b412e88742ccf7f))
+
+## [0.58.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.3...v0.58.0-dev.4) (2026-12-28)
+
+### Features
+
+* **glass:** add options, volatility and order-flow surfaces and the globe ([03db3c4](https://github.com/nexow-ai/quantika/commit/03db3c418741a2ab3954be8031b9093e72808332))
+
+### Documentation
+
+* **app:** describe the glass screen's options, order flow and globe ([be9f360](https://github.com/nexow-ai/quantika/commit/be9f36090dac4c9ca546c8b9ba13119fc67c25ce))
+
+## [0.58.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.2...v0.58.0-dev.3) (2026-12-28)
+
+### Features
+
+* **glass:** add the world's markets, news, calendar, economy and countries ([9cd7e83](https://github.com/nexow-ai/quantika/commit/9cd7e83f87bd9303d25c825cec813429b43ae049))
+
+### Documentation
+
+* **app:** describe the glass screen's Markets and World tools ([4058d9f](https://github.com/nexow-ai/quantika/commit/4058d9f15db75513863783c90231ae402e9d0dc9))
+
+## [0.58.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.1...v0.58.0-dev.2) (2026-12-28)
+
+### Features
+
+* **cli:** give the glass screen the order book, tape, alerts and markets ([c35e9d6](https://github.com/nexow-ai/quantika/commit/c35e9d66097f7bf8ed826bd353874390709d0d7e))
+
+### Bug Fixes
+
+* **cli:** let the glass screen's order panel close what's held ([81e286a](https://github.com/nexow-ai/quantika/commit/81e286afbb57ad9e55b05c3e592ca0de86f21514))
+
+### Performance Improvements
+
+* **cli:** draw Kwami's resting face four times a second ([f3aca79](https://github.com/nexow-ai/quantika/commit/f3aca79ed9f62b8f8d5479ffd0e03f96cad97ba4))
+
+### Documentation
+
+* the glass screen's order book, tape, alerts and markets ([4e40a04](https://github.com/nexow-ai/quantika/commit/4e40a046909c9df5f9cf346f0ee559c5c63bc8c6))
+
+## [0.58.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.57.0...v0.58.0-dev.1) (2026-12-28)
+
+### Features
+
+* **site:** show Home, an options desk and a project's screens on the homepage ([3eaa898](https://github.com/nexow-ai/quantika/commit/3eaa898aa37b3d8b727e4ff947f9771d537ac0f7))
+
 ## [0.57.0](https://github.com/nexow-ai/quantika/compare/v0.56.0...v0.57.0) (2026-12-28)
 
 ### Features

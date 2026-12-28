@@ -1031,7 +1031,7 @@ fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_select
     }
     let mut chain = Chain::new(100.0, "USD", contracts);
     chain.fill_greeks(0.0, now);
-    let greeks = "greeks Black's, off each expiry's future".to_owned();
+    let greeks = "greeks by Black's model, off each expiry's future".to_owned();
     let made = options::Made { chain, greeks };
     pane.is_mut::<options::Options>().unwrap().take(Ok(made));
     let rows = rig.rows(&mut pane, 200, 40).join("\n");
@@ -1042,7 +1042,7 @@ fn an_options_chain_shows_both_sides_with_their_greeks_and_charts_the_one_select
         "volume",
         "price",
         "IV at the money 50.0%",
-        "greeks Black's",
+        "greeks by Black's",
         // The call at the money, and its put.
         "0.529",
         "-0.471",

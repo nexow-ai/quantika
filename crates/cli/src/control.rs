@@ -376,17 +376,29 @@ pub fn open_roots() -> Vec<PathBuf> {
         .into_iter()
         .filter(|path| fs::canonicalize(path).ok() != own);
     let root = |path: PathBuf| -> Option<PathBuf> {
-        let mut stream = UnixStream::connect(path).ok()?;
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-            .ok()?;
-        writeln!(stream, "{}", json!({"verb": "state"})).ok()?;
-        let mut line = String::new();
-        BufReader::new(stream).read_line(&mut line).ok()?;
-        let said: Value = serde_json::from_str(&line).ok()?;
+        let said = soon(&path, &json!({"verb": "state"}))?;
         said["root"].as_str().map(PathBuf::from)
     };
     others.filter_map(root).collect()
+}
+
+/// Brings the glass screen that's open to the front, with the project in `root` if one is given.
+/// Returns whether there was one to: the terminal's apps say no.
+pub fn show(root: Option<&Path>) -> bool {
+    let request = json!({"verb": "show", "root": root});
+    let shown = |path: &PathBuf| soon(path, &request).is_some_and(|said| said["ok"] == true);
+    sockets().iter().any(shown)
+}
+
+/// What the Quantika at `path` answers `request`, unless it takes too long.
+fn soon(path: &Path, request: &Value) -> Option<Value> {
+    let mut stream = UnixStream::connect(path).ok()?;
+    let wait = std::time::Duration::from_secs(2);
+    stream.set_read_timeout(Some(wait)).ok()?;
+    writeln!(stream, "{request}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
 }
 
 pub fn ask_at(path: &Path, request: &Value) -> Result<Value, String> {

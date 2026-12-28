@@ -17,7 +17,7 @@ import { icon } from '../lib/icons.ts';
     <li>Runs <code>make install</code>: <code>quantika-cli</code> and <code>quantika</code> into <code>~/.cargo/bin</code>, with a menu entry and its icon</li>
     <li>Never touches a checkout with changes of your own: it tells you how to update it instead</li>
   </ul>
-  <p class="note"><a href={`${GITHUB}/blob/main/install.sh`}>Read install.sh first ↗</a>, or pipe it to <code>less</code> before <code>sh</code>: it is under a hundred lines of POSIX shell.</p>
+  <p class="note"><a href={`${GITHUB}/blob/main/install.sh`}>Read install.sh first ↗</a>, or pipe it to <code>less</code> before <code>sh</code>: it is about a hundred lines of POSIX shell.</p>
 </section>
 
 <section class="block">
@@ -47,7 +47,7 @@ rm ~/.local/share/applications/quantika.desktop</code></pre></div>
   <ol class="next">
     <li data-reveal><b>Bring in history.</b> <code>quantika-cli fetch SPY QQQ binance:BTCUSDT</code> stores daily bars; <code>--interval 1m</code> to <code>1wk</code> for others. <code>quantika-cli ls</code> lists what you have.</li>
     <li data-reveal><b>Run a backtest.</b> <code>quantika-cli backtest sma_cross --symbols SPY,QQQ fast=20 slow=100</code> prints fifteen metrics and keeps the run, its equity curve and fills.</li>
-    <li data-reveal><b>Open the app.</b> <code>quantika</code>, or Quantika in your menu, and name a project to start one in a folder of its own. Explorer, Terminal with Claude Code, and Monitor. <kbd>F1</kbd> lists every command.</li>
+    <li data-reveal><b>Open the app.</b> <code>quantika</code>, or Quantika in your menu: a chart that compares markets, every tool in panels around it, and Kwami to trade by voice. Chrome, Chromium, Brave or Edge draws it. <code>quantika-cli</code> is its terminal version.</li>
     <li data-reveal><b>Write a strategy.</b> A Rust file in your project’s <code>strategies/</code> folder, run by its name: <a href="/docs/strategies/">Strategies</a>. Ask Claude Code in the Terminal pane to write one.</li>
     <li data-reveal><b>Go live, carefully.</b> Testnet by default, <code>--paper</code> to simulate fills on live ticks, <code>--mainnet</code> when you mean it: <a href="/docs/live/">Live trading</a>.</li>
   </ol>

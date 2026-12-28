@@ -120,7 +120,7 @@ fn greek(contract: &Contract, of: fn(&Greeks) -> f64) -> String {
 
 /// The expiry it opens on, of `expiries`: the first a week or more away, or the last. Sooner
 /// ones' volatility is noise.
-fn opening(expiries: &[Ts], now: Ts) -> Option<Ts> {
+pub fn opening(expiries: &[Ts], now: Ts) -> Option<Ts> {
     let soonest = now + 7 * DAY;
     (expiries.iter().find(|&&at| at >= soonest))
         .or(expiries.last())
@@ -150,8 +150,8 @@ fn left(at: Ts, now: Ts) -> String {
 
 /// A chain, and where its greeks are from.
 pub struct Made {
-    pub(super) chain: Chain,
-    pub(super) greeks: String,
+    pub chain: Chain,
+    pub greeks: String,
 }
 
 pub struct Options {
@@ -293,7 +293,7 @@ impl Options {
 /// `symbol`'s chain: Yahoo's an expiry at a time, the soonest if not given, the others whole.
 /// Greeks the venue gave none of are Black-Scholes', at the 13-week bill's rate for Yahoo's,
 /// whose prices are the spot's, and at none for the others, valued off their expiry's future.
-fn make(symbol: &str, expiry: Option<Ts>, now: Ts) -> Result<Made, String> {
+pub fn make(symbol: &str, expiry: Option<Ts>, now: Ts) -> Result<Made, String> {
     let on_yahoo = matches!(split_symbol(symbol), Ok((yahoo::VENUE, _)));
     let mut chain = match (on_yahoo, expiry) {
         (true, None) => {
@@ -310,12 +310,12 @@ fn make(symbol: &str, expiry: Option<Ts>, now: Ts) -> Result<Made, String> {
     };
     let given = chain.fill_greeks(rate.unwrap_or(0.0), now);
     let greeks = match (given, on_yahoo, rate) {
-        (true, ..) => "greeks the venue's".to_owned(),
+        (true, ..) => "greeks from the venue".to_owned(),
         (false, true, Some(rate)) => {
-            format!("greeks Black-Scholes', at ^IRX's {:.2}%", rate * 100.0)
+            format!("greeks by Black-Scholes, at a {:.2}% rate", rate * 100.0)
         }
-        (false, true, None) => "greeks Black-Scholes', at 0%: no ^IRX".to_owned(),
-        (false, false, _) => "greeks Black's, off each expiry's future".to_owned(),
+        (false, true, None) => "greeks by Black-Scholes, at a 0% rate: none was found".to_owned(),
+        (false, false, _) => "greeks by Black's model, off each expiry's future".to_owned(),
     };
     Ok(Made { chain, greeks })
 }

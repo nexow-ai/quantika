@@ -84,12 +84,13 @@ only you can open, asking for its secret without showing it, or copying it from 
 ```sh
 quantika-cli keys set bn-test --venue binance --key "$API_KEY" --secret-file ~/binance-test.pem
 quantika-cli keys set practice --venue oanda --key 101-004-1234567-001   # asks for the token
+quantika-cli keys set al-test --venue alpaca --use test                  # and names it in the project
 quantika-cli keys                                                        # names, never secrets
 ```
 
 The key is the API key for Binance and Alpaca, and the account for OANDA and Hyperliquid. A
 project's `quantika.json`, safe to commit, names the keys it uses, one for its test accounts and
-one for its live ones, and IBKR's Gateway:
+one for its live ones, which `--use test` or `--use live` writes there, and IBKR's Gateway:
 
 ```json
 {"connections": {"binance": {"test": "bn-test", "live": "bn-main"},

@@ -428,7 +428,7 @@ pub struct Tab {
 }
 
 /// The quantika-cli built beside this program, else the one on PATH.
-fn cli() -> PathBuf {
+pub fn cli() -> PathBuf {
     (std::env::current_exe().ok())
         .and_then(|exe| Some(exe.canonicalize().ok()?.with_file_name("quantika-cli")))
         .filter(|cli| cli.is_file())

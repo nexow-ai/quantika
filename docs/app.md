@@ -1,27 +1,31 @@
 # The app
 
-`quantika-cli` with no command is the terminal app: your projects on the left, and the one shown
+`quantika` opens [the glass screen](#the-glass-screen): a chart that compares markets, every tool in
+panels around it, and Kwami to trade by voice.
+
+Its terminal version is `quantika-cli` with no command: your projects on the left, and the one shown
 with its screens on the top row, each in panes you split as you like, showing a chart, a list, a
-run, a live account, a shell or a coding agent.
-`quantika` is the same app in a window of its own. Everything below works in both, except where
-it says the window.
+run, a live account, a shell or a coding agent. `quantika --terminal` is the same in a window of its
+own. Both versions share your projects, accounts and data. Everything below but the glass screen is
+about the terminal version, in both, except where it says the window.
 
 ## The window and the terminal
 
 ```sh
-quantika-cli [FOLDER]     # the app, in any terminal
-quantika [FOLDER]         # the app, in its own window, with many projects open
+quantika-cli [FOLDER]          # the terminal version, in any terminal
+quantika --terminal [FOLDER]   # the same, in its own window, with many projects open
 ```
 
 `quantika-cli` needs a terminal. Started in a folder, it opens that folder as a project. Started
 with no folder from the home folder or `/`, as a desktop icon starts it, it opens the project you
 worked in last, or else the welcome.
 
-`quantika` is a window that runs a `quantika-cli` in a pty for each project, drawn with OpenGL; it
-links none of Quantika's other crates. A second `quantika` hands its folder to the one already
+`quantika --terminal` is a window that runs a `quantika-cli` in a pty for each project, drawn with
+OpenGL; it links none of Quantika's other crates. A second one hands its folder to the one already
 running, which opens it in a new window. The window keeps its projects in
-`~/.config/quantika/window.json` and reopens them the next time it starts from its icon. It opens
-with a short intro and its sound, unless `config.json` has `"intro": false`.
+`~/.config/quantika/window.json` and reopens them the next time it starts with no folder, as from a
+right click on Quantika's icon. It opens with a short intro and its sound, unless `config.json` has
+`"intro": false`.
 
 Charts, surfaces, globes and pictures are drawn in real pixels in the Quantika window, kitty,
 iTerm2 and terminals that take sixel, and in half blocks elsewhere.
@@ -44,23 +48,76 @@ asks first, as `Ctrl+Q` does; asked twice, it closes.
 
 ## The glass screen
 
-`quantika-cli glass [FOLDER]` opens a screen of its own, full screen, or in a window with
-`--window`: a chart of markets as lines from the same start, with tools in panels around it, your
-accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromium, Brave or Edge.
+`quantika [FOLDER]`, or its icon, opens it: a chart of markets as lines from the same start, with
+tools in panels around it, your accounts of virtual money, and Kwami's bar at the top. It needs a
+Chrome, Chromium, Brave or Edge, and without one the terminal version opens.
 
-- **Tools.** The icons on the left open and close them: the watchlist, the order panel, the market
-  depth of a coin, the day's heat map, the US rates and the portfolio. Drag the edge of a side to
-  resize it. What's open, and how big, is kept.
+With no folder it opens the project it had last, and the first time ever, makes one. There's one
+such screen at a time: started again, it comes to the front, and opens the folder it's given. The
+buttons at the top right take it from full screen to a window and back, which it keeps, and quit it,
+as `Ctrl+Q` does: it asks first if a program runs in its panels. `quantika-cli glass [FOLDER]` is the
+same from a script, and `--window` opens it in a window that time.
+
+- **Tools.** The icons on the left open and close them, and the last one lists every tool. Each opens
+  beside the chart, or in its place as a tab. Drag one by its head to another side, or an edge to
+  resize it. What's open, where and how big is kept.
+- **Order Book and Tape.** What rests at each price, and each trade as it comes, of the chart's first
+  market: a coin on its exchange, or the Hyperliquid perpetual of a share, metal, oil, currency or
+  index, which trades day and night and has a price of its own. A click on a price in the book puts it
+  in the order panel.
+- **Markets.** Every market Quantika knows, by kind and country, with its day: chart it, compare it,
+  trade it, or put it on the watchlist with its star.
+- **The world.** The World board has the main exchanges by their clocks and every kind of market.
+  Economy has a figure of every country with its history, and the curves of yields. Country has all
+  that's known of one, News where from you like, and Calendar the week's releases, what's expected of
+  each and how long to the next.
+- **The globe.** Each country by its stock market's day, with the wars, disasters, straits, travel
+  warnings and odds you pick. Drag it, roll to zoom, and click an event for the markets it touches,
+  or a country for all that's known of it. It can be a flat map too.
+- **Options.** A chain with the odds of each strike, how far the market thinks the price goes by
+  then, and of the contract you click what it would make, its greeks, and buttons to buy and sell it.
+  Surface has the volatility of any options, or a country's yields, in 3D or as lines.
+- **Order flow.** The Order Surface draws the book second by second, with the big trades on it, and
+  the Trade Surface what was sold and bought at each price of each bar.
+- **Strategies.** Backtest, Sweep, Monte Carlo and Live share one form: a strategy, its markets, its
+  bars and its parameters, so one goes on from another. A backtest gets the past it lacks, and
+  shows its equity beside holding the same markets, its falls, its trades on the price and each
+  month. The Sweep map tries every mix of parameters, as a map or in 3D, and walks forward to check
+  the best on months it wasn't picked on. Runs compares those kept, Data keeps the past of any
+  market, and Replay plays it a bar at a time, to watch a run or to practise buying and selling.
+- **Live.** Starts a strategy on the simulator, in a virtual account, on an exchange's test network
+  or with real money, which needs a budget, a loss to stop at and your tap. It goes on when Quantika
+  closes, and one started from a terminal shows here too.
+- **Agents and terminals.** Agent has one box: say what to do, and Claude Code starts on it in the
+  project, or pick another coding agent. Each has a tab that says whether it works or waits for you,
+  and Terminal has your shells the same way.
+- **Mail, chats and the VPN.** Email has your inbox, and shows how a mail goes before it's sent.
+  WhatsApp has your chats, with photos, files and voice messages. VPN connects the best one, or the
+  one you pick, and checks it for leaks. An agent may read your mail and
+  see which VPN is on, but what it wants sent or connected waits for your tap.
+- **The web, and your own charts.** Browser is a Chrome of the project's own, with its sign-ins kept.
+  What it can't do, such as Google's sign-in, opens in a Chrome window from its menu. Widget runs the
+  project's [widgets](widgets.md) once you trust it, and has an agent write a new one.
+- **Projects and accounts.** Projects makes, opens, copies, renames and archives them. Opening one
+  closes the programs in the panels, and asks first. Broker accounts shows what yours hold at
+  Binance, Hyperliquid, Alpaca and OANDA, the test ones or the real ones, and only reads them.
+  System has what the computer and Quantika use, second by second.
+- **Look closer.** Charts puts a group of markets side by side, your positions or a basket too.
+  Signals shows which did something lately, Correlation which move together, and Basket what each
+  member did for it. A click in any of them charts a market, and Shift-click compares it.
+- **Alerts.** Set one in the panel, or right-click the chart at a price, which has orders there too.
+  You're told on the screen and the desktop while a Quantika runs.
 - **Compare.** The lines are each market's change over the range at the top left. A click in the
   watchlist charts a market, and Shift-click adds it beside those there, as the + does. The pointer
   shows what each had done by then.
 - **Trade.** The order panel trades the chart's first market: at the market, at a limit or at a
-  stop, with a stop loss and a target. It works out the size, the risk and the gain as you type, and
+  stop, with a stop loss and a target, which an order that only closes what you hold leaves out. It works out the size, the risk and the gain as you type, and
   shows them on the chart. An order goes only once you confirm it. The portfolio has your positions,
   to protect with a stop, reverse or close, the orders that wait, and those you sent.
 - **Talk.** Click Kwami, or press Space, and speak; or just type, which finds markets and tools too.
-  It compares markets, opens tools, prepares orders and closes positions, and answers from the news,
-  the data and your backtests. It sends nothing itself: the app takes your yes or no, by touch or
+  `Ctrl+K` goes there from anywhere, and `Ctrl+Shift+K` from a terminal.
+  It compares markets, opens tools, sets alerts, prepares orders and closes positions, and answers from the news,
+  the data and your backtests. Ask it to try a strategy, and the run shows in Backtest. It sends nothing itself: the app takes your yes or no, by touch or
   aloud, and an order that isn't answered in a minute and a half is dropped. Voice needs the same
   ElevenLabs key as Kwami's pane.
 - **Real money** goes only with a touch. A spoken yes isn't enough.

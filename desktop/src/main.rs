@@ -1,6 +1,7 @@
-//! The Quantika app: a window that runs quantika-cli, a project per tab.
+//! The Quantika app: the glass screen, which quantika-cli draws in a Chrome, or with `--terminal`,
+//! or without a Chrome, a window that runs quantika-cli, a project per tab.
 //!
-//! quantika-cli is the same program as in a terminal. It draws everything, the window's tabs
+//! In that window it's the same program as in a terminal. It draws everything, the window's tabs
 //! included, and asks the window for what only a window does: see `tab.rs`.
 
 mod backdrop;
@@ -659,12 +660,19 @@ fn folder(given: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
     };
     let found = folder.canonicalize().ok().filter(|folder| folder.is_dir());
     let Some(found) = found else {
-        let usage = "usage: quantika [folder]";
+        let usage = "usage: quantika [--terminal] [folder]";
         return Err(format!("{} isn't a folder\n{usage}", folder.display()));
     };
     let home = home().and_then(|home| home.canonicalize().ok());
     let nowhere = found.parent().is_none() || Some(&found) == home.as_ref();
     Ok((given.is_some() || !nowhere).then_some(found))
+}
+
+/// Shows the glass screen, on `folder` or else the project it had, until it's closed. Returns
+/// whether it opened: quantika-cli ends with 1 when it couldn't, as with no Chrome here.
+fn glass(folder: Option<&Path>) -> bool {
+    let ended = Command::new(tab::cli()).arg("glass").args(folder).status();
+    ended.is_ok_and(|ended| ended.code() != Some(1))
 }
 
 /// Has the Quantika that's running open `folder`, as one keeps all the windows' tabs. Returns
@@ -699,24 +707,27 @@ fn listen(socket: &Path, proxy: EventLoopProxy<Event>) -> std::io::Result<()> {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let given = std::env::args_os().nth(1);
-    if given
-        .as_ref()
-        .is_some_and(|arg| arg == "-V" || arg == "--version")
-    {
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    if (args.first()).is_some_and(|arg| arg == "-V" || arg == "--version") {
         println!("quantika {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let folder = folder(given.map(PathBuf::from))?;
+    let terminal = args.iter().position(|arg| arg == "--terminal");
+    let terminal = terminal.map(|at| args.remove(at));
+    let folder = folder(args.into_iter().next().map(PathBuf::from))?;
     // Away from the shell it was typed in, which gets its prompt back at once, and whose end
     // leaves the window open. What goes wrong still shows there.
     if std::io::stdin().is_terminal() {
         let mut command = Command::new(std::env::current_exe()?);
         command
+            .args(&terminal)
             .args(&folder)
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         command.process_group(0).spawn()?;
+        return Ok(());
+    }
+    if terminal.is_none() && glass(folder.as_deref()) {
         return Ok(());
     }
     let config = config_folder();

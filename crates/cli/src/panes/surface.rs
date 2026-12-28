@@ -109,12 +109,15 @@ fn lifted(scale: Scale) -> Scale {
 
 /// A surface made of what a source said, and what's said about it.
 pub struct Made {
-    mesh: Mesh,
+    pub mesh: Mesh,
     x: [String; 3],
     y: [String; 3],
-    z: &'static str,
-    decimals: usize,
-    about: String,
+    /// What each of its columns and rows is, as they read.
+    pub columns: Vec<String>,
+    pub rows: Vec<String>,
+    pub z: &'static str,
+    pub decimals: usize,
+    pub about: String,
 }
 
 pub struct Surface {
@@ -224,7 +227,7 @@ fn typed(text: &str) -> String {
 }
 
 /// What `symbol` shows, asked for now: its options' or its country's curve.
-fn make(symbol: &str, now: Ts) -> Result<Made, String> {
+pub fn make(symbol: &str, now: Ts) -> Result<Made, String> {
     match symbol.strip_prefix("curve:") {
         Some(country) => {
             let tenors = curves::yields(country, now - YEARS * 365 * DAY, None)?;
@@ -284,6 +287,8 @@ pub(super) fn smile(symbol: &str, chain: &Chain, now: Ts) -> Option<Made> {
             fmt_date(expiries[0]),
             fmt_date(expiries[expiries.len() - 1]),
         ],
+        columns: strikes.iter().map(|&strike| round(strike)).collect(),
+        rows: expiries.iter().map(|&at| fmt_date(at)).collect(),
         z: "implied volatility",
         decimals: 1,
         about: format!(
@@ -360,6 +365,8 @@ pub(super) fn curve(country: &str, tenors: &[Tenor]) -> Option<Made> {
             fmt_date(days[0]),
             fmt_date(days[days.len() - 1]),
         ],
+        columns: tenors.iter().map(|tenor| tenor.name.clone()).collect(),
+        rows: days.iter().map(|&day| fmt_date(day)).collect(),
         z: "yield",
         decimals: 2,
         about: format!(

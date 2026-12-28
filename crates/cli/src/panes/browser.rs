@@ -62,7 +62,7 @@ const WHEEL: f64 = 100.0;
 
 /// What gets the text selected in the page, for Ctrl+C: in a field, or else in the page.
 // ponytail: not what's selected in an iframe; ask each frame if that's missed.
-const SELECTION: &str = "(() => { const field = document.activeElement; \
+pub const SELECTION: &str = "(() => { const field = document.activeElement; \
     if (field && typeof field.value == 'string' && typeof field.selectionStart == 'number') \
     return field.value.slice(field.selectionStart, field.selectionEnd); \
     return String(getSelection()); })()";
