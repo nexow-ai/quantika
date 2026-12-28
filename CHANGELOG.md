@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.4...v0.58.0-dev.5) (2026-12-28)
+
+### Features
+
+* **glass:** add strategies, backtests, sweeps, replay, runs and live trading ([e9b8912](https://github.com/nexow-ai/quantika/commit/e9b8912f41951b24a2db3543d513a303ca083776))
+
+### Code Refactoring
+
+* **live:** start a live run in one place for every screen ([782b452](https://github.com/nexow-ai/quantika/commit/782b45247621cd8493a8030a87322d1fde4f730b))
+
+### Documentation
+
+* **app:** describe the glass screen's strategy tools ([263ac09](https://github.com/nexow-ai/quantika/commit/263ac09c8693565978d45f826b412e88742ccf7f))
+
 ## [0.58.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.3...v0.58.0-dev.4) (2026-12-28)
 
 ### Features
