@@ -535,11 +535,13 @@ impl Term {
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         self.resize(area.height, area.width);
         self.origin = (area.x, area.y);
+        crate::theme::typed(crate::theme::Type::Grid, area);
         let screen = self.parser.screen();
         // The widget draws its own cursor block. The real one looks right in every terminal.
         let mut hidden = Cursor::default();
         hidden.hide();
         frame.render_widget(PseudoTerminal::new(&Shown(screen)).cursor(hidden), area);
+        crate::ui::join_flags(frame.buffer_mut(), area);
         if focused && !screen.hide_cursor() && screen.scrollback() == 0 && !self.scroll_mode {
             let (row, col) = screen.cursor_position();
             frame.set_cursor_position((

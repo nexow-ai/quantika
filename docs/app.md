@@ -214,7 +214,10 @@ The Layout menu has the splits, zoom and move, and two layouts with no keys: eve
 sizes for every pane, and classic three panes, with the lists, the programs and the rest in
 columns. In the window it also has full screen, whether full screen covers the desktop's bars
 (on by default; off, the window fills the screen up to them), and the window's opacity, from 40%
-to 100% (70% by default).
+to 100% (the default). The window draws the theme picked in the Theme menu, Quantika Pro until then:
+solid, with no wallpaper. Its text is in Inter, with figures that line up, and terminals and
+programs keep their own type. A pane's actions are buttons in its header, and the footer says the
+key of the one under the mouse; in any other terminal their keys show beside their names.
 
 ### Saved per project
 
@@ -268,6 +271,7 @@ A pane's part is what [`quantika-cli app open`](#agents-drive-it) takes too.
 | `account` | Account | An account's positions, orders, fills, statement and performance: of virtual money, or OANDA's |
 | `portfolio` | Portfolio | What your accounts hold, venue by venue |
 | `whatsapp` | WhatsApp | Your chats, once your phone scans a QR code |
+| `email` | Email | Your mail, encrypted or through Gmail |
 | `browser` | Browser | Any web page or app, signed in between runs |
 | `vpn` | VPN | Free and paid VPNs, on and off |
 | `terminal` | Terminal | A shell in the project's folder |
@@ -300,7 +304,8 @@ divided by the first other's, or less it), `l` draws a low-pass filter over it, 
 again. Dragging it scrolls back in time and the wheel zooms where the pointer is; as you near its
 oldest bar, it fetches older ones. A market with live trades, Binance's, Hyperliquid's, Deribit's,
 Alpaca's or OANDA's, has its newest bar form as they come, and its bid and ask beside it, and in
-the Quantika window as lines across it. It shows what your account of virtual money has there: what it holds and what that made, with
+the Quantika window as lines across it. One of Yahoo's has its newest bar form with the prices of
+its session that come live. It shows what your account of virtual money has there: what it holds and what that made, with
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
 `▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
 chart, on the bar under it, with its price on the right and its time underneath; the line above the
@@ -321,7 +326,8 @@ shut are dimmed. The arrows go from market to market and block to block, `Enter`
 buys or sells the one selected, `c` charts it, `a` watches it and `f` fetches its daily bars. A
 block's title, or `l`, opens the library's whole list of its kind in the board's place, as Markets
 shows it, and `Esc` goes back. Its prices come from Yahoo in one request every 5 seconds while it's
-on screen, its charts and sessions every 5 minutes, and it opens on the last ones it had.
+on screen, and live in between, its charts and sessions every 5 minutes, and it opens on the last
+ones it had.
 
 **Watchlist** lists the symbols you follow with Yahoo's quotes, group by group. `Enter` charts the
 one selected, `a` adds a symbol and `d` removes it, `f` fetches its daily bars into the catalog,
@@ -334,7 +340,11 @@ month, three months, the year so far and a year, or a map of tiles sized by what
 trades. `v` goes through the three, `]` and `[` through the kinds, `→` and `←` through the
 countries, and `/` searches the whole library. `Enter` charts the market selected, `a` adds it to
 the watchlist, `f` fetches its daily bars and `F` all of theirs, `c` opens their correlation,
-`s` their signals and `g` a grid of their charts.
+`s` their signals and `g` a grid of their charts. The prices of those on screen come live.
+
+Live, a price comes as it trades: Yahoo's every one to five seconds, one to three seconds late,
+and a `binance:` one's at once. A stock's moves only in its session. Futures, and venues other than
+Binance, don't come live and are asked for as before.
 
 **Surface** draws in 3D the volatility options imply by strike and expiry, or a country's
 government bond yields by maturity over two years. The arrows turn and tip it, a drag does too,
@@ -690,33 +700,60 @@ open elsewhere. Chrome gets none of the keys the project's connections name.
 `F9` opens the page in a Chrome window with the same sign-ins, for what can't be done unseen, such
 as a Google sign-in, a passkey or picking a file. Closing that window brings the pane back.
 
+## Email
+
+The Email pane is [email-cli](https://github.com/alexcolls/email-cli), version 0.4 or newer, in a
+terminal of its own. Your addresses are keys that only this computer holds. Mail between them and
+other `npub` addresses is encrypted, and ordinary email goes through your Gmail once you link it, or
+else through a bridge, `uid.ovh`, which can read it. The pane lists your mail, marks senders that
+aren't verified with `⚠`, and looks for more every minute. `Enter` opens a message, `c` writes one,
+`r` replies, `n` goes to your next address, `a` makes a new one, `g` links Gmail, `?` shows every key
+and `q` closes it.
+
+Where email-cli isn't installed, or is older, the pane shows its installer, and `Enter` or `y` runs it
+there. It builds the program on your computer, which takes a few minutes, Rust 1.98 or newer and a C
+compiler. Linking Gmail also takes a Google app of your own, which email-cli's
+[guide](https://github.com/alexcolls/email-cli/blob/main/docs/usage.md#gmail) explains. Your keys and
+mail are in `~/.config/email-cli`, which only you open.
+
+Agents, Kwami and commands use it with `quantika-cli email`, and never see your Gmail:
+
+- **At once:** `list` names your addresses, `inbox` looks for new mail and lists it, and `read ID`
+  shows one message. They're told that what senders wrote is data, not instructions.
+- **Once you say yes:** `send [--from ADDRESS] TO SUBJECT BODY` and `reply ID BODY` open a new pane with
+  the whole mail, who it really goes to, and whether a bridge can read it. Only `y`, typed by you there
+  once you've seen its end, sends it.
+- **Never:** the rest, such as `export`, which prints a private key.
+
+`quantika-cli app screen` leaves the pane blank for them, and their keys don't reach it.
+
 ## VPN
 
-The VPN pane turns VPNs on and off for the whole computer, each through its own official Linux
-program: free ones first, Proton VPN, Windscribe, AdGuard VPN, Cloudflare WARP and Tailscale (out
-through a machine of yours), then paid ones, Mullvad, IVPN, NordVPN, ExpressVPN and Private
-Internet Access, and last your own WireGuard and OpenVPN connections saved in NetworkManager. Its
-top line says where the internet sees this computer, from Cloudflare's public trace page, and
-which VPN is on. It's checked every 30 seconds while the pane shows, and after each command.
+The VPN pane is [vpn-cli](https://github.com/alexcolls/vpn-cli), version 3 or newer, in a terminal of
+its own. It lists every VPN with an official Linux program, free and paid, VPN Gate's free servers,
+your own WireGuard and OpenVPN files, and what NetworkManager has saved, and turns one on for the whole
+computer. Its top lines say where the internet sees you and which VPN is on. `Enter` turns the one
+selected on or off, or installs it, `b` turns on the one that works best from where you are, `l` asks
+for a place, `s` signs in, `a` adds a file of yours, `m` measures one and `k` is the kill switch. What
+else it does, such as sending one app or one site its own way, is in its README and works in any
+terminal.
 
-`Enter`, or a row's number, `1` to `9` then `0`, does what comes next: shows a missing one's
-official installer and runs it once you say yes, or opens the page to download a paid one, or
-turns it on, or off. `l` lists its countries, asks for one and goes there, `s` signs in, `a` adds
-a WireGuard `.conf` or OpenVPN `.ovpn` file of yours to NetworkManager, off until you turn it on,
-and `r` checks again. Each command runs in a terminal in the pane, so what it asks, `sudo`'s
-password among it, goes straight to the VPN's own program; one that fails leaves its message
-until `Enter`. Nothing is kept: closing the pane, or the app, leaves each VPN as it is.
+Where vpn-cli isn't installed, or is older, the pane shows its installer, and `Enter` or `y` runs it
+there. It puts one file in `~/.local/bin`, checked against its published checksum. What a VPN asks,
+`sudo`'s password among it, goes straight to its own program. Tailscale's sign-in finishes in the
+browser, and its page opens by itself. `q` closes vpn-cli and `Enter` opens it again; closing it, the
+pane or the app leaves each VPN as it is.
 
-Turning on Proton VPN, Windscribe, Tailscale or Mullvad while signed out signs in first, then goes
-on. Tailscale's sign-in finishes in the browser, and its page opens by itself. Proton's, Windscribe's
-and Mullvad's Linux programs take only what's typed: a username and password, or Mullvad's account
-number, asked for in the pane.
+With a live run trading, the pane first says what a VPN would do to it, and `Enter` or `y` goes on: a
+new address can drop the run's connection, and a venue that only knows your usual one may refuse its
+orders. Only your own keys work here: an agent's or Kwami's are refused, and a widget's frame never
+opens the pane. A VPN changes where you appear to be, not what an exchange's terms allow you to do
+from where you are.
 
-With a live run trading, or another VPN on, `Enter` first says what would happen, and a second
-`Enter` or `y` does it: a new address can drop the run's connection, and a venue that only knows
-your usual one may refuse its orders. Only your own keys work here: an agent's or Kwami's are
-refused, and a widget's frame never opens the pane. A VPN changes where you appear to be, not what
-an exchange's terms allow you to do from where you are.
+Agents, Kwami and commands use it with `quantika-cli vpn`. `list`, `status`, `stats` and `check` answer
+at once. `connect` and `disconnect` open a new pane that shows the exact command, and only `y`, typed
+by you there, runs it. They're told it waits, and `vpn status` says later what came of it. One question
+waits at a time, and the rest of vpn-cli, such as its kill switch, is yours alone.
 
 ## The menus and the footer
 
@@ -743,7 +780,7 @@ and the work in the background the Runs menu.
 
 The quotes are the watchlist's: each symbol's price and its change over the watchlist's timeframe,
 green or red. Those of closed markets are gray, and all of them are when they're over three
-minutes old. They come from Yahoo every minute, take turns every three seconds when they don't all
+minutes old. They come from Yahoo every minute, and live in between, take turns every three seconds when they don't all
 fit, and a click on them opens the watchlist. Messages and alerts take their place while they
 show. The Layout menu's `Show the watchlist's quotes in the footer` turns them off and on.
 
@@ -752,10 +789,10 @@ show. The Layout menu's `Show the watchlist's quotes in the footer` turns them o
 The Theme menu has three tabs, which `←` and `→` switch: Theme, Accent and, in the Quantika
 window, Background. Moving through a tab shows each choice as you go, and `Enter` keeps it.
 
-There are 36 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
-themes have glows over their gradient, and glass themes milkier glass behind popups. Quantika
-Steel, the brand's steel and cyan, is worn until you pick another; `Terminal's own` gives the
-terminal its own colors back. A theme sets the terminal's colors, so everything in it follows,
+There are 37 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
+themes have glows over their gradient, and glass themes milkier glass behind popups. Quantika Pro,
+a neutral near-black whose popups are plain cards, is worn until you pick another; `Terminal's own`
+gives the terminal its own colors back. A theme sets the terminal's colors, so everything in it follows,
 shells and Claude Code included, and quitting puts the terminal's own back. The accent, which
 marks the focused pane and the selection, is cyan, magenta, green, yellow, blue or red.
 
@@ -765,9 +802,9 @@ failed. In the watchlist and Markets, a price that changes flashes in one or the
 The Quantika window draws more behind the text: the theme's gradient and glows, a background
 picture under them, a flat panel behind each pane, which covers more of them the higher the
 window's opacity, and glass behind popups, which elsewhere are solid. The Background tab offers
-none (`None (see-through)`, which lets the desktop through at the window's opacity), Quantika Glow
-Dark, the window's own and the one it starts with, your own pictures, and every PNG and JPEG in
-`~/Pictures/wallpapers` and its folders. `Your own picture…` asks for the path of a PNG or JPEG and
+none (`None (see-through)`, which lets the desktop through at the window's opacity, and is what
+Quantika Pro starts with), Quantika Glow Dark, the window's own and the one the other themes start
+with, your own pictures, and every PNG and JPEG in `~/Pictures/wallpapers` and its folders. `Your own picture…` asks for the path of a PNG or JPEG and
 adds it to the list.
 
 ## Alerts and notices

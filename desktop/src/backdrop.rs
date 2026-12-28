@@ -341,8 +341,8 @@ pub fn panes(
 
 /// Draws glass over `pixels` (`base`'s, `width` wide) behind each of `glass`'s popups: what's
 /// behind it, blurred when `blur`, darkened to read on and frosted with `look`'s text color, with
-/// a sheen at the top, and its edge glowing in `glass`'s accent. The cells are at `grid`: the first
-/// one's top left, and a cell's size.
+/// a sheen at the top, and its edge glowing in `glass`'s accent. With no frost it's a card instead,
+/// over a shadow. The cells are at `grid`: the first one's top left, and a cell's size.
 pub fn glass(
     pixels: &mut [[u8; 4]],
     width: usize,
@@ -355,16 +355,20 @@ pub fn glass(
     let (cw, ch) = (cell.0 as f32, cell.1 as f32);
     let (background, text) = (float(look.background), float(look.foreground));
     let glow = float(glass.accent);
+    let card = look.frost == 0.0;
+    let (face, line) = (lerp(background, text, 0.06), lerp(background, text, 0.2));
     for &[column, row, across, down] in &glass.all {
         if across < 2 || down < 2 {
             continue;
         }
         // Inside its border, whose lines go down the middle of their cells, round at the corners as
         // the window draws them.
-        let left = grid.0 as f32 + (f32::from(column) + 0.5) * cw;
-        let right = grid.0 as f32 + (f32::from(column + across) - 0.5) * cw;
-        let top = grid.1 as f32 + (f32::from(row) + 0.5) * ch;
-        let bottom = grid.1 as f32 + (f32::from(row + down) - 0.5) * ch;
+        // A card has no such lines, and takes all of its cells.
+        let edge = if card { 0.0 } else { 0.5 };
+        let left = grid.0 as f32 + (f32::from(column) + edge) * cw;
+        let right = grid.0 as f32 + (f32::from(column + across) - edge) * cw;
+        let top = grid.1 as f32 + (f32::from(row) + edge) * ch;
+        let bottom = grid.1 as f32 + (f32::from(row + down) - edge) * ch;
         let radius = cw / 2.0;
         let middle = ((left + right) / 2.0, (top + bottom) / 2.0);
         let half = ((right - left) / 2.0, (bottom - top) / 2.0);
@@ -382,7 +386,8 @@ pub fn glass(
         if xs.is_empty() || ys.is_empty() {
             continue;
         }
-        let behind = blur.then(|| Blurred::new(pixels, width, (&xs, &ys), cell.1 as usize));
+        let behind =
+            (blur && !card).then(|| Blurred::new(pixels, width, (&xs, &ys), cell.1 as usize));
         let rows = &mut pixels[ys.start * width..ys.end * width];
         by_rows(rows, width, |at, row| {
             let y = ys.start + at;
@@ -392,6 +397,14 @@ pub fn glass(
                     continue;
                 }
                 let pixel = float(row[x]);
+                if card {
+                    let shade = 0.5 * (1.0 - far.max(0.0) / reach).powi(2);
+                    let around = lerp(pixel, [0.0, 0.0, 0.0, 255.0], shade);
+                    let [r, g, b] = if far > -1.0 { line } else { face };
+                    let cover = (0.5 - far).clamp(0.0, 1.0);
+                    row[x] = byte(lerp(around, [r, g, b, 255.0], cover));
+                    continue;
+                }
                 if far >= 0.5 {
                     // The glow around it.
                     let part = 0.4 * (1.0 - far / reach).powi(2);
@@ -539,6 +552,7 @@ mod tests {
 
     fn look() -> Look {
         Look {
+            frost: 0.07,
             wallpaper: String::new(),
             glows: Vec::new(),
             ..Look::default()
@@ -614,6 +628,12 @@ mod tests {
         );
         assert_eq!(frosted[away], pixels[away], "nothing far from it");
         assert_eq!(frosted[inside][3], 255);
+        // With no frost, it's a card over a shadow.
+        let flat = Look { frost: 0.0, ..look };
+        let mut card = pixels.clone();
+        super::glass(&mut card, width, &glass, &flat, ((0, 0), cell), true);
+        assert_eq!(card[inside], card[at(60, 60)], "one color, to its corners");
+        assert!(card[around][2] < pixels[around][2], "a shadow around it");
     }
 
     #[test]

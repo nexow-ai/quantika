@@ -15,6 +15,7 @@ use quantika_core::time::{DAY, HOUR, civil_from_days, days_from_civil};
 use quantika_core::{Bar, Interval, Ts};
 use quantika_data::Watch;
 use quantika_data::library::{self, Category, Market};
+use quantika_data::live::Tick;
 use quantika_data::yahoo::{self, format_price};
 use quantika_run::listings;
 use ratatui::Frame;
@@ -118,6 +119,42 @@ impl Seen {
         self.traded = self.traded.or(old.traded);
         self.hours = self.hours.or(old.hours);
     }
+
+    /// Moves to `price`, which came live: its change is from the same price as before, in
+    /// `points` or in percent, and its sparkline ends at it.
+    pub fn heard(&mut self, price: f64, points: bool) {
+        self.change = match points {
+            true => self.change + price - self.price,
+            false if self.price != 0.0 => {
+                ((1.0 + self.change / 100.0) * price / self.price - 1.0) * 100.0
+            }
+            false => self.change,
+        };
+        self.price = price;
+        if let Some(last) = self.spark.last_mut() {
+            *last = price;
+        }
+    }
+}
+
+/// Moves what's `seen` of `markets` to the prices that came `live` in their sessions. Whether
+/// any moved.
+pub(super) fn hear(
+    seen: &mut HashMap<&'static str, Seen>,
+    markets: &[&'static Market],
+    live: &HashMap<String, Tick>,
+) -> bool {
+    let mut moved = false;
+    for market in markets {
+        let tick = live.get(market.symbol).filter(|tick| tick.regular);
+        if let (Some(tick), Some(seen)) = (tick, seen.get_mut(market.symbol))
+            && tick.price != seen.price
+        {
+            seen.heard(tick.price, in_points(market));
+            moved = true;
+        }
+    }
+    moved
 }
 
 /// What was seen of a market, as it's kept.
@@ -552,9 +589,20 @@ impl View for Markets {
         }
     }
 
+    fn follows(&self, _: &Shared) -> Vec<String> {
+        match self.show {
+            Show::Deltas => Vec::new(),
+            _ => (self.wanted(&self.markets()).iter())
+                .map(|market| market.symbol.to_owned())
+                .collect(),
+        }
+    }
+
     fn tend(&mut self, shared: &mut Shared) -> bool {
         let came = self.take();
-        let mut changed = came | self.flashes.end();
+        let wanted = self.wanted(&self.markets());
+        let heard = hear(&mut self.seen, &wanted, &shared.live_prices);
+        let mut changed = came | heard | self.flashes.end();
         // What a tab of the library had is kept, to open on.
         let tab = (self.find.trim().is_empty()).then_some((self.category, self.region));
         let name =
@@ -1216,6 +1264,27 @@ mod tests {
     use quantika_core::{Price, Qty};
 
     use super::*;
+
+    #[test]
+    fn a_live_price_moves_the_change_from_the_same_price_in_percent_or_points() {
+        let mut seen = Seen {
+            price: 110.0,
+            change: 10.0,
+            spark: vec![100.0, 110.0],
+            ..Seen::default()
+        };
+        seen.heard(99.0, false);
+        assert!((seen.change - -1.0).abs() < 1e-9, "{}", seen.change);
+        assert_eq!(seen.spark, [100.0, 99.0]);
+        // A yield's, in points: 4.25 up 0.05 is 4.30 up 0.10.
+        let mut rate = Seen {
+            price: 4.25,
+            change: 0.05,
+            ..Seen::default()
+        };
+        rate.heard(4.30, true);
+        assert!((rate.change - 0.10).abs() < 1e-9, "{}", rate.change);
+    }
 
     #[test]
     fn tiles_fill_the_map_once_each_cell() {

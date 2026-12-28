@@ -3,14 +3,15 @@
 
 use std::time::{Duration, Instant};
 
+use ratatui::Frame;
 use ratatui::buffer::{Buffer, CellDiffOption};
-use ratatui::layout::{Constraint, Position, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Cell, Row, Table};
+use ratatui::widgets::{Block, BorderType, Cell, Row, Table, Widget};
 use unicode_width::UnicodeWidthStr;
 
-use crate::theme::{self, FALL, MUTED, RISE};
+use crate::theme::{self, FALL, MUTED, RISE, Shape, Type};
 
 /// Clickable tab positions from the last draw.
 #[derive(Default)]
@@ -88,12 +89,12 @@ pub fn pack<'a>(items: impl IntoIterator<Item = Line<'a>>, width: u16) -> Vec<Li
 /// A table's column: its header, its width, and its rank, 0 for one that always shows.
 pub type Column<'a> = (Cell<'a>, Constraint, u8);
 
-/// A table with the columns that fit in `width`, those of the lowest ranks first: a pane can be
-/// narrow, and a number with its first digits cut off reads as another.
-pub fn table<'a>(width: u16, columns: Vec<Column<'a>>, rows: Vec<Vec<Cell<'a>>>) -> Table<'a> {
+/// A table for `area`, with the columns that fit in it, those of the lowest ranks first: a pane can
+/// be narrow, and a number with its first digits cut off reads as another.
+pub fn table<'a>(area: Rect, columns: Vec<Column<'a>>, rows: Vec<Vec<Cell<'a>>>) -> Table<'a> {
     let mut order: Vec<usize> = (0..columns.len()).collect();
     order.sort_by_key(|&at| columns[at].2);
-    let mut left = i32::from(width) + 1;
+    let mut left = i32::from(area.width) + 1;
     let mut fits = vec![false; columns.len()];
     for at in order {
         let (_, constraint, rank) = &columns[at];
@@ -113,9 +114,47 @@ pub fn table<'a>(width: u16, columns: Vec<Column<'a>>, rows: Vec<Vec<Cell<'a>>>)
         .filter(|(_, fits)| **fits)
         .map(|(column, _)| column.1)
         .collect();
+    let sides = columns.iter().zip(&fits).filter(|(_, fits)| **fits);
+    let sides: Vec<Type> = sides.map(|(column, _)| side(&column.0)).collect();
+    // As the table itself lays them out.
+    let places = Layout::horizontal(&widths)
+        .flex(Flex::Start)
+        .spacing(1)
+        .split(area);
+    for (side, place) in sides.into_iter().zip(places.iter()) {
+        theme::typed(side, *place);
+        let small = match side {
+            Type::Right => Type::SmallRight,
+            _ => Type::SmallLeft,
+        };
+        theme::typed(
+            small,
+            Rect {
+                height: place.height.min(1),
+                ..*place
+            },
+        );
+    }
     let rows: Vec<Row> = rows.into_iter().map(shown).collect();
     let header = shown(columns.into_iter().map(|column| column.0).collect());
     Table::new(rows, widths).header(header.style(Style::new().fg(MUTED)))
+}
+
+/// Which side of its column a table's `header` is at, as what's under it is.
+fn side(header: &Cell) -> Type {
+    let area = Rect::new(0, 0, 80, 1);
+    let mut buffer = Buffer::empty(area);
+    let row = Row::new([header.clone()]);
+    Widget::render(
+        Table::new([row], [Constraint::Length(80)]),
+        area,
+        &mut buffer,
+    );
+    match (buffer[(0, 0)].symbol(), buffer[(79, 0)].symbol()) {
+        (_, end) if end != " " => Type::Right,
+        (start, _) if start != " " => Type::Left,
+        _ => Type::Text,
+    }
 }
 
 /// A row of tab titles, scrolled so the active one is always visible. A … stands for the tabs
@@ -161,17 +200,25 @@ pub fn tab_line(
     }
     for (index, title) in titles.iter().enumerate().take(end).skip(first) {
         let width = width_of(index) as u16;
-        let style = if index == active {
-            (Style::new().fg(theme::accent())).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-        } else {
-            Style::new().fg(Color::Gray)
+        let hit = Rect::new(x, area.y, width, 1);
+        let style = match theme::glassy() {
+            // The window draws the line, under the whole of the tab.
+            true if index == active => {
+                theme::shape(Shape::Line, theme::accent(), hit);
+                Style::new().add_modifier(Modifier::BOLD)
+            }
+            true if theme::hovers(hit) => Style::new(),
+            true => Style::new().fg(MUTED),
+            false if index == active => (Style::new().fg(theme::accent()))
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            false => Style::new().fg(Color::Gray),
         };
         spans.push(Span::styled(format!(" {title} "), style));
         if let Some(mark) = mark(index) {
             spans.push(Span::styled(mark.content.clone(), style.patch(mark.style)));
             spans.push(Span::styled(" ", style));
         }
-        hits.push((index, Rect::new(x, area.y, width, 1)));
+        hits.push((index, hit));
         x += width;
     }
     if end < titles.len() && x < area.right() {
@@ -183,42 +230,85 @@ pub fn tab_line(
 
 const MORE: &str = "…";
 
-/// A pane's actions on one row of `area`, each its key in the accent color and then its name,
-/// as many as fit. When some don't, a … ends the row and stands for them: its hit is
-/// `titles.len()`, and the hits before it are the first actions, in order.
-pub fn action_row(titles: &[&str], area: Rect) -> (Line<'static>, TabHits) {
-    const GAP: u16 = 2;
+/// Draws a pane's actions at the right of one row, `area`, each its key in the accent color and
+/// then its name, as many as fit. When some don't, a … ends the row and stands for them: its hit
+/// is `titles.len()`, and the hits before it are the first actions, in order. In the window
+/// they're buttons, whose keys the footer has while the mouse is over one.
+pub fn draw_actions(frame: &mut Frame, titles: &[&str], area: Rect) -> TabHits {
+    let buttons: Vec<String> = (titles.iter())
+        .map(|title| {
+            format!(
+                " {} ",
+                title.split_once(' ').map_or(*title, |(_, label)| label)
+            )
+        })
+        .collect();
+    let buttons: Vec<&str> = buttons.iter().map(String::as_str).collect();
+    let glassy = theme::glassy();
+    let (line, mut hits) = match glassy {
+        true => action_row(&buttons, area, true),
+        false => action_row(titles, area, false),
+    };
+    let aside = area.width.saturating_sub(line.width() as u16);
+    hits.0.iter_mut().for_each(|(_, rect)| rect.x += aside);
+    frame.render_widget(line.right_aligned(), area);
+    for &(_, rect) in hits.0.iter().filter(|_| glassy) {
+        theme::typed(Type::Middle, rect);
+        if theme::hovers(rect) {
+            theme::shape(Shape::Tint, Color::White, rect);
+            frame
+                .buffer_mut()
+                .set_style(rect, Style::new().fg(Color::White));
+        }
+    }
+    hits
+}
+
+/// The line of `titles` for [`draw_actions`] and where each is from the left of `area`: all of
+/// each its name if they're `named` only.
+fn action_row(titles: &[&str], area: Rect, named: bool) -> (Line<'static>, TabHits) {
+    // A name alone has blanks around it.
+    let gap: u16 = if named { 0 } else { 2 };
     let key_style = Style::new()
         .fg(theme::accent())
         .add_modifier(Modifier::BOLD);
     let label_style = Style::new().fg(Color::Gray);
     let widths: Vec<u16> = titles.iter().map(|title| title.width() as u16).collect();
-    let all = widths.iter().sum::<u16>() + GAP * (widths.len() as u16).saturating_sub(1);
+    let all = widths.iter().sum::<u16>() + gap * (widths.len() as u16).saturating_sub(1);
     let room = if all <= area.width {
         area.width
     } else {
-        area.width.saturating_sub(GAP + MORE.width() as u16)
+        area.width.saturating_sub(gap + MORE.width() as u16)
     };
     let (mut line, mut hits, mut end) = (Line::default(), Vec::new(), 0);
     for (index, (title, width)) in titles.iter().zip(widths).enumerate() {
-        let x = if index == 0 { 0 } else { end + GAP };
+        let x = if index == 0 { 0 } else { end + gap };
         if x + width > room {
             break;
         }
         if index > 0 {
-            line.spans.push(Span::raw(" ".repeat(GAP as usize)));
+            line.spans.push(Span::raw(" ".repeat(gap as usize)));
         }
         hits.push((index, Rect::new(area.x + x, area.y, width, 1)));
-        let (key, label) = title.split_once(' ').unwrap_or((title, ""));
-        line.spans.push(Span::styled(key.to_owned(), key_style));
-        line.spans
-            .push(Span::styled(format!(" {label}"), label_style));
+        if named {
+            line.spans.push(Span::styled((*title).to_owned(), MUTED));
+        } else {
+            let (key, label) = title.split_once(' ').unwrap_or((title, ""));
+            line.spans.push(Span::styled(key.to_owned(), key_style));
+            line.spans
+                .push(Span::styled(format!(" {label}"), label_style));
+        }
         end = x + width;
     }
     if hits.len() < titles.len() {
-        let x = if hits.is_empty() { 0 } else { end + GAP };
+        let x = if hits.is_empty() { 0 } else { end + gap };
         line.spans.push(Span::raw(" ".repeat((x - end) as usize)));
-        line.spans.push(Span::styled(MORE, key_style));
+        let more = if named {
+            Style::new().fg(MUTED)
+        } else {
+            key_style
+        };
+        line.spans.push(Span::styled(MORE, more));
         // The space before it takes clicks too, so it isn't a one-cell target.
         let left = x.saturating_sub(1).max(end);
         hits.push((
@@ -227,6 +317,120 @@ pub fn action_row(titles: &[&str], area: Rect) -> (Line<'static>, TabHits) {
         ));
     }
     (line, TabHits(hits))
+}
+
+/// Draws a button with `label` in its middle: all in `color`, or without one a quiet one.
+pub fn button(frame: &mut Frame, area: Rect, label: Line, color: Option<Color>) {
+    let glassy = theme::glassy();
+    let style = match color {
+        Some(color) if glassy => {
+            theme::shape(Shape::Solid, color, area);
+            // Not `Black`, which is a gray in bold.
+            Style::new().fg(Color::Rgb(11, 13, 17)).bold()
+        }
+        Some(color) => Style::new().fg(Color::Black).bg(color).bold(),
+        None if glassy => {
+            theme::shape(Shape::Tint, MUTED, area);
+            Style::new()
+        }
+        None => Style::new().bg(theme::ground(None, FIELD)),
+    };
+    if theme::hovers(area) {
+        theme::shape(Shape::Tint, Color::White, area);
+    }
+    frame.buffer_mut().set_style(area, style);
+    let middle = Rect {
+        y: area.y + area.height.saturating_sub(1) / 2,
+        height: area.height.min(1),
+        ..area
+    };
+    theme::typed(Type::Middle, middle);
+    frame.render_widget(label.centered(), middle);
+}
+
+/// How far a field's and a quiet button's ground is from the theme's background to its text.
+const FIELD: f32 = 0.12;
+
+/// Draws the box of a field at `area`, its edge lit if it's typed in. Returns where its text goes.
+pub fn field(frame: &mut Frame, area: Rect, typed: bool) -> Rect {
+    let edge = if typed {
+        theme::accent()
+    } else {
+        Color::DarkGray
+    };
+    match theme::glassy() {
+        true => theme::shape(Shape::Field, edge, area),
+        false => {
+            let ground = Style::new().bg(theme::ground(None, FIELD));
+            frame.buffer_mut().set_style(area, ground);
+        }
+    }
+    let inside = area.inner(Margin::new(1, 0));
+    theme::typed(Type::Left, inside);
+    inside
+}
+
+/// Draws choices side by side from the left of `area`, the `chosen` one lit, on as many rows as
+/// it has. Returns where each is.
+pub fn chips(frame: &mut Frame, area: Rect, titles: &[&str], chosen: Option<usize>) -> TabHits {
+    let mut hits = Vec::new();
+    let (mut x, mut y) = (area.x, area.y);
+    for (at, title) in titles.iter().enumerate() {
+        let width = title.width() as u16 + 2;
+        if x + width > area.right() && x > area.x {
+            (x, y) = (area.x, y + 1);
+        }
+        let chip = Rect::new(x, y, width, 1).intersection(area);
+        x += width + 1;
+        if chip.is_empty() {
+            continue;
+        }
+        let on = chosen == Some(at);
+        let color = if on { theme::accent() } else { MUTED };
+        let style = match (theme::glassy(), on) {
+            (true, _) => {
+                theme::shape(Shape::Tint, color, chip);
+                Style::new().fg(if on { color } else { Color::Reset })
+            }
+            (false, true) => theme::selected().fg(color).bold(),
+            (false, false) => Style::new().fg(Color::Gray),
+        };
+        if theme::hovers(chip) {
+            theme::shape(Shape::Tint, Color::White, chip);
+        }
+        theme::typed(Type::Middle, chip);
+        frame.render_widget(Line::styled(format!(" {title} "), style), chip);
+        hits.push((at, chip));
+    }
+    TabHits(hits)
+}
+
+/// How many rows of `width` [`chips`] of `titles` take.
+pub fn chip_rows(titles: &[&str], width: u16) -> u16 {
+    let (mut x, mut rows) = (0, 1);
+    for title in titles {
+        let wide = title.width() as u16 + 2;
+        if x + wide > width && x > 0 {
+            (x, rows) = (0, rows + 1);
+        }
+        x += wide + 1;
+    }
+    rows
+}
+
+/// Draws `line` as large as `area` is high in the window, from its left, and on its first row
+/// elsewhere.
+pub fn big(frame: &mut Frame, area: Rect, line: Line) {
+    if area.height > 1 {
+        theme::typed(Type::Big, area);
+    }
+    frame.render_widget(
+        line,
+        Rect {
+            height: area.height.min(1),
+            ..area
+        },
+    );
 }
 
 /// Marks the row `down` rows into `area` as a pane's selected one: on a lighter ground, and after
@@ -264,14 +468,36 @@ pub fn block(title: impl Into<Line<'static>>) -> Block<'static> {
         .title(title)
 }
 
+/// Whether `cell` starts with one of the letters flags are spelled with, two each.
+fn flag_letter(cell: &ratatui::buffer::Cell) -> bool {
+    (cell.symbol()).starts_with(|c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c))
+}
+
 /// Marks each flag's second cell, which ratatui otherwise takes for a blank one: a terminal that
 /// keeps one of a flag's two letters in each of its cells, as Quantika's window does, is then sent
 /// that cell again once the flag is gone, or it would go on drawing a lone letter.
 pub fn mark_flags(buffer: &mut Buffer) {
-    let letter = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
     for at in 1..buffer.content.len() {
-        if buffer.content[at - 1].symbol().starts_with(letter) {
+        if flag_letter(&buffer.content[at - 1]) {
             buffer.content[at].set_diff_option(CellDiffOption::Skip);
+        }
+    }
+}
+
+/// Puts the flags in `area` in their first cell whole, where a program's terminal keeps a letter in
+/// each: that's how ratatui draws one, and what [`mark_flags`] counts on.
+pub fn join_flags(buffer: &mut Buffer, area: Rect) {
+    let area = area.intersection(buffer.area);
+    for y in area.top()..area.bottom() {
+        let mut x = area.left();
+        while x + 1 < area.right() {
+            if flag_letter(&buffer[(x, y)]) && flag_letter(&buffer[(x + 1, y)]) {
+                let flag = [buffer[(x, y)].symbol(), buffer[(x + 1, y)].symbol()].concat();
+                buffer[(x, y)].set_symbol(&flag);
+                buffer[(x + 1, y)].set_symbol(" ");
+                x += 1;
+            }
+            x += 1;
         }
     }
 }
@@ -385,7 +611,7 @@ mod tests {
             ]];
             let backend = ratatui::backend::TestBackend::new(width, 2);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();
-            let table = table(width, columns, rows);
+            let table = table(Rect::new(0, 0, width, 2), columns, rows);
             terminal
                 .draw(|frame| frame.render_widget(table, frame.area()))
                 .unwrap();

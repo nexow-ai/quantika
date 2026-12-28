@@ -320,7 +320,7 @@ impl View for MonteCarlo {
                 row("return", "total_return", &drawn.total_return),
                 row("max drawdown", "max_drawdown", &drawn.max_drawdown),
             ];
-            frame.render_widget(ui::table(table.width, columns, rows), table);
+            frame.render_widget(ui::table(table, columns, rows), table);
         }
         let accent = Style::new().fg(theme::accent());
         let title = Line::from(vec![

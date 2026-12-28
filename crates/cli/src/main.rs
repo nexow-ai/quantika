@@ -141,12 +141,14 @@ fn help() -> String {
         tools::USAGE,
         keys::USAGE,
         portfolio::USAGE,
+        panes::companion::VPN.usage,
+        panes::companion::EMAIL.usage,
     ];
     format!("{USAGE}{}\n\n{DATA}", usages.join("\n  quantika-cli "))
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 33] = [
+const COMMANDS: [&str; 35] = [
     "app",
     "bars",
     "fetch",
@@ -180,6 +182,8 @@ const COMMANDS: [&str; 33] = [
     "portfolio",
     "widget",
     "tool",
+    "vpn",
+    "email",
 ];
 
 fn main() -> ExitCode {
@@ -330,6 +334,10 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
         "keys" => keys::command(args),
         "portfolio" => portfolio::command(args),
         "account" | "buy" | "sell" | "orders" | "close" => say(control::trade(command, args)?),
+        "vpn" | "email" => {
+            let cli = panes::companion::Cli::of(command).ok_or("no such program")?;
+            say(control::companion(cli.key, cli.usage, args)?)
+        }
         "library" => quantika_run::library::run(args),
         "tickers" => quantika_run::listings::run_tickers(args),
         "options" => quantika_run::listings::run_options(args),
@@ -630,6 +638,7 @@ fn event_loop(
     usage::watch(tx, app.in_window);
     app.watch_quotes();
     app.watch_accounts();
+    app.watch_live();
     app.restore_session();
     app.message = app.message.take().or(made);
     let mut drawn: Option<Instant> = None;

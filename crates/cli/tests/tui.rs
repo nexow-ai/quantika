@@ -490,9 +490,11 @@ fn a_folder_never_opened_shows_home_and_the_trade_desk() {
         tui.sees(title);
     }
     tui.sees("SP500").sees("6,912.40");
-    // With no account yet, both of its panes say how to open one, and it's two Enters away.
+    // With no account yet, both of its panes have a button that opens one, as the footer has.
     tui.sees("No account is open")
-        .sees("Enter opens an account");
+        .until("three buttons that open an account", |screen| {
+            screen.matches("Open an account").count() == 3
+        });
     // Another screen: its tab stays where it is, shown or not, the next time too.
     tui.send(&alt('d')).sees("Screens: Trade is shown");
     tui.send("empty\r").sees(GRID).send(ESC).loses(GRID);
@@ -1159,28 +1161,44 @@ fn a_screen_that_shrinks_and_grows_back_at_once_is_whole_again() {
 }
 
 #[test]
-fn the_vpn_pane_says_which_vpn_is_on_and_where_this_computer_is_seen_from() {
+fn the_email_pane_is_email_clis_inbox_and_offers_its_installer_where_it_isnt() {
+    let desk = Desk::new("email");
+    let tui = desk.start();
+    tui.send(ENTER).sees("^GSPC · 1d · 299.00");
+    tui.send(&split(BELOW)).pick("Email");
+    tui.sees("This pane is email-cli, version 0.4.0 or newer")
+        .sees("alexcolls/email-cli --tag")
+        .sees("It builds email-cli here");
+    let inbox = "#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'email 0.4.0'\n\
+                 echo \"Lunch, with $# words\"; read -r _\n";
+    let path = desk.bin().join("email");
+    fs::write(&path, inbox).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    tui.send("n").sees("email-cli isn't open. Enter opens it.");
+    // The user's own shows their Gmail too.
+    tui.send(ENTER).sees("Lunch, with 0 words");
+    tui.send(ENTER)
+        .sees("email-cli has closed. Enter opens it.");
+    tui.quit();
+}
+
+#[test]
+fn the_vpn_pane_is_vpn_clis_own_list_and_offers_its_installer_where_it_isnt() {
     let desk = Desk::new("vpn");
-    // Proton is on, Windscribe off, and NetworkManager has none of the user's.
-    let said = "#!/bin/sh\n[ \"$1\" = status ] && echo 'Status: Connected'\n";
-    let quiet = "#!/bin/sh\n";
-    for (program, script) in [
-        ("protonvpn", said),
-        ("windscribe-cli", quiet),
-        ("nmcli", quiet),
-    ] {
-        let path = desk.bin().join(program);
-        fs::write(&path, script).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
     let tui = desk.start();
     tui.send(ENTER).sees("^GSPC · 1d · 299.00");
     tui.send(&split(BELOW)).pick("VPN");
-    tui.sees("You're at 203.0.113.7, Switzerland")
-        .sees("through Proton VPN")
-        .sees("Windscribe");
-    // The question before a second one goes on.
-    tui.send("2").sees("Proton VPN is on already");
+    tui.sees("This pane is vpn-cli, version 3.0.0 or newer")
+        .sees("alexcolls/vpn-cli/main/install.sh");
+    let list = "#!/bin/sh\n[ \"$1\" = --version ] && exec echo 'vpn-cli 3.0.0'\n\
+                echo 'Seen at 203.0.113.7'; read -r _\n";
+    let path = desk.bin().join("vpn");
+    fs::write(&path, list).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    // Not now; then it looks again.
+    tui.send("n").sees("vpn-cli isn't open. Enter opens it.");
+    tui.send(ENTER).sees("Seen at 203.0.113.7");
+    tui.send(ENTER).sees("vpn-cli has closed. Enter opens it.");
     tui.quit();
 }
 
@@ -1272,8 +1290,8 @@ fn the_mouse_picks_drags_and_clicks() {
     // A double click on a title renames the pane.
     tui.click("2 BTC-USD").click("2 BTC-USD").sees("Rename");
     tui.send(ESC).loses("Rename");
-    tui.click(" ◐").sees("Quantika Steel").send(ESC);
-    tui.loses("Quantika Steel");
+    tui.click(" ◐").sees("Quantika Pro").send(ESC);
+    tui.loses("Quantika Pro");
     tui.quit();
 }
 

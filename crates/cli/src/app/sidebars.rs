@@ -15,8 +15,9 @@ use super::{App, agents_mark, home, name_of};
 use crate::keymap::Popover;
 use crate::modal::{Modal, Then};
 use crate::session::WindowTab;
+use crate::theme::{self, Shape, Type};
 use crate::ui::cut;
-use crate::{session, theme, welcome};
+use crate::{session, welcome};
 
 /// How many columns it takes, and the least a screen has with it.
 const THIN: u16 = 4;
@@ -168,6 +169,7 @@ impl App {
                 false => tab.agents,
             });
             let style = match this {
+                true if theme::glassy() => Style::new().bold(),
                 true => (theme::selected().fg(theme::accent())).bold(),
                 false => style(spot, Color::Gray),
             };
@@ -217,6 +219,25 @@ impl App {
             };
             frame.render_widget(Paragraph::new(line), rect);
             self.bar.spots.extend(spot.map(|spot| (spot, rect)));
+        }
+        // An open project's two rows are one.
+        let of = |wanted: Spot| {
+            let rows = self
+                .bar
+                .spots
+                .iter()
+                .filter(move |(spot, _)| *spot == wanted);
+            rows.map(|(_, rect)| *rect).reduce(Rect::union)
+        };
+        let this = self.window_tabs.iter().position(|tab| self.is_this(tab));
+        if let Some(area) = this.and_then(|at| of(Spot::Open(at))) {
+            theme::shape(Shape::Tint, theme::accent(), area);
+        }
+        if let Some(area) = hover.and_then(of) {
+            theme::shape(Shape::Tint, Color::White, area);
+        }
+        if !wide {
+            theme::typed(Type::Middle, area);
         }
     }
 

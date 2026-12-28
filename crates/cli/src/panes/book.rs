@@ -163,7 +163,7 @@ pub fn draw(frame: &mut Frame, area: Rect, heard: &Heard) {
         (right("total"), width(widest[2]), 1),
         (Cell::from(""), width(bar), 2),
     ];
-    frame.render_widget(ui::table(ladder.width, columns, rows), ladder);
+    frame.render_widget(ui::table(ladder, columns, rows), ladder);
     if tape.width > 0 {
         trades(frame, tape, heard);
     }

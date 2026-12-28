@@ -17,6 +17,11 @@ quantika-cli buy AAPL risk 1% --sl 3% --tp 2R
 quantika-cli account
 ```
 
+The order panel works by mouse and by keys. Click the type of order, how much (`5%` to `50%` of the
+account, or `risk 1%` with a stop loss), and `−` or `+` to move a price. It says what the stop loses,
+what the target makes and what the order changes in your account. Of the two large buttons, the lit
+one sends the order that's shown, as `Enter` does, and the other changes its side.
+
 The [panes](./app.md#trading) say what their keys do. This page is about how the accounts work.
 
 ## Accounts
@@ -168,9 +173,12 @@ quantika-cli sell odds:KXFED-27DEC-T4.00 100     # that it doesn't
 - **Quantity** can be units (`25`), money (`5000 EUR`), a part of the account (`10%`), or what you'd
   lose at the stop loss (`risk 1%`).
 
-Quantika looks at the prices every five seconds while it's open. Closed, it misses nothing: on
-opening, it goes through each market's bars since, minute by minute for the last four weeks, and
-says what filled while you were away.
+Quantika looks at the prices every five seconds while it's open. Those of Yahoo's markets and of
+`binance:` ones also come live as they trade, and it takes them once a second: Binance's at once,
+Yahoo's two or three seconds after, a few seconds apart. Only a market that's open and not delayed
+takes them, and only those of its regular session. Closed, it misses nothing: on opening, it goes
+through each market's bars since, minute by minute for the last four weeks, and says what filled
+while you were away.
 
 ## Baskets
 
@@ -191,7 +199,7 @@ weights leave stays in cash.
   that's refused once sent, for want of margin, leaves those before it, and Quantika says which.
 - **`close basket:NAME`** closes each member's whole position, as much of it as is held, whether or not
   it came with the basket.
-- **In the order ticket,** a basket's symbol sends the order as it's typed, with no preview.
+- **In the order panel,** a basket's symbol sends the order as it's typed, with no preview.
 
 ## Margin
 
@@ -203,7 +211,7 @@ wait to open something reserve theirs.
 - At **200%**, the position that has lost the most is closed, then the next, until it's under that.
   One whose market is shut is closed as it opens. Options you sold close together with all you
   have on the same thing, so none is left without what covers it.
-- **Close-out,** next to each position and on the ticket, is the price at which that happens if
+- **Close-out,** next to each position and in the order panel, is the price at which that happens if
   nothing else moves. An option's is a price of what it's on.
 - An account never owes anyone. If a gap takes it under zero, the broker bears the rest and the
   account is over.

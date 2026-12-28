@@ -70,10 +70,22 @@ permissions you would give a shell. Two things are kept from it:
   asked for from one of the app's terminals, open a prompt in the app that only you can answer.
   `quantika-cli app`, which agents use to drive the app, can't type into it.
 
-The VPN pane runs each VPN's own official program, and its installer only once you say yes; what
-they ask, `sudo`'s password among it, goes to them in the pane's terminal, and Quantika keeps
-none of it. Only your keys turn a VPN on or off: `quantika-cli app` can open the pane but can't
-type into it, and a widget's frame can't open it.
+The VPN pane runs [vpn-cli](https://github.com/alexcolls/vpn-cli), and its installer only once you say
+yes. vpn-cli drives each VPN's own official program; what they ask, `sudo`'s password among it, goes
+to them in the pane's terminal, and Quantika keeps none of it. Only your keys turn a VPN on or off:
+`quantika-cli app` can open the pane but can't type into it, and a widget's frame can't open it.
+`quantika-cli vpn connect` and `disconnect`, for agents and Kwami, only open a pane that shows the
+command and runs it once you press `y` there. A Claude pane can't see the folders where vpn-cli and
+[email-cli](https://github.com/alexcolls/email-cli) keep private keys. The other coding agents have no
+such sandbox: like anything you run in a shell, they could run `vpn` or `email` themselves, without that
+question.
+
+The Email pane runs email-cli, and its installer only once you say yes. Agents and Kwami don't see
+the pane, nor your Gmail. `quantika-cli email` lets them list and read the mail at your own
+addresses, which goes to their AI provider like anything else they read. Anyone can write to those
+addresses, so a message may try to give an agent orders. The agent is told the text is data, which
+doesn't stop every agent, so `send` and `reply` only open a pane with the whole mail and who it goes
+to, and nothing leaves until you press `y` there. Characters that wouldn't show are refused.
 
 A project's widgets run its programs, and a cloned project's could be anyone's: the first time a
 project's widgets would run, the app asks you, and keeps your answer outside the project.

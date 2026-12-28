@@ -11,6 +11,7 @@ mod browser;
 mod calendar;
 mod chart;
 mod charts;
+pub mod companion;
 mod correlation;
 mod country;
 mod data;
@@ -40,7 +41,6 @@ mod sweep;
 mod system;
 mod tape;
 mod ticket;
-mod vpn;
 mod watchlist;
 mod whatsapp;
 mod widget;
@@ -56,12 +56,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use quantika_core::time::{SECOND, now};
 use quantika_core::{Interval, Ts};
+use quantika_data::live::Tick;
 use quantika_data::oanda::Env;
 use quantika_data::yahoo::{LastPrice, Quote};
 use quantika_data::{Catalog, RunInfo, SeriesInfo, Watch};
 use quantika_run::project::{self, Info};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, TableState, Wrap};
@@ -73,7 +74,7 @@ use crate::modal::Trades;
 use crate::oanda::{self, Act};
 use crate::term::{self, Terminals};
 use crate::theme::{self, MUTED};
-use crate::ui::{self, Column, TabHits, action_row};
+use crate::ui::{self, Column, TabHits};
 use crate::usage::Usage;
 
 pub use account::{Account, ask_cash};
@@ -81,6 +82,7 @@ pub use bars::TIMEFRAMES;
 pub use basket::BasketPane;
 pub use chart::{Chart, Study};
 pub use charts::{Charts, Of};
+pub use companion::Companion;
 pub use live::LiveRun;
 pub use monte_carlo::MonteCarlo;
 pub use program::Program;
@@ -366,6 +368,14 @@ pub const KINDS: &[Kind] = &[
         open: |_, saved| Ok(Box::new(whatsapp::WhatsApp::open(saved))),
     },
     Kind {
+        key: "email",
+        name: "Email",
+        about: "Your mail, encrypted or through Gmail",
+        icon: r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.500 7l8.500 6 8.500-6"/>"#,
+        glyph: "✉",
+        open: |_, saved| Ok(Box::new(Companion::open(&companion::EMAIL, saved)?)),
+    },
+    Kind {
         key: "browser",
         name: "Browser",
         about: "Any web page or app, signed in between runs",
@@ -379,7 +389,7 @@ pub const KINDS: &[Kind] = &[
         about: "Free and paid VPNs, on and off",
         icon: r#"<path d="M12 3l7 3v5c0 4.500-3 8.500-7 10-4-1.500-7-5.500-7-10V6z"/><path d="M9 12l2 2 4-4"/>"#,
         glyph: "◈",
-        open: |_, _| Ok(Box::<vpn::Vpns>::default()),
+        open: |_, saved| Ok(Box::new(Companion::open(&companion::VPN, saved)?)),
     },
     Kind {
         key: "terminal",
@@ -480,6 +490,12 @@ pub trait View: Any {
     /// Whether it's tended even while the Quantika window shows another project.
     fn restless(&self) -> bool {
         false
+    }
+
+    /// The symbols whose prices it shows, which come live while it's on screen, to
+    /// [`Shared::live_prices`].
+    fn follows(&self, _: &Shared) -> Vec<String> {
+        Vec::new()
     }
 
     /// The keys of a mode it's in, for the footer.
@@ -635,6 +651,9 @@ pub struct Shared {
     pub quotes: Vec<Quote>,
     /// The last price of each symbol of the watchlist's and the alerts' that Yahoo has one for.
     pub prices: HashMap<String, LastPrice>,
+    /// The prices that came live since the panes were last tended, the newest of each symbol:
+    /// of the watchlist's, and of what the panes on screen follow.
+    pub live_prices: HashMap<String, Tick>,
     pub timeframe: usize,
     pub offline: bool,
     pub bars: bars::Cache,
@@ -689,6 +708,7 @@ impl Shared {
             strategies: Vec::new(),
             quotes: Vec::new(),
             prices: HashMap::new(),
+            live_prices: HashMap::new(),
             timeframe: quantika_data::yahoo::D1,
             offline: false,
             bars: bars::Cache::default(),
@@ -867,6 +887,18 @@ impl Pane {
         self.actions.rect(index)
     }
 
+    /// The key and the name of the action that's drawn at `at`.
+    pub fn action_said(&self, at: Position) -> Option<String> {
+        let index = self.actions.at(at.x, at.y)?;
+        let title = self
+            .view
+            .actions()
+            .get(index)
+            .map_or("… The rest", |action| action.0);
+        let (key, name) = title.split_once(' ')?;
+        Some(format!("{name} ({key})"))
+    }
+
     /// The key of the action clicked, or `None` in it for the … that stands for the rest.
     pub fn action_at(&self, mouse: MouseEvent) -> Option<Option<KeyCode>> {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
@@ -890,11 +922,7 @@ impl Pane {
         let actions = self.view.actions();
         if !head.is_empty() && !actions.is_empty() {
             let titles: Vec<&str> = actions.iter().map(|(title, _)| *title).collect();
-            let (line, mut hits) = action_row(&titles, head);
-            let aside = head.width.saturating_sub(line.width() as u16);
-            hits.0.iter_mut().for_each(|(_, rect)| rect.x += aside);
-            self.actions = hits;
-            frame.render_widget(line.right_aligned(), head);
+            self.actions = ui::draw_actions(frame, &titles, head);
         }
         if !area.is_empty() {
             self.view.draw(frame, area, focused, shared);
@@ -1048,7 +1076,7 @@ impl List {
             height: area.height.saturating_sub(1),
             ..area
         };
-        let table = ui::table(area.width, columns, rows);
+        let table = ui::table(area, columns, rows);
         frame.render_stateful_widget(table, area, &mut self.state);
         if let Some(at) = self.state.selected() {
             let down = at.saturating_sub(self.state.offset());

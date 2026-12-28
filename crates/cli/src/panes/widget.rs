@@ -1204,7 +1204,7 @@ impl Drawing<'_, '_> {
             .collect();
         match self.list.as_deref_mut() {
             Some(list) => list.draw(self.frame, area, self.focused, header, rows),
-            None => (self.frame).render_widget(ui::table(area.width, header, rows), area),
+            None => (self.frame).render_widget(ui::table(area, header, rows), area),
         }
     }
 

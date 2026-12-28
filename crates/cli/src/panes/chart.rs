@@ -22,16 +22,20 @@ use serde_json::{Value, json};
 
 use super::account::{color, qty_signed};
 use super::bars::{Bars, DAILY, Key, TIMEFRAMES};
-use super::feed::{Feed, Trade};
+use super::feed::{self, Feed, Trade};
 use super::pictures::Pictures;
 use super::{Action, Cmd, Shared, View, hint};
 use crate::chart::{self, Axis, Mark, Panel, Plot, Segment, Shape};
 use crate::media;
-use crate::theme::{self, FALL, MUTED, RISE};
+use crate::theme::{self, FALL, MUTED, RISE, Type};
 use crate::ui::{self, TabHits, tab_line};
 
 /// The fewest bars a chart zooms in to.
 const FEWEST: usize = 10;
+/// The least height that has room for a large price over it.
+const LARGE: u16 = 14;
+/// The least width that has room for the timeframes beside that.
+const BESIDE: u16 = 78;
 
 /// An indicator's lines, a value a bar, each with its color.
 type Lines = Vec<(Vec<f64>, Color)>;
@@ -475,6 +479,8 @@ pub struct Chart {
     /// The feed's trades as of when they were last taken: once a second, so the forming bar draws
     /// the picture again no more often than that.
     trades: Option<(Instant, Vec<Trade>)>,
+    /// The prices that came live of a symbol with no feed, as Yahoo's, the newest first.
+    ticked: Vec<Trade>,
     /// What's drawn on each market it has charted.
     drawings: BTreeMap<String, Vec<Drawing>>,
     /// The time and price a drawing goes at: under the pointer, else the close of the bar the line
@@ -530,6 +536,7 @@ impl Chart {
         self.window = Window::default();
         (self.feed, self.said, self.trades) = (None, 0, None);
         (self.aim, self.from) = (None, None);
+        self.ticked.clear();
     }
 
     /// What's drawn on the market it shows.
@@ -582,7 +589,7 @@ impl Chart {
     /// The live feed's quote, and its trades, the newest first, as of a second ago at most.
     fn heard(&mut self) -> (Option<[f64; 4]>, Vec<Trade>) {
         let Some(Ok(feed)) = &self.feed else {
-            return (None, Vec::new());
+            return (None, self.ticked.clone());
         };
         let stale = |(at, _): &(Instant, _)| at.elapsed() >= Duration::from_secs(1);
         if self.trades.as_ref().is_none_or(stale) {
@@ -777,7 +784,26 @@ impl View for Chart {
             let said = feed.said();
             changed |= std::mem::replace(&mut self.said, said) != said;
         }
+        let tick = shared.live_prices.get(&self.symbol);
+        if let Some(tick) = tick.filter(|tick| tick.regular && self.feed.is_none()) {
+            let trade = Trade {
+                ts: tick.at,
+                price: tick.price,
+                qty: 0.0,
+                side: None,
+            };
+            self.ticked.insert(0, trade);
+            self.ticked.truncate(feed::KEPT);
+            changed = true;
+        }
         changed
+    }
+
+    fn follows(&self, _: &Shared) -> Vec<String> {
+        match quantika_run::tape::check(&self.symbol) {
+            Err(_) if !self.symbol.is_empty() => vec![self.symbol.clone()],
+            _ => Vec::new(),
+        }
     }
 
     fn saved(&self, _: &Shared) -> Value {
@@ -818,18 +844,34 @@ impl View for Chart {
         let (symbol, timeframe) = (self.symbol.as_str(), self.timeframe);
         let (shape, log, lowpass, window) = (self.shape, self.log, self.lowpass, self.window);
         let studies = self.studies.clone();
+        // In the window the market and its price are large, with the timeframes beside them where
+        // there's room.
+        let large = theme::glassy() && area.height >= LARGE;
+        let roomy = large && area.width >= BESIDE;
         let [frames, heading, info, plot, times] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(!roomy)),
+            Constraint::Length(if large { 2 } else { 1 }),
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
         .areas(area);
-        let labels = TIMEFRAMES.map(|(name, ..)| name.to_owned());
-        let (line, hits) = tab_line(&labels, &[], timeframe, frames);
-        self.frames = hits;
-        frame.render_widget(Paragraph::new(line), frames);
+        if roomy {
+            let labels = TIMEFRAMES.map(|(name, ..)| name);
+            let wide: usize = labels.iter().map(|label| label.len() + 3).sum();
+            let right = Rect {
+                x: heading.right().saturating_sub(wide as u16).max(heading.x),
+                width: heading.width.min(wide as u16),
+                height: 1,
+                ..heading
+            };
+            self.frames = ui::chips(frame, right, &labels, Some(timeframe));
+        } else {
+            let labels = TIMEFRAMES.map(|(name, ..)| name.to_owned());
+            let (line, hits) = tab_line(&labels, &[], timeframe, frames);
+            self.frames = hits;
+            frame.render_widget(Paragraph::new(line), frames);
+        }
 
         let (name, interval, factor) = TIMEFRAMES[timeframe];
         let key = (symbol.to_owned(), interval);
@@ -948,7 +990,56 @@ impl View for Chart {
             title.push(Span::raw(format!(" · {} {what} ", qty_signed(line.qty))));
             title.push(Span::styled(signed(line.result, own), color(made)));
         }
-        frame.render_widget(Paragraph::new(Line::from(title)), heading);
+        if large {
+            // What it did since the day before's close, as the other panes have it.
+            let day = |bar: &Bar| bar.ts.div_euclid(time::DAY);
+            let before = bars[..start + count - 1]
+                .iter()
+                .rev()
+                .find(|bar| day(bar) < day(last));
+            let mut line = vec![
+                Span::styled(format!("{symbol}  "), Style::new().bold()),
+                Span::raw(format!("{} ", price(last.close.to_f64()))),
+            ];
+            if let Some(before) = before.filter(|bar| bar.close.0 != 0) {
+                let change = (last.close.to_f64() / before.close.to_f64() - 1.0) * 100.0;
+                let style = Style::new().fg(ui::direction_color(change));
+                line.push(Span::styled(format!("{change:+.2}%"), style));
+            }
+            let first = self.frames.0.first().filter(|_| roomy);
+            let end = first.map_or(heading.right(), |(_, rect)| rect.x);
+            let at = Rect {
+                width: end.saturating_sub(heading.x + 1),
+                ..heading
+            };
+            ui::big(frame, at, Line::from(line));
+            // What else its title says, what's held first, is under the timeframes, or where there's
+            // no room for them with the bar's values.
+            let mut said = title.split_off(2);
+            said.rotate_left(1);
+            said.push(Span::styled(format!(" · {shown_as}on screen "), muted));
+            said.push(title.remove(1));
+            if let Some(first) = said.iter_mut().find(|part| !part.content.is_empty()) {
+                first.content = first.content.trim_start_matches(" · ").to_owned().into();
+            }
+            title = said;
+            if let Some((_, first)) = self.frames.0.first().filter(|_| roomy) {
+                let aside = Rect {
+                    x: first.x,
+                    y: heading.y + 1,
+                    width: heading.right() - first.x,
+                    height: 1,
+                };
+                theme::typed(Type::Right, aside);
+                let line = Line::from(std::mem::take(&mut title));
+                frame.render_widget(line.right_aligned(), aside);
+            }
+        } else {
+            frame.render_widget(
+                Paragraph::new(Line::from(std::mem::take(&mut title))),
+                heading,
+            );
+        }
 
         // The bar under the pointer, else under the cursor, else the newest.
         let cursor = window
@@ -1019,6 +1110,10 @@ impl View for Chart {
                 values.push(Span::styled(format!("  {other} "), muted));
                 values.push(Span::styled(price(*close), Style::new().fg(*color)));
             }
+        }
+        if !title.is_empty() {
+            values.push(Span::raw("  "));
+            values.append(&mut title);
         }
         frame.render_widget(Paragraph::new(Line::from(values)), info);
 

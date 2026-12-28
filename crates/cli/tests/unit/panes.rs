@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, sync_channel};
 
+use crossterm::event::KeyModifiers;
 use quantika_core::time::{DAY, HOUR, MINUTE, SECOND};
 use quantika_core::{Bar, Price, Qty};
 use quantika_data::library::Category;
@@ -3229,6 +3230,21 @@ fn an_account_shows_all_it_has_and_its_keys_say_what_to_trade() {
     ] {
         assert!(screen.contains(text), "{text} in\n{screen}");
     }
+    // In the window its figures are large, over the same facts.
+    theme::IN_TEST.set(true);
+    let large = rig.rows(&mut pane, 150, 30).join("\n");
+    theme::IN_TEST.set(false);
+    for text in [
+        "100,455.00",
+        "+455.00",
+        "Cash ",
+        "for orders",
+        "S&P 500, same days ▲ +21.00%",
+        " · since ",
+        "only you may trade it",
+    ] {
+        assert!(large.contains(text), "{text} in\n{large}");
+    }
 
     // The first position: Apple's shares.
     let account = format!("--account {number}");
@@ -3380,7 +3396,8 @@ fn a_ticket_says_what_its_order_would_do_and_sends_that() {
         }
     };
     let head = [
-        "AAPL  Apple Inc.  344.00 USD +1.18%",
+        "AAPL  Apple Inc.",
+        "344.00 USD +1.18%",
         "Quantity",
         "Stop loss",
     ];
@@ -3399,11 +3416,11 @@ fn a_ticket_says_what_its_order_would_do_and_sends_that() {
         &mut pane,
         &[
             "111 = 38,184.00 USD = 34,365.60 EUR",
-            "334.00, loses 1,224.00 EUR, 1.2% of the account",
+            "334.00, loses 1,224.00 EUR, 1.2% of account",
             "364.00, makes 2,448.00 EUR",
             "-38,184.00",
             "+17,182.80",
-            "Enter  Buy 111 AAPL",
+            "Buy 111 AAPL",
             "Fills at once",
             "46,684.00 USD is borrowed",
             "take the place of the position's",
@@ -3497,6 +3514,80 @@ fn a_ticket_says_what_its_order_would_do_and_sends_that() {
 }
 
 #[test]
+fn a_ticket_s_buttons_show_however_small_it_is_and_do_what_they_say() {
+    let mut rig = Rig::new("buttons");
+    for in_window in [false, true] {
+        theme::IN_TEST.set(in_window);
+        for (width, height) in [(30, 13), (44, 20), (60, 40), (80, 50), (120, 60), (240, 70)] {
+            let mut pane = rig.open(json!({"pane": "ticket", "symbol": "AAPL"}));
+            // Clicks the last of the cells that say `text`.
+            let click = |rig: &mut Rig, pane: &mut Pane, text: &str| {
+                let rows = rig.rows(pane, width, height);
+                let found = rows.iter().enumerate().rev().find_map(|(y, row)| {
+                    Some((row[..row.rfind(text)?].chars().count() as u16, y as u16))
+                });
+                let (column, row) =
+                    found.unwrap_or_else(|| panic!("{text} at {width}x{height}: {rows:#?}"));
+                let mouse = MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                };
+                pane.view.on_mouse(mouse, &mut rig.shared)
+            };
+            typed(&mut rig, &mut pane, "5");
+            // The other side is only picked: what's sent is what was shown.
+            assert!(matches!(click(&mut rig, &mut pane, "Sell"), Cmd::None));
+            let sent = click(&mut rig, &mut pane, "Sell 5 AAPL");
+            let Cmd::Trade(_, words) = sent else {
+                panic!("nothing sent at {width}x{height}");
+            };
+            assert_eq!(words[0].join(" "), "sell AAPL 5 --as share --account Main");
+            assert!(matches!(click(&mut rig, &mut pane, "Buy"), Cmd::None));
+            if height < 40 {
+                continue;
+            }
+            click(&mut rig, &mut pane, "25%");
+            click(&mut rig, &mut pane, "stop limit");
+            let screen = rig.rows(&mut pane, width, height).join("\n");
+            assert!(screen.contains("Stop price") && screen.contains("Limit price"));
+            click(&mut rig, &mut pane, "market");
+            for _ in 0..3 {
+                click(&mut rig, &mut pane, "−"); // The last is the target's.
+            }
+            let Cmd::Trade(_, words) = rig.press(&mut pane, KeyCode::Enter) else {
+                panic!("nothing sent at {width}x{height}");
+            };
+            assert_eq!(
+                words[0].join(" "),
+                "buy AAPL 25% --as share --tp 0.5% --account Main"
+            );
+        }
+    }
+    theme::IN_TEST.set(false);
+}
+
+#[test]
+fn with_no_account_a_ticket_shows_the_market_and_a_button_that_opens_one() {
+    let mut rig = Rig::new("no-ticket");
+    rig.shared.accounts.seen = Some(Default::default());
+    let mut pane = rig.open(json!({"pane": "ticket", "symbol": "AAPL"}));
+    let rows = rig.rows(&mut pane, 60, 30);
+    let row = rows.iter().rposition(|row| row.contains("Open an account"));
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 30,
+        row: row.unwrap() as u16,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(matches!(
+        pane.view.on_mouse(mouse, &mut rig.shared),
+        Cmd::OpenAccount
+    ));
+}
+
+#[test]
 fn b_trades_the_market_selected_in_a_pane() {
     let mut rig = Rig::new("buy");
     for (state, market) in [
@@ -3572,6 +3663,15 @@ fn a_chart_draws_the_account_s_prices_in_its_unit() {
     let rows = rig.rows(&mut pane, 100, 40);
     let screen = rows.join("\n");
     assert!(screen.contains("25 held +90.00 EUR"), "{screen}");
+    // In the window its price is large, and what its title says is there too.
+    for width in [85, 130] {
+        theme::IN_TEST.set(true);
+        let large = rig.rows(&mut pane, width, 40).join("\n");
+        theme::IN_TEST.set(false);
+        assert!(large.contains("AAPL  344.00"), "{large}");
+        let said = "25 held +90.00 EUR · on screen ▲";
+        assert!(large.contains(said), "{large}");
+    }
     // 380 is further than half of what's shown again: it doesn't flatten the chart.
     let ends = |text: &str| rows.iter().any(|row| row.trim_end().ends_with(text));
     for (price, drawn) in [
@@ -3582,6 +3682,48 @@ fn a_chart_draws_the_account_s_prices_in_its_unit() {
     ] {
         assert_eq!(ends(price), drawn, "{price} in\n{screen}");
     }
+}
+
+#[test]
+fn a_chart_of_yahoo_s_forms_its_last_bar_from_the_prices_that_come_live() {
+    let mut rig = Rig::new("chart-live");
+    let mut series = bars(30, Interval::D1);
+    for bar in &mut series {
+        let price = Price::from_f64(100.0);
+        (bar.open, bar.high, bar.low, bar.close) = (price, price, price, price);
+    }
+    let last = series.last().unwrap().ts;
+    rig.shared
+        .bars
+        .on_bars(("AAPL".to_owned(), Interval::D1), Ok((series, 2)));
+    let mut pane = rig.open(json!({"pane": "chart", "symbol": "AAPL", "timeframe": "1d"}));
+    assert_eq!(pane.view.follows(&rig.shared), ["AAPL"]);
+    let came = |rig: &mut Rig, pane: &mut Pane, price, regular| {
+        let tick = quantika_data::live::Tick {
+            symbol: "AAPL".into(),
+            price,
+            at: last + HOUR,
+            regular,
+            change: None,
+        };
+        rig.shared.live_prices = [("AAPL".to_owned(), tick)].into();
+        pane.view.tend(&mut rig.shared);
+        rig.rows(pane, 100, 30).join("\n")
+    };
+    // After hours, nothing; in the session, the day's bar goes to it.
+    let screen = came(&mut rig, &mut pane, 90.0, false);
+    assert!(
+        screen.contains("O 100.00  H 100.00  L 100.00  C 100.00"),
+        "{screen}"
+    );
+    let screen = came(&mut rig, &mut pane, 101.5, true);
+    assert!(
+        screen.contains("O 100.00  H 101.50  L 100.00  C 101.50"),
+        "{screen}"
+    );
+    // A venue's symbol has its own feed: nothing to follow.
+    let venue = rig.open(json!({"pane": "chart", "symbol": "binance:BTCUSDT"}));
+    assert!(venue.view.follows(&rig.shared).is_empty());
 }
 
 #[test]
@@ -3963,4 +4105,42 @@ fn the_world_board_shows_every_kind_of_market_and_trades_charts_and_lists_them()
         pane.view.on_mouse(click, &mut rig.shared),
         Cmd::Order
     ));
+}
+
+#[test]
+fn the_world_board_moves_with_prices_that_come_live_in_their_sessions() {
+    let mut rig = Rig::new("world-live");
+    rig.shared.offline = true;
+    let seen = |price: f64, change: f64| json!([price, 2, change, null, null, [price], true, null]);
+    let kept = json!({"^GSPC": seen(6912.4, 0.41), "^N225": seen(50123.0, -0.61)});
+    keep(&rig.shared, "world", kept);
+    let mut pane = rig.open(json!({"pane": "world"}));
+    pane.view.tend(&mut rig.shared);
+    let follows = pane.view.follows(&rig.shared);
+    assert!(follows.contains(&"^GSPC".to_owned()) && follows.contains(&"BTC-USD".to_owned()));
+    let tick = |symbol: &str, price, regular| {
+        let tick = quantika_data::live::Tick {
+            symbol: symbol.to_owned(),
+            price,
+            at: 0,
+            regular,
+            change: None,
+        };
+        (symbol.to_owned(), tick)
+    };
+    // Up from 6,912.40 at +0.41%: from the same close, 6,950 is +0.96%. After hours, none moves.
+    rig.shared.live_prices = [tick("^GSPC", 6950.0, true), tick("^N225", 49000.0, false)].into();
+    assert!(pane.view.tend(&mut rig.shared));
+    let buffer = rig.screen(&mut pane, 160, 40);
+    let shown: String = (0..40)
+        .map(|y| {
+            (0..160)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect();
+    for says in ["6,950.00", "▲0.96%", "50,123.00", "▼0.61%"] {
+        assert!(shown.contains(says), "{says}:\n{shown}");
+    }
 }

@@ -688,6 +688,18 @@ impl Quote {
         }
     }
 
+    /// Moves to `price`, which came live: its change is from the same price as before, and its
+    /// chart ends at it.
+    pub fn heard(&mut self, price: f64) {
+        if self.price != 0.0 {
+            self.change = ((1.0 + self.change / 100.0) * price / self.price - 1.0) * 100.0;
+        }
+        self.price = price;
+        if let Some(last) = self.chart.last_mut() {
+            last.1 = price;
+        }
+    }
+
     /// 1 for up, -1 for down, 0 for flat.
     pub fn direction(&self) -> i8 {
         if self.change >= 0.005 {

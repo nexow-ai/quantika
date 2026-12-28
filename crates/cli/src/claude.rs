@@ -33,7 +33,10 @@ const RULES: &str = "You are in Quantika's terminal app, in the user's project f
     commands run in a sandbox that hides Quantika's keys: one that needs a key, such as `live \
     --testnet`, fails there, so ask the user to start it. Anything that trades real money waits for \
     the user to type yes in the app: never try to get around that. `quantika-cli account`, `buy`, \
-    `sell`, `orders` and `close` trade virtual money, in accounts the user says yes to once each.";
+    `sell`, `orders` and `close` trade virtual money, in accounts the user says yes to once each. \
+    `quantika-cli vpn` tells about the user's VPNs, and asks the user to turn one on or off, and \
+    `quantika-cli email` reads their mail, and asks them to send one: never run `vpn` or `email` \
+    itself.";
 const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 
 /// A coding agent's CLI other than Claude Code, which runs as it is, offered for install first if
@@ -188,10 +191,7 @@ pub fn launch(
     let accounts = quantika_run::prices::folder();
     // Made first, as what it may write is.
     let _ = std::fs::create_dir_all(&accounts);
-    command.args([
-        "--settings",
-        &hidden(&crate::keys::folder(), &accounts, &writes()),
-    ]);
+    command.args(["--settings", &hidden(&secrets(), &accounts, &writes())]);
     command.args([if resume { "--resume" } else { "--session-id" }, id]);
     if let Some(prompt) = prompt {
         command.arg(prompt);
@@ -199,25 +199,37 @@ pub fn launch(
     command
 }
 
-/// Claude Code's settings that keep it from the keys in `keys`, on top of the user's own. Its
+/// The folders a Claude never sees into: Quantika's keys, and the private keys of vpn-cli's tunnels
+/// and email-cli's addresses, wherever those programs keep them.
+fn secrets() -> [PathBuf; 3] {
+    let folder = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let home = std::env::home_dir().unwrap_or_default().join(".config");
+    let config = folder("XDG_CONFIG_HOME").filter(|path| path.is_absolute());
+    [
+        crate::keys::folder(),
+        config.unwrap_or_else(|| home.clone()).join("vpn-cli"),
+        folder("EMAIL_DIR").unwrap_or_else(|| home.join("email-cli")),
+    ]
+}
+
+/// Claude Code's settings that keep it from what's in `keys`, on top of the user's own. Its
 /// file tools are refused there, and its shell's commands run in the system's sandbox
-/// (bubblewrap on Linux): there the keys' folder is empty, nothing but the project and `writes`
+/// (bubblewrap on Linux): there those folders are empty, nothing but the project and `writes`
 /// can be written, less the virtual `accounts` in it, which quantika-cli has the app trade, and the
 /// sockets that would run a command outside it, Docker's and systemd's, aren't there. Claude Code
 /// doesn't start without that sandbox, nor runs a command outside it.
-pub fn hidden(keys: &Path, accounts: &Path, writes: &[PathBuf]) -> String {
+pub fn hidden(keys: &[PathBuf], accounts: &Path, writes: &[PathBuf]) -> String {
     // `//` starts an absolute path in a rule.
     let absolute = |path: &Path| {
         let path = path.display().to_string();
         format!("//{}", path.trim_start_matches('/'))
     };
     let under = |dir: &Path| format!("{}/**", absolute(dir));
-    let deny = [
-        format!("Read({})", under(keys)),
-        format!("Edit({})", under(keys)),
-        format!("Edit({})", under(accounts)),
-    ];
-    let mut unseen = vec![absolute(keys)];
+    let mut deny: Vec<String> = (keys.iter())
+        .flat_map(|dir| ["Read", "Edit"].map(|tool| format!("{tool}({})", under(dir))))
+        .collect();
+    deny.push(format!("Edit({})", under(accounts)));
+    let mut unseen: Vec<String> = keys.iter().map(|dir| absolute(dir)).collect();
     unseen.extend(
         [
             "/run/docker.sock",

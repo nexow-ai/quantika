@@ -94,6 +94,25 @@ fn the_screen_is_drawn_with_its_colors_and_styles() {
 }
 
 #[test]
+fn a_programs_flags_are_drawn_as_the_apps_own_are() {
+    let mut p = parser();
+    // One by itself, two in a row, and a lone letter.
+    let said = "ES 🇪🇸  · 🇨🇭🇫🇷 🇺.";
+    p.process(format!("\x1b[?25l{said}").as_bytes());
+    let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 20, 1));
+    ratatui::widgets::Widget::render(PseudoTerminal::new(&Shown(p.screen())), buf.area, &mut buf);
+    crate::ui::join_flags(&mut buf, Rect::new(0, 0, 20, 1));
+    let mut own = ratatui::buffer::Buffer::empty(buf.area);
+    own.set_string(0, 0, said, Style::new());
+    let symbols = |buf: &ratatui::buffer::Buffer| -> Vec<String> {
+        (buf.content.iter())
+            .map(|cell| cell.symbol().to_owned())
+            .collect()
+    };
+    assert_eq!(symbols(&buf), symbols(&own));
+}
+
+#[test]
 fn window_titles_are_stripped_of_control_characters() {
     let mut p = parser();
     p.process(b"\x1b]2;hello\x07");

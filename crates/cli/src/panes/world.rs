@@ -659,13 +659,24 @@ impl View for Board {
         Cmd::None
     }
 
+    fn follows(&self, shared: &Shared) -> Vec<String> {
+        match &self.list {
+            Some(list) => list.follows(shared),
+            None => (MARKETS.iter().flatten())
+                .map(|market| market.symbol.to_owned())
+                .collect(),
+        }
+    }
+
     fn tend(&mut self, shared: &mut Shared) -> bool {
         if let Some(list) = &mut self.list {
             return list.tend(shared);
         }
         let minute = now() / MINUTE;
         let turned = std::mem::replace(&mut self.minute, minute) != minute;
-        let mut changed = self.flashes.end() | turned;
+        let markets: Vec<&'static Market> = MARKETS.iter().flatten().copied().collect();
+        let heard = markets::hear(&mut self.seen, &markets, &shared.live_prices);
+        let mut changed = self.flashes.end() | turned | heard;
         if !std::mem::replace(&mut self.looked, true)
             && let Some((at, kept)) = kept(shared, KEPT)
         {

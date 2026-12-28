@@ -4,6 +4,81 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.56.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.4...v0.56.0-dev.5) (2026-12-27)
+
+### Features
+
+* **cli:** a chart of Yahoo's forms its last bar from live prices ([48a3398](https://github.com/nexow-ai/quantika/commit/48a33983eaf83f4f074255d8a9ce5114b4b0c3c9))
+
+### Documentation
+
+* a Yahoo chart's last bar forms live ([9d7269a](https://github.com/nexow-ai/quantika/commit/9d7269a0a168f5ac4e0458abf3a3ede5460bdd80))
+
+## [0.56.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.3...v0.56.0-dev.4) (2026-12-27)
+
+### Features
+
+* **cli:** a new face for the order panel, the account and the chart ([bdcfe6c](https://github.com/nexow-ai/quantika/commit/bdcfe6cd14bffd505b0824e5f38cacd68095aef3))
+* **cli:** an Email pane that runs email-cli, and quantika-cli email for agents ([960128a](https://github.com/nexow-ai/quantika/commit/960128adb8824f077e741a96220fe481cee1b72c))
+* **cli:** the watchlist, world board and markets list move live ([743ba39](https://github.com/nexow-ai/quantika/commit/743ba39def9ff5c0ea2fab6ba1dfbb79ba514bd6))
+* **cli:** wear Quantika Pro, with buttons, tabs and tables in the window's type ([42ee859](https://github.com/nexow-ai/quantika/commit/42ee8595b5699e7cd81e33442c2c93fe9b5e9008))
+* **window:** draw the interface's text in Inter, with shapes behind it ([32464f0](https://github.com/nexow-ai/quantika/commit/32464f00e0ee7298e215426e09bf7d06e090eb65))
+
+### Bug Fixes
+
+* **cli:** a lit button's words stand out from its color ([3af76ec](https://github.com/nexow-ai/quantika/commit/3af76ecbd755a788eb2e13d6188d05e50431a377))
+* **cli:** keep every fact in the large account and chart headers ([3a493b2](https://github.com/nexow-ai/quantika/commit/3a493b2f977327962494eb05203e3111cc705199))
+* **cli:** refuse the same hidden characters whatever Rust builds it, and scroll every question ([20dc36c](https://github.com/nexow-ai/quantika/commit/20dc36cd2c9620983b297a9a4c1fd5b50228c4db))
+
+### Documentation
+
+* the Email pane, and what agents may do with mail ([a296758](https://github.com/nexow-ai/quantika/commit/a296758ee71d3adc0329b372af146010819b6086))
+* which prices move live in the app ([3032f76](https://github.com/nexow-ai/quantika/commit/3032f76fc34dabcde0e1295d347a2eca4b0fe108))
+
+### Tests
+
+* **cli:** look for the buttons that open an account ([0f99226](https://github.com/nexow-ai/quantika/commit/0f99226b60590e4c46b74293236653cbf0930651))
+
+## [0.56.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.2...v0.56.0-dev.3) (2026-12-27)
+
+### Features
+
+* **data:** live prices by symbol, from Yahoo's stream and Binance's ([64f9832](https://github.com/nexow-ai/quantika/commit/64f9832c669e7d5404e17d19f60df008c0604582))
+* **run:** the accounts take the prices that come live ([e46082a](https://github.com/nexow-ai/quantika/commit/e46082a406388095bb53b79af5c1b11ec896d045))
+
+### Documentation
+
+* prices that come live ([754a897](https://github.com/nexow-ai/quantika/commit/754a897f02884beaf55537b1cd8fc506bfa8be69))
+
+## [0.56.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.56.0-dev.1...v0.56.0-dev.2) (2026-12-27)
+
+### Features
+
+* **cli:** agents ask for a VPN, and the user confirms it ([3dc2c30](https://github.com/nexow-ai/quantika/commit/3dc2c301a9e9f5c3a746aca9af9e4189944c5dea))
+* **cli:** keep Claude panes out of vpn-cli's and email-cli's folders ([de26232](https://github.com/nexow-ai/quantika/commit/de26232a07cf48281d12d1d18a427f8d9b6be201))
+
+### Documentation
+
+* how agents ask for a VPN ([f594e09](https://github.com/nexow-ai/quantika/commit/f594e095d1caedca28d44152edd178b639923ffc))
+
+## [0.56.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.55.0...v0.56.0-dev.1) (2026-12-27)
+
+### Features
+
+* **cli:** run vpn-cli in the VPN pane ([eec3661](https://github.com/nexow-ai/quantika/commit/eec3661361ec6645e12474a9e422e2c348cb52c4))
+
+### Bug Fixes
+
+* **cli:** draw the flags a program prints whole ([23e8fe1](https://github.com/nexow-ai/quantika/commit/23e8fe1ed6b0ccaeb699a9591317a79d62ff497e))
+
+### Documentation
+
+* the VPN pane is vpn-cli ([0d19e8d](https://github.com/nexow-ai/quantika/commit/0d19e8ddbc0ceb68c01fbae0caf0ad2f857fe0f7))
+
+### Chores
+
+* merge main into dev ([0a9596a](https://github.com/nexow-ai/quantika/commit/0a9596a0a804a0b3e732a1b99313988b4499acd1))
+
 ## [0.55.0](https://github.com/nexow-ai/quantika/compare/v0.54.0...v0.55.0) (2026-12-27)
 
 ### Features

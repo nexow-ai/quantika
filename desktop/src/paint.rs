@@ -1,18 +1,22 @@
 //! Draws a screen's cells as pixels.
 
+pub mod interface;
+
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, fontdb,
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, SwashImage,
+    Weight, fontdb,
 };
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 use unicode_width::UnicodeWidthStr;
 use vt100::{Color, CursorStyle};
 
 use crate::tab::{Look, Picture, Rgb};
+use interface::{Run, RunKey, Span};
 
 const FAMILY: &str = "Fira Code";
 const LIGHT: &[u8] = include_bytes!("../fonts/FiraCode-Light.ttf");
@@ -31,6 +35,8 @@ pub struct Canvas {
     pub pixels: Vec<[u8; 4]>,
     /// What's behind the cells: see `backdrop.rs`.
     pub backdrop: Vec<[u8; 4]>,
+    /// The columns that are drawn on: all but while a popup covers some of a large line.
+    clip: Range<usize>,
 }
 
 impl Canvas {
@@ -40,12 +46,14 @@ impl Canvas {
             height,
             pixels: vec![[0; 4]; width * height],
             backdrop: vec![[0; 4]; width * height],
+            clip: 0..width,
         }
     }
 
     /// Puts `color` over a pixel, `cover` of 255 parts of it. Off the canvas, nothing.
     fn blend(&mut self, x: i32, y: i32, [r, g, b]: Rgb, cover: u8) {
-        let inside = x >= 0 && y >= 0 && (x as usize) < self.width && (y as usize) < self.height;
+        let inside =
+            x >= 0 && y >= 0 && self.clip.contains(&(x as usize)) && (y as usize) < self.height;
         if !inside || cover == 0 {
             return;
         }
@@ -93,6 +101,38 @@ struct Glyph {
     pixels: Vec<(Option<Rgb>, u8)>,
 }
 
+impl Glyph {
+    /// `image` drawn from `x` and `y`, its baseline's.
+    fn of(image: SwashImage, (x, y): (i32, i32)) -> Glyph {
+        let pixels = match image.content {
+            SwashContent::Mask => image.data.iter().map(|&cover| (None, cover)).collect(),
+            SwashContent::Color | SwashContent::SubpixelMask => (image.data.as_chunks::<4>().0)
+                .iter()
+                .map(|&[r, g, b, a]| (Some([r, g, b]), a))
+                .collect(),
+        };
+        Glyph {
+            x: x + image.placement.left,
+            y: y - image.placement.top,
+            width: image.placement.width as usize,
+            pixels,
+        }
+    }
+
+    /// Draws it in `color`, unless it has its own, `down` pixels under `at`: only in the `height`
+    /// pixels from there, as the others' rows may not be drawn again.
+    fn draw(&self, canvas: &mut Canvas, at: (i32, i32), down: i32, height: i32, color: Rgb) {
+        for (index, &(own, cover)) in self.pixels.iter().enumerate() {
+            let (dx, dy) = (index % self.width, index / self.width);
+            let y = down + self.y + dy as i32;
+            if (0..height).contains(&y) {
+                let x = at.0 + self.x + dx as i32;
+                canvas.blend(x, at.1 + y, own.unwrap_or(color), cover);
+            }
+        }
+    }
+}
+
 /// Where the cursor is in a row, its shape, and whether the window has the focus.
 pub type Cursor = (u16, CursorStyle, bool);
 
@@ -102,6 +142,10 @@ pub struct Painter {
     fonts: [Option<FontSystem>; 3],
     swash: SwashCache,
     glyphs: HashMap<(String, bool, bool), Rc<Vec<Glyph>>>,
+    /// The interface's font, which characters it has, and the text drawn in it.
+    interface: Option<FontSystem>,
+    has: HashMap<char, bool>,
+    runs: HashMap<RunKey, Rc<Run>>,
     size: f32,
     /// A cell's size in pixels.
     pub cell: (u32, u32),
@@ -133,6 +177,9 @@ impl Painter {
             fonts: [None, None, None],
             swash: SwashCache::new(),
             glyphs: HashMap::new(),
+            interface: None,
+            has: HashMap::new(),
+            runs: HashMap::new(),
             size: 0.0,
             cell: (1, 1),
         };
@@ -146,6 +193,7 @@ impl Painter {
         }
         self.size = size;
         self.glyphs.clear();
+        self.runs.clear();
         let cell = (size * ADVANCE, size * (ASCENT + DESCENT) * LINE_HEIGHT);
         self.cell = (
             (cell.0.round() as u32).max(1),
@@ -233,19 +281,7 @@ impl Painter {
             let glyph = glyph.physical((0.0, 0.0), 1.0);
             let image = self.swash.get_image_uncached(fonts, glyph.cache_key);
             let Some(image) = image else { continue };
-            let pixels = match image.content {
-                SwashContent::Mask => image.data.iter().map(|&cover| (None, cover)).collect(),
-                SwashContent::Color | SwashContent::SubpixelMask => (image.data.as_chunks::<4>().0)
-                    .iter()
-                    .map(|&[r, g, b, a]| (Some([r, g, b]), a))
-                    .collect(),
-            };
-            glyphs.push(Glyph {
-                x: glyph.x + image.placement.left,
-                y: baseline + glyph.y - image.placement.top,
-                width: image.placement.width as usize,
-                pixels,
-            });
+            glyphs.push(Glyph::of(image, (glyph.x, baseline + glyph.y)));
         }
         if italic {
             glyphs.iter_mut().for_each(|glyph| slant(glyph, baseline));
@@ -253,14 +289,15 @@ impl Painter {
         Some(glyphs)
     }
 
-    /// Draws a row of cells with its top left at `x` and `y`, over the background.
+    /// Draws a row of cells with its top left at `x` and `y`, over the background: those of
+    /// `spans` in the interface's type, but for big lines, which take more rows than this one.
     #[allow(clippy::too_many_arguments)]
     pub fn row(
         &mut self,
         canvas: &mut Canvas,
         (x, y): (u32, u32),
         row: u16,
-        cells: &[vt100::Cell],
+        (cells, spans): (&[vt100::Cell], &[Span]),
         look: &Look,
         pictures: &HashMap<char, Picture>,
         cursor: Option<Cursor>,
@@ -290,11 +327,28 @@ impl Painter {
                 }
             }
         }
-        for (column, cell) in cells.iter().enumerate() {
+        let mut on_grid = vec![true; cells.len()];
+        for span in spans {
+            on_grid[span.0.clone()].fill(false);
+            if span.1.is_big() {
+                continue;
+            }
+            let cursor = cursor.map(|cursor| usize::from(cursor.0));
+            for column in self.span(canvas, (left, top, height), cells, span, look, cursor) {
+                on_grid[column] = true;
+            }
+        }
+        for (column, cell) in cells
+            .iter()
+            .enumerate()
+            .filter(|(column, _)| on_grid[*column])
+        {
             let at = left + column as i32 * width;
             let wide = if cell.is_wide() { 2 * width } else { width };
             let (mut color, _) = colors(cell, look);
-            if let Some((_, style, focused)) = cursor.filter(|cursor| cursor.0 as usize == column) {
+            let text_has_it = || spans.iter().any(|(columns, _)| columns.contains(&column));
+            let here = cursor.filter(|cursor| cursor.0 as usize == column && !text_has_it());
+            if let Some((_, style, focused)) = here {
                 use CursorStyle::*;
                 let (across, down) = (at..at + wide, top..top + height);
                 match style {
@@ -332,15 +386,7 @@ impl Painter {
                 continue;
             }
             for glyph in self.glyph(text, cell.bold(), cell.italic()).iter() {
-                for (index, &(own, cover)) in glyph.pixels.iter().enumerate() {
-                    let (dx, dy) = (index % glyph.width, index / glyph.width);
-                    let y = glyph.y + dy as i32;
-                    // Its row's own pixels only: the others' may not be drawn again.
-                    if (0..height).contains(&y) {
-                        let x = at + glyph.x + dx as i32;
-                        canvas.blend(x, top + y, own.unwrap_or(color), cover);
-                    }
-                }
+                glyph.draw(canvas, (at, top), 0, height, color);
             }
         }
     }
@@ -603,7 +649,15 @@ mod tests {
                 .map(|column| parser.screen().cell(row, column).unwrap().clone())
                 .collect();
             let at = (0, u32::from(row) * height);
-            painter.row(&mut canvas, at, row, &cells, &look, &HashMap::new(), None);
+            painter.row(
+                &mut canvas,
+                at,
+                row,
+                (&cells, &[]),
+                &look,
+                &HashMap::new(),
+                None,
+            );
         }
         (canvas, painter)
     }
@@ -618,7 +672,7 @@ mod tests {
             let (canvas, painter) = draw(text, (3, 3));
             let (width, height) = (painter.cell.0 as usize, painter.cell.1 as usize);
             let ink =
-                |x: usize, y: usize| canvas.pixels[y * canvas.width + x][..3] != [0x0E, 0x11, 0x16];
+                |x: usize, y: usize| canvas.pixels[y * canvas.width + x][..3] != [0x0B, 0x0D, 0x11];
             let (left, middle) = (0..width, height / 2..canvas.height - height / 2);
             for y in middle {
                 assert!(
@@ -656,7 +710,7 @@ mod tests {
             let width = painter.cell.0 as usize;
             (0..canvas.height).any(|y| {
                 (column * width..(column + 1) * width)
-                    .any(|x| canvas.pixels[y * canvas.width + x][..3] != [0x0E, 0x11, 0x16])
+                    .any(|x| canvas.pixels[y * canvas.width + x][..3] != [0x0B, 0x0D, 0x11])
             })
         };
         assert!(inked(0) && inked(1), "it takes both cells");
@@ -681,7 +735,7 @@ mod tests {
         let mut canvas = Canvas::new(1, 3);
         canvas.backdrop = crate::backdrop::base((1, 3), &Look::default(), 0.5, None);
         canvas.background(0..3);
-        assert_eq!(canvas.pixels[0], [0x0B, 0x0D, 0x11, 128], "half of #151A21");
+        assert_eq!(canvas.pixels[0], [6, 7, 9, 128], "half of #0B0D11");
         canvas.blend(0, 0, [255; 3], 255);
         assert_eq!(canvas.pixels[0], [255; 4], "text is solid");
     }

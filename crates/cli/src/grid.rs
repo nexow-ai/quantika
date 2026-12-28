@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::media::{self, Shown};
 use crate::modal::{draw_frame, popup_block, rank};
 use crate::panes::{KINDS, Kind};
-use crate::theme::{self, MUTED};
+use crate::theme::{self, MUTED, Shape};
 use crate::tools::{TOOLS, Tool};
 use crate::ui::{TabHits, cut};
 
@@ -111,7 +111,9 @@ pub const SECTIONS: [Section; 7] = [
         name: "Apps & widgets",
         glyph: "▦",
         icon: r#"<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>"#,
-        kinds: &["whatsapp", "browser", "vpn", "projects", "system", "widget"],
+        kinds: &[
+            "whatsapp", "email", "browser", "vpn", "projects", "system", "widget",
+        ],
     },
 ];
 
@@ -629,6 +631,12 @@ impl Grid {
             ]),
         };
         let row = Rect { height: 1, ..area }.intersection(area);
+        let edge = if typing {
+            theme::accent()
+        } else {
+            Color::DarkGray
+        };
+        theme::shape(Shape::Field, edge, row);
         let end = row.x + field.width() as u16;
         frame.render_widget(field, row);
         if typing && !self.filter.is_empty() && end < row.right() {
