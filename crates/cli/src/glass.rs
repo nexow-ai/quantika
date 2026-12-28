@@ -12,6 +12,7 @@ mod tools;
 use std::collections::HashMap;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -29,7 +30,8 @@ use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog};
 use quantika_data::{binance, library};
 use quantika_run::account::{self, Wanted};
-use quantika_run::prices;
+use quantika_run::live::{self as running, Run};
+use quantika_run::{commands, prices};
 use serde_json::{Value, json};
 
 use self::tools::Tools;
@@ -40,7 +42,7 @@ use crate::blob::Mood;
 use crate::browser::{Chrome, Page};
 use crate::control;
 use crate::kwami::{Kwami, Said};
-use crate::panes;
+use crate::panes::{self, live::LiveRun};
 use crate::session;
 
 /// How far back the chart goes, each by its place in [`yahoo::TIMEFRAMES`].
@@ -49,7 +51,7 @@ pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
 /// The panels around the chart, by their names in the page. Those that are the terminal's too go by
 /// its panes' keys, and have their icons.
-pub const TOOLS: [&str; 23] = [
+pub const TOOLS: [&str; 31] = [
     "watch",
     "markets",
     "order",
@@ -73,6 +75,14 @@ pub const TOOLS: [&str; 23] = [
     "economy",
     "country",
     "surface",
+    "strategies",
+    "data",
+    "backtest",
+    "replay",
+    "sweep",
+    "monte-carlo",
+    "runs",
+    "live",
 ];
 
 /// What each panel shows, for Kwami.
@@ -93,12 +103,13 @@ pub fn about() -> String {
 }
 
 /// The page's own scripts, which it can't load from files.
-const SCRIPTS: [&str; 5] = [
+const SCRIPTS: [&str; 6] = [
     include_str!("glass/charts.js"),
     include_str!("glass/trade.js"),
     include_str!("glass/options.js"),
     include_str!("glass/world.js"),
     include_str!("glass/globe.js"),
+    include_str!("glass/lab.js"),
 ];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
@@ -114,6 +125,11 @@ const WAITS: Duration = Duration::from_secs(90);
 const DAY_EVERY: Duration = Duration::from_secs(15);
 /// How often the page is told the live prices, at most.
 const LIVE_EVERY: Duration = Duration::from_millis(250);
+/// How often it's told how the live run goes, and one that something else started is looked for.
+const RUN_EVERY: Duration = Duration::from_secs(1);
+/// How much of the live run's log and of its curve the page is told.
+const SAID: usize = 200;
+const CURVE: usize = 600;
 /// How many of the account's orders the page lists.
 const ORDERS: usize = 40;
 const FONTS: [(u16, &[u8]); 2] = [
@@ -175,6 +191,8 @@ enum Then {
     /// A command on the accounts, and who asked for it.
     Trade(Words, &'static str),
     Answer(control::Answer),
+    /// Deletes a kept run.
+    Forget(i64),
 }
 
 struct Glass {
@@ -199,6 +217,10 @@ struct Glass {
     live: Arc<Mutex<HashMap<String, f64>>>,
     following: Option<Following>,
     lived: Instant,
+    /// The strategy that trades live, where the project's runs are, and when it was last told.
+    running: Arc<Mutex<LiveRun>>,
+    home: Option<PathBuf>,
+    ran: Instant,
     /// The coin's book, which changes too often to go through `jobs`: each has all worked out anew.
     depth: Arc<Mutex<Value>>,
     question: Option<Question>,
@@ -729,6 +751,22 @@ fn owned(words: &[&str]) -> Words {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
+/// Keeps `run` as the live run behind `stream` goes.
+fn follow(run: &Arc<Mutex<LiveRun>>, stream: UnixStream) {
+    let (attached, updated) = (Arc::clone(run), Arc::clone(run));
+    running::attach(
+        stream,
+        move |run, conn| {
+            lock(&attached).attach(run, conn);
+            true
+        },
+        move |update| {
+            lock(&updated).on_update(update);
+            true
+        },
+    );
+}
+
 impl Glass {
     fn new(
         (chrome, page): (Chrome, Page),
@@ -755,6 +793,11 @@ impl Glass {
             live: Arc::default(),
             following: None,
             lived: Instant::now(),
+            running: Arc::new(Mutex::new(LiveRun::new())),
+            home: quantika_run::catalog()
+                .ok()
+                .map(|one| one.home().to_owned()),
+            ran: Instant::now(),
             depth: Arc::default(),
             question: None,
             asked: 0,
@@ -1082,6 +1125,12 @@ impl Glass {
                     false => control::failed("not run: the user said no in Quantika"),
                 });
                 return said(answer, if yes { "Going." } else { "Left it." });
+            }
+            Then::Forget(id) => {
+                if yes {
+                    self.list(|catalog| catalog.delete_run(id));
+                }
+                return said(answer, if yes { "It's gone." } else { "Left it." });
             }
             Then::Trade(..) if !yes => {
                 self.last = format!("The user said no to: {}", question.text);
@@ -1447,6 +1496,17 @@ impl Glass {
                     _ => catalog.renew_alert(id),
                 });
             }
+            "forget" => {
+                let id = touched["id"].as_i64().unwrap_or_default();
+                let what = format!("Delete run {id}, with its trades, for good");
+                self.ask(what, None, Value::Null, false, Then::Forget(id));
+            }
+            "golive" => {
+                if let Err(why) = self.go_live(&word("spec")) {
+                    self.note = why;
+                }
+            }
+            "halt" => self.note = lock(&self.running).stop(),
             // Only a page of the web, in the user's own browser.
             "web" => {
                 let url = word("url");
@@ -1538,6 +1598,51 @@ impl Glass {
             "hush" => self.kwami.stop(),
             _ => {}
         }
+    }
+
+    /// Starts the live run `spec` describes, which goes on when this screen closes. One with real
+    /// money, or the first on an account, asks here for the user's yes before it trades.
+    fn go_live(&mut self, spec: &str) -> Result<(), String> {
+        let home = self.home.clone().ok_or("no project to run it in")?;
+        let words: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
+        commands::live_spec(&words)?;
+        if lock(&self.running).is_running() {
+            return Err("A strategy trades already: stop it first".into());
+        }
+        let run = Arc::clone(&self.running);
+        panes::live::launch(&home, &words, move |served| match served {
+            Ok(stream) => follow(&run, stream),
+            Err(why) => drop(lock(&run).on_update(running::Update::Done(Err(why)))),
+        })
+        .map_err(|err| format!("Couldn't start it: {err}"))?;
+        lock(&self.running).run = Some(Run::new(spec.to_owned()));
+        Ok(())
+    }
+
+    /// The live run as far as it has gone.
+    fn run_now(&self) -> Value {
+        // One may have been started from a terminal, or before this screen.
+        if !lock(&self.running).is_running()
+            && let Some(home) = &self.home
+            && let Ok(stream) = UnixStream::connect(running::socket(home))
+        {
+            follow(&self.running, stream);
+        }
+        let live = lock(&self.running);
+        let Some(run) = &live.run else {
+            return Value::Null;
+        };
+        let snap = run.snap.as_ref().map(|snap| {
+            json!({"at": snap.at / SECOND, "equity": snap.equity, "holdings": snap.holdings,
+                "orders": snap.orders, "lag": snap.lag.map(|lag| lag as f64 / 1e6)})
+        });
+        let curve = run.equity.iter().step_by(run.equity.len() / CURVE + 1);
+        let curve: Vec<Value> = curve
+            .map(|(at, equity)| json!([at / SECOND, equity]))
+            .collect();
+        let said = &run.log[run.log.len().saturating_sub(SAID)..];
+        json!({"spec": run.spec, "started": run.started / SECOND, "running": run.running,
+            "start": run.start, "snap": snap, "equity": curve, "log": said})
     }
 
     /// What the chart shows, in words.
@@ -1653,6 +1758,10 @@ impl Glass {
             self.lived = Instant::now();
             all.push(("live", json!(*lock(&self.live))));
             all.push(("depth", lock(&self.depth).clone()));
+        }
+        if self.ran.elapsed() >= RUN_EVERY {
+            self.ran = Instant::now();
+            all.push(("run", self.run_now()));
         }
         for script in self.tools.scripts() {
             let script = format!("window.glass&&{script}");
