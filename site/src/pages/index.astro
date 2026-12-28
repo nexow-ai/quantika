@@ -19,6 +19,9 @@ import tape from '../assets/app-tape.webp';
 import fx from '../assets/app-fx.webp';
 import globe from '../assets/app-globe.webp';
 import optionsDesk from '../assets/app-options-desk.webp';
+import home from '../assets/app-home.webp';
+import optionsMacro from '../assets/app-options-macro.webp';
+import stocks from '../assets/app-stocks.webp';
 import logo from '../../../assets/brand/logo-dark.svg?url';
 import logoLight from '../../../assets/brand/logo-light.svg?url';
 import cube from '../../../assets/brand/icon.svg?url';
@@ -82,6 +85,9 @@ const FEATURES: [string, Icon, string, string, string][] = [
 
 /** The app's screenshots under the capabilities: [picture, alt text, caption]. */
 const SHOTS: [ImageMetadata, string, string][] = [
+  [home, 'Home, the first screen of every project: the World board with the stock exchanges from Sydney to New York and when each opens or closes, then the world’s indices, futures, currencies, bonds and rates, crypto, energy, metals, volatility and agriculture, each with its price, its day and a chart; beside the globe, the world’s news, US stocks as a heat map sized by market value, the most traded US stocks that moved most up and down, and the economic calendar.', 'Home, the first screen of every project: the world’s markets on one board, with when each exchange opens.'],
+  [optionsMacro, 'SPY’s options chain for its 4 January expiry, with prices, deltas and implied volatility for calls and puts by strike, beside a correlation matrix of world indices over 120 days, the week’s economic calendar, countries’ economies in a table, and QQQ’s implied volatility as a 3D surface by strike and expiry.', 'SPY’s options, what moves together, the calendar and the world’s economies on one screen.'],
+  [stocks, 'A project’s screens as tabs across the top. On its Overview screen: a watchlist of indices, volatility, bonds and currencies with their day’s change, the S&P 500’s daily candles with volume, the world’s news, world indices with those that moved most today, and Binance’s markets that moved most up and down.', 'A project’s screens as tabs. On this one: a watchlist, the S&P 500’s candles, the news and the day’s movers.'],
   [crypto, 'Crypto Desk, one of the example projects, in the Neon Tokyo theme: Binance’s spot markets by volume and Hyperliquid’s perpetuals in lists, BTCUSDT’s hourly candles, its live tape of trades, signals across the crypto markets and the live run’s form.', 'Crypto Desk: Binance and Hyperliquid side by side, BTCUSDT’s candles and its tape, live.'],
   [options, 'SPY’s options chain with prices, volume and greeks for calls and puts, above a chart of implied volatility by strike.', 'SPY’s options chain with its greeks, and the smile under it.'],
   [memeCoins, 'Meme Coins, an example project, in the Ultraviolet theme: Binance’s meme coins in a list and Hyperliquid’s as a heat map sized by volume, PEPEUSDT’s hourly candles and live trades, signals such as volume spikes and crosses, and crypto news.', 'Meme coins on two venues, a heat map by volume, PEPE’s tape and the day’s signals.'],
