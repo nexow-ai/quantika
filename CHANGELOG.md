@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.6...v0.58.0-dev.7) (2026-12-28)
+
+### Features
+
+* **glass:** the web, widgets, projects, broker accounts and the system on the graphical screen ([2298489](https://github.com/nexow-ai/quantika/commit/22984897f6dc7d29b64e1bc8dca0623902ed2a52))
+* **keys:** name a key in the project with --use, and ask for what each venue wants ([f9cc35e](https://github.com/nexow-ai/quantika/commit/f9cc35e8c86c6dc75a9ca0825c3ad9dd6a2914c2))
+
+### Bug Fixes
+
+* **glass:** get the older days first, so that ten years are ten years ([9769f4d](https://github.com/nexow-ai/quantika/commit/9769f4dd6260027f42ebe83437c1eb741feca381))
+
 ## [0.58.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.5...v0.58.0-dev.6) (2026-12-28)
 
 ### Features
