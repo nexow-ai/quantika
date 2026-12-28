@@ -34,7 +34,7 @@ mod projects;
 mod replay;
 mod run;
 mod runs;
-mod signals;
+pub mod signals;
 mod strategies;
 mod surface;
 mod sweep;

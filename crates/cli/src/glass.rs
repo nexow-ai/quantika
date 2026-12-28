@@ -50,8 +50,26 @@ pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
 /// The panels around the chart, by their names in the page. Those that are the terminal's too go by
 /// its panes' keys, and have their icons.
-pub const TOOLS: [&str; 10] = [
-    "watch", "markets", "order", "account", "book", "tape", "depth", "alerts", "map", "surface",
+pub const TOOLS: [&str; 19] = [
+    "watch",
+    "markets",
+    "order",
+    "account",
+    "book",
+    "tape",
+    "depth",
+    "alerts",
+    "map",
+    "world",
+    "charts",
+    "signals",
+    "correlation",
+    "basket",
+    "news",
+    "calendar",
+    "economy",
+    "country",
+    "surface",
 ];
 
 /// What each panel shows, for Kwami.
@@ -73,7 +91,11 @@ pub fn about() -> String {
 }
 
 /// The page's own scripts, which it can't load from files.
-const SCRIPTS: [&str; 1] = [include_str!("glass/trade.js")];
+const SCRIPTS: [&str; 3] = [
+    include_str!("glass/charts.js"),
+    include_str!("glass/trade.js"),
+    include_str!("glass/world.js"),
+];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
 /// The markets of the day's map.
