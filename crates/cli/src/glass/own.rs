@@ -309,6 +309,39 @@ pub fn projects() -> Result<Value, String> {
     Ok(json!({"here": here, "all": all}))
 }
 
+/// The folder projects go in: the settings', or else one in the user's documents, made now.
+fn folder() -> Result<PathBuf, String> {
+    let config = session::config_path();
+    let mut settings = session::load_config(&config);
+    if let Some(folder) = settings["projects"].as_str() {
+        return Ok(PathBuf::from(folder));
+    }
+    let folder = welcome::suggested(&welcome::home());
+    fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
+    settings["projects"] = json!(folder);
+    session::save_config(&config, &settings)?;
+    Ok(folder)
+}
+
+/// The project to open when none is given: the one `kept` says the screen had, or else the one
+/// worked in last, or any there is, or else a first one, made now.
+pub fn last(kept: &Value) -> Result<PathBuf, String> {
+    let had = kept["root"].as_str().map(PathBuf::from);
+    if let Some(root) = had.filter(|root| root.is_dir()) {
+        return Ok(root);
+    }
+    let config = session::config_path();
+    let settings = session::load_config(&config);
+    let inside = settings["projects"].as_str().map(Path::new);
+    let found = welcome::find_projects(&welcome::home(), &config, inside, false);
+    if let Some((root, _)) = found.into_iter().find(|(root, _)| root.is_dir()) {
+        return Ok(root);
+    }
+    let root = folder()?.join("first");
+    welcome::start_project(&root).map_err(|err| err.to_string())?;
+    Ok(root)
+}
+
 /// Copies, renames, archives or brings back the project in `root`, or starts one, as `name`. Says
 /// what came of it.
 pub fn project(act: &str, root: &Path, name: &str) -> Result<String, String> {
@@ -319,18 +352,7 @@ pub fn project(act: &str, root: &Path, name: &str) -> Result<String, String> {
     };
     match act {
         "new" => {
-            let mut settings = session::load_config(&config);
-            let folder = match settings["projects"].as_str() {
-                Some(folder) => PathBuf::from(folder),
-                None => {
-                    let folder = welcome::suggested(&welcome::home());
-                    fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
-                    settings["projects"] = json!(folder);
-                    session::save_config(&config, &settings)?;
-                    folder
-                }
-            };
-            let root = projects::beside(&folder.join("one"), name)?;
+            let root = projects::beside(&folder()?.join("one"), name)?;
             welcome::start_project(&root).map_err(|err| err.to_string())?;
             Ok(format!("{} is there: open it to work in it", called(&root)))
         }

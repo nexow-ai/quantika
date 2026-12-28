@@ -41,8 +41,8 @@ const APPS: [&str; 4] = [
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 ];
 
-pub const NO_CHROME: &str = "The browser pane runs the Chrome, Chromium, Brave or Edge installed \
-                             here, and there's none: install one.";
+pub const NO_CHROME: &str = "This runs in the Chrome, Chromium, Brave or Edge installed here, and \
+                             there's none: install one.";
 
 /// How long a session cookie is kept once Quantika keeps it: a project left longer signs in
 /// again.

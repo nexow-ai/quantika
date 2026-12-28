@@ -33,6 +33,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .fig { white-space: nowrap; line-height: 1.25; } .fig small { display: block; font-size: 10.5px; color: var(--mute); } .fig span { font-size: 14px; }
 #clock { justify-self: end; display: flex; gap: 14px; align-items: center; color: var(--mute); white-space: nowrap; }
 #clock i { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); display: inline-block; margin-right: 6px; vertical-align: 1px; } #clock .on i { background: var(--up); }
+#ways { display: flex; gap: 2px; }
 #ask { position: relative; }
 #kwami { display: flex; align-items: center; gap: 10px; height: 40px; border-radius: 20px; padding: 0 14px 0 3px; background: #ffffff0d; border: 1px solid #ffffff24; }
 #kwami:focus-within { border-color: #6ea8fe99; background: #ffffff14; }
@@ -193,7 +194,7 @@ const el = (tag, attrs = {}, ...inside) => {
   made.append(...inside.flat().filter(one => one !== null && one !== undefined && one !== false));
   return made;
 };
-const ICONS = { more: 'M4 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
+const ICONS = { full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', more: 'M4 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0',
   x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', down: 'M6 9l6 6 6-6', shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', turn: 'M4 8h14l-4-4M20 16H6l4 4',
   area: 'M3 17l5-7 5 4 8-10M3 21h18', watch: 'M4 6h16M4 12h16M4 18h10', order: 'M7 20V6M3 10l4-4 4 4M17 4v14M13 14l4 4 4-4',
   account: 'M12 3a9 9 0 109 9h-9zM15 3.500a9 9 0 015.500 5.500H15z', depth: 'M3 20V9h3v4h3v4h3v3M21 20V6h-3v5h-3v5h-3', map: 'M4 4h9v9H4zM13 4h7v6h-7zM4 13h9v7H4zM13 10h7v10h-7z', surface: 'M3 19c4 0 5-12 9-12s5 6 9 6M3 21h18',
@@ -671,6 +672,7 @@ field.addEventListener('keydown', event => {
   if (event.key === 'Enter' && field.value.trim()) choices()[picked][2]();
 });
 // Before any field has it: words for Kwami never end up in a chat. A terminal keeps Ctrl+K, but not with Shift.
+addEventListener('keydown', event => { if (event.key.toLowerCase() === 'q' && event.ctrlKey && !event.target.closest?.('.console, .site')) { event.preventDefault(); tell({ do: 'quit' }); } }, true);
 addEventListener('keydown', event => { if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey) && (event.shiftKey || !event.target.closest?.('.console, .site'))) { event.preventDefault(); event.stopPropagation(); field.focus(); } }, true);
 addEventListener('keydown', event => {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) { if (event.key === 'Escape') event.target.blur(); return; }
@@ -692,7 +694,7 @@ $('orb').addEventListener('click', event => { if (event.isTrusted) { dismissed =
   };
   requestAnimationFrame(face);
 }
-const clock = () => { const at = new Date(), open = (now.watch || []).filter(one => one.open).length, all = (now.watch || []).length; $('clock').replaceChildren(el('span', { class: `w2 ${Object.keys(now.live || {}).length ? 'on' : ''}` }, el('i'), all ? `${open} of ${all} markets open` : 'Connecting'), el('span', {}, at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }))); };
+const clock = () => { const at = new Date(), open = (now.watch || []).filter(one => one.open).length, all = (now.watch || []).length; $('clock').replaceChildren(el('span', { class: `w2 ${Object.keys(now.live || {}).length ? 'on' : ''}` }, el('i'), all ? `${open} of ${all} markets open` : 'Connecting'), el('span', {}, at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })), el('span', { id: 'ways' }, button('full', 'Full screen, or a window', () => tell({ do: 'full' })), button('x', 'Quit: Ctrl+Q', () => tell({ do: 'quit' })))); };
 setInterval(clock, 10000);
 
 tool('watch', { pane: 'watchlist', at: 'left', group: 'Trade', draw: () => watch() });
