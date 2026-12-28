@@ -497,12 +497,12 @@ addEventListener('keydown', event => {
 });
 addEventListener('pointerdown', event => { if (!$('ask').contains(event.target) && !now.question) { dismissed = drop.said || ''; drop(); } });
 $('orb').addEventListener('click', event => { if (event.isTrusted) { dismissed = ''; $('orb').blur(); tell({ do: 'voice' }); } });
-// Its face: three waves, ten times a second while it rests.
+// Its face: three waves, four times a second while it rests.
 {
   const x = $('orb').firstChild.getContext('2d'); let t = 0, v = .1, last = 0;
   const face = at => {
-    const mood = now.kwami?.mood || 'idle', idle = mood === 'idle'; setTimeout(() => requestAnimationFrame(face), idle ? 100 : 30);
-    const steps = Math.min(6, (at - last) / 16.7); last = at; v += ((idle ? .16 : mood === 'thinking' ? .42 : .3 + (now.kwami?.level || 0) * .7) - v) * .2; t += steps * (mood === 'thinking' ? .09 : .03 + v * .05);
+    const mood = now.kwami?.mood || 'idle', idle = mood === 'idle'; setTimeout(() => requestAnimationFrame(face), idle ? 250 : 30);
+    const steps = Math.min(15, (at - last) / 16.7); last = at; v += ((idle ? .16 : mood === 'thinking' ? .42 : .3 + (now.kwami?.level || 0) * .7) - v) * .2; t += steps * (mood === 'thinking' ? .09 : .03 + v * .05);
     x.clearRect(0, 0, 68, 68); x.lineWidth = 2.2; x.globalCompositeOperation = 'lighter';
     [['#5cd6ff', 0], ['#8f86ff', 2.1], ['#f07ac8', 4.2]].forEach(([tint, turn], h) => { x.strokeStyle = tint; x.beginPath(); for (let k = 0; k <= 24; k++) { const u = k / 12 - 1; x.lineTo(34 + u * 32, 34 + Math.pow(1 - u * u, 1.3) * 30 * (.2 + v) * Math.sin(u * (2.4 + h * .5) + t * (1.4 + h * .3) + turn)); } x.stroke(); });
   };
