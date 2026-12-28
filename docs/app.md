@@ -69,6 +69,15 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
   Surface has the volatility of any options, or a country's yields, in 3D or as lines.
 - **Order flow.** The Order Surface draws the book second by second, with the big trades on it, and
   the Trade Surface what was sold and bought at each price of each bar.
+- **Strategies.** Backtest, Sweep, Monte Carlo and Live share one form: a strategy, its markets, its
+  bars and its parameters, so one goes on from another. A backtest gets the past it lacks, and
+  shows its equity beside holding the same markets, its falls, its trades on the price and each
+  month. The Sweep map tries every mix of parameters, as a map or in 3D, and walks forward to check
+  the best on months it wasn't picked on. Runs compares those kept, Data keeps the past of any
+  market, and Replay plays it a bar at a time, to watch a run or to practise buying and selling.
+- **Live.** Starts a strategy on the simulator, in a virtual account, on an exchange's test network
+  or with real money, which needs a budget, a loss to stop at and your tap. It goes on when Quantika
+  closes, and one started from a terminal shows here too.
 - **Look closer.** Charts puts a group of markets side by side, your positions or a basket too.
   Signals shows which did something lately, Correlation which move together, and Basket what each
   member did for it. A click in any of them charts a market, and Shift-click compares it.
