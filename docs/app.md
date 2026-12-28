@@ -57,6 +57,13 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
   in the order panel.
 - **Markets.** Every market Quantika knows, by kind and country, with its day: chart it, compare it,
   trade it, or put it on the watchlist with its star.
+- **The world.** The World board has the main exchanges by their clocks and every kind of market.
+  Economy has a figure of every country with its history, and the curves of yields. Country has all
+  that's known of one, News where from you like, and Calendar the week's releases, what's expected of
+  each and how long to the next.
+- **Look closer.** Charts puts a group of markets side by side, your positions or a basket too.
+  Signals shows which did something lately, Correlation which move together, and Basket what each
+  member did for it. A click in any of them charts a market, and Shift-click compares it.
 - **Alerts.** Set one in the panel, or right-click the chart at a price, which has orders there too.
   You're told on the screen and the desktop while a Quantika runs.
 - **Compare.** The lines are each market's change over the range at the top left. A click in the
