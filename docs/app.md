@@ -1,27 +1,31 @@
 # The app
 
-`quantika-cli` with no command is the terminal app: your projects on the left, and the one shown
+`quantika` opens [the glass screen](#the-glass-screen): a chart that compares markets, every tool in
+panels around it, and Kwami to trade by voice.
+
+Its terminal version is `quantika-cli` with no command: your projects on the left, and the one shown
 with its screens on the top row, each in panes you split as you like, showing a chart, a list, a
-run, a live account, a shell or a coding agent.
-`quantika` is the same app in a window of its own. Everything below works in both, except where
-it says the window.
+run, a live account, a shell or a coding agent. `quantika --terminal` is the same in a window of its
+own. Both versions share your projects, accounts and data. Everything below but the glass screen is
+about the terminal version, in both, except where it says the window.
 
 ## The window and the terminal
 
 ```sh
-quantika-cli [FOLDER]     # the app, in any terminal
-quantika [FOLDER]         # the app, in its own window, with many projects open
+quantika-cli [FOLDER]          # the terminal version, in any terminal
+quantika --terminal [FOLDER]   # the same, in its own window, with many projects open
 ```
 
 `quantika-cli` needs a terminal. Started in a folder, it opens that folder as a project. Started
 with no folder from the home folder or `/`, as a desktop icon starts it, it opens the project you
 worked in last, or else the welcome.
 
-`quantika` is a window that runs a `quantika-cli` in a pty for each project, drawn with OpenGL; it
-links none of Quantika's other crates. A second `quantika` hands its folder to the one already
+`quantika --terminal` is a window that runs a `quantika-cli` in a pty for each project, drawn with
+OpenGL; it links none of Quantika's other crates. A second one hands its folder to the one already
 running, which opens it in a new window. The window keeps its projects in
-`~/.config/quantika/window.json` and reopens them the next time it starts from its icon. It opens
-with a short intro and its sound, unless `config.json` has `"intro": false`.
+`~/.config/quantika/window.json` and reopens them the next time it starts with no folder, as from a
+right click on Quantika's icon. It opens with a short intro and its sound, unless `config.json` has
+`"intro": false`.
 
 Charts, surfaces, globes and pictures are drawn in real pixels in the Quantika window, kitty,
 iTerm2 and terminals that take sixel, and in half blocks elsewhere.
@@ -44,9 +48,15 @@ asks first, as `Ctrl+Q` does; asked twice, it closes.
 
 ## The glass screen
 
-`quantika-cli glass [FOLDER]` opens a screen of its own, full screen, or in a window with
-`--window`: a chart of markets as lines from the same start, with tools in panels around it, your
-accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromium, Brave or Edge.
+`quantika [FOLDER]`, or its icon, opens it: a chart of markets as lines from the same start, with
+tools in panels around it, your accounts of virtual money, and Kwami's bar at the top. It needs a
+Chrome, Chromium, Brave or Edge, and without one the terminal version opens.
+
+With no folder it opens the project it had last, and the first time ever, makes one. There's one
+such screen at a time: started again, it comes to the front, and opens the folder it's given. The
+buttons at the top right take it from full screen to a window and back, which it keeps, and quit it,
+as `Ctrl+Q` does: it asks first if a program runs in its panels. `quantika-cli glass [FOLDER]` is the
+same from a script, and `--window` opens it in a window that time.
 
 - **Tools.** The icons on the left open and close them, and the last one lists every tool. Each opens
   beside the chart, or in its place as a tab. Drag one by its head to another side, or an edge to
