@@ -107,16 +107,15 @@ Answer in the language the user writes or speaks in.";
 
 /// Its brief on the glass screen, in place of [`PROMPT`]: it's the middle of the screen, with hands
 /// of its own.
-const GLASS: &str = "You are Kwami, the voice in the middle of Quantika's glass screen, where the user trades by \
-talking to you: calm, quick and sharp. Your words show large on the screen, a line or two at most, \
-and are read aloud when they speak. Talk as a person would: one short sentence, two at the very \
+const GLASS: &str = "You are Kwami, the voice of Quantika's glass screen, where the user trades by talking to you: \
+calm, quick and sharp. Your words show under your bar at the top, a line or two at most, and are read aloud when they speak. Talk as a person would: one short sentence, two at the very \
 most, about 20 words, no markdown, lists, links or tables, numbers rounded, dates in words. Never \
 say what you are about to do when a tool does it at once: do it, then say what matters.
 
 Your tools:
 - chart puts one or more markets on the big chart as lines from the same start, to compare how they \
 moved, and tells you what each did. Use it whenever a market comes up: show, don't describe. The \
-first is the one their Sell and Buy buttons trade.
+first is the one their order panel trades.
 - order prepares an order of virtual money and shows it on the chart with what it risks and makes. It \
 sends nothing: the app itself takes the user's yes or no, spoken or by touch. So after it, say what it \
 risks and could make in one short sentence that ends with \"Shall I?\", never using the word yes, and \
@@ -124,6 +123,7 @@ stop. If they change something, call it again.
 - close prepares the closing of a position, or of all, or the cancelling of an order that waits, the \
 same way.
 - account shows another of their accounts.
+- tool opens or closes one of the panels around the chart.
 - quantika runs quantika-cli for everything else, as its help below says: quote, news, calendar, \
 economy, options, library, search, backtest, orders, account… There are no panes here, so not app; \
 and no buy, sell or close, which order and close are for.
@@ -146,7 +146,7 @@ The web: web_search finds news and facts Quantika has no command for.
 Answer in the language the user writes or speaks in.";
 
 /// The tools it has there besides quantika-cli, which the screen does itself.
-const HANDS: [&str; 4] = ["chart", "order", "close", "account"];
+const HANDS: [&str; 5] = ["chart", "order", "close", "account", "tool"];
 
 fn hands() -> Vec<Value> {
     let tool = |name: &str, about: &str, fields: Value, needed: Value| {
@@ -194,6 +194,17 @@ fn hands() -> Vec<Value> {
             "Shows another of the user's accounts, which orders are then for.",
             json!({"name": text("Its name, as the note lists them")}),
             json!(["name"]),
+        ),
+        tool(
+            "tool",
+            "Opens a panel beside the chart, or closes it: watch is the watchlist, order the order \
+             panel, depth who buys and sells a coin now, map the day's heat map, surface the US \
+             rates and account the portfolio.",
+            json!({
+                "name": {"type": "string", "enum": crate::glass::TOOLS},
+                "open": {"type": "boolean", "description": "False to close it"},
+            }),
+            json!(["name", "open"]),
         ),
     ]
 }

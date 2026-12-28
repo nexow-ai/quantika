@@ -1,5 +1,5 @@
-//! The glass screen: markets as lines from the same start, the accounts of virtual money, and Kwami
-//! in the middle to trade by voice. It's a page of Quantika's own, `glass/page.html`, in a Chrome
+//! The glass screen: markets as lines from the same start, with the tools to trade them in panels
+//! around, the accounts of virtual money, and Kwami at the top to do it all by voice. It's a page of Quantika's own, `glass/page.html`, in a Chrome
 //! window with nothing around it, over the same engine as the terminal's panes. The page only draws
 //! what it's told and tells what the user touched: prices, accounts and orders are all here.
 //!
@@ -17,12 +17,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use base64ct::{Base64, Encoding};
-use quantika_broker::{Dealer, World, amount_text, qty_text};
-use quantika_core::time::{DAY, now};
+use quantika_broker::{Dealer, Order, World, amount_text, qty_text};
+use quantika_core::time::{DAY, SECOND, now};
 use quantika_core::{Money, Price, Qty, Side};
 use quantika_data::book::Book;
 use quantika_data::catalog::Watch;
 use quantika_data::curves::{self, Tenor};
+use quantika_data::live::{self, Following};
 use quantika_data::yahoo::{self, Quote};
 use quantika_data::{binance, library};
 use quantika_run::account::{self, Wanted};
@@ -41,6 +42,8 @@ use crate::session;
 pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 7), ("5Y", 9)];
 /// What's on it the first time: something of each kind of market.
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
+/// The panels around the chart, by their names in the page.
+pub const TOOLS: [&str; 6] = ["watch", "order", "depth", "map", "surface", "account"];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
 /// The markets of the day's map.
@@ -51,10 +54,21 @@ const MAP: [&str; 14] = [
 const QUOTES_EVERY: Duration = Duration::from_secs(5);
 /// How long an order waits for its yes: its price is old by then.
 const WAITS: Duration = Duration::from_secs(90);
-const FONTS: [(u16, &[u8]); 3] = [
-    (100, include_bytes!("glass/QuantikaSans-Thin.ttf")),
-    (300, include_bytes!("glass/QuantikaSans-Light.ttf")),
-    (400, include_bytes!("glass/QuantikaSans-Regular.ttf")),
+/// How often the day's prices are asked for whole: those that trade come live between.
+const DAY_EVERY: Duration = Duration::from_secs(15);
+/// How often the page is told the live prices, at most.
+const LIVE_EVERY: Duration = Duration::from_millis(250);
+/// How many of the account's orders the page lists.
+const ORDERS: usize = 40;
+const FONTS: [(u16, &[u8]); 2] = [
+    (
+        400,
+        include_bytes!("../../../desktop/fonts/Inter-Regular.ttf"),
+    ),
+    (
+        600,
+        include_bytes!("../../../desktop/fonts/Inter-SemiBold.ttf"),
+    ),
 ];
 
 type Words = Vec<String>;
@@ -66,7 +80,7 @@ type Job = Box<dyn FnOnce(&mut Glass) + Send>;
 struct Want {
     chart: Vec<Watch>,
     range: usize,
-    /// The map's and the positions', today.
+    /// The map's, the watchlist's and the positions', today.
     day: Vec<Watch>,
 }
 
@@ -74,6 +88,9 @@ struct Want {
 #[derive(Clone, Debug, PartialEq)]
 struct Draft {
     symbol: String,
+    /// How much of it, and what that's worth in `currency`.
+    qty: String,
+    worth: f64,
     price: f64,
     stop: Option<f64>,
     target: Option<f64>,
@@ -119,7 +136,13 @@ struct Glass {
     /// The range `chart` is of.
     charted: usize,
     day: HashMap<String, Quote>,
-    depth: Value,
+    watch: Vec<Watch>,
+    /// The prices that came live, and what asks for them.
+    live: Arc<Mutex<HashMap<String, f64>>>,
+    following: Option<Following>,
+    lived: Instant,
+    /// The coin's book, which changes too often to go through `jobs`: each has all worked out anew.
+    depth: Arc<Mutex<Value>>,
     surface: Value,
     question: Option<Question>,
     asked: u64,
@@ -127,6 +150,8 @@ struct Glass {
     last: String,
     note: String,
     found: Value,
+    /// What the order in the panel would be, before it's asked for.
+    tried: Value,
     kept: PathBuf,
     /// What Kwami's conversation last showed.
     spoke: Value,
@@ -190,6 +215,16 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         true => FIRST.map(str::to_owned).to_vec(),
         false => symbols,
     };
+    glass.watch = quantika_run::catalog()
+        .and_then(|catalog| catalog.watchlist().map_err(|err| err.to_string()))
+        .unwrap_or_default();
+    let came = glass.live.clone();
+    glass.following = Some(live::follow(&[], move |tick| {
+        if tick.regular {
+            lock(&came).insert(tick.symbol, tick.price);
+        }
+        true
+    }));
     glass.want_chart(&symbols, range);
     glass.want_day();
     glass.poller = Some(poll(glass.want.clone(), jobs.clone()));
@@ -203,7 +238,7 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
                 .is_ok()
         });
     });
-    depths(glass.want.clone(), jobs.clone());
+    depths(glass.want.clone(), glass.depth.clone());
     thread::spawn(move || {
         // ponytail: once, as the day's yields come once a day; ask again if it stays open for days.
         if let Ok(tenors) = curves::yields("US", now() - 366 * DAY, None) {
@@ -266,6 +301,7 @@ fn html() -> String {
 /// Asks for the prices that are wanted, every few seconds and when it's woken.
 fn poll(want: Arc<Mutex<Want>>, jobs: Sender<Job>) -> thread::Thread {
     let poller = thread::spawn(move || {
+        let mut had: Option<(Instant, Vec<Watch>)> = None;
         loop {
             let wanted = lock(&want).clone();
             let (range, day) = (wanted.range, wanted.day.clone());
@@ -279,10 +315,13 @@ fn poll(want: Arc<Mutex<Want>>, jobs: Sender<Job>) -> thread::Thread {
             }
             // What's wanted changed meanwhile: that first.
             if *lock(&want) == wanted {
-                if let Some((quotes, _)) = yahoo::quotes(&day, yahoo::D1) {
+                let old =
+                    (had.as_ref()).is_none_or(|(at, had)| at.elapsed() >= DAY_EVERY || *had != day);
+                if old && let Some((quotes, _)) = yahoo::quotes(&day, yahoo::D1) {
                     let quotes = quotes.into_iter().map(|one| (one.symbol.clone(), one));
                     let quotes: Vec<_> = quotes.collect();
                     let _ = jobs.send(Box::new(move |glass| glass.day.extend(quotes)));
+                    had = Some((Instant::now(), day));
                 }
                 thread::park_timeout(QUOTES_EVERY);
             }
@@ -301,7 +340,7 @@ fn coin(want: &Want) -> (String, String) {
 }
 
 /// Keeps the book of the chart's first coin, a few times a second.
-fn depths(want: Arc<Mutex<Want>>, jobs: Sender<Job>) {
+fn depths(want: Arc<Mutex<Want>>, to: Arc<Mutex<Value>>) {
     thread::spawn(move || {
         loop {
             let (name, symbol) = coin(&lock(&want));
@@ -310,15 +349,8 @@ fn depths(want: Arc<Mutex<Want>>, jobs: Sender<Job>) {
             binance::book(binance::Market::Spot, &name, None, books);
             while coin(&lock(&want)).0 == name {
                 thread::sleep(Duration::from_millis(400));
-                let Some(book) = sent.try_iter().last() else {
-                    continue;
-                };
-                let depth = depth(&symbol, &book);
-                if jobs
-                    .send(Box::new(move |glass| glass.depth = depth))
-                    .is_err()
-                {
-                    return;
+                if let Some(book) = sent.try_iter().last() {
+                    *lock(&to) = depth(&symbol, &book);
                 }
             }
         }
@@ -546,6 +578,8 @@ fn draft(dealer: &Dealer, world: &World, words: &[String]) -> Result<(String, Dr
     let amount = amount_text(product.value(qty, price).abs(), &currency);
     let draft = Draft {
         symbol: product.symbol.clone(),
+        qty: qty_text(qty),
+        worth: product.value(qty, price).abs().to_f64(),
         price: price.to_f64(),
         stop: stop.map(Price::to_f64),
         target: target.map(Price::to_f64),
@@ -559,6 +593,34 @@ fn draft(dealer: &Dealer, world: &World, words: &[String]) -> Result<(String, Dr
         text += &format!(", once it's at {at}");
     }
     Ok((text, draft))
+}
+
+impl Draft {
+    fn json(&self) -> Value {
+        json!({
+            "symbol": self.symbol, "qty": self.qty, "worth": self.worth, "price": self.price,
+            "stop": self.stop, "target": self.target, "risk": self.risk, "gain": self.gain,
+            "currency": self.currency,
+        })
+    }
+}
+
+/// The order that was touched, as the words of a command: `buy AAPL 10% --sl 3%`.
+fn order_words(touched: &Value) -> Words {
+    let word = |key: &str| touched[key].as_str().unwrap_or_default().trim().to_owned();
+    let mut words = vec![word("side"), word("symbol"), word("amount")];
+    let flags = [
+        ("limit", "--limit"),
+        ("at", "--stop"),
+        ("stop", "--sl"),
+        ("target", "--tp"),
+    ];
+    for (key, flag) in flags {
+        if !word(key).is_empty() {
+            words.extend([flag.to_owned(), word(key)]);
+        }
+    }
+    words
 }
 
 /// `words`, as strings.
@@ -588,13 +650,18 @@ impl Glass {
             chart: Vec::new(),
             charted: 0,
             day: HashMap::new(),
-            depth: Value::Null,
+            watch: Vec::new(),
+            live: Arc::default(),
+            following: None,
+            lived: Instant::now(),
+            depth: Arc::default(),
             surface: Value::Null,
             question: None,
             asked: 0,
             last: String::new(),
             note: String::new(),
             found: Value::Null,
+            tried: Value::Null,
             kept,
             spoke: Value::Null,
             told: HashMap::new(),
@@ -628,6 +695,11 @@ impl Glass {
             products.filter_map(|id| Some(world.products.get(&id)?.symbol.clone()))
         });
         let mut day: Vec<Watch> = MAP.iter().map(|symbol| named(symbol)).collect();
+        for one in &self.watch {
+            if !day.iter().any(|had| had.symbol == one.symbol) {
+                day.push(one.clone());
+            }
+        }
         for symbol in held.collect::<Vec<_>>() {
             // A venue's own, with its prefix, isn't Yahoo's to ask for.
             if !symbol.contains(':') && !day.iter().any(|one| one.symbol == symbol) {
@@ -643,6 +715,21 @@ impl Glass {
         if new {
             self.wake();
         }
+        self.follow();
+    }
+
+    /// Follows live the prices of all that's on the screen.
+    fn follow(&self) {
+        let Some(following) = &self.following else {
+            return;
+        };
+        let want = lock(&self.want).clone();
+        let mut symbols: Vec<String> = (want.chart.into_iter().chain(want.day))
+            .map(|one| one.symbol)
+            .collect();
+        symbols.sort_unstable();
+        symbols.dedup();
+        following.set(&symbols);
     }
 
     fn wake(&self) {
@@ -668,6 +755,7 @@ impl Glass {
             (want.chart, want.range) = (chart, range.min(RANGES.len() - 1));
         }
         self.wake();
+        self.follow();
         self.keep();
     }
 
@@ -731,7 +819,7 @@ impl Glass {
             None => glass.note = why,
         };
         let Some((held, world)) = self.held() else {
-            let why = "There's no account yet: open one with the + on the left".to_owned();
+            let why = "There's no account yet: open one at the top left".to_owned();
             return refuse(answer, self, why);
         };
         words.extend(owned(&["--account", held.name()]));
@@ -767,6 +855,25 @@ impl Glass {
                 if let Some(answer) = answer {
                     let _ = answer.send(json!({"ok": true, "text": told}));
                 }
+            },
+        );
+    }
+
+    /// Works out what the order in the panel would be, for the page: nothing's asked nor sent.
+    fn try_order(&mut self, touched: &Value) {
+        let key = touched["key"].clone();
+        let Some((held, world)) = self.held() else {
+            self.tried = json!({"key": key, "why": "Open an account to trade"});
+            return;
+        };
+        let (dealer, world, words) = (held.dealer.clone(), world.clone(), order_words(touched));
+        self.spawn(
+            move || draft(&dealer, &world, &words),
+            move |glass, drafted| {
+                glass.tried = match drafted {
+                    Ok((text, draft)) => json!({"key": key, "text": text, "draft": draft.json()}),
+                    Err(why) => json!({"key": key, "why": why}),
+                };
             },
         );
     }
@@ -1038,6 +1145,22 @@ impl Glass {
                 };
                 let _ = answer.send(reply(said));
             }
+            "tool" => {
+                let open = request["open"].as_bool().unwrap_or(true);
+                let said = match TOOLS.iter().find(|name| **name == word("name")) {
+                    Some(name) => {
+                        let script = format!("window.glass&&glass.tool({}, {open})", json!(name));
+                        let params = json!({"expression": script});
+                        self.chrome.send(&self.page, "Runtime.evaluate", params);
+                        Ok(format!(
+                            "{name} is {}",
+                            if open { "open" } else { "closed" }
+                        ))
+                    }
+                    None => Err(format!("name: {}", TOOLS.join(", "))),
+                };
+                let _ = answer.send(reply(said));
+            }
             _ => drop(answer.send(control::failed("no verb for the glass screen"))),
         }
     }
@@ -1100,14 +1223,9 @@ impl Glass {
                 self.found = json!(found);
             }
             "order" => {
-                let mut words = vec![word("side"), symbol, word("amount")];
-                for (key, flag) in [("stop", "--sl"), ("target", "--tp")] {
-                    if !word(key).is_empty() {
-                        words.extend([flag.to_owned(), word(key)]);
-                    }
-                }
-                self.propose(words, touched.clone(), None);
+                self.propose(order_words(touched), touched.clone(), None);
             }
+            "try" => self.try_order(touched),
             "close" => {
                 if let Err(why) = self.propose_close(&symbol, "you") {
                     self.note = why;
@@ -1266,11 +1384,17 @@ impl Glass {
                 json!({"symbol": one.symbol, "label": one.label, "name": one.name, "change": one.change})
             });
             all.push(("map", map.collect()));
-            all.push(("depth", self.depth.clone()));
             all.push(("surface", self.surface.clone()));
             all.push(("found", self.found.clone()));
+            all.push(("tried", self.tried.clone()));
+            all.push(("watch", self.watch_now()));
             all.push(("note", json!(self.note)));
             all.push(("question", self.question_now()));
+        }
+        if self.lived.elapsed() >= LIVE_EVERY {
+            self.lived = Instant::now();
+            all.push(("live", json!(*lock(&self.live))));
+            all.push(("depth", lock(&self.depth).clone()));
         }
         for (key, value) in all {
             let text = value.to_string();
@@ -1287,12 +1411,7 @@ impl Glass {
         let Some(question) = &self.question else {
             return Value::Null;
         };
-        let draft = question.draft.as_ref().map(|one| {
-            json!({
-                "symbol": one.symbol, "price": one.price, "stop": one.stop, "target": one.target,
-                "risk": one.risk, "gain": one.gain, "currency": one.currency,
-            })
-        });
+        let draft = question.draft.as_ref().map(Draft::json);
         json!({
             "id": question.id, "text": question.text, "draft": draft,
             "touched": question.touched, "tap": question.tap,
@@ -1342,6 +1461,21 @@ impl Glass {
         json!({"range": want.range, "ranges": names, "shown": self.charted, "lines": lines})
     }
 
+    /// The watchlist, group by group, with the day's prices.
+    fn watch_now(&self) -> Value {
+        let rows = self.watch.iter().map(|one| {
+            let day = self.day.get(&one.symbol);
+            json!({
+                "symbol": one.symbol, "label": one.label, "name": one.name,
+                "group": yahoo::group(&one.symbol).title().1,
+                "price": day.map(|day| day.price), "decimals": day.map(|day| day.decimals),
+                "change": day.map(|day| day.change), "open": day.map(|day| day.open),
+                "spark": self.spark(&one.symbol),
+            })
+        });
+        rows.collect()
+    }
+
     /// The day's prices of `symbol`.
     fn spark(&self, symbol: &str) -> Vec<f64> {
         let day = self.day.get(symbol).into_iter();
@@ -1368,11 +1502,18 @@ impl Glass {
                 let marks = &world.marks;
                 let paid = product.pays_in();
                 let in_own = |amount| marks.convert(amount, paid, own).ok().map(Money::to_f64);
+                let exit = |stop| {
+                    let order = account::exit(&held.dealer, line.product, stop);
+                    order.and_then(Order::near).map(Price::to_f64)
+                };
+                let entry = product.average(held.dealer.book.position(line.product));
                 Some(json!({
                     "title": product.title(), "symbol": product.symbol, "label": what.label,
                     "name": what.name, "qty": line.qty.to_f64(),
                     "result": in_own(line.result), "value": in_own(line.value),
-                    "stop": account::exit(&held.dealer, line.product, true).is_some(),
+                    "stop": exit(true), "target": exit(false), "price": line.price.to_f64(),
+                    "entry": entry.to_f64(), "decimals": product.decimals,
+                    "part": account::percent(line), "margin": in_own(line.margin),
                     "spark": self.spark(&product.symbol),
                 }))
             })
@@ -1380,15 +1521,30 @@ impl Glass {
         let waiting: Vec<Value> = (self.waiting().into_iter())
             .map(|(id, symbol, what)| {
                 let Watch { label, name, .. } = named(&symbol);
-                json!({"id": id, "symbol": symbol, "label": label, "name": name, "what": what, "spark": self.spark(&symbol)})
+                // What it waits for, without its number.
+                let line = held.dealer.orders.iter().find(|order| order.id == id);
+                let line = line.map_or(what, |order| held.line(order, world));
+                let line = line.split_once(": ").map_or(line.as_str(), |(_, rest)| rest);
+                json!({"id": id, "symbol": symbol, "label": label, "name": name, "line": line, "spark": self.spark(&symbol)})
             })
             .collect();
         let all: Vec<Value> = (seen.held.iter())
             .map(|one| json!({"name": one.name(), "worth": one.stands.equity.to_f64()}))
             .collect();
+        let stands = &held.stands;
+        let record = held.record();
+        let days: Vec<(i64, f64)> = (record.days.iter())
+            .map(|(at, day)| (at / SECOND, day.equity.to_f64()))
+            .collect();
+        let orders: Vec<String> = (held.orders.iter().rev().take(ORDERS))
+            .map(|order| held.line(order, world))
+            .collect();
         json!({
             "name": held.name(), "currency": own, "worth": equity, "today": made.to_f64(),
             "part": part, "all": all, "positions": positions, "waiting": waiting,
+            "open": stands.open.to_f64(), "closed": stands.closed.to_f64(),
+            "free": stands.free().to_f64(), "used": stands.used.to_f64(),
+            "paid": stands.paid_in.to_f64(), "days": days, "orders": orders,
         })
     }
 }
@@ -1502,7 +1658,7 @@ mod tests {
             Then::Trade(words, "kwami"),
         );
         // Through the socket, whatever it calls itself.
-        for verb in ["heard", "order", "close", "chart"] {
+        for verb in ["heard", "order", "close", "chart", "tool"] {
             let me = std::process::id();
             let request = json!({"verb": verb, "text": "yes", "by": "kwami", "pid": me});
             assert_eq!(asked(&mut glass, request)["ok"], false, "{verb}");
@@ -1571,9 +1727,38 @@ mod tests {
     }
 
     #[test]
+    fn the_order_panel_s_order_is_a_command_s_words() {
+        let touched = json!({"side": "buy", "symbol": "AAPL", "amount": " 10% ", "stop": "3%",
+            "target": "", "limit": "330", "at": ""});
+        let words = ["buy", "AAPL", "10%", "--limit", "330", "--sl", "3%"];
+        assert_eq!(order_words(&touched), owned(&words));
+        assert!(Wanted::parse(Side::Buy, &order_words(&touched)[1..], false).is_ok());
+    }
+
+    #[test]
+    fn what_an_order_would_be_is_worked_out_and_never_asked_nor_sent() {
+        let (mut glass, done) = screen();
+        let order = json!({"do": "try", "key": 3, "side": "buy", "symbol": "AAPL", "amount": "1"});
+        glass.on_touch(&order);
+        assert_eq!(
+            glass.tried,
+            json!({"key": 3, "why": "Open an account to trade"})
+        );
+        assert!(glass.question.is_none() && done.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_page_has_every_tool_kwami_can_open() {
+        let page = include_str!("glass/page.html");
+        for tool in TOOLS {
+            assert!(page.contains(&format!(" {tool}: {{ name: ")), "{tool}");
+        }
+    }
+
+    #[test]
     fn the_page_has_its_fonts_and_asks_the_network_nothing() {
         let page = html();
-        assert!(page.contains("font-weight:100") && !page.contains("/*FONTS*/"));
+        assert!(page.contains("font-weight:600") && !page.contains("/*FONTS*/"));
         assert!(page.contains("default-src 'none'"));
         assert!(!page.contains("https:") && !page.contains("src=\"http"));
     }

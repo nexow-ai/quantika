@@ -6,501 +6,517 @@
 <title>Quantika</title>
 <style>
 /*FONTS*/
+:root { --text: #e4e8f1; --mute: #8e97ab; --dim: #626b80; --line: #ffffff14; --up: #2fc48d; --down: #f2576b; --blue: #6ea8fe;
+  --left: 304px; --right: 316px; --low: 268px; }
 * { box-sizing: border-box; margin: 0; }
-html { background: #05060f; overflow: hidden; }
-body { position: absolute; height: 1080px; transform-origin: 0 0; overflow: hidden; color: #f4f7ff;
-  font: 300 16px Q, sans-serif; user-select: none; cursor: default; }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-button:focus-visible, input:focus-visible { outline: 1px solid #fff; outline-offset: 3px; }
-.a { position: absolute; }
-/* Light behind the glass: soft already, so the glass needs no blur of its own, which costs a processor. */
-.au { position: absolute; border-radius: 50%; filter: blur(90px); animation: drift 18s ease-in-out infinite alternate; }
-@keyframes drift { to { transform: translate(90px, -50px) scale(1.15); } }
-.g { background: linear-gradient(150deg, #ffffff21, #ffffff08 45%, #ffffff0f); border: 1px solid #ffffff29;
-  border-top-color: #ffffff61; border-radius: 24px;
-  box-shadow: 0 18px 50px #00000047, inset 0 1px 12px #ffffff0d; }
-button.g, .g button, .big { transition: background .2s, transform .15s, color .2s; }
-button.g:hover { background: #ffffff33; }
-button:active { transform: scale(.95); }
-.pill { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px 0 6px; border-radius: 22px; white-space: nowrap; }
-.ic { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 400;
-  font-size: 14px; flex: none; border: 1px solid currentColor; background: #ffffff0a; }
-.seg { display: flex; padding: 4px; border-radius: 22px; height: 44px; }
-.seg button { min-width: 42px; padding: 0 12px; border-radius: 18px; display: grid; place-items: center; color: #b4bddb; }
-.seg button:hover { color: #fff; }
-.seg .on { background: #ffffff2b; color: #fff; box-shadow: inset 0 0 0 1px #ffffff4d; }
-svg.i { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-.big { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; align-content: center;
-  gap: 4px; font-size: 22px; }
-.big:hover { transform: scale(1.05); }
-.big svg { width: 30px; height: 30px; stroke-width: 1.2; }
-.rd { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: #e8eeff; }
-.rd.g { background-color: #4a3fd65c; }
-.up { color: #7dffd0; } .down { color: #ff9dbd; }
-/* The lines. */
-.line { fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.new { stroke-dasharray: 1; animation: draw 1.6s cubic-bezier(.3, 0, .1, 1); }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-.tag { transition: top .5s; } .tag b { font-weight: 300; font-size: 23px; }
-.tag .nm, .tag .x { display: none; color: #b4bddb; } .tag:hover .nm, .tag:hover .x { display: block; }
-.tag:hover { z-index: 3; }
-.x svg { width: 15px; height: 15px; }
-/* What's said and asked. */
-#say { left: calc(50% - 620px); width: 1240px; bottom: 412px; text-align: center; font-size: 32px; line-height: 1.25;
-  text-shadow: 0 2px 30px #000, 0 0 12px #000; pointer-events: none; }
-#say.kwami { color: #cfe9ff; } #say.long { font-size: 26px; } #say.more { font-size: 20px; }
-#hint { left: calc(50% - 400px); width: 800px; bottom: 384px; text-align: center; color: #a3adcf; font-size: 16px; pointer-events: none; }
-#ask { left: 50%; bottom: 362px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; }
-#ask .t { font-size: 32px; white-space: nowrap; text-shadow: 0 2px 30px #000, 0 0 12px #000; } #ask .row { display: flex; gap: 12px; align-items: center; }
-#ask .seg { height: 36px; align-items: stretch; font-size: 15px; } #ask .seg button { min-width: 38px; padding: 0 9px; border-radius: 14px; }
-#ask .seg i { font-style: normal; align-self: center; padding: 0 8px 0 12px; }
-.yes, .no { height: 46px; padding: 0 36px; border-radius: 23px; font-size: 20px; border: 1px solid #ffffff4d; background: #ffffff14; }
-.yes { border-color: #45ffb5; color: #c4ffe9; background: #1fe59638; } .yes:hover { background: #1fe59666; } .no:hover { background: #ffffff33; }
-#type { left: calc(50% - 330px); width: 660px; bottom: 404px; height: 60px; border-radius: 30px; padding: 0 28px;
-  color: #fff; font: 300 24px Q, sans-serif; text-align: center; }
-#type::placeholder { color: #aab3d2; }
-#find { width: 300px; padding: 10px; z-index: 5; background: linear-gradient(150deg, #28246af2, #15133ef2); }
-#find input { width: 100%; height: 42px; border-radius: 21px; border: 1px solid #ffffff40; background: #ffffff14; color: #fff;
-  font: 300 18px Q, sans-serif; padding: 0 16px; }
-#find button { display: flex; width: 100%; gap: 12px; align-items: center; padding: 7px 6px; border-radius: 14px; text-align: left; overflow: hidden; white-space: nowrap; }
-#find button:hover, #find .sel { background: #ffffff24; }
-/* Cards. */
-.c { padding: 13px 15px; width: 166px; height: 160px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; }
-.c .h { display: flex; justify-content: space-between; align-items: center; } .c b { font-weight: 300; font-size: 25px; }
-.short { color: #ff9dbd; font-size: 14px; margin-right: auto; padding-left: 8px; }
-/* An order that waits. */
-.wait { border-style: dashed; } .wait > svg { opacity: .4; } .wait b { color: #b4bddb; text-transform: capitalize; }
-.c .x { color: #a9b3d3; padding: 6px; margin: -6px; } .c .x:hover { color: #fff; }
-.m { width: 262px; height: 160px; padding: 5px 11px; position: relative; }
-.m small { position: absolute; left: 14px; bottom: 8px; font-size: 13px; color: #b4bddb; opacity: 0; transition: opacity .2s; }
-.m:hover small { opacity: 1; }
-rect.cell { cursor: pointer; transition: fill-opacity .3s; } rect.cell:hover { stroke-opacity: 1; stroke-width: 2; }
-#face, #waves { left: calc(50% - 215px); top: 657px; width: 430px; height: 430px; pointer-events: none; }
-#orb { left: calc(50% - 131px); top: 741px; width: 262px; height: 262px; border-radius: 50%; border: 1px solid #ffffffa6; }
-#orb.on { border-color: #7dffd0e6; }
-#pop { left: calc(50% - 100px); top: 772px; width: 200px; height: 200px; border-radius: 50%; border: 1px solid #7dffd0; opacity: 0; pointer-events: none; }
-#pop.go { animation: pop 1.4s ease-out; } @keyframes pop { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(3); opacity: 0; } }
+html { height: 100%; background: #0a0d13; }
+/* Light behind the glass: still, so it costs nothing. */
+body { height: 100%; overflow: hidden; color: var(--text); font: 400 12.5px/1.35 Q, sans-serif; font-feature-settings: 'tnum', 'cv11', 'calt' 0;
+  background: radial-gradient(900px 620px at 12% -8%, #17405c80, transparent), radial-gradient(1000px 700px at 96% 104%, #33235a80, transparent), #0a0d13;
+  user-select: none; cursor: default; display: grid; grid-template: 56px minmax(0, 1fr) / 48px minmax(0, 1fr); }
+button, input { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+b { font-weight: 600; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.up { color: var(--up); } .down { color: var(--down); } .mute { color: var(--mute); }
 .hid { display: none !important; }
-@media (prefers-reduced-motion: reduce) { *, .au { animation: none !important; transition: none !important; } }
+.g { background: linear-gradient(180deg, #ffffff0e, #ffffff07); border: 1px solid var(--line); border-top-color: #ffffff26; border-radius: 10px; }
+.pop { background: linear-gradient(180deg, #1d2431fa, #161c27fa); border: 1px solid #ffffff24; border-radius: 10px; box-shadow: 0 16px 44px #0009; }
+
+/* The top: the account, Kwami, the time. */
+#bar { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 480px) minmax(0, 1fr); gap: 20px; align-items: center; padding: 0 14px 0 0; border-bottom: 1px solid var(--line); }
+#who { display: flex; align-items: center; gap: 22px; min-width: 0; overflow: hidden; }
+#mark { width: 48px; flex: none; display: grid; place-items: center; }
+#pick { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 10px; border-radius: 7px; border: 1px solid var(--line); white-space: nowrap; margin-left: -8px; }
+#pick:hover, .q:hover { background: #ffffff12; }
+.fig { white-space: nowrap; line-height: 1.25; } .fig small { display: block; font-size: 10.5px; color: var(--mute); } .fig span { font-size: 14px; }
+#clock { justify-self: end; display: flex; gap: 14px; align-items: center; color: var(--mute); white-space: nowrap; }
+#clock i { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); display: inline-block; margin-right: 6px; vertical-align: 1px; } #clock .on i { background: var(--up); }
+#ask { position: relative; }
+#kwami { display: flex; align-items: center; gap: 10px; height: 40px; border-radius: 20px; padding: 0 14px 0 3px; background: #ffffff0d; border: 1px solid #ffffff24; }
+#kwami:focus-within { border-color: #6ea8fe99; background: #ffffff14; }
+#kwami input { flex: 1; height: 100%; outline: 0; font-size: 13.5px; min-width: 0; } input::placeholder { color: var(--mute); }
+#orb { width: 34px; height: 34px; border-radius: 50%; flex: none; position: relative; border: 1px solid #ffffff40; overflow: hidden; background: radial-gradient(circle at 35% 25%, #6f7cff55, #131a2c 70%); }
+#orb.on { border-color: var(--up); box-shadow: 0 0 0 3px #2fc48d33; } #orb canvas { width: 34px; height: 34px; display: block; margin: -1px; }
+kbd { font: inherit; font-size: 11px; color: var(--mute); white-space: nowrap; }
+#drop { position: absolute; z-index: 9; top: 48px; left: 0; right: 0; }
+#said { padding: 12px 14px; font-size: 13.5px; line-height: 1.5; max-height: 40vh; overflow: auto; white-space: pre-wrap; user-select: text; }
+#said small { display: block; color: var(--mute); font-size: 11px; margin-bottom: 2px; }
+.opt { display: flex; width: 100%; align-items: center; gap: 10px; height: 36px; padding: 0 14px; text-align: left; white-space: nowrap; overflow: hidden; }
+.opt span:last-child { margin-left: auto; color: var(--mute); } .opt.sel, .opt:hover { background: #ffffff14; }
+
+/* The tools. */
+#dock { border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; }
+#dock button { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: var(--mute); position: relative; }
+#dock button:hover { background: #ffffff12; color: var(--text); } #dock button.on { color: #fff; background: #6ea8fe2e; }
+#dock button::after { content: attr(aria-label); position: absolute; left: 42px; z-index: 9; padding: 5px 9px; border-radius: 6px; background: #232b39; color: var(--text); white-space: nowrap; opacity: 0; pointer-events: none; }
+#dock button:hover::after, #dock button:focus-visible::after { opacity: 1; }
+#desk { display: grid; padding: 8px; gap: 0; min-height: 0;
+  grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr) auto; }
+#left, #right { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; } #left { grid-column: 1; width: var(--left); } #right { grid-column: 3; grid-row: 1 / 3; width: var(--right); }
+#left:empty, #right:empty, #low:empty { display: none; }
+#mid { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; } #low { grid-column: 2; grid-row: 2; height: var(--low); min-width: 0; display: flex; flex-direction: column; padding-top: 8px; position: relative; }
+#left { padding-right: 8px; position: relative; } #right { padding-left: 8px; position: relative; }
+.grip { position: absolute; z-index: 4; } .grip:hover, .grip.go { background: #6ea8fe66; border-radius: 3px; }
+#left > .grip { right: 2px; top: 0; bottom: 0; width: 4px; cursor: ew-resize; } #right > .grip { left: 2px; top: 0; bottom: 0; width: 4px; cursor: ew-resize; } #low > .grip { top: 2px; left: 0; right: 0; height: 4px; cursor: ns-resize; }
+.panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; } .panel + .panel { margin-top: 8px; } .panel.own { flex: none; } #right { overflow: hidden auto; scrollbar-width: none; } #right .panel:not(.own) { max-height: 420px; min-height: 190px; } .panel.drawn .body { overflow: hidden; }
+.head { display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.head h2 { font-size: 12.5px; font-weight: 600; margin-right: auto; }
+.q { min-width: 24px; height: 24px; border-radius: 6px; display: inline-grid; place-items: center; color: var(--mute); padding: 0 4px; } .q:hover { color: var(--text); } .q svg.i { width: 14px; height: 14px; }
+.body { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; }
+.tabs { display: flex; gap: 2px; margin-right: auto; } .tabs button { height: 26px; padding: 0 10px; border-radius: 6px; color: var(--mute); } .tabs button:hover { color: var(--text); } .tabs .on { color: var(--text); background: #ffffff17; }
+
+/* The chart. */
+#mid { display: flex; flex-direction: column; } #mid .body { position: relative; overflow: hidden; } #chart { position: absolute; inset: 0; width: 100%; height: 100%; }
+#chart text { font-size: 11px; fill: var(--mute); }
+#chart .lvl { paint-order: stroke; stroke: #10151e; stroke-width: 4px; stroke-linejoin: round; }
+#chart .tagt { fill: #0a0d13; font-weight: 600; }
+#legend { position: absolute; left: 8px; right: 8px; top: 7px; height: 28px; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.leg { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px 0 6px; border-radius: 6px; white-space: nowrap; } .leg:hover { background: #ffffff12; }
+.leg:first-child { height: 28px; font-size: 14px; } .leg i, .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; display: inline-block; } .leg .q { visibility: hidden; height: 18px; min-width: 18px; } .leg:hover .q, .leg .q:focus-visible { visibility: visible; }
+
+/* Lists. */
+table { width: 100%; border-collapse: collapse; } th { position: sticky; top: 0; z-index: 1; background: #141a24; font-weight: 400; font-size: 11px; color: var(--mute); }
+th, td { text-align: right; padding: 0 10px; height: 30px; white-space: nowrap; } th { height: 26px; } th:first-child, td:first-child { text-align: left; padding-left: 12px; }
+tbody tr { border-bottom: 1px solid #ffffff0a; } tbody tr:hover { background: #ffffff0d; } td svg { vertical-align: middle; }
+td .sub { color: var(--mute); margin-left: 7px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 40px 70px 54px; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 12px; text-align: right; border-left: 2px solid transparent; }
+.row:hover { background: #ffffff0d; } .row.on { background: #6ea8fe1f; border-left-color: var(--blue); } .row > :first-child { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.shut { color: var(--mute); }
+.grp { display: flex; width: 100%; align-items: center; gap: 6px; height: 26px; padding: 0 12px; font-size: 11px; color: var(--mute); background: #ffffff08; } .grp span { margin-left: auto; }
+.row { contain: strict; } .flash-up { background: #2fc48d40; } .flash-down { background: #f2576b40; }
+.none { padding: 22px 16px; color: var(--mute); text-align: center; line-height: 1.6; }
+
+/* An order. */
+#ticket { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.side { height: 34px; border-radius: 7px; border: 1px solid var(--line); color: var(--mute); font-weight: 600; } .side:hover { color: var(--text); }
+.side.buy.on { background: #2fc48d2e; border-color: #2fc48d99; color: #7ce3ba; } .side.sell.on { background: #f2576b2e; border-color: #f2576b99; color: #ff9aa7; }
+.kind { display: flex; border: 1px solid var(--line); border-radius: 7px; padding: 2px; } .kind button { flex: 1; height: 24px; border-radius: 5px; color: var(--mute); } .kind .on { background: #ffffff1c; color: var(--text); }
+.field { display: grid; grid-template-columns: 58px 1fr; align-items: center; row-gap: 5px; } .field label { color: var(--mute); }
+.field input { height: 30px; border-radius: 7px; border: 1px solid #ffffff24; background: #00000038; padding: 0 10px; text-align: right; width: 100%; user-select: text; }
+.chips { grid-column: 2; display: flex; gap: 4px; } .chips button { flex: 1; height: 22px; border-radius: 5px; font-size: 11.5px; color: var(--mute); background: #ffffff0b; } .chips button:hover { color: var(--text); } .chips .on { color: var(--text); background: #6ea8fe3d; }
+.sum { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; padding-top: 9px; border-top: 1px solid var(--line); } .sum span:nth-child(odd) { color: var(--mute); } .sum span:nth-child(even) { text-align: right; }
+.go { height: 40px; border-radius: 8px; font-weight: 600; font-size: 13.5px; color: #06120d; background: var(--up); width: 100%; } .go.sell { background: var(--down); color: #1b0508; } .go:hover { filter: brightness(1.1); } .go:disabled { background: #ffffff14; color: var(--mute); cursor: default; filter: none; }
+.no { height: 40px; border-radius: 8px; border: 1px solid #ffffff2e; } .no:hover { background: #ffffff14; }
+.why { color: #f0c26a; line-height: 1.45; }
+.q3 { padding: 14px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.45; } .confirm { display: grid; grid-template-columns: 1fr 96px; gap: 8px; }
+
+/* The portfolio. */
+#folio { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: 100%; } #folio > div:first-child { border-right: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: hidden; } #folio > div:last-child { overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; }
+.meter { height: 5px; border-radius: 3px; background: #ffffff14; display: flex; gap: 2px; overflow: hidden; } .meter i { display: block; }
+.kv { display: grid; grid-template-columns: 1fr auto; row-gap: 3px; } .kv span:nth-child(odd) { color: var(--mute); } .kv span:nth-child(even) { text-align: right; }
+#low { container: low / inline-size; } @container low (max-width: 1190px) { #folio .w1 { display: none; } } @container low (max-width: 900px) { #folio .w2 { display: none; } #folio { grid-template-columns: 200px minmax(0, 1fr); } } @container low (max-width: 700px) { #folio { grid-template-columns: minmax(0, 1fr); } #folio > div:first-child { display: none; } }
+.acts { display: inline-flex; gap: 2px; } rect.cell { cursor: pointer; } rect.cell:hover { stroke-opacity: 1; }
+#menu { position: absolute; z-index: 9; top: 50px; left: 48px; min-width: 250px; padding: 5px 0; }
+@media (max-width: 1500px) { #who .w1 { display: none; } } @media (max-width: 1250px) { #bar .w2 { display: none; } }
 </style>
 </head>
 <body>
-<div class="au" style="left:-160px;top:-220px;width:900px;height:640px;background:#0b5e8c;opacity:.65"></div>
-<div class="au" style="right:-140px;top:-160px;width:820px;height:620px;background:#7a1c86;opacity:.5;animation-duration:23s"></div>
-<div class="au" style="left:calc(50% - 450px);top:660px;width:900px;height:560px;background:#3f2bb8;opacity:.6;animation-duration:15s"></div>
-<div class="au" style="left:-100px;top:760px;width:640px;height:420px;background:#0a7a6a;opacity:.38;animation-duration:20s"></div>
-<div class="au" style="right:-100px;top:720px;width:640px;height:460px;background:#a01f5c;opacity:.36;animation-duration:26s"></div>
-
-<svg id="chart" class="a" style="left:0;top:0" height="700"><defs>
-<filter id="glow" x="-5%" y="-30%" width="110%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
-<linearGradient id="under" x2="0" y2="1"><stop offset="0" stop-opacity=".2"/><stop offset="1" stop-opacity="0"/></linearGradient>
-<linearGradient id="good"><stop offset="0" stop-color="#45ffb5" stop-opacity="0"/><stop offset="1" stop-color="#45ffb5" stop-opacity=".45"/></linearGradient>
-<linearGradient id="bad"><stop offset="0" stop-color="#ff3f7f" stop-opacity="0"/><stop offset="1" stop-color="#ff3f7f" stop-opacity=".5"/></linearGradient>
-</defs><g id="grid"></g><g id="plan"></g><g id="lines"></g><g id="cross"></g></svg>
-<div id="tags"></div>
-
-<div id="accounts" class="a" style="left:36px;top:26px;display:flex;gap:10px"></div>
-<div class="a" style="left:calc(50% - 250px);width:500px;top:18px;text-align:center">
-  <div id="worth" style="font-size:58px;font-weight:100;letter-spacing:-.01em;line-height:1"></div>
-  <div id="today" style="font-size:20px;margin-top:2px"></div></div>
-<div class="a" style="right:36px;top:26px;display:flex;gap:10px"><div id="shapes" class="seg g"></div><div id="ranges" class="seg g"></div></div>
-
-<div id="held" class="a" style="left:36px;bottom:36px;display:grid;grid-template-columns:repeat(3,166px);gap:12px"></div>
-<div class="a" style="right:36px;bottom:36px;display:grid;grid-template-columns:repeat(2,262px);gap:12px">
-  <div id="map" class="g m"></div><div id="surface" class="g m"></div><div id="depth" class="g m"></div><div id="ring" class="g m"></div></div>
-
-<canvas id="face" class="a" width="860" height="860"></canvas><canvas id="waves" class="a" width="860" height="860"></canvas><div id="pop" class="a"></div>
-<button id="orb" class="a" aria-label="Talk to Kwami" title="Talk to Kwami"></button>
-<div id="acts"></div>
-<div id="say" class="a" aria-live="polite"></div><div id="hint" class="a"></div>
-<input id="type" class="a g hid" placeholder="Ask or tell Kwami" aria-label="Ask or tell Kwami" maxlength="2000">
-<div id="ask" class="a hid" role="dialog"></div>
-<div id="find" class="a g hid"><input placeholder="Any market" aria-label="Find a market"><div></div></div>
+<header id="bar">
+  <div id="who"></div>
+  <div id="ask">
+    <div id="kwami"><button id="orb" aria-label="Talk to Kwami" title="Talk to Kwami: Space"><canvas width="68" height="68"></canvas></button>
+      <input placeholder="Ask Kwami, or find a market" aria-label="Ask Kwami, or find a market" maxlength="2000" spellcheck="false"><kbd id="hint"></kbd></div>
+    <div id="drop" class="pop hid" aria-live="polite"></div>
+  </div>
+  <div id="clock"></div>
+</header>
+<nav id="dock" aria-label="Tools"></nav>
+<main id="desk"><section id="left"></section>
+  <section id="mid" class="g panel"><div class="head"><div id="ranges" class="tabs"></div><button class="q" id="fill" title="Line or filled"></button><button class="q" id="more" title="Compare another market"></button></div>
+    <div class="body"><svg id="chart"></svg><div id="legend"></div></div></section>
+  <section id="low"></section><section id="right"></section></main>
+<div id="menu" class="pop hid"></div>
 
 <script>
 'use strict';
 // Everything shown comes from Quantika through glass.set; everything touched goes back through tell.
 const tell = message => window.quantika && window.quantika(JSON.stringify(message));
 const $ = id => document.getElementById(id);
+const SVG = new Set(['svg', 'g', 'path', 'line', 'rect', 'circle', 'text', 'polygon', 'title', 'linearGradient', 'defs', 'stop']);
 const el = (tag, attrs = {}, ...inside) => {
-  const svg = ['svg', 'g', 'path', 'line', 'rect', 'circle', 'text', 'polygon', 'polyline'].includes(tag);
-  const made = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  const made = SVG.has(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   for (const [name, value] of Object.entries(attrs)) {
     if (name.startsWith('on')) made.addEventListener(name.slice(2), value);
+    else if (value === true) made.setAttribute(name, '');
     else if (value !== null && value !== undefined && value !== false) made.setAttribute(name, value);
   }
-  made.append(...inside.filter(one => one !== null && one !== undefined));
+  made.append(...inside.flat().filter(one => one !== null && one !== undefined && one !== false));
   return made;
 };
 const ICONS = {
-  x: 'M6 6l12 12M18 6L6 18', shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', turn: 'M4 8h14l-4-4M20 16H6l4 4',
-  news: 'M4 5h13v14H6a2 2 0 01-2-2zM17 9h3v8a2 2 0 01-2 2M7.500 9h6M7.500 12.500h6M7.500 16h4', flask: 'M9 3h6M10 3v6l-6 11h16l-6-11V3',
-  search: 'M18 11a7 7 0 11-14 0 7 7 0 0114 0zM20 20l-4-4', up: 'M12 20V5M5 12l7-7 7 7', down: 'M12 4v15M5 12l7 7 7-7',
-  line: 'M3 17l5-7 5 4 8-10', area: 'M3 17l5-7 5 4 8-10v16H3z', plus: 'M12 5v14M5 12h14',
+  x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14', down: 'M6 9l6 6 6-6', shield: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', turn: 'M4 8h14l-4-4M20 16H6l4 4',
+  area: 'M3 17l5-7 5 4 8-10M3 21h18', watch: 'M4 6h16M4 12h16M4 18h10', order: 'M7 20V6M3 10l4-4 4 4M17 4v14M13 14l4 4 4-4',
+  account: 'M12 3a9 9 0 109 9h-9zM15 3.500a9 9 0 015.500 5.500H15z', depth: 'M3 20V9h3v4h3v4h3v3M21 20V6h-3v5h-3v5h-3', map: 'M4 4h9v9H4zM13 4h7v6h-7zM4 13h9v7H4zM13 10h7v10h-7z', surface: 'M3 19c4 0 5-12 9-12s5 6 9 6M3 21h18',
 };
-const icon = name => { const made = el('svg', { class: 'i', viewBox: '0 0 24 24' }, el('path', { d: ICONS[name] })); if (name === 'area') made.firstChild.setAttribute('fill', '#ffffff33'); return made; };
-const PALETTE = ['#ffb224', '#45ffb5', '#ff5fd2', '#5cc8ff', '#a996ff', '#ff7d5c', '#d9f25c', '#7fe9e0'];
-const GLYPHS = { 'BTC-USD': '₿', 'ETH-USD': 'Ξ', 'GC=F': 'Au', 'SI=F': 'Ag', 'EURUSD=X': '€', 'GBPUSD=X': '£', 'JPY=X': '¥', 'CL=F': 'Oil', '^GSPC': 'S&P', '^NDX': 'NQ' };
-const glyph = one => GLYPHS[one.symbol] || (one.label || one.symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, one.label && one.label.length <= 3 ? 3 : 1).toUpperCase();
+const icon = name => el('svg', { class: 'i', viewBox: '0 0 24 24' }, el('path', { d: ICONS[name] }));
+const button = (name, title, act, cls = 'q') => el('button', { class: cls, title, 'aria-label': title, onclick: act }, icon(name));
+const num = (value, digits = 0) => Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const plain = (value, digits = 0) => (value < 0 ? '−' : '') + num(value, digits);
+const signed = (value, digits = 2) => { const text = num(value, digits); return (/[1-9]/.test(text) ? (value < 0 ? '−' : '+') : '') + text; };
+const tone = value => (value < 0 ? 'down' : value > 0 ? 'up' : 'mute');
+const percent = (value, digits = 2) => el('span', { class: tone(value) }, `${signed(value, digits)}%`);
+const PALETTE = ['#6ea8fe', '#f0b84a', '#36cfc9', '#e58bc0', '#a591f5', '#f08a5d', '#b5d269', '#a8b3c7'];
 const colors = new Map();
 /** A market keeps its color for as long as it's on the chart. */
 const color = symbol => {
   if (!colors.has(symbol)) {
-    const shown = new Set((now.chart?.lines || []).map(one => one.symbol));
+    const shown = new Set(names());
     for (const had of [...colors.keys()]) if (!shown.has(had) && colors.size >= PALETTE.length) colors.delete(had);
     const taken = new Set(colors.values());
     colors.set(symbol, PALETTE.find(one => !taken.has(one)) || PALETTE[colors.size % PALETTE.length]);
   }
   return colors.get(symbol);
 };
-const ic = one => el('span', { class: 'ic', style: `color:${color(one.symbol)};${glyph(one).length > 2 ? 'font-size:11px' : ''}` }, glyph(one));
-const num = (value, digits = 0) => Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-const sign = value => (value < 0 ? '−' : '+');
-const signed = (value, digits = 0) => { const text = num(value, digits); return (/[1-9]/.test(text) ? sign(value) : '') + text; };
-const cash = value => signed(value, Math.abs(value) < 100 ? 2 : 0);
-const short = value => value >= 1e6 ? num(value / 1e6, 1) + 'M' : value >= 1e4 ? num(value / 1e3) + 'k' : num(value);
 const now = {};
-let W = 1920, shape = 'line', before = '', hover = null, typed = false;
-const TOP = 130, RIGHT = 330;
-let BOTTOM = 610; // Less while something's asked, below the lines.
-const end = () => W - RIGHT;
+const names = () => (now.chart?.lines || []).map(one => one.symbol);
+const lead = () => now.chart?.lines?.[0];
+const show = (symbols, range = now.chart.range) => tell({ do: 'chart', symbols: [...new Set(symbols)].slice(0, 8), range });
+/** Charts `symbol` in the first one's place, or beside those that are there. */
+const chartIt = (symbol, beside) => show(beside ? [...names(), symbol] : [symbol, ...names().slice(1)]);
+/** The price now: as it came live, or else as it was last asked for. */
+const price = one => now.live?.[one.symbol] ?? one.price;
+const change = one => (one.price ? ((1 + one.change / 100) * price(one) / one.price - 1) * 100 : one.change);
+
+/* The desk: which tools are open, where, and how big. */
+const TOOLS = {
+  watch: { name: 'Watchlist', at: 'left' }, order: { name: 'Order', at: 'right', own: true }, depth: { name: 'Market depth', at: 'right', drawn: true },
+  map: { name: 'Heat map', at: 'right', drawn: true }, surface: { name: 'US rates', at: 'right', drawn: true }, account: { name: 'Portfolio', at: 'low' },
+};
+const kept = (() => { try { return JSON.parse(localStorage.desk); } catch { return null; } })() || { open: ['watch', 'order', 'depth', 'map', 'account'], size: {} };
+const keep = () => { localStorage.desk = JSON.stringify(kept); };
+const parts = {};
+const desk = () => {
+  for (const [side, value] of Object.entries(kept.size)) document.documentElement.style.setProperty(`--${side}`, `${value}px`);
+  for (const at of ['left', 'low', 'right']) {
+    const open = Object.keys(TOOLS).filter(name => TOOLS[name].at === at && kept.open.includes(name));
+    $(at).replaceChildren(...open.map(name => {
+      if (!parts[name]) {
+        const inside = el('div', { class: 'body' });
+        parts[name] = el('div', { class: `g panel ${TOOLS[name].own ? 'own' : ''} ${TOOLS[name].drawn ? 'drawn' : ''}` }, el('div', { class: 'head' }, el('h2', {}, TOOLS[name].name), button('x', `Close ${TOOLS[name].name}`, () => toggle(name))), inside);
+        if (TOOLS[name].drawn) new ResizeObserver(() => DRAW[name]()).observe(inside);
+      }
+      return parts[name];
+    }), ...(open.length ? [grip(at)] : []));
+  }
+  $('dock').replaceChildren(...Object.entries(TOOLS).map(([name, tool]) => el('button', { class: kept.open.includes(name) ? 'on' : '', 'aria-label': tool.name, 'aria-pressed': String(kept.open.includes(name)), onclick: () => toggle(name) }, icon(name))));
+  for (const name of kept.open) DRAW[name]?.();
+};
+const toggle = (name, open = !kept.open.includes(name)) => { kept.open = kept.open.filter(one => one !== name); if (open) kept.open.push(name); keep(); desk(); chart(); };
+const body = name => (kept.open.includes(name) ? parts[name]?.lastElementChild : null);
+const grip = at => {
+  const made = el('div', { class: 'grip' });
+  made.addEventListener('pointerdown', event => {
+    made.setPointerCapture(event.pointerId); made.classList.add('go');
+    const box = $(at).getBoundingClientRect();
+    made.onpointermove = move => {
+      const size = at === 'left' ? move.clientX - box.left : at === 'right' ? box.right - move.clientX : box.bottom - move.clientY;
+      kept.size[at] = Math.round(Math.max(at === 'low' ? 130 : 230, Math.min(size, at === 'low' ? innerHeight * .6 : innerWidth * .34)));
+      document.documentElement.style.setProperty(`--${at}`, `${kept.size[at]}px`);
+    };
+    made.onpointerup = () => { made.onpointermove = null; made.classList.remove('go'); keep(); };
+  });
+  return made;
+};
 
 /* The chart: every line from the same start, in percent. */
-/** A smooth line through every point, which never goes past one. */
-const curve = P => {
-  if (P.length < 2) return '';
-  const d = [], m = [];
-  for (let k = 0; k < P.length - 1; k++) d.push((P[k + 1][1] - P[k][1]) / ((P[k + 1][0] - P[k][0]) || 1));
-  m.push(d[0]);
-  for (let k = 1; k < d.length; k++) m.push(d[k - 1] * d[k] <= 0 ? 0 : 2 * d[k - 1] * d[k] / (d[k - 1] + d[k]));
-  m.push(d[d.length - 1]);
-  let path = `M${P[0][0].toFixed(1)},${P[0][1].toFixed(1)}`;
-  for (let k = 0; k < d.length; k++) {
-    const h = (P[k + 1][0] - P[k][0]) / 3;
-    path += `C${(P[k][0] + h).toFixed(1)},${(P[k][1] + m[k] * h).toFixed(1)} ${(P[k + 1][0] - h).toFixed(1)},${(P[k + 1][1] - m[k + 1] * h).toFixed(1)} ${P[k + 1][0].toFixed(1)},${P[k + 1][1].toFixed(1)}`;
+let filled = false, hover = null, scale = null;
+const RIGHT = 62, FOOT = 24, HEAD = 46;
+const live = one => { const start = one.price / (1 + one.change / 100), points = one.points.slice(); if (points.length) points[points.length - 1] = [points.at(-1)[0], (price(one) / start - 1) * 100]; return points; };
+/** Round times between two, each with its name. */
+const times = (from, to, most) => {
+  const span = to - from, made = [], day = 86400, date = at => new Date(at * 1000);
+  if (span < 3 * day) {
+    const step = [900, 1800, 3600, 7200, 10800, 14400, 21600, 43200].find(one => span / one <= most) || day, zone = date(from).getTimezoneOffset() * 60;
+    for (let at = Math.ceil((from - zone) / step) * step + zone; at < to; at += step) made.push([at, date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })]);
+  } else if (span < 100 * day) {
+    const step = [1, 2, 3, 7, 14, 21].find(one => span / day / one <= most) || 28, first = date(from); first.setHours(24, 0, 0, 0);
+    for (; first / 1000 < to; first.setDate(first.getDate() + step)) made.push([first / 1000, first.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })]);
+  } else {
+    const step = [1, 2, 3, 6, 12].find(one => span / day / 30.4 / one <= most) || 24, first = date(from); first.setDate(1); first.setHours(0, 0, 0, 0); first.setMonth(Math.ceil((first.getMonth() + 1) / step) * step);
+    for (; first / 1000 < to; first.setMonth(first.getMonth() + step)) made.push([first / 1000, first.toLocaleDateString('en-GB', first.getMonth() ? { month: 'short' } : { year: 'numeric' })]);
   }
-  return path;
+  return made;
 };
-let scale = null;
-const drawn = new Set();
 const chart = () => {
-  const lines = (now.chart?.lines || []).filter(one => one.points.length);
-  const plan = now.question?.draft, lead = lines[0];
-  BOTTOM = now.question ? 530 : 610;
-  if (!lines.length) { $('lines').replaceChildren(); $('tags').replaceChildren(); return; }
-  const from = Math.min(...lines.map(one => one.points[0][0])), to = Math.max(...lines.map(one => one.points.at(-1)[0]));
-  const about = plan && lines.find(one => one.symbol === plan.symbol);
-  const percent = price => ((price / (about.price / (1 + about.change / 100))) - 1) * 100;
+  const box = $('chart').getBoundingClientRect(), W = box.width, H = box.height;
+  const lines = (now.chart?.lines || []).filter(one => one.points.length).map(one => ({ ...one, points: live(one), change: change(one) }));
+  if (!lines.length || W < 80 || H < 60) { $('chart').replaceChildren(); $('legend').replaceChildren(el('span', { class: 'mute' }, now.chart ? 'Getting prices…' : '')); scale = null; return; }
+  const from = Math.min(...lines.map(one => one.points[0][0])), to = Math.max(...lines.map(one => one.points.at(-1)[0])), end = W - RIGHT, foot = H - FOOT;
+  const plan = now.question?.draft || (body('order') && now.tried?.key === ticket.key ? now.tried?.draft : null), about = plan && lines.find(one => one.symbol === plan.symbol);
+  const part = value => (value / (price(about) / (1 + about.change / 100)) - 1) * 100;
   const all = lines.flatMap(one => one.points.map(point => point[1])).concat(0);
-  if (about) for (const price of [plan.stop, plan.target, plan.price]) if (price) all.push(percent(price));
+  if (about) for (const one of [plan.stop, plan.target, plan.price]) if (one) all.push(part(one));
   let low = Math.min(...all), high = Math.max(...all);
-  const room = Math.max(high - low, .2) * .06; low -= room; high += room;
-  const x = at => (at - from) / ((to - from) || 1) * end(), y = value => BOTTOM - (value - low) / (high - low) * (BOTTOM - TOP);
-  scale = { from, to, x, y, lines };
-  // A few round levels.
-  const rough = (high - low) / 5, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].map(n => n * ten).find(n => n >= rough);
-  const grid = [];
+  const room = Math.max(high - low, .2); low -= room * .05; high += room * .12;
+  const x = at => (at - from) / ((to - from) || 1) * (end - 14), y = value => foot - (value - low) / (high - low) * (foot - HEAD);
+  const made = [], rough = (high - low) / Math.max(3, H / 70), ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].map(n => n * ten).find(n => n >= rough), digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
   for (let level = Math.ceil(low / step) * step; level <= high; level += step) {
-    const zero = Math.abs(level) < step / 100, digits = Math.max(0, -Math.floor(Math.log10(step)));
-    grid.push(el('line', { x1: 0, x2: W, y1: y(level), y2: y(level), stroke: '#fff', opacity: zero ? .25 : .06, 'stroke-dasharray': zero ? '3 8' : null }),
-      el('text', { x: W - 24, y: y(level) - 8, fill: '#7d86a8', 'font-size': 15, 'text-anchor': 'end' }, `${zero ? '' : sign(level)}${num(level, digits)}%`));
+    const zero = Math.abs(level) < step / 100;
+    made.push(el('line', { x1: 0, x2: end, y1: y(level), y2: y(level), stroke: '#fff', opacity: zero ? .3 : .055, 'stroke-dasharray': zero ? '2 4' : null }), el('text', { x: end + 8, y: y(level) + 4 }, `${zero ? '' : level < 0 ? '−' : '+'}${num(level, digits)}%`));
   }
-  $('grid').replaceChildren(...grid);
-  const made = [];
-  document.querySelector('#under stop').setAttribute('stop-color', color(lead.symbol));
-  document.querySelectorAll('#under stop')[1].setAttribute('stop-color', color(lead.symbol));
-  lines.forEach((one, k) => {
-    const P = one.points.filter((point, n, points) => !n || point[0] > points[n - 1][0]).map(([at, value]) => [x(at), y(value)]);
-    const d = curve(P), key = `${one.symbol} ${now.chart.shown}`, cls = drawn.has(key) ? 'line' : 'line new', c = color(one.symbol);
-    if (!k || shape === 'area') made.push(el('path', { d: `${d}V690H${P[0][0]}Z`, fill: k ? c : 'url(#under)', 'fill-opacity': k ? .05 : null }));
-    made.push(el('path', { class: cls, pathLength: 1, d, stroke: c, filter: 'url(#glow)', opacity: .5, style: 'stroke-width:5' }), el('path', { class: cls, pathLength: 1, d, stroke: c }));
-    const [px, py] = P.at(-1);
-    made.push(el('circle', { cx: px, cy: py, r: 4.5, fill: c }), el('circle', { cx: px, cy: py, r: 10, fill: 'none', stroke: c, 'stroke-opacity': .5 }));
-  });
-  for (const one of lines) drawn.add(`${one.symbol} ${now.chart.shown}`);
-  $('lines').replaceChildren(...made);
+  for (const [at, name] of times(from, to, W / 90)) if (x(at) > 24 && x(at) < end - 24) made.push(el('line', { x1: x(at), x2: x(at), y1: HEAD, y2: foot, stroke: '#fff', opacity: .035 }), el('text', { x: x(at), y: H - 8, 'text-anchor': 'middle' }, name));
   // What an order risks and makes, where it does.
-  const band = [];
   if (about) {
-    const at = y(percent(plan.price)), left = end() - 440;
-    for (const [price, fill, stroke, amount] of [[plan.target, 'good', '#45ffb5', plan.gain], [plan.stop, 'bad', '#ff3f7f', plan.risk]]) {
-      if (!price) continue;
-      const level = y(percent(price)), over = level < at;
-      band.push(el('rect', { x: left, width: 440, y: Math.min(level, at), height: Math.abs(level - at), fill: `url(#${fill})` }),
-        el('line', { x1: left + 40, x2: end(), y1: level, y2: level, stroke, 'stroke-width': 1.3 }),
-        el('text', { x: left + 30, y: level + (over ? 2 : 14), 'text-anchor': 'end', 'font-size': 22, fill: stroke }, `${fill === 'good' ? '+' : '−'}${num(amount, amount < 100 ? 2 : 0)}`));
+    const at = y(part(plan.price)), left = end * .62;
+    for (const [value, tint, amount, name] of [[plan.target, '#2fc48d', plan.gain, 'Target'], [plan.stop, '#f2576b', plan.risk, 'Stop']]) {
+      if (!value) continue;
+      const level = y(part(value));
+      made.push(el('rect', { x: left, width: end - left, y: Math.min(level, at), height: Math.abs(level - at), fill: tint, 'fill-opacity': .09 }), el('line', { x1: left, x2: end, y1: level, y2: level, stroke: tint, 'stroke-width': 1 }),
+        el('text', { class: 'lvl', x: left + 8, y: level + (Math.abs(level - at) > 18 === level < at ? 14 : -6), style: `fill:${tint}` }, `${name} ${num(value, about.decimals)}   ${tint === '#2fc48d' ? '+' : '−'}${num(amount, amount < 100 ? 2 : 0)} ${plan.currency}`));
     }
+    made.push(el('line', { x1: left, x2: end, y1: at, y2: at, stroke: '#e4e8f1', opacity: .6, 'stroke-dasharray': '4 3' }));
   }
-  $('plan').replaceChildren(...band);
-  tags();
+  const first = color(lines[0].symbol);
+  made.push(el('defs', {}, el('linearGradient', { id: 'under', x2: 0, y2: 1 }, el('stop', { offset: 0, 'stop-color': first, 'stop-opacity': .22 }), el('stop', { offset: 1, 'stop-color': first, 'stop-opacity': 0 }))));
+  const tags = [];
+  [...lines].reverse().forEach(one => {
+    const main = one.symbol === lines[0].symbol, P = one.points.map(([at, value]) => `${x(at).toFixed(1)},${y(value).toFixed(1)}`), d = `M${P.join('L')}`;
+    if (main && (filled || lines.length === 1)) made.push(el('path', { d: `${d}V${foot}H${x(one.points[0][0])}Z`, fill: 'url(#under)' }));
+    made.push(el('path', { d, fill: 'none', stroke: color(one.symbol), 'stroke-width': main ? 1.8 : 1.3, 'stroke-linejoin': 'round', opacity: main ? 1 : .85 }));
+    tags.push({ one, value: one.points.at(-1)[1], at: y(one.points.at(-1)[1]) });
+  });
+  // Each line's own label at the axis, none over another.
+  tags.sort((a, b) => a.at - b.at).forEach((tag, k) => { tag.at = Math.max(tag.at, k ? tags[k - 1].at + 17 : HEAD); });
+  for (let k = tags.length - 1, most = foot - 6; k >= 0; k--) { tags[k].at = Math.min(tags[k].at, most); most = tags[k].at - 17; }
+  for (const { one, value, at } of tags) made.push(el('rect', { x: end + 2, y: at - 8, width: RIGHT - 4, height: 16, rx: 3, fill: color(one.symbol) }), el('text', { class: 'tagt', x: end + RIGHT / 2, y: at + 4, 'text-anchor': 'middle' }, `${signed(value, Math.abs(value) >= 100 ? 0 : 2)}%`));
+  made.push(el('g', { id: 'cross' }));
+  $('chart').replaceChildren(...made);
+  scale = { from, to, x, y, lines, end, foot, H }; cross();
 };
-const at = (one, time) => { let value = one.points[0][1]; for (const [when, percent] of one.points) { if (when > time) break; value = percent; } return value; };
-const tags = () => {
+const cross = () => {
   if (!scale) return;
-  const time = hover === null ? null : scale.from + hover / end() * (scale.to - scale.from);
-  const rows = scale.lines.map(one => { const value = time === null ? one.change : at(one, time); return { one, value, top: scale.y(value) }; });
-  // None over another: pushed down, then back up from the bottom.
-  const order = [...rows].sort((a, b) => a.top - b.top);
-  order.forEach((row, k) => { row.top = Math.max(row.top, k ? order[k - 1].top + 48 : TOP - 6); });
-  for (let k = order.length - 1, floor = BOTTOM + 20; k >= 0; k--) { order[k].top = Math.min(order[k].top, floor); floor = order[k].top - 48; }
-  const lead = scale.lines[0];
-  const made = rows.map(({ one, value, top }) => el('button', {
-    class: 'a pill g tag', style: `left:${end() + 22}px;top:${top - 22}px;${one === lead ? `border-color:${color(one.symbol)}` : ''}`,
-    title: one === lead ? `${one.name}: what Sell and Buy trade` : `Trade ${one.name}`,
-    onclick: event => { if (event.isTrusted) show([one.symbol, ...names().filter(had => had !== one.symbol)]); },
-  }, ic(one), el('b', { class: value < 0 ? 'down' : '' }, `${signed(value, Math.abs(value) >= 100 ? 0 : 1)}%`),
-    el('span', { class: 'nm' }, `${one.name}  ${num(one.price, one.decimals)}`),
-    scale.lines.length > 1 ? el('span', { class: 'x', title: `Take ${one.name} off`, onclick: event => { event.stopPropagation(); show(names().filter(had => had !== one.symbol)); } }, icon('x')) : null));
-  if (scale.lines.length < 8) made.push(el('button', { class: 'a rd g', style: `left:${end() + 22}px;top:${Math.min(order.at(-1).top + 28, 642)}px;width:36px;height:36px`, title: 'Compare another market', 'aria-label': 'Compare another market', onclick: () => find(true) }, icon('plus')));
-  $('tags').replaceChildren(...made);
-  $('cross').replaceChildren(...(time === null ? [] : [
-    el('line', { x1: hover, x2: hover, y1: TOP - 20, y2: BOTTOM + 40, stroke: '#fff', opacity: .3 }),
-    ...rows.map(({ one, value }) => el('circle', { cx: hover, cy: scale.y(value), r: 5, fill: color(one.symbol) })),
-    el('text', { x: hover + (hover > end() - 140 ? -12 : 12), y: TOP - 4, 'text-anchor': hover > end() - 140 ? 'end' : 'start', fill: '#d5dcf5', 'font-size': 16 },
-      new Date(time * 1000).toLocaleString('en-GB', now.chart.shown ? { day: 'numeric', month: 'short', year: 'numeric' } : { hour: '2-digit', minute: '2-digit' })),
-  ]));
+  const { from, to, x, y, lines, end, foot, H } = scale, time = hover === null ? null : from + hover / (end - 14) * (to - from);
+  const at = one => { let had = one.points[0]; for (const point of one.points) { if (point[0] > time) break; had = point; } return had; };
+  const made = [];
+  $('legend').replaceChildren(...lines.map((one, k) => {
+    const value = time === null ? one.change : at(one)[1], then = time === null ? price(one) : price(one) / (1 + one.change / 100) * (1 + value / 100);
+    if (time !== null) made.push(el('circle', { cx: x(at(one)[0]), cy: y(value), r: 3.5, fill: color(one.symbol) }));
+    return el('div', { class: 'leg' }, el('i', { style: `background:${color(one.symbol)}` }), el('button', { title: k ? `Trade ${one.name}` : one.name, onclick: () => show([one.symbol, ...names()]) }, k ? one.name : el('b', {}, one.name)), (!k || end > 900) && num(then, one.decimals), percent(value),
+      lines.length > 1 && button('x', `Take ${one.name} off`, () => show(names().filter(had => had !== one.symbol))));
+  }));
+  if (time !== null) made.unshift(el('line', { x1: hover, x2: hover, y1: HEAD, y2: foot, stroke: '#fff', opacity: .28, 'stroke-dasharray': '3 3' }), el('rect', { x: Math.min(Math.max(hover - 52, 0), end - 104), y: H - 21, width: 104, height: 18, rx: 4, fill: '#2a3344' }),
+    el('text', { x: Math.min(Math.max(hover, 52), end - 52), y: H - 8, 'text-anchor': 'middle', style: 'fill:#e4e8f1' }, new Date(time * 1000).toLocaleString('en-GB', now.chart.shown ? { day: 'numeric', month: 'short', year: 'numeric' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' })));
+  $('chart').querySelector('#cross').replaceChildren(...made);
 };
-const names = () => (now.chart?.lines || []).map(one => one.symbol);
-const show = (symbols, range = now.chart.range) => tell({ do: 'chart', symbols, range });
-const lead = () => names()[0];
+$('chart').addEventListener('pointermove', event => { hover = scale && event.offsetX < scale.end - 14 ? event.offsetX : null; cross(); });
+$('chart').addEventListener('pointerleave', () => { hover = null; cross(); });
+new ResizeObserver(() => chart()).observe($('chart'));
+const bars = () => $('ranges').replaceChildren(...(now.chart?.ranges || []).map((name, k) => el('button', { class: now.chart.range === k ? 'on' : '', onclick: () => show(names(), k) }, name)));
+$('fill').append(icon('area')); $('fill').onclick = () => { filled = !filled; chart(); };
+$('more').append(icon('plus')); $('more').onclick = () => { beside = true; field.focus(); field.placeholder = 'Compare with…'; };
 
-/* The account. */
-const spark = (values, stroke, w = 134, h = 50) => {
-  if (values.length < 2) return el('svg', { width: w, height: h });
-  const low = Math.min(...values), high = Math.max(...values), span = (high - low) || 1;
-  const P = values.map((value, k) => [k * w / (values.length - 1), h - 4 - (value - low) / span * (h - 8)]);
-  return el('svg', { width: w, height: h }, el('path', { d: curve(P), fill: 'none', stroke, 'stroke-width': 1.4, 'stroke-linejoin': 'round' }));
+const spark = (values, w, h, stroke = values.at(-1) < values[0] ? '#f2576b' : '#2fc48d') => {
+  const made = el('svg', { width: w, height: h }); if (values.length < 2) return made;
+  const every = Math.ceil(values.length / w), P = values.filter((_, k) => k % every === 0 || k === values.length - 1), low = Math.min(...P), span = (Math.max(...P) - low) || 1;
+  made.append(el('path', { d: `M${P.map((value, k) => `${(k * w / (P.length - 1)).toFixed(1)},${(h - 1.5 - (value - low) / span * (h - 3)).toFixed(1)}`).join('L')}`, fill: 'none', stroke, 'stroke-width': 1.1 }));
+  return made;
 };
-const account = () => {
-  const has = now.account || {}, open = () => tell({ do: 'open' });
-  const all = (has.all || []).map(one => el('button', { class: 'pill g', style: one.name === has.name ? 'background:#ffffff38' : '', title: one.name, onclick: () => tell({ do: 'account', name: one.name }) },
-    el('span', { class: 'ic', style: 'color:#b3a4ff' }, one.name.slice(0, 1).toUpperCase() + (one.name.match(/\d+$/) || [''])[0]), short(one.worth)));
-  $('accounts').replaceChildren(...all, el('button', { class: 'rd g', style: 'width:44px;height:44px', title: 'Open an account of virtual money', 'aria-label': 'Open an account of virtual money', onclick: open }, icon('plus')));
-  if (has.none) {
-    $('worth').replaceChildren(el('button', { class: 'yes', style: 'font-weight:300;letter-spacing:0;margin-top:6px', onclick: open }, 'Open an account')); $('today').textContent = '';
-  } else if (has.worth !== undefined) {
-    $('worth').textContent = num(has.worth); $('worth').title = `${has.name}, virtual money, ${has.currency}`;
-    $('today').textContent = `${cash(has.today)}  ${signed(has.part, 2)}%`; $('today').className = has.today < 0 ? 'down' : 'up';
+
+/* The watchlist. */
+const shut = new Set(kept.shut || []), cells = new Map();
+const watch = () => {
+  const on = body('watch'); if (!on) return;
+  const made = [], leads = lead()?.symbol; let group = ''; cells.clear();
+  const all = now.watch || [];
+  for (const one of all) {
+    if (one.group !== group) {
+      group = one.group; const name = group, of = all.filter(had => had.group === name && had.change !== null), up = of.filter(had => change(had) > 0).length;
+      made.push(el('button', { class: 'grp', title: `${up} of ${of.length} are up today`, onclick: () => { shut.has(name) ? shut.delete(name) : shut.add(name); kept.shut = [...shut]; keep(); watch(); } }, name, el('span', {}, `${up}/${of.length}`)));
+    }
+    if (shut.has(group)) continue;
+    const at = el('span', {}, one.price === null ? '–' : num(price(one), one.decimals)), by = el('span', { class: tone(change(one)) }, one.price === null ? '' : `${signed(change(one))}%`);
+    cells.set(one.symbol, { one, at, by, last: price(one) });
+    made.push(el('button', { class: `row ${one.symbol === leads ? 'on' : ''} ${one.open === false ? 'shut' : ''}`, title: `${one.name}${one.open === false ? ', closed now' : ''}. Shift-click compares it.`, onclick: event => chartIt(one.symbol, event.shiftKey) }, el('span', {}, one.label), spark(one.spark, 40, 18), at, by));
   }
-  const held = has.positions || [], shown = held.slice(0, 6), waits = (has.waiting || []).slice(0, 6 - shown.length);
-  $('held').replaceChildren(...shown.map(one => el('div', { class: 'g c', title: `${one.name}: ${one.qty < 0 ? 'short ' : ''}${Math.abs(one.qty)}${one.stop ? ', with a stop' : ''}` },
-    el('div', { class: 'h' }, el('button', { 'aria-label': `Show ${one.name}`, onclick: () => show([one.symbol, ...names().filter(had => had !== one.symbol)].slice(0, 8)) }, ic(one)), one.qty < 0 ? el('span', { class: 'short', title: 'Short: it makes money as the price falls' }, 'Short') : '',
-      el('button', { class: 'x', title: `Close ${one.name}`, 'aria-label': `Close ${one.name}`, onclick: () => tell({ do: 'close', symbol: one.title }) }, icon('x'))),
-    spark(one.spark, color(one.symbol)), el('b', { class: one.result < 0 ? 'down' : 'up' }, one.result === null ? '' : cash(one.result)))), ...waits.map(one => el('div', { class: 'g c wait', title: `Waiting: ${one.what}` },
-    el('div', { class: 'h' }, ic(one), el('button', { class: 'x', title: 'Cancel this order', 'aria-label': `Cancel the order to ${one.what}`, onclick: () => tell({ do: 'close', symbol: `order ${one.id}` }) }, icon('x'))),
-    spark(one.spark, color(one.symbol)), el('b', {}, one.what.split(' ').slice(0, 2).join(' ')))));
-  ring(held, has.worth);
+  const top = on.scrollTop; on.replaceChildren(...(made.length ? made : [el('div', { class: 'none' }, 'Getting your watchlist…')])); on.scrollTop = top;
 };
-const ring = (held, worth) => {
-  const parts = held.filter(one => one.value).map(one => ({ one, part: Math.abs(one.value) / (worth || 1) }));
-  const sum = parts.reduce((total, one) => total + one.part, 0), whole = Math.max(1, sum), round = 2 * Math.PI * 54;
-  let from = 0;
-  const arcs = parts.map(({ one, part }) => { const share = part / whole; const made = el('circle', { r: 54, fill: 'none', stroke: color(one.symbol), 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-dasharray': `${Math.max(.1, share * round - 9)} ${round}`, 'stroke-dashoffset': -(from * round + 4.5) }); from += share; return made; });
-  $('ring').replaceChildren(el('svg', { width: 238, height: 150, viewBox: '-119 -75 238 150' }, el('circle', { r: 54, fill: 'none', stroke: '#fff', 'stroke-opacity': .1, 'stroke-width': 1.5 }),
-    el('g', { transform: 'rotate(-90)' }, ...arcs), el('text', { 'text-anchor': 'middle', y: 10, 'font-size': 30, 'font-weight': 100, fill: '#f4f7ff' }, `${num(sum * 100)}%`)), el('small', {}, 'Invested'));
+const ticks = () => {
+  const lit = [];
+  for (const cell of cells.values()) {
+    const had = cell.last, value = price(cell.one); if (value === had || value === null) continue;
+    cell.last = value; cell.at.textContent = num(value, cell.one.decimals); cell.by.textContent = `${signed(change(cell.one))}%`; cell.by.className = tone(change(cell.one));
+    cell.at.className = value > had ? 'flash-up' : 'flash-down'; lit.push(cell.at);
+  }
+  // Lit for a moment and no more: anything that fades is painted sixty times a second.
+  if (lit.length) setTimeout(() => { for (const one of lit) one.className = ''; }, 450);
+  // The chart is drawn whole, so once a second is enough.
+  if (Date.now() - (ticks.at || 0) > 1000 && names().some(symbol => now.live[symbol] !== ticks.had?.[symbol])) { ticks.at = Date.now(); ticks.had = now.live; chart(); order(); }
 };
+
+/* The order. */
+const ticket = { side: 'buy', kind: 'market', price: '', amount: '10%', stop: '3%', target: '2R', key: 0 };
+const PRESETS = { amount: ['1%', '5%', '10%', '25%'], stop: ['', '1%', '3%', '5%'], target: ['', '1R', '2R', '3R'] };
+const terms = () => ({ side: ticket.side, symbol: lead()?.symbol, amount: ticket.amount, stop: ticket.stop, target: ticket.stop || !/r$/i.test(ticket.target) ? ticket.target : '', limit: ticket.kind === 'limit' ? ticket.price : '', at: ticket.kind === 'stop' ? ticket.price : '' });
+let soon = 0;
+/** Asks what the order would be, once they stop changing it. */
+const attempt = () => { clearTimeout(soon); soon = setTimeout(() => { ticket.key += 1; if (lead() && body('order') && ticket.amount && (ticket.kind === 'market' || ticket.price)) tell({ do: 'try', key: ticket.key, ...terms() }); }, 250); };
+const alter = changes => { Object.assign(ticket, changes); attempt(); order(true); };
+const confirm = asks => {
+  const { draft } = asks, answer = way => event => { if (event.isTrusted) tell({ do: way, id: asks.id }); };
+  return [el('div', {}, `${asks.text}?`), draft && sums(draft),
+    el('div', { class: 'confirm' }, el('button', { class: `go ${/^(sell|close)/i.test(asks.text) ? 'sell' : ''}`, onclick: answer('yes') }, asks.tap ? 'Tap to confirm real money' : 'Confirm'), el('button', { class: 'no', onclick: answer('no') }, 'Cancel'))];
+};
+const sums = draft => { const cash = (value, sign = '') => (value === null ? '–' : `${sign}${num(value, 2)} ${draft.currency}`); return el('div', { class: 'sum' }, el('span', {}, 'Quantity'), el('span', {}, draft.qty), el('span', {}, 'Value'), el('span', {}, cash(draft.worth)), el('span', {}, 'Risk at stop'), el('span', { class: draft.risk === null ? 'why' : 'down' }, draft.risk === null ? 'No stop' : cash(draft.risk, '−')), el('span', {}, 'Gain at target'), el('span', { class: draft.gain === null ? '' : 'up' }, cash(draft.gain, '+'))); };
+const order = again => {
+  const on = body('order'), one = lead(); if (!on) return;
+  if (one?.symbol !== order.of) { order.of = one?.symbol; ticket.price = ''; attempt(); again = true; }
+  // Another account, or what it has changed: the same order comes to something else.
+  const has = `${now.account?.name} ${now.account?.positions?.length}`; if (has !== order.has) { order.has = has; attempt(); }
+  const asks = now.question?.draft ? now.question : null, key = `${asks?.id} ${order.of}`;
+  if (again || key !== order.key) {
+    order.key = key;
+    const focus = document.activeElement?.dataset?.f, row = (key, name, hint) => {
+      const input = el('input', { value: ticket[key], placeholder: hint, 'data-f': key, 'aria-label': name, spellcheck: false, oninput: event => { ticket[key] = event.target.value.trim(); attempt(); }, onchange: () => order(true) });
+      return el('div', { class: 'field' }, el('label', {}, name), input, PRESETS[key] && el('div', { class: 'chips' }, PRESETS[key].map(value => el('button', { class: ticket[key] === value ? 'on' : '', onclick: () => alter({ [key]: value }) }, value || 'None'))));
+    };
+    order.head = el('div', { style: 'display:flex;align-items:baseline;gap:8px' }); order.foot = el('div', { style: 'display:contents' });
+    on.replaceChildren(el('div', { id: 'ticket' }, order.head, ...(asks ? confirm(asks) : [
+      el('div', { class: 'two' }, ['buy', 'sell'].map(side => el('button', { class: `side ${side} ${ticket.side === side ? 'on' : ''}`, onclick: () => alter({ side }) }, side === 'buy' ? 'Buy' : 'Sell'))),
+      el('div', { class: 'kind' }, ['market', 'limit', 'stop'].map(kind => el('button', { class: ticket.kind === kind ? 'on' : '', onclick: () => alter({ kind, price: ticket.price || (one ? String(price(one).toFixed(one.decimals)) : '') }) }, kind[0].toUpperCase() + kind.slice(1)))),
+      ticket.kind !== 'market' && row('price', 'Price'), row('amount', 'Size', '10%, 25 or 5000 USD'), row('stop', 'Stop', 'None'), row('target', 'Target', 'None'), order.foot]) ));
+    if (focus) on.querySelector(`[data-f=${focus}]`)?.focus();
+  }
+  if (one) order.head.replaceChildren(el('b', { style: 'font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, one.name), el('span', { style: 'margin-left:auto;font-size:14px' }, num(price(one), one.decimals)));
+  const tried = now.tried?.key === ticket.key ? now.tried : null;
+  order.foot.replaceChildren(...[tried?.draft && sums(tried.draft), tried?.why && el('div', { class: 'why' }, tried.why),
+    now.account?.none ? el('button', { class: 'go', onclick: () => tell({ do: 'open' }) }, 'Open an account') : el('button', { class: `go ${ticket.side}`, disabled: !tried?.draft, onclick: event => { if (event.isTrusted) tell({ do: 'order', ...terms() }); } }, one ? `${ticket.side === 'buy' ? 'Buy' : 'Sell'} ${tried?.draft?.qty || ''} ${one.label}` : 'Order')].filter(Boolean));
+};
+
+/* The account, along the top and in the portfolio. */
+const fig = (name, value, cls = '', wide = '') => el('div', { class: `fig ${wide}` }, el('small', {}, name), el('span', { class: cls }, value));
+const who = () => {
+  const has = now.account || {}, mark = el('div', { id: 'mark' }, el('svg', { width: 22, height: 22, viewBox: '0 0 24 24' }, el('path', { d: 'M12 2l9 5v10l-9 5-9-5V7z', fill: 'none', stroke: '#c7d0e2', 'stroke-width': 1.4 }), el('path', { d: 'M12 2l-2 7 4 4-2 9', fill: 'none', stroke: '#4fd8ff', 'stroke-width': 1.6 })));
+  if (has.worth === undefined) return $('who').replaceChildren(mark, el('button', { id: 'pick', onclick: () => tell({ do: 'open' }) }, has.none ? 'Open an account' : 'Reading your accounts…'));
+  $('who').replaceChildren(mark, el('button', { id: 'pick', 'aria-haspopup': 'menu', title: 'Your accounts', onclick: () => menu() }, has.name, icon('down')),
+    fig(`Value, ${has.currency}`, num(has.worth, 2)), fig('Today', `${signed(has.today)}\u2002${signed(has.part)}%`, tone(has.today)), fig('Open result', signed(has.open), tone(has.open), 'w2'), fig('Available', num(has.free, 0), '', 'w1'));
+};
+const menu = (open = $('menu').classList.contains('hid')) => {
+  $('menu').classList.toggle('hid', !open); if (!open) return;
+  $('menu').replaceChildren(...now.account.all.map(one => el('button', { class: `opt ${one.name === now.account.name ? 'sel' : ''}`, onclick: () => { tell({ do: 'account', name: one.name }); menu(false); } }, el('span', {}, one.name), el('span', {}, num(one.worth, 2)))), el('button', { class: 'opt', onclick: () => { tell({ do: 'open' }); menu(false); } }, icon('plus'), el('span', { style: 'margin:0;color:inherit' }, 'Open another, with virtual money')));
+};
+addEventListener('pointerdown', event => { if (!$('menu').contains(event.target) && !event.target.closest('#pick')) menu(false); });
+let tab = 'positions';
+const portfolio = () => {
+  const on = body('account'); if (!on) return;
+  const has = now.account || {}, held = [...(has.positions || [])].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)), waits = has.waiting || [];
+  const TABS = [['positions', `Positions ${held.length}`], ['waiting', `Waiting orders ${waits.length}`], ['orders', 'Order history']];
+  parts.account.firstElementChild.replaceChildren(el('div', { class: 'tabs', style: 'margin-left:-6px' }, TABS.map(([name, text]) => el('button', { class: tab === name ? 'on' : '', onclick: () => { tab = name; portfolio(); } }, text))),
+    held.length > 1 && tab === 'positions' ? el('button', { class: 'q', style: 'padding:0 8px', onclick: () => tell({ do: 'close', symbol: 'all' }) }, 'Close all') : '', button('x', 'Close Portfolio', () => toggle('account')));
+  if (has.worth === undefined) return on.replaceChildren(el('div', { class: 'none' }, has.none ? 'Open an account of virtual money to start trading.' : 'Reading your accounts…'));
+  const sum = held.reduce((total, one) => total + Math.abs(one.value || 0), 0), share = one => Math.abs(one.value || 0) / (has.worth || 1) * 100, days = has.days.map(one => one[1]);
+  const market = one => el('td', {}, el('button', { title: `Chart ${one.name}`, onclick: () => chartIt(one.symbol) }, el('span', {}, one.title || one.name), el('span', { class: 'sub' }, one.title && one.title !== one.name ? one.name : '')));
+  const table = (heads, rows, none) => (rows.length ? el('table', {}, el('thead', {}, el('tr', {}, heads.map(([name, cls]) => el('th', { class: cls }, name)))), el('tbody', {}, rows)) : el('div', { class: 'none' }, none));
+  const at = (value, one) => (value === null ? '–' : plain(value, one.decimals));
+  const lists = {
+    positions: () => table([['Market'], ['Quantity'], ['Entry', 'w2'], ['Price'], ['Day', 'w1'], ['Value'], ['Share', 'w2'], ['Result'], ['%'], ['Stop', 'w2'], ['Target', 'w2'], ['']], held.map(one => el('tr', {}, market(one), el('td', { class: one.qty < 0 ? 'down' : '' }, `${one.qty < 0 ? 'Short ' : ''}${Math.abs(one.qty).toLocaleString('en-US', { maximumFractionDigits: 6 })}`), el('td', { class: 'w2' }, at(one.entry, one)), el('td', {}, at(one.price, one)), el('td', { class: 'w1' }, spark(one.spark, 60, 18)),
+      el('td', {}, num(one.value || 0, 0)), el('td', { class: 'w2' }, `${num(share(one), 1)}%`), el('td', { class: tone(one.result) }, one.result === null ? '–' : signed(one.result)), el('td', {}, percent(one.part)), el('td', { class: 'w2' }, at(one.stop, one)), el('td', { class: 'w2' }, at(one.target, one)),
+      el('td', {}, el('span', { class: 'acts' }, one.stop === null && button('shield', 'Add a stop 3% away', () => tell({ do: 'protect', symbol: one.title })), button('turn', 'Reverse it', () => tell({ do: 'reverse', symbol: one.title })), button('x', `Close ${one.name}`, () => tell({ do: 'close', symbol: one.title })))))), 'Nothing is open. Pick a market and buy or sell it on the right.'),
+    waiting: () => table([['Order'], ['Day'], ['']], waits.map(one => el('tr', {}, el('td', {}, one.line[0].toUpperCase() + one.line.slice(1)), el('td', {}, spark(one.spark, 60, 18)), el('td', {}, button('x', 'Cancel this order', () => tell({ do: 'close', symbol: `order ${one.id}` }))))), 'No orders are waiting.'),
+    orders: () => table([['Your last orders']], has.orders.map(text => el('tr', {}, el('td', {}, text))), 'You have sent no orders yet.'),
+  };
+  on.replaceChildren(el('div', { id: 'folio' }, el('div', {}, days.length > 1 && spark(days, 224, 52, '#6ea8fe'),
+    el('div', { class: 'meter', title: held.map(one => `${one.name} ${num(share(one), 1)}%`).join(', ') }, held.map((one, k) => el('i', { style: `background:${PALETTE[k % PALETTE.length]};width:${Math.max(.5, share(one) / Math.max(1, sum / has.worth))}%` }))),
+    el('div', { class: 'kv' }, el('span', {}, 'Invested'), el('span', {}, `${num(sum / (has.worth || 1) * 100, 1)}%`), el('span', {}, 'Available'), el('span', {}, plain(has.free, 2)), el('span', {}, 'Margin in use'), el('span', {}, num(has.used, 2)), el('span', {}, 'Open result'), el('span', { class: tone(has.open) }, signed(has.open)), el('span', {}, 'Closed result'), el('span', { class: tone(has.closed) }, signed(has.closed)), el('span', {}, 'Since opened'), percent((has.worth / (has.paid || 1) - 1) * 100))), el('div', {}, lists[tab]())));
+};
+const account = () => { who(); portfolio(); order(); };
 
 /* The other charts. */
+const sized = on => { const box = on.getBoundingClientRect(); return [Math.max(120, box.width), Math.max(90, box.height)]; };
 const map = () => {
-  const cells = [], lay = (list, x, y, w, h) => {
-    if (!list.length) return;
-    if (list.length === 1) { cells.push([list[0], x, y, w, h]); return; }
-    const total = list.reduce((sum, one) => sum + one.size, 0); let part = 0, k = 0;
-    while (k < list.length - 1 && part < total / 2) part += list[k++].size;
-    const share = part / total;
-    if (w >= h) { lay(list.slice(0, k), x, y, w * share, h); lay(list.slice(k), x + w * share, y, w * (1 - share), h); }
-    else { lay(list.slice(0, k), x, y, w, h * share); lay(list.slice(k), x, y + h * share, w, h * (1 - share)); }
+  const on = body('map'); if (!on) return;
+  const [W, H] = sized(on), out = [], all = (now.map || []).map(one => ({ ...one, size: Math.min(4, Math.abs(one.change)) + .7 })).sort((a, b) => b.size - a.size);
+  const lay = (list, x, y, w, h) => {
+    if (!list.length) return; if (list.length === 1) { out.push([list[0], x, y, w, h]); return; }
+    const total = list.reduce((sum, one) => sum + one.size, 0); let part = 0, k = 0; while (k < list.length - 1 && part < total / 2) part += list[k++].size;
+    const share = part / total; if (w >= h) { lay(list.slice(0, k), x, y, w * share, h); lay(list.slice(k), x + w * share, y, w * (1 - share), h); } else { lay(list.slice(0, k), x, y, w, h * share); lay(list.slice(k), x, y + h * share, w, h * (1 - share)); }
   };
-  lay((now.map || []).map(one => ({ ...one, size: Math.min(4, Math.abs(one.change)) + .7 })).sort((a, b) => b.size - a.size), 0, 0, 238, 148);
-  const most = Math.max(1, ...(now.map || []).map(one => Math.abs(one.change)));
-  $('map').replaceChildren(el('svg', { width: 238, height: 148 }, ...cells.flatMap(([one, x, y, w, h]) => {
-    const c = one.change < 0 ? '#ff3f7f' : '#45ffb5', title = `${one.name} ${signed(one.change, 2)}% today`;
-    const cell = el('rect', { class: 'cell', x: x + 1.5, y: y + 1.5, width: Math.max(1, w - 3), height: Math.max(1, h - 3), rx: 6, fill: c, 'fill-opacity': .1 + Math.abs(one.change) / most * .45, stroke: c, 'stroke-opacity': .6, onclick: () => show([one.symbol, ...names().filter(had => had !== one.symbol)].slice(0, 8)) });
-    const about = document.createElementNS('http://www.w3.org/2000/svg', 'title'); about.textContent = title; cell.append(about);
-    return w > 26 && h > 18 ? [cell, el('text', { x: x + w / 2, y: y + h / 2 + 4, 'text-anchor': 'middle', 'font-size': 12, fill: '#fff', 'pointer-events': 'none' }, glyph(one))] : [cell];
-  })));
+  lay(all, 4, 4, W - 8, H - 10); const most = Math.max(1, ...all.map(one => Math.abs(one.change)));
+  on.replaceChildren(el('svg', { width: W, height: H - 2, style: 'display:block' }, out.flatMap(([one, x, y, w, h]) => { const c = one.change < 0 ? '#f2576b' : '#2fc48d';
+    return [el('rect', { class: 'cell', x: x + 1, y: y + 1, width: Math.max(1, w - 2), height: Math.max(1, h - 2), rx: 3, fill: c, 'fill-opacity': .14 + Math.abs(one.change) / most * .5, stroke: c, 'stroke-opacity': 0, onclick: () => chartIt(one.symbol) }, el('title', {}, `${one.name} ${signed(one.change)}%`)),
+      w > 44 && h > 30 && el('text', { x: x + w / 2, y: y + h / 2 - 1, 'text-anchor': 'middle', 'font-size': 11.5, fill: '#fff', 'pointer-events': 'none' }, one.label), w > 44 && h > 30 && el('text', { x: x + w / 2, y: y + h / 2 + 13, 'text-anchor': 'middle', 'font-size': 11, fill: '#ffffffb3', 'pointer-events': 'none' }, `${signed(one.change)}%`)]; })));
 };
 const surface = () => {
-  const rows = now.surface?.rows || []; if (rows.length < 2) return;
-  const all = rows.flat(), low = Math.min(...all), high = Math.max(...all), cols = rows[0].length, deep = rows.length;
-  const P = (a, b) => [8 + a * (150 / (cols - 1)) + b * (70 / (deep - 1)), 142 - b * (62 / (deep - 1)) - (rows[b][a] - low) / ((high - low) || 1) * 72];
-  const made = [];
-  for (let b = deep - 2; b >= 0; b--) for (let a = 0; a < cols - 1; a++) {
-    const level = (rows[b][a] - low) / ((high - low) || 1), tone = `hsl(${265 + level * 130},95%,`;
-    made.push(el('polygon', { points: [[a, b], [a + 1, b], [a + 1, b + 1], [a, b + 1]].map(([m, n]) => P(m, n).map(v => v.toFixed(1)).join()).join(' '), fill: `${tone}60%)`, 'fill-opacity': .16, stroke: `${tone}72%)`, 'stroke-width': .9 }));
-  }
-  $('surface').replaceChildren(el('svg', { width: 238, height: 148 }, ...made), el('small', {}, `US rates, ${num(low, 1)} to ${num(high, 1)}%`));
+  const on = body('surface'), rows = now.surface?.rows || []; if (!on) return; if (rows.length < 2) return on.replaceChildren(el('div', { class: 'none' }, 'Getting the curves…'));
+  const [W, H] = sized(on), all = rows.flat(), low = Math.min(...all), high = Math.max(...all), cols = rows[0].length, deep = rows.length, made = [];
+  const P = (a, b) => [14 + a * (W * .66 / (cols - 1)) + b * (W * .24 / (deep - 1)), H - 30 - b * (H * .34 / (deep - 1)) - (rows[b][a] - low) / ((high - low) || 1) * H * .42];
+  for (let b = deep - 2; b >= 0; b--) for (let a = 0; a < cols - 1; a++) { const hue = `hsl(${215 - (rows[b][a] - low) / ((high - low) || 1) * 170},70%,`; made.push(el('polygon', { points: [[a, b], [a + 1, b], [a + 1, b + 1], [a, b + 1]].map(([m, n]) => P(m, n).map(v => v.toFixed(1)).join()).join(' '), fill: `${hue}50%)`, 'fill-opacity': .22, stroke: `${hue}62%)`, 'stroke-width': .8 })); }
+  on.replaceChildren(el('svg', { width: W, height: H - 2, style: 'display:block' }, made, el('text', { x: 14, y: H - 10, 'font-size': 11, fill: '#8e97ab' }, `Every maturity over a year, ${num(low, 2)} to ${num(high, 2)}%`)));
 };
 const depth = () => {
-  const book = now.depth; if (!book?.bids?.length || !book.asks.length) return;
-  const most = Math.max(book.bids.at(-1)[1], book.asks.at(-1)[1]);
-  const side = (levels, way, c) => { let d = 'M119 144'; for (const [away, sum] of levels) d += `H${(119 + way * away * 117).toFixed(1)}V${(144 - sum / most * 128).toFixed(1)}`; return el('path', { d: `${d}H${119 + way * 117}V144Z`, fill: c, 'fill-opacity': .14, stroke: c, 'stroke-width': 1.2 }); };
-  $('depth').replaceChildren(el('svg', { width: 238, height: 148 }, side(book.bids, -1, '#45ffb5'), side(book.asks, 1, '#ff3f7f')), el('small', { style: 'left:0;right:0;text-align:center;bottom:auto;top:8px' }, `${glyph(book)}  buyers and sellers`));
+  const on = body('depth'), book = now.depth; if (!on) return; if (!book?.bids?.length || !book.asks.length) return on.replaceChildren(el('div', { class: 'none' }, 'Getting the order book…'));
+  const [W, H] = sized(on), mid = W / 2, most = Math.max(book.bids.at(-1)[1], book.asks.at(-1)[1]), foot = H - 24;
+  const side = (levels, way, c) => { let d = `M${mid} ${foot}`; for (const [away, sum] of levels) d += `H${(mid + way * away * (mid - 8)).toFixed(1)}V${(foot - sum / most * (foot - 34)).toFixed(1)}`; return el('path', { d: `${d}H${mid + way * (mid - 8)}V${foot}Z`, fill: c, 'fill-opacity': .16, stroke: c, 'stroke-width': 1.1 }); };
+  const text = (x, y, anchor, said, fill = '#8e97ab') => el('text', { x, y, 'text-anchor': anchor, 'font-size': 11, fill }, said), sum = book.bids.at(-1)[1] + book.asks.at(-1)[1];
+  on.replaceChildren(el('svg', { width: W, height: H - 2, style: 'display:block' }, side(book.bids, -1, '#2fc48d'), side(book.asks, 1, '#f2576b'), el('line', { x1: mid, x2: mid, y1: 28, y2: foot, stroke: '#fff', opacity: .15 }),
+    text(12, 18, 'start', `Buyers ${num(book.bids.at(-1)[1] / sum * 100)}%`, '#2fc48d'), text(W - 12, 18, 'end', `Sellers ${num(book.asks.at(-1)[1] / sum * 100)}%`, '#f2576b'), text(mid, 18, 'middle', book.label || book.symbol), text(mid, H - 8, 'middle', 'price now')));
 };
 
-/* What's said, and what's asked. */
-const say = () => {
-  const talk = now.kwami || {}, asks = now.question, text = now.note || (asks ? '' : talk.text) || '';
-  const line = text.length > 260 ? `…${text.slice(-259)}` : text;
-  $('say').textContent = asks && !talk.busy ? '' : line; $('say').className = `a ${now.note ? 'kwami' : talk.who} ${line.length > 190 ? 'more' : line.length > 80 ? 'long' : ''}`;
-  $('say').classList.toggle('hid', typed || Boolean(asks)); $('orb').classList.toggle('on', Boolean(talk.listening));
-  $('hint').textContent = typed || asks ? '' : talk.note || (talk.listening ? 'Listening' : talk.busy ? '' : line ? '' : 'Tap Kwami to talk, or just type');
-};
-const CHOICES = { amount: [['1%', '1%'], ['5%', '5%'], ['10%', '10%'], ['25%', '25%'], ['50%', '50%']], stop: [['', '—'], ['1%', '1%'], ['3%', '3%'], ['5%', '5%'], ['10%', '10%']], target: [['', '—'], ['1R', '1×'], ['2R', '2×'], ['3R', '3×']] };
-let liked = { amount: '10%', stop: '3%', target: '2R' };
-const order = (side, change = {}, symbol = lead()) => {
-  liked = { ...liked, ...change }; if (!liked.stop) liked.target = '';
-  if (symbol) tell({ do: 'order', side, symbol, ...liked });
-};
-const ask = () => {
-  const has = now.question, box = $('ask'); box.classList.toggle('hid', typed || !has);
-  if (has && has.id !== ask.id) {
-    const answer = way => event => { if (event.isTrusted) tell({ do: way, id: has.id }); };
-    const { touched } = has, inside = [el('div', { class: 't' }, `${has.text}?`)];
-    if (touched?.side) inside.unshift(el('div', { class: 'row' }, ...[['amount', 'Size', ''], ['stop', 'Stop', 'down'], ['target', 'Target', 'up']].map(([key, name, tone]) =>
-      el('div', { class: 'seg g' }, el('i', { class: tone }, name), ...CHOICES[key].map(([value, text]) => el('button', { class: (touched[key] || '') === value ? 'on' : '', onclick: () => order(touched.side, { [key]: value }, touched.symbol) }, text))))));
-    inside.push(el('div', { class: 'row' }, el('button', { class: 'yes', onclick: answer('yes') }, has.tap ? 'Tap to confirm' : 'Yes'), el('button', { class: 'no', onclick: answer('no') }, 'No')));
-    box.replaceChildren(...inside);
+/* Kwami: what it says and asks, under its bar. */
+const field = $('kwami').querySelector('input');
+let picked = 0, beside = false, dismissed = '';
+const drop = () => {
+  const talk = now.kwami || {}, text = field.value.trim(), asks = now.question, box = $('drop'), inside = [];
+  const typing = document.activeElement === field && text;
+  if (typing) {
+    const options = choices(); picked = Math.min(picked, options.length - 1);
+    inside.push(...options.map(([name, note, act], k) => el('button', { class: `opt ${k === picked ? 'sel' : ''}`, onpointerdown: event => { event.preventDefault(); act(); } }, el('span', { style: 'overflow:hidden;text-overflow:ellipsis;margin:0;color:inherit' }, name), el('span', {}, note))));
+  } else if (asks && !(asks.draft && body('order'))) inside.push(el('div', { class: 'q3' }, confirm(asks)));
+  else {
+    const said = (now.note || '').replace(/^Order \d+: /, '').replace(/ Filled [\d-]+ [\d:]+ UTC\.?/, '') || (talk.note?.length > 24 ? talk.note : talk.who === 'kwami' ? talk.text : talk.busy || talk.listening ? talk.text : '');
+    drop.said = said; if (said && said !== dismissed) inside.push(el('div', { id: 'said' }, el('small', {}, now.note ? 'Quantika' : talk.who === 'you' ? 'You' : 'Kwami'), said));
   }
-  if (!has && ask.id && now.note === 'Sending…') { $('pop').classList.remove('go'); void $('pop').offsetWidth; $('pop').classList.add('go'); }
-  ask.id = has?.id; say(); chart();
+  if (drop.asked !== asks?.id || typing || !asks) { drop.asked = asks?.id; box.replaceChildren(...inside); }
+  box.classList.toggle('hid', !inside.length); $('orb').classList.toggle('on', Boolean(talk.listening));
+  $('hint').textContent = (talk.note?.length > 24 ? '' : talk.note) || (talk.listening ? 'Listening' : talk.busy ? 'Thinking' : 'Space to talk');
 };
-
-/* Finding a market. */
-const find = open => {
-  const box = $('find'), field = box.firstElementChild; box.classList.toggle('hid', !open);
-  if (open) { box.style.left = `${W - 336}px`; box.style.top = '84px'; field.value = ''; tell({ do: 'find', text: '' }); field.focus(); } else field.blur();
+const choices = () => {
+  const text = field.value.trim(), low = text.toLowerCase(), markets = (now.found || []).map(one => [one.name, beside ? 'Compare' : one.label || one.symbol, () => { chartIt(one.symbol, beside); done(); }]);
+  const tools = Object.entries(TOOLS).filter(([, tool]) => tool.name.toLowerCase().includes(low)).map(([name, tool]) => [tool.name, 'Tool', () => { toggle(name, true); done(); }]);
+  const ask = [`Ask Kwami: ${text}`, 'Enter', () => { tell({ do: 'say', text }); dismissed = ''; done(); }];
+  return beside ? [...markets, ask] : [ask, ...tools, ...markets];
 };
-const pick = one => { find(false); show([...names(), one.symbol].slice(-8)); };
-const found = () => $('find').lastElementChild.replaceChildren(...(now.found || []).map((one, k) => el('button', { class: k ? '' : 'sel', onclick: () => pick(one) }, el('span', { class: 'ic', style: 'color:#b3a4ff;font-size:11px' }, glyph(one)), one.name)));
-$('find').firstElementChild.addEventListener('input', event => tell({ do: 'find', text: event.target.value }));
-$('find').firstElementChild.addEventListener('keydown', event => { event.stopPropagation(); if (event.key === 'Escape') find(false); if (event.key === 'Enter' && now.found?.[0]) pick(now.found[0]); });
-addEventListener('pointerdown', event => { if (!$('find').contains(event.target)) find(false); });
-
-/* Typing to Kwami, from anywhere. */
-const type = open => { typed = open; $('type').classList.toggle('hid', !open); $('ask').classList.toggle('hid', open || !now.question); if (open) $('type').focus(); else { $('type').value = ''; $('type').blur(); } say(); };
-$('type').addEventListener('keydown', event => {
+const done = () => { field.value = ''; beside = false; picked = 0; field.placeholder = 'Ask Kwami, or find a market'; field.blur(); drop(); };
+field.addEventListener('input', () => { picked = 0; tell({ do: 'find', text: field.value }); drop(); });
+field.addEventListener('focus', drop); field.addEventListener('blur', () => { if (!field.value) done(); else drop(); });
+field.addEventListener('keydown', event => {
   event.stopPropagation();
-  if (event.key === 'Escape') type(false);
-  if (event.key === 'Enter') { const text = $('type').value.trim(); type(false); if (text) tell({ do: 'say', text }); }
+  if (event.key === 'Escape') done();
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const many = choices().length; picked = (picked + (event.key === 'ArrowDown' ? 1 : many - 1)) % many; drop(); }
+  if (event.key === 'Enter' && field.value.trim()) choices()[picked][2]();
 });
-$('type').addEventListener('blur', () => { if (!$('type').value) type(false); });
 addEventListener('keydown', event => {
+  if (event.target.tagName === 'INPUT') { if (event.key === 'Escape') event.target.blur(); return; }
+  if (event.key === 'k' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); field.focus(); return; }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.key === 'Escape') { if (now.question) tell({ do: 'no', id: now.question.id }); else tell({ do: 'hush' }); return; }
-  if (event.key === ' ' && document.activeElement === document.body) { event.preventDefault(); tell({ do: 'voice' }); return; }
-  if (event.key.length === 1 && event.key !== ' ') type(true);
+  if (event.key === 'Escape') { if (now.question) tell({ do: 'no', id: now.question.id }); else { tell({ do: 'hush' }); dismissed = drop.said || ''; menu(false); drop(); } return; }
+  if (event.key === ' ' && event.target === document.body) { event.preventDefault(); dismissed = ''; tell({ do: 'voice' }); return; }
+  if (event.key.length === 1 && event.key !== ' ') field.focus();
 });
-
-/* Kwami: the glass is painted once, and its waves are the graphics chip's work, as they never rest. */
-const sphere = () => {
-  const x = $('face').getContext('2d'), C = 430, R = 262;
-  let g = x.createRadialGradient(C, C, R * .7, C, C, R * 1.6); g.addColorStop(0, 'rgba(120,110,255,.28)'); g.addColorStop(1, 'rgba(120,110,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 860, 860);
-  g = x.createRadialGradient(C - 80, C - 110, 20, C, C, R); g.addColorStop(0, 'rgba(255,255,255,.16)'); g.addColorStop(.55, 'rgba(130,140,255,.07)'); g.addColorStop(.93, 'rgba(160,190,255,.16)'); g.addColorStop(1, 'rgba(230,240,255,.4)');
-  x.fillStyle = g; x.beginPath(); x.arc(C, C, R, 0, 7); x.fill();
-  g = x.createLinearGradient(C - 150, C - 230, C + 60, C - 120); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.4, 'rgba(255,255,255,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-  x.strokeStyle = g; x.lineWidth = 7; x.lineCap = 'round'; x.beginPath(); x.arc(C, C, R - 20, 3.75, 5.05); x.stroke();
-};
-// Each point is how far along its line it is, which line, and of which hue: the fifth is the rings'.
-const WAVES = `attribute vec3 a; uniform float t, p, v; varying vec4 c;
-void main() {
-  float u = a.x, n = a.y, h = a.z; vec2 at;
-  if (h > 3.5) {
-    float f = fract(t * .35 + n / 3.);
-    at = (262. + f * 140.) * vec2(cos(u * 3.14159265), sin(u * 3.14159265));
-    c = vec4(.75, .78, 1., 1.) * (1. - f) * .3 * min(1., v * 2.2);
-  } else {
-    float turn = h < .5 ? 0. : h < 1.5 ? 2.1 : h < 2.5 ? 4.2 : 5.3, near = pow(max(0., 1. - u * u), 1.3);
-    at = vec2(u * 262., near * 262. * (.16 + .75 * p) * sin(u * (2.2 + h * .35) + t * (1.4 + h * .22) + turn + n * .085) * cos(t * .6 + turn + n * .05) + (n - 6.) * 2.6 * near);
-    vec3 tone = h < .5 ? vec3(.36, .88, 1.) : h < 1.5 ? vec3(.62, .55, 1.) : h < 2.5 ? vec3(1., .44, .85) : vec3(.43, 1., .78);
-    float q = 1. - abs(n - 6.) / 7.;
-    c = vec4(tone, 1.) * (.22 + .6 * q * q);
-  }
-  gl_Position = vec4(at.x / 430., -at.y / 430., 0., 1.);
-}`;
-const INSIDE = `precision mediump float; varying vec4 c; uniform float ring;
-void main() { if (ring < .5 && distance(gl_FragCoord.xy, vec2(430.)) > 260.) discard; gl_FragColor = c; }`;
-// With no graphics chip: fewer waves, and slower, as each costs the processor.
-const plain = on => {
-  const x = on.getContext('2d'), C = 430, R = 262;
-  let t = 0;
-  setInterval(() => {
-    const mood = now.kwami?.mood || 'idle', v = mood === 'idle' ? .12 : mood === 'thinking' ? .3 : .22 + (now.kwami?.level || 0) * .75;
-    t += .09 + v * .1; x.clearRect(0, 0, 860, 860); x.lineWidth = 1.5;
-    [['#5ce1ff', 0], ['#9d8bff', 2.1], ['#ff6fd8', 4.2]].forEach(([tone, turn], h) => { for (let n = 0; n < 4; n++) {
-      x.beginPath(); x.strokeStyle = tone; x.globalAlpha = .75 - n * .15;
-      for (let k = 0; k <= 40; k++) { const u = k / 20 - 1, near = Math.pow(1 - u * u, 1.3); x.lineTo(C + u * R, C + near * R * (.16 + .7 * v) * Math.sin(u * (2.2 + h * .35) + t * (1.4 + h * .22) + turn + n * .25) * Math.cos(t * .6 + turn) + (n - 2) * 7 * near); }
-      x.stroke();
-    } });
-  }, 100);
-};
-const waves = (tries = 0) => {
-  // One of its own each time: the graphics chip drops what it draws as the machine sleeps, or for good.
-  const on = $('waves').cloneNode(); $('waves').replaceWith(on);
-  const gl = tries < 3 && on.getContext('webgl', { antialias: true, powerPreference: 'low-power' });
-  if (!gl) return plain(on);
-  const began = Date.now();
-  on.addEventListener('webglcontextlost', () => { on.hidden = true; setTimeout(() => { on.hidden = false; waves(Date.now() - began > 60000 ? 0 : tries + 1); }, 1000); });
-  const made = gl.createProgram();
-  for (const [kind, text] of [[gl.VERTEX_SHADER, WAVES], [gl.FRAGMENT_SHADER, INSIDE]]) { const one = gl.createShader(kind); gl.shaderSource(one, text); gl.compileShader(one); gl.attachShader(made, one); }
-  gl.linkProgram(made); gl.useProgram(made);
-  const points = [], line = (n, h) => { for (let k = 0; k < 96; k++) points.push(k / 48 - 1, n, h, (k + 1) / 48 - 1, n, h); };
-  for (let h = 0; h < 4; h++) for (let n = 0; n < 13; n++) line(n, h);
-  const inside = points.length / 3; for (let n = 0; n < 3; n++) line(n, 4);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
-  const a = gl.getAttribLocation(made, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 0, 0);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-  const [T, P, V, RING] = ['t', 'p', 'v', 'ring'].map(name => gl.getUniformLocation(made, name));
-  let v = 0, t = 0, last = 0;
+addEventListener('pointerdown', event => { if (!$('ask').contains(event.target) && !now.question) { dismissed = drop.said || ''; drop(); } });
+$('orb').addEventListener('click', event => { if (event.isTrusted) { dismissed = ''; $('orb').blur(); tell({ do: 'voice' }); } });
+// Its face: three waves, ten times a second while it rests.
+{
+  const x = $('orb').firstChild.getContext('2d'); let t = 0, v = .1, last = 0;
   const face = at => {
-    if (gl.isContextLost()) return;
-    requestAnimationFrame(face);
-    const mood = now.kwami?.mood || 'idle', busy = mood !== 'idle' || v > .15;
-    // Slow while it rests, whatever the display's rate.
-    if (at - last < (busy ? 15 : 31)) return;
-    const steps = Math.min(6, (at - last) / 16.7); last = at;
-    const push = mood === 'idle' ? .12 : mood === 'thinking' ? .3 : .22 + (now.kwami?.level || 0) * .75;
-    v += (push - v) * (1 - Math.pow(.88, steps)); t += steps * (mood === 'thinking' ? .035 : .013 + v * .012);
-    const speaks = mood === 'speaking';
-    gl.uniform1f(T, t); gl.uniform1f(V, v); gl.uniform1f(P, v * (1 + .35 * Math.sin(t * (speaks ? 9 : 3.1)) * (speaks ? 1 : .4)));
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.uniform1f(RING, 0); gl.drawArrays(gl.LINES, 0, inside);
-    gl.uniform1f(RING, 1); gl.drawArrays(gl.LINES, inside, points.length / 3 - inside);
+    const mood = now.kwami?.mood || 'idle', idle = mood === 'idle'; setTimeout(() => requestAnimationFrame(face), idle ? 100 : 30);
+    const steps = Math.min(6, (at - last) / 16.7); last = at; v += ((idle ? .16 : mood === 'thinking' ? .42 : .3 + (now.kwami?.level || 0) * .7) - v) * .2; t += steps * (mood === 'thinking' ? .09 : .03 + v * .05);
+    x.clearRect(0, 0, 68, 68); x.lineWidth = 2.2; x.globalCompositeOperation = 'lighter';
+    [['#5cd6ff', 0], ['#8f86ff', 2.1], ['#f07ac8', 4.2]].forEach(([tint, turn], h) => { x.strokeStyle = tint; x.beginPath(); for (let k = 0; k <= 24; k++) { const u = k / 12 - 1; x.lineTo(34 + u * 32, 34 + Math.pow(1 - u * u, 1.3) * 30 * (.2 + v) * Math.sin(u * (2.4 + h * .5) + t * (1.4 + h * .3) + turn)); } x.stroke(); });
   };
   requestAnimationFrame(face);
-};
-$('orb').addEventListener('click', event => { if (event.isTrusted) tell({ do: 'voice' }); });
+}
+const clock = () => { const at = new Date(), open = (now.watch || []).filter(one => one.open).length, all = (now.watch || []).length; $('clock').replaceChildren(el('span', { class: `w2 ${Object.keys(now.live || {}).length ? 'on' : ''}` }, el('i'), all ? `${open} of ${all} markets open` : 'Connecting'), el('span', {}, at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }))); };
+setInterval(clock, 10000);
 
-/* What's around it. */
-const named = () => now.chart?.lines?.[0]?.name || '';
-const ACTS = [
-  ['x', 'Close', -212, 966, () => tell({ do: 'close', symbol: lead() })], ['turn', 'Reverse', -270, 740, () => tell({ do: 'reverse', symbol: lead() })],
-  ['shield', 'Protect with a stop', -122, 1004, () => tell({ do: 'protect', symbol: lead() })],
-  ['news', 'What moves it', 66, 1004, () => tell({ do: 'say', text: `What's moving ${named()} now? Check the news.` })],
-  ['flask', 'Test an idea on it', 156, 966, () => tell({ do: 'say', text: `Backtest a simple trend strategy on ${named()} and tell me if it beat just holding it.` })],
-  ['search', 'Find what moves today', 214, 740, () => tell({ do: 'say', text: 'What moves most in the markets today? Put it on the chart.' })],
-];
-const around = () => $('acts').replaceChildren(
-  ...ACTS.map(([name, title, x, y, act]) => el('button', { class: 'a rd g', style: `left:calc(50% + ${x}px);top:${y}px`, title, 'aria-label': title, onclick: act }, icon(name))),
-  el('button', { class: 'a big', style: 'left:calc(50% - 312px);top:812px;color:#ffc2d6;border:1px solid #ff5c93;background:radial-gradient(circle at 35% 25%,#ff96b966,#ff2f7421 60%);box-shadow:0 0 50px #ff2f7447,inset 0 0 24px #ff5a9640', onclick: () => order('sell') }, icon('down'), 'Sell'),
-  el('button', { class: 'a big', style: 'left:calc(50% + 192px);top:812px;color:#c4ffe9;border:1px solid #45ffb5;background:radial-gradient(circle at 35% 25%,#96ffdc66,#1fe59621 60%);box-shadow:0 0 50px #1fe59647,inset 0 0 24px #5affbe40', onclick: () => order('buy') }, icon('up'), 'Buy'));
-const bars = () => {
-  $('shapes').replaceChildren(...['line', 'area'].map(name => el('button', { class: shape === name ? 'on' : '', title: name === 'line' ? 'Lines' : 'Filled', 'aria-label': name, onclick: () => { shape = name; bars(); chart(); } }, icon(name))));
-  $('ranges').replaceChildren(...(now.chart?.ranges || []).map((name, k) => el('button', { class: now.chart.range === k ? 'on' : '', onclick: () => show(names(), k) }, name)));
+const DRAW = {
+  chart: () => { bars(); chart(); order(); if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, surface, watch: () => { watch(); clock(); }, live: ticks, order: () => order(true),
+  tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); }, kwami: drop,
 };
-
-$('chart').addEventListener('pointermove', event => { const x = event.offsetX; hover = x < end() ? x : null; tags(); });
-$('chart').addEventListener('pointerleave', () => { hover = null; tags(); });
-const fit = () => {
-  const k = innerHeight / 1080; W = Math.max(1720, innerWidth / k); const s = Math.min(k, innerWidth / W);
-  document.body.style.width = `${W}px`; document.body.style.transform = `translate(0,${(innerHeight - 1080 * s) / 2}px) scale(${s})`;
-  $('chart').setAttribute('width', W); chart();
-};
-addEventListener('resize', fit);
-
-const DRAW = { chart: () => { bars(); chart(); }, account, map, depth, surface, found, note: ask, question: ask, kwami: say };
-window.glass = { set: (key, value) => { now[key] = value; DRAW[key]?.(); }, now };
-fit(); around(); sphere(); waves(); say();
+window.glass = { set: (key, value) => { now[key] = value; DRAW[key]?.(); }, tool: toggle, now };
+desk(); clock(); drop();
 const ready = () => (window.quantika ? tell({ do: 'ready' }) : setTimeout(ready, 30)); ready();
 </script>
 </body>
