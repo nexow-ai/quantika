@@ -343,6 +343,15 @@ pub(crate) fn trusts(config: &Value, root: &std::path::Path) -> bool {
     (config["trusted"].as_array().into_iter().flatten()).any(|known| *known == root.as_str())
 }
 
+/// Lets the project in `root` run its widgets from now on, in `config`.
+pub(crate) fn trust(config: &mut Value, root: &std::path::Path) {
+    if !trusts(config, root) {
+        let mut trusted = config["trusted"].as_array().cloned().unwrap_or_default();
+        trusted.push(json!(root.display().to_string()));
+        config["trusted"] = Value::Array(trusted);
+    }
+}
+
 /// What `request` hands a coding agent or a shell, if anything: a `tell`'s text, or what a
 /// program pane is opened with.
 fn handed(verb: &str, request: &Value) -> Option<String> {
@@ -383,7 +392,7 @@ fn text_of(buffer: &ScreenBuffer, area: Rect) -> String {
 }
 
 /// `c` as typed: an Enter for a new line, and Shift for a capital.
-fn typed(c: char) -> KeyEvent {
+pub(crate) fn typed(c: char) -> KeyEvent {
     match c {
         '\n' | '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         c if c.is_uppercase() => KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT),
@@ -3374,13 +3383,9 @@ impl App {
 
     /// Lets the project's widgets run its programs, from now on.
     fn trust(&mut self) {
-        let root = self.shared.root.display().to_string();
-        let config = session::load_config(&self.config_path);
-        let mut trusted = config["trusted"].as_array().cloned().unwrap_or_default();
-        if !trusted.iter().any(|known| known == root.as_str()) {
-            trusted.push(json!(root));
-        }
-        self.save_setting("trusted", Value::Array(trusted));
+        let mut config = session::load_config(&self.config_path);
+        trust(&mut config, &self.shared.root);
+        self.save_setting("trusted", config["trusted"].take());
         self.shared.trusted = true;
         self.tend();
     }

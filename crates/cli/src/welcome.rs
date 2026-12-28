@@ -254,7 +254,7 @@ pub fn find_projects(
 
 /// The folder suggested for projects: `quantika` in the user's documents, which desktops name in
 /// the user's language.
-fn suggested(home: &Path) -> PathBuf {
+pub fn suggested(home: &Path) -> PathBuf {
     let dirs = fs::read_to_string(home.join(".config/user-dirs.dirs")).unwrap_or_default();
     let documents = (dirs.lines())
         .find_map(|line| line.strip_prefix("XDG_DOCUMENTS_DIR=\"$HOME/"))
@@ -264,7 +264,7 @@ fn suggested(home: &Path) -> PathBuf {
 }
 
 /// The path `text` is, with `~` as the home folder, which one that starts from nowhere is in.
-fn expand(text: &str, home: &Path) -> PathBuf {
+pub fn expand(text: &str, home: &Path) -> PathBuf {
     match text.strip_prefix('~') {
         Some("") => home.to_path_buf(),
         Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),

@@ -17,10 +17,23 @@ const recipe = (name, spans) => {
 const spread = value => [...new Set([.25, .5, .75, 1, 1.5, 2, 3].map(part => (value >= 4 ? Math.max(1, Math.round(value * part)) : +(value * part).toPrecision(3))))].join(',');
 /* What's being worked out, by the tool that asked. The bars it lacks are fetched first. */
 const works = {};
+/** Gets the days before those kept of what `words` works on, where it goes further back. Once for each: some have no older ones. */
+const deepen = async (words, one, run, name) => {
+  const said = flag => words[words.indexOf(flag) + 1], interval = said('--interval'), from = words.includes('--from') ? said('--from') : ''; if (!words.includes('--symbols') || !['1d', '1w'].includes(interval)) return;
+  const all = await get('ls', '--json').catch(() => []), tried = mine('deepened', {}), soon_ = iso(Date.parse(from || '1900-01-01') / 1000 + 10 * 86400);
+  for (const symbol of said('--symbols').split(',')) {
+    const key_ = `${symbol} ${interval}`, had_ = all.find(one => one.symbol === symbol && one.interval === interval); if (one.stopped || !had_ || had_.first <= soon_ || (tried[key_] ?? '9') <= from) continue;
+    one.busy = `Getting the older past of ${symbol}…`; draw(name);
+    // Yahoo's come whole, so they're never asked for again.
+    const whole = !symbol.includes(':'); try { await run(['fetch', symbol, '--interval', interval, ...(!whole && from ? ['--from', from] : [])]); tried[key_] = whole ? '' : from; keep(); had.delete('ls\n--json'); } catch { /* What's kept will do. */ }
+    one.busy = 'Working it out…';
+  }
+};
 const work = async (name, words, well) => {
   const one = works[name] = { busy: 'Working it out…', since: Date.now() }, tried = new Set(), run = said => { const asks = get(...said); one.id = asked; return asks; };
-  draw(name);
+  draw(name); await deepen(words, one, run, name);
   for (;;) {
+    if (one.stopped) { one.why = 'Stopped'; break; }
     try { one.value = await run(words); break; } catch (why) {
       const lacks_ = /quantika-cli (fetch \S.*)$/.exec(why); if (one.stopped) { one.why = 'Stopped'; break; } if (!lacks_ || tried.has(lacks_[1])) { one.why = String(why); break; }
       tried.add(lacks_[1]); one.busy = `Getting the past of ${lacks_[1].split(' ')[1]}…`; draw(name); try { await run(lacks_[1].trim().split(/\s+/)); had.delete('ls\n--json'); } catch (no) { one.why = String(no); break; } one.busy = 'Working it out…';

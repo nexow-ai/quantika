@@ -7,7 +7,7 @@ mod alerts;
 mod bars;
 mod basket;
 mod book;
-mod browser;
+pub mod browser;
 mod calendar;
 mod chart;
 mod charts;

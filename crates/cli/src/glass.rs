@@ -8,13 +8,16 @@
 //! What trades real money takes a touch, never a spoken yes.
 
 mod apps;
+mod own;
 mod tools;
 
 use std::collections::HashMap;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
@@ -39,14 +42,14 @@ use self::apps::Apps;
 use self::tools::Tools;
 use crate::accounts::{self, Held, Seen, with_looks};
 use crate::alerts;
-use crate::app::Event;
+use crate::app::{self, Event};
 use crate::blob::Mood;
 use crate::browser::{Chrome, Page};
 use crate::control;
 use crate::kwami::{Kwami, Said};
 use crate::panes::companion::{self, Cli, EMAIL};
 use crate::panes::{self, live::LiveRun};
-use crate::session;
+use crate::{session, usage};
 
 /// How far back the chart goes, each by its place in [`yahoo::TIMEFRAMES`].
 pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 7), ("5Y", 9)];
@@ -54,7 +57,7 @@ pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
 /// The panels around the chart, by their names in the page. Those that are the terminal's too go by
 /// its panes' keys, and have their icons.
-pub const TOOLS: [&str; 36] = [
+pub const TOOLS: [&str; 41] = [
     "watch",
     "markets",
     "order",
@@ -91,6 +94,11 @@ pub const TOOLS: [&str; 36] = [
     "email",
     "whatsapp",
     "vpn",
+    "browser",
+    "widget",
+    "projects",
+    "portfolio",
+    "system",
 ];
 
 /// What each panel shows, for Kwami.
@@ -111,7 +119,7 @@ pub fn about() -> String {
 }
 
 /// The page's own scripts, which it can't load from files.
-const SCRIPTS: [&str; 7] = [
+const SCRIPTS: [&str; 8] = [
     include_str!("glass/charts.js"),
     include_str!("glass/trade.js"),
     include_str!("glass/options.js"),
@@ -119,6 +127,7 @@ const SCRIPTS: [&str; 7] = [
     include_str!("glass/globe.js"),
     include_str!("glass/lab.js"),
     include_str!("glass/apps.js"),
+    include_str!("glass/own.js"),
 ];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
@@ -219,6 +228,8 @@ enum Then {
     Forget(i64),
     /// What an agent asks one of the programs with a panel to do.
     Run(&'static Cli, Words),
+    /// Goes to another project, which ends the programs that run here.
+    Open(PathBuf),
 }
 
 struct Glass {
@@ -252,6 +263,11 @@ struct Glass {
     sent: Value,
     /// Claude Code's last conversations here, the newest first.
     talks: Vec<String>,
+    /// The project to go to, once it's to.
+    next: Option<PathBuf>,
+    /// What the computer does, and which of the System panel's tabs it's for.
+    usage: Value,
+    measured: usize,
     /// The coin's book, which changes too often to go through `jobs`: each has all worked out anew.
     depth: Arc<Mutex<Value>>,
     question: Option<Question>,
@@ -314,7 +330,8 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
     let (tx, events) = mpsc::sync_channel(32);
     let (jobs, done) = mpsc::channel::<Job>();
     // For the commands Kwami runs, which ask here for a yes.
-    let _listening = control::listen(tx.clone()).map_err(wrong)?;
+    let listening = control::listen(tx.clone()).map_err(wrong)?;
+    usage::watch(tx.clone(), false);
     let url = format!("file://{}", page.display());
     let (chrome, page) = Chrome::screen(&dir.join("profile"), &url, full, &tx);
     let quantika = std::env::current_exe().map_err(wrong)?;
@@ -361,16 +378,13 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
     depths(glass.want.clone(), glass.depth.clone());
     loop {
         match events.recv_timeout(Duration::from_millis(33)) {
-            Ok(Event::Control(request, answer)) => glass.control(&request, answer),
             // What more a program printed goes with it, in one drawing.
             Ok(event) => {
-                glass.apps.on_event(event);
-                for event in events.try_iter().take(256) {
-                    match event {
-                        Event::Control(request, answer) => glass.control(&request, answer),
-                        event => drop(glass.apps.on_event(event)),
-                    }
-                }
+                glass.on_event(event);
+                events
+                    .try_iter()
+                    .take(256)
+                    .for_each(|event| glass.on_event(event));
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -387,7 +401,7 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         for told in told {
             if let Ok(told) = serde_json::from_str::<Value>(&told) {
                 // What a panel asks for changes nothing here.
-                let asks = ["get", "follow", "leave", "term"]
+                let asks = ["get", "follow", "leave", "term", "browse"]
                     .contains(&told["do"].as_str().unwrap_or_default());
                 glass.stale |= !asks;
                 glass.on_touch(&told);
@@ -405,12 +419,23 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
                 false => Ok(()),
             };
         }
-        if gone {
+        if gone || glass.next.is_some() {
             break;
         }
         glass.show();
     }
-    Ok(())
+    let Some(next) = glass.next.take() else {
+        return Ok(());
+    };
+    // Its Chrome closes first: the next one uses the same profile.
+    drop(glass);
+    drop(listening);
+    let mut again = Command::new(quantika);
+    again.arg("glass").arg(&next);
+    if !full {
+        again.arg("--window");
+    }
+    Err(format!("{}: {}", next.display(), again.exec()))
 }
 
 /// The page, with its fonts inside: a file can't load another.
@@ -850,6 +875,9 @@ impl Glass {
             apps,
             sent: Value::Null,
             talks: Vec::new(),
+            next: None,
+            usage: Value::Null,
+            measured: usage::MACHINE,
             depth: Arc::default(),
             question: None,
             asked: 0,
@@ -1185,6 +1213,10 @@ impl Glass {
                 }
                 return said(answer, if yes { "Going." } else { "Left it." });
             }
+            Then::Open(root) => {
+                self.next = yes.then_some(root);
+                return said(answer, if yes { "Going." } else { "Left it." });
+            }
             Then::Forget(id) => {
                 if yes {
                     self.list(|catalog| catalog.delete_run(id));
@@ -1506,6 +1538,63 @@ impl Glass {
         );
     }
 
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Control(request, answer) => self.control(&request, answer),
+            Event::Copy(text) => {
+                self.evaluate(&format!("navigator.clipboard.writeText({})", json!(text)));
+            }
+            Event::Usage(usage) => {
+                self.usage = own::tiles(&usage, self.measured == usage::QUANTIKA);
+            }
+            event => drop(self.apps.on_event(event)),
+        }
+    }
+
+    fn evaluate(&self, script: &str) {
+        let params = json!({"expression": script});
+        self.chrome.send(&self.page, "Runtime.evaluate", params);
+    }
+
+    /// Measures what the computer does only while the panel that shows it is open.
+    fn measure(&self) {
+        let open = self.open.iter().any(|name| name == "system");
+        usage::show(match open && self.measured != usage::DATA {
+            true => self.measured,
+            false => usage::CLOSED,
+        });
+    }
+
+    /// Goes to the project in `root`, shows its folder, or changes it as `act` says.
+    fn on_project(&mut self, act: &str, root: PathBuf, name: String) {
+        match act {
+            "folder" => drop(crate::term::open_url(&root.to_string_lossy())),
+            "open" if !root.is_dir() => self.note = "That folder is gone".into(),
+            "open" => {
+                let programs = self.apps.list();
+                let on = programs.as_array().into_iter().flatten();
+                match on.filter(|one| one["ended"] != true).count() {
+                    0 => self.next = Some(root),
+                    on => {
+                        let name = root.file_name().unwrap_or_default().to_string_lossy();
+                        let text = format!(
+                            "Open {name}, which ends the {on} program{} running in the panels here",
+                            if on == 1 { "" } else { "s" }
+                        );
+                        self.ask(text, None, Value::Null, false, Then::Open(root));
+                    }
+                }
+            }
+            _ => {
+                let act = act.to_owned();
+                self.spawn(
+                    move || own::project(&act, &root, &name),
+                    |glass, said| glass.note = said.unwrap_or_else(|why| why),
+                );
+            }
+        }
+    }
+
     /// Does what the user touched on the page.
     fn on_touch(&mut self, touched: &Value) {
         let word = |key: &str| touched[key].as_str().unwrap_or_default().to_owned();
@@ -1532,6 +1621,36 @@ impl Glass {
                 }
             }
             "mail" => self.send_mail(touched),
+            "browse" => {
+                if let Err(why) = self.apps.site.on_touch(touched) {
+                    self.note = why;
+                    self.stale = true;
+                }
+            }
+            "project" => self.on_project(&word("act"), PathBuf::from(word("root")), word("name")),
+            "trust" => {
+                let path = session::config_path();
+                let mut config = session::load_config(&path);
+                if let Ok(root) = std::env::current_dir() {
+                    app::trust(&mut config, &root);
+                }
+                if let Err(why) = session::save_config(&path, &config) {
+                    self.note = why;
+                }
+            }
+            "widget" => {
+                let id = touched["id"].as_u64().unwrap_or_default();
+                self.tools.widget(id, &word("name"));
+            }
+            "measure" => {
+                self.measured = match word("of").as_str() {
+                    "machine" => usage::MACHINE,
+                    "quantika" => usage::QUANTIKA,
+                    _ => usage::DATA,
+                };
+                self.usage = Value::Null;
+                self.measure();
+            }
             // What a panel shows: what a command says, or a market's trades as they come.
             "get" => {
                 let words = touched["words"].as_array().into_iter().flatten();
@@ -1549,6 +1668,7 @@ impl Glass {
                 self.open = open
                     .filter_map(|name| name.as_str().map(str::to_owned))
                     .collect();
+                self.measure();
             }
             "star" => {
                 let one = named(&symbol);
@@ -1925,21 +2045,23 @@ impl Glass {
         if self.open.iter().any(|one| one == "whatsapp") {
             all.push(("whatsapp", self.apps.chats()));
         }
+        if self.open.iter().any(|one| one == "browser") {
+            all.push(("browser", self.apps.site.state()));
+            if let Some(script) = self.apps.site.script() {
+                self.evaluate(&script);
+            }
+        }
+        all.push(("usage", self.usage.clone()));
         for script in self.apps.scripts(&self.open) {
-            let params = json!({"expression": script});
-            self.chrome.send(&self.page, "Runtime.evaluate", params);
+            self.evaluate(&script);
         }
         for script in self.tools.scripts() {
-            let script = format!("window.glass&&{script}");
-            let params = json!({"expression": script});
-            self.chrome.send(&self.page, "Runtime.evaluate", params);
+            self.evaluate(&format!("window.glass&&{script}"));
         }
         for (key, value) in all {
             let text = value.to_string();
             if self.told.get(key) != Some(&text) {
-                let script = format!("window.glass&&glass.set({}, {text})", json!(key));
-                let params = json!({"expression": script});
-                self.chrome.send(&self.page, "Runtime.evaluate", params);
+                self.evaluate(&format!("window.glass&&glass.set({}, {text})", json!(key)));
                 self.told.insert(key, text);
             }
         }
