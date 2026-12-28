@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.2...v0.58.0-dev.3) (2026-12-28)
+
+### Features
+
+* **glass:** add the world's markets, news, calendar, economy and countries ([9cd7e83](https://github.com/nexow-ai/quantika/commit/9cd7e83f87bd9303d25c825cec813429b43ae049))
+
+### Documentation
+
+* **app:** describe the glass screen's Markets and World tools ([4058d9f](https://github.com/nexow-ai/quantika/commit/4058d9f15db75513863783c90231ae402e9d0dc9))
+
 ## [0.58.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.1...v0.58.0-dev.2) (2026-12-28)
 
 ### Features
