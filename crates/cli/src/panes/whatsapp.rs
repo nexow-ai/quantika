@@ -48,12 +48,12 @@ const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
 
 /// Where the bridge, its library, the link to WhatsApp and the chats are: a folder only the
 /// user opens, as the link reads and sends their messages.
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     crate::session::config_path().with_file_name("whatsapp")
 }
 
 /// Whether a phone has linked Quantika: then the pane connects as it opens.
-fn linked() -> bool {
+pub fn linked() -> bool {
     folder().join("auth/creds.json").is_file()
 }
 
@@ -66,7 +66,7 @@ struct Heard {
 }
 
 /// The bridge, running. Dropping it closes its input, and it ends.
-struct Bridge {
+pub struct Bridge {
     input: ChildStdin,
     heard: Arc<Mutex<Heard>>,
     /// Whether it said something since the pane last looked.
@@ -87,7 +87,7 @@ fn tell(
 }
 
 impl Bridge {
-    fn start(tx: &SyncSender<Event>) -> Result<Bridge, String> {
+    pub fn start(tx: &SyncSender<Event>) -> Result<Bridge, String> {
         if cfg!(test) {
             return Err("No WhatsApp in the tests.".into());
         }
@@ -159,13 +159,13 @@ impl Bridge {
     }
 
     /// Asks it something. Should it have ended, that shows as it ending.
-    fn ask(&mut self, what: Value) {
+    pub fn ask(&mut self, what: Value) {
         let _ = writeln!(self.input, "{what}");
     }
 
     /// What it said since the pane last looked, what it last said as errors, and whether it
     /// ended; or nothing new.
-    fn take(&self) -> Option<(Vec<Value>, Vec<String>, bool)> {
+    pub fn take(&self) -> Option<(Vec<Value>, Vec<String>, bool)> {
         if !self.news.swap(false, Ordering::AcqRel) {
             return None;
         }
@@ -299,7 +299,7 @@ fn attachment(draft: &str) -> Option<(PathBuf, String)> {
 }
 
 /// Opens `file` with the program the desktop opens it with.
-fn view(file: &str) -> Result<(), String> {
+pub fn view(file: &str) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -317,7 +317,7 @@ fn view(file: &str) -> Result<(), String> {
 }
 
 /// Plays a sound without a window where ffplay is, else opens it as any file.
-fn play(file: &str) -> Result<Option<Child>, String> {
+pub fn play(file: &str) -> Result<Option<Child>, String> {
     let quiet = ["-nodisp", "-autoexit", "-loglevel", "quiet"];
     let child = (Command::new("ffplay").args(quiet).arg(file))
         .stdin(Stdio::null())

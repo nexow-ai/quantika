@@ -24,6 +24,8 @@ use quantika_run::{commands, country};
 use serde_json::{Value, json};
 
 use super::{Words, lock, named};
+use crate::claude::AGENTS;
+use crate::panes::companion::{self, EMAIL, VPN};
 use crate::panes::signals::{KINDS, scan};
 use crate::panes::{globe, options, surface};
 
@@ -250,9 +252,131 @@ fn own(first: &str, words: &[String]) -> Option<Result<Value, String>> {
         "runs" => runs(),
         "run" => run(word(0)),
         "moves" => globe::moves().map(|moves| json!(moves)),
+        "agents" => Ok(agents()),
+        "photo" => super::apps::photo(word(0)),
+        "vpn" => vpn(word(0)),
+        "mail" => mail(words),
         "basket" => made_of(word(0), word(1).parse().unwrap_or(365)),
         _ => return None,
     })
+}
+
+/// The coding agents, Claude Code first, and whether each is here.
+fn agents() -> Value {
+    let path = companion::path_of(&[]);
+    let here = |program: &str| std::env::split_paths(&path).any(|dir| dir.join(program).is_file());
+    std::iter::once(("Claude Code", "claude"))
+        .chain(AGENTS.iter().map(|one| (one.label, one.program)))
+        .map(|(label, program)| json!({"label": label, "program": program, "here": here(program)}))
+        .collect()
+}
+
+/// What vpn-cli finds: only what changes nothing.
+fn vpn(what: &str) -> Result<Value, String> {
+    if !["list", "status", "stats", "check"].contains(&what) {
+        return Err("no such question".into());
+    }
+    let words = [what.to_owned(), "--json".to_owned()];
+    let said = VPN.does(&words, &companion::path_of(&[]))?;
+    serde_json::from_str(&said).map_err(|_| "vpn-cli said something else than was asked".into())
+}
+
+/// The user's mail, for them to read: their addresses, an inbox, a message, or how one would go.
+fn mail(words: &[String]) -> Result<Value, String> {
+    let word = |at: usize| words.get(at).cloned().unwrap_or_default();
+    let does = |words: &[String]| EMAIL.does(words, &companion::path_of(&[]));
+    // Whatever is typed, it's never taken for an option.
+    let after = |first: &str, rest: &[String]| {
+        let rest = rest.iter().filter(|word| !word.is_empty()).cloned();
+        [vec![first.to_owned(), "--".to_owned()], rest.collect()].concat()
+    };
+    match word(0).as_str() {
+        "list" => does(&["list".to_owned()]).map(|said| addresses(&said)),
+        "inbox" => does(&after("inbox", &[word(1)])).map(|said| inbox(&said)),
+        "read" => {
+            let said = does(&after("read", &[word(1), word(2)]))?;
+            let (head, body) = said.split_once("\n\n").unwrap_or((&said, ""));
+            Ok(json!({"head": headers(head), "body": body}))
+        }
+        "try" => {
+            let words = send(words.get(1..).unwrap_or_default(), true);
+            does(&words).map(Value::String)
+        }
+        _ => Err("no such question".into()),
+    }
+}
+
+/// email-cli's words for a mail: from, to, subject and body, or an answer: its message and body.
+/// `tried`, it only says how it would go.
+pub fn send(mail: &[String], tried: bool) -> Words {
+    let mut words: Words = Vec::new();
+    let rest = match mail {
+        [from, rest @ ..] if rest.len() == 3 => {
+            words.push("send".into());
+            if !from.is_empty() {
+                words.push(format!("--from={from}"));
+            }
+            rest
+        }
+        rest => {
+            words.push("reply".into());
+            rest
+        }
+    };
+    words.extend(tried.then(|| "--dry-run".to_owned()));
+    words.push("--".into());
+    words.extend_from_slice(rest);
+    words
+}
+
+/// The addresses `email list` says: "➤ name  npub…@nostr  gmail  (created …)", the current one
+/// marked.
+fn addresses(said: &str) -> Value {
+    let lines = said.lines().filter(|line| line.contains("@nostr"));
+    lines
+        .map(|line| {
+            let current = line.starts_with('➤');
+            let parts: Vec<&str> = (line.trim_start_matches('➤').trim().split("  "))
+                .map(str::trim)
+                .collect();
+            let gmail = parts.iter().skip(2).find(|part| part.contains('@'));
+            json!({"name": parts[0], "address": parts.get(1), "gmail": gmail, "current": current})
+        })
+        .collect()
+}
+
+/// A message's "From: …" and the like, and why it's not to be trusted, if that's said.
+fn headers(said: &str) -> Value {
+    let mut found = serde_json::Map::new();
+    for line in said.lines() {
+        if let Some((_, why)) = line.split_once("This message ") {
+            // Only as a line of its own: a subject may say the same.
+            if line.starts_with('⚠') {
+                found.insert("warning".into(), json!(why));
+                continue;
+            }
+        }
+        if let Some((name, value)) = line.split_once(": ")
+            && ["ID", "From", "To", "Subject", "Date"].contains(&name)
+        {
+            (found.entry(name.to_lowercase())).or_insert(json!(value));
+        }
+    }
+    found.into()
+}
+
+/// The messages `email inbox` lists, and what it says before them.
+fn inbox(said: &str) -> Value {
+    let start = said.find("ID: ").unwrap_or(said.len());
+    let (before, mails) = said.split_at(start);
+    let mails: Vec<Value> = (mails.split("\n---"))
+        .map(headers)
+        .filter(|mail| mail["id"].is_string())
+        .collect();
+    let notes: Vec<&str> = (before.lines())
+        .filter(|line| line.starts_with('⚠'))
+        .collect();
+    json!({"mails": mails, "notes": notes})
 }
 
 /// What a run's spec says of it: its symbols, its interval and its parameters.
@@ -624,6 +748,56 @@ fn bars(one: &Watch, range: usize) -> Option<Quote> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inbox_is_read_as_email_cli_prints_it() {
+        let said = "📬 Checking mail for work\n⚠️  relay.x is not reachable\n📨 2 message(s), 1 new\n\n\
+                    ID: 1a2b3c4d\nFrom: Ana <a@b.c>\n⚠️  This message is not signed\nSubject: Hi: there\n\
+                    Date: 2026-12-28 10:00\n---\nID: 5e6f7a8b\nFrom: b\nSubject: This message \
+                    lies\nDate: 2026-12-27\n---";
+        let read = inbox(said);
+        assert_eq!(read["notes"][0], "⚠️  relay.x is not reachable");
+        let mails = read["mails"].as_array().unwrap();
+        assert_eq!((mails.len(), &mails[0]["from"]), (2, &json!("Ana <a@b.c>")));
+        assert_eq!(mails[0]["warning"], "is not signed");
+        assert_eq!(
+            (&mails[0]["subject"], &mails[1]["id"]),
+            (&json!("Hi: there"), &json!("5e6f7a8b"))
+        );
+        assert!(mails[1]["warning"].is_null());
+        let list = addresses(
+            "➤ work  npub1x@nostr  a@gmail.com  (created 2026-12-01)\n  home  npub1y@nostr  (created 2026-12-02)",
+        );
+        assert_eq!(
+            (&list[0]["name"], &list[0]["gmail"]),
+            (&json!("work"), &json!("a@gmail.com"))
+        );
+        assert_eq!(
+            (&list[1]["current"], &list[1]["gmail"]),
+            (&json!(false), &Value::Null)
+        );
+    }
+
+    #[test]
+    fn a_mail_s_words_are_never_options() {
+        let words = |mail: &[&str], tried| {
+            send(
+                &mail
+                    .iter()
+                    .map(|word| (*word).to_owned())
+                    .collect::<Words>(),
+                tried,
+            )
+            .join(" ")
+        };
+        assert_eq!(
+            words(&["me", "a@b", "s", "--b"], true),
+            "send --from=me --dry-run -- a@b s --b"
+        );
+        assert_eq!(words(&["", "a@b", "s", "b"], false), "send -- a@b s b");
+        assert_eq!(words(&["1a2b", "--no"], false), "reply -- 1a2b --no");
+        assert!(vpn("connect").is_err() && mail(&["send".to_owned()]).is_err());
+    }
 
     #[test]
     fn a_run_s_months_go_on_from_each_other() {

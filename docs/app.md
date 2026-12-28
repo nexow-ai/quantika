@@ -78,6 +78,13 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
 - **Live.** Starts a strategy on the simulator, in a virtual account, on an exchange's test network
   or with real money, which needs a budget, a loss to stop at and your tap. It goes on when Quantika
   closes, and one started from a terminal shows here too.
+- **Agents and terminals.** Agent has one box: say what to do, and Claude Code starts on it in the
+  project, or pick another coding agent. Each has a tab that says whether it works or waits for you,
+  and Terminal has your shells the same way.
+- **Mail, chats and the VPN.** Email has your inbox, and shows how a mail goes before it's sent.
+  WhatsApp has your chats, with photos, files and voice messages. VPN connects the best one, or the
+  one you pick, and checks it for leaks. An agent may read your mail and
+  see which VPN is on, but what it wants sent or connected waits for your tap.
 - **Look closer.** Charts puts a group of markets side by side, your positions or a basket too.
   Signals shows which did something lately, Correlation which move together, and Basket what each
   member did for it. A click in any of them charts a market, and Shift-click compares it.
@@ -91,6 +98,7 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
   shows them on the chart. An order goes only once you confirm it. The portfolio has your positions,
   to protect with a stop, reverse or close, the orders that wait, and those you sent.
 - **Talk.** Click Kwami, or press Space, and speak; or just type, which finds markets and tools too.
+  `Ctrl+K` goes there from anywhere, and `Ctrl+Shift+K` from a terminal.
   It compares markets, opens tools, sets alerts, prepares orders and closes positions, and answers from the news,
   the data and your backtests. It sends nothing itself: the app takes your yes or no, by touch or
   aloud, and an order that isn't answered in a minute and a half is dropped. Voice needs the same

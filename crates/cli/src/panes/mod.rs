@@ -42,7 +42,7 @@ mod system;
 mod tape;
 mod ticket;
 mod watchlist;
-mod whatsapp;
+pub mod whatsapp;
 mod widget;
 mod world;
 
