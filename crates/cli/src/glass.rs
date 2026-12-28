@@ -98,6 +98,8 @@ struct Draft {
     risk: Option<f64>,
     gain: Option<f64>,
     currency: String,
+    /// Whether it only closes what's held, or some of it.
+    closes: bool,
 }
 
 /// What the screen asks the user.
@@ -152,6 +154,8 @@ struct Glass {
     found: Value,
     /// What the order in the panel would be, before it's asked for.
     tried: Value,
+    /// Which of them was asked for last.
+    trying: Value,
     kept: PathBuf,
     /// What Kwami's conversation last showed.
     spoke: Value,
@@ -550,6 +554,45 @@ pub fn answers(text: &str, spoke: &str) -> bool {
 
 /// The order that `words` are, as it would be in `dealer`'s account at the price now, and what to ask
 /// of it.
+/// `words` with no stop and no target.
+fn without_exits(words: &[String]) -> Words {
+    let mut bare = Words::new();
+    let mut each = words.iter();
+    while let Some(word) = each.next() {
+        match word.as_str() {
+            "--sl" | "--tp" => drop(each.next()),
+            _ => bare.push(word.clone()),
+        }
+    }
+    bare
+}
+
+/// Whether `qty` that goes `side` only closes some or all of the `held`: it opens nothing.
+fn closes(held: Qty, side: Side, qty: Qty) -> bool {
+    let against = match side {
+        Side::Buy => held < Qty::ZERO,
+        Side::Sell => held > Qty::ZERO,
+    };
+    against && qty <= held.abs()
+}
+
+/// As [`draft`], with the words it goes by. What only closes a position can't have a stop or a target,
+/// so those the order panel has ready are left out of it, and of nothing else.
+fn drafted(dealer: &Dealer, world: &World, words: Words) -> Result<(Words, String, Draft), String> {
+    let why = match draft(dealer, world, &words) {
+        Ok((text, draft)) => return Ok((words, text, draft)),
+        Err(why) => why,
+    };
+    let bare = without_exits(&words);
+    match bare.len() < words.len() {
+        true => match draft(dealer, world, &bare) {
+            Ok((text, draft)) if draft.closes => Ok((bare, text, draft)),
+            _ => Err(why),
+        },
+        false => Err(why),
+    }
+}
+
 fn draft(dealer: &Dealer, world: &World, words: &[String]) -> Result<(String, Draft), String> {
     let side = if words[0] == "buy" {
         Side::Buy
@@ -586,6 +629,7 @@ fn draft(dealer: &Dealer, world: &World, words: &[String]) -> Result<(String, Dr
         risk: stop.map(|stop| worth(price - stop)),
         gain: target.map(|target| worth(target - price)),
         currency,
+        closes: closes(dealer.book.position(product.id).qty, side, qty),
     };
     let mut text = format!("{verb} {} {what}, {amount}", qty_text(qty));
     if order.waits() {
@@ -600,7 +644,7 @@ impl Draft {
         json!({
             "symbol": self.symbol, "qty": self.qty, "worth": self.worth, "price": self.price,
             "stop": self.stop, "target": self.target, "risk": self.risk, "gain": self.gain,
-            "currency": self.currency,
+            "currency": self.currency, "closes": self.closes,
         })
     }
 }
@@ -662,6 +706,7 @@ impl Glass {
             note: String::new(),
             found: Value::Null,
             tried: Value::Null,
+            trying: Value::Null,
             kept,
             spoke: Value::Null,
             told: HashMap::new(),
@@ -823,11 +868,11 @@ impl Glass {
             return refuse(answer, self, why);
         };
         words.extend(owned(&["--account", held.name()]));
-        let (dealer, world, given) = (held.dealer.clone(), world.clone(), words.clone());
+        let (dealer, world) = (held.dealer.clone(), world.clone());
         self.spawn(
-            move || draft(&dealer, &world, &given),
+            move || drafted(&dealer, &world, words),
             move |glass, drafted| {
-                let (text, draft) = match drafted {
+                let (words, text, draft) = match drafted {
                     Ok(drafted) => drafted,
                     Err(why) => return refuse(answer, glass, why),
                 };
@@ -836,7 +881,8 @@ impl Glass {
                 let says = [
                     risk.map(|risk| format!("It risks {} at its stop.", money(risk))),
                     gain.map(|gain| format!("It makes {} at its target.", money(gain))),
-                    risk.is_none().then(|| "It has no stop.".to_owned()),
+                    (risk.is_none() && !draft.closes).then(|| "It has no stop.".to_owned()),
+                    draft.closes.then(|| "It closes what they hold.".to_owned()),
                 ];
                 let says: Vec<String> = says.into_iter().flatten().collect();
                 let told = format!(
@@ -862,16 +908,23 @@ impl Glass {
     /// Works out what the order in the panel would be, for the page: nothing's asked nor sent.
     fn try_order(&mut self, touched: &Value) {
         let key = touched["key"].clone();
+        self.trying = key.clone();
         let Some((held, world)) = self.held() else {
             self.tried = json!({"key": key, "why": "Open an account to trade"});
             return;
         };
         let (dealer, world, words) = (held.dealer.clone(), world.clone(), order_words(touched));
         self.spawn(
-            move || draft(&dealer, &world, &words),
+            move || drafted(&dealer, &world, words),
             move |glass, drafted| {
+                // They changed it since, and the answer to that may have come first.
+                if glass.trying != key {
+                    return;
+                }
                 glass.tried = match drafted {
-                    Ok((text, draft)) => json!({"key": key, "text": text, "draft": draft.json()}),
+                    Ok((_, text, draft)) => {
+                        json!({"key": key, "text": text, "draft": draft.json()})
+                    }
                     Err(why) => json!({"key": key, "why": why}),
                 };
             },
@@ -1733,6 +1786,26 @@ mod tests {
         let words = ["buy", "AAPL", "10%", "--limit", "330", "--sl", "3%"];
         assert_eq!(order_words(&touched), owned(&words));
         assert!(Wanted::parse(Side::Buy, &order_words(&touched)[1..], false).is_ok());
+    }
+
+    #[test]
+    fn only_what_opens_nothing_goes_without_its_stop() {
+        let qty = |units: f64| Qty::from_f64(units);
+        assert!(closes(qty(10.0), Side::Sell, qty(10.0)) && closes(qty(-3.0), Side::Buy, qty(1.0)));
+        for (held, side, wanted) in [
+            (0.0, Side::Sell, 1.0),
+            (0.0, Side::Buy, 1.0),
+            (10.0, Side::Sell, 10.5),
+            (10.0, Side::Buy, 1.0),
+            (-3.0, Side::Sell, 1.0),
+        ] {
+            assert!(!closes(qty(held), side, qty(wanted)), "{held} {wanted}");
+        }
+        let words = owned(&[
+            "sell", "SAP.DE", "5", "--sl", "3%", "--limit", "9", "--tp", "2R",
+        ]);
+        let bare = owned(&["sell", "SAP.DE", "5", "--limit", "9"]);
+        assert_eq!(without_exits(&words), bare);
     }
 
     #[test]

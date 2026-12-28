@@ -347,7 +347,7 @@ const ticks = () => {
 };
 
 /* The order. */
-const ticket = { side: 'buy', kind: 'market', price: '', amount: '10%', stop: '3%', target: '2R', key: 0 };
+const ticket = { side: 'buy', kind: 'market', price: '', amount: '10%', stop: '3%', target: '2R', key: Date.now() };
 const PRESETS = { amount: ['1%', '5%', '10%', '25%'], stop: ['', '1%', '3%', '5%'], target: ['', '1R', '2R', '3R'] };
 const terms = () => ({ side: ticket.side, symbol: lead()?.symbol, amount: ticket.amount, stop: ticket.stop, target: ticket.stop || !/r$/i.test(ticket.target) ? ticket.target : '', limit: ticket.kind === 'limit' ? ticket.price : '', at: ticket.kind === 'stop' ? ticket.price : '' });
 let soon = 0;
@@ -359,7 +359,7 @@ const confirm = asks => {
   return [el('div', {}, `${asks.text}?`), draft && sums(draft),
     el('div', { class: 'confirm' }, el('button', { class: `go ${/^(sell|close)/i.test(asks.text) ? 'sell' : ''}`, onclick: answer('yes') }, asks.tap ? 'Tap to confirm real money' : 'Confirm'), el('button', { class: 'no', onclick: answer('no') }, 'Cancel'))];
 };
-const sums = draft => { const cash = (value, sign = '') => (value === null ? '–' : `${sign}${num(value, 2)} ${draft.currency}`); return el('div', { class: 'sum' }, el('span', {}, 'Quantity'), el('span', {}, draft.qty), el('span', {}, 'Value'), el('span', {}, cash(draft.worth)), el('span', {}, 'Risk at stop'), el('span', { class: draft.risk === null ? 'why' : 'down' }, draft.risk === null ? 'No stop' : cash(draft.risk, '−')), el('span', {}, 'Gain at target'), el('span', { class: draft.gain === null ? '' : 'up' }, cash(draft.gain, '+'))); };
+const sums = draft => { const cash = (value, sign = '') => (value === null ? '–' : `${sign}${num(value, 2)} ${draft.currency}`); return el('div', { class: 'sum' }, el('span', {}, 'Quantity'), el('span', {}, draft.qty), el('span', {}, 'Value'), el('span', {}, cash(draft.worth)), ...(draft.closes ? [el('span', {}, 'What it does'), el('span', {}, 'Closes what you hold')] : [el('span', {}, 'Risk at stop'), el('span', { class: draft.risk === null ? 'why' : 'down' }, draft.risk === null ? 'No stop' : cash(draft.risk, '−')), el('span', {}, 'Gain at target'), el('span', { class: draft.gain === null ? '' : 'up' }, cash(draft.gain, '+'))])); };
 const order = again => {
   const on = body('order'), one = lead(); if (!on) return;
   if (one?.symbol !== order.of) { order.of = one?.symbol; ticket.price = ''; attempt(); again = true; }
