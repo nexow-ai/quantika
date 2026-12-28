@@ -138,6 +138,7 @@ input.in, select.in { height: 26px; border-radius: 7px; border: 1px solid #fffff
 .levels { display: flex; align-items: center; gap: 3px; } .levels i { width: 16px; height: 8px; border-radius: 2px; } .levels i:last-of-type { margin-right: 7px; } .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 5px; } .facts button { display: grid; gap: 1px; text-align: left; padding: 7px 8px; border-radius: 7px; background: #ffffff0a; } .facts button:hover { background: #ffffff17; } .facts b { font-size: 15px; } .facts small { color: var(--mute); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .odds { display: grid; gap: 9px; } .odds button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; text-align: left; } .odds button:hover span { text-decoration: underline; } .odds .meter { grid-column: 1 / 3; }
 .chain { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 38%); height: 100%; } .chain > div { overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent; } .chain > div + div { border-left: 1px solid var(--line); } @container (max-width: 760px) { .chain { grid-template-columns: minmax(0, 1fr); height: auto; } .chain > div + div { border-left: 0; border-top: 1px solid var(--line); } }
+.site { position: relative; height: 100%; overflow: hidden; background: #fff; } .site img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } .site textarea { position: absolute; left: 0; bottom: 0; width: 2px; height: 17px; opacity: 0; border: 0; padding: 0; resize: none; }
 .none .btn { color: var(--text); }
 .console { position: relative; height: 100%; min-height: 0; padding: 8px 10px; overflow: hidden; cursor: text; background: #0b0f16b0; font: 300 13px/17px M, monospace; font-variant-ligatures: none; } .console .ln { height: 17px; white-space: pre; user-select: text; } .console .ln * { user-select: text; } .console .w2 { display: inline-block; width: 2ch; }
 .console textarea { position: absolute; width: 2px; height: 17px; opacity: 0; border: 0; padding: 0; resize: none; } .console .cursor { position: absolute; width: 1ch; height: 17px; border: 1px solid #8e97ab; pointer-events: none; } .console:focus-within .cursor { background: #6ea8fe80; border-color: #6ea8fe; }
@@ -346,6 +347,7 @@ const feedOf = symbol => {
 const feedName = symbol => { const [venue, ...rest] = symbol.split(':'), name = rest.at(-1); return venue === 'hyperliquid' && rest.length > 1 ? `${name} perpetual, Hyperliquid` : `${name.replace(/USDT$/, '/USDT')}, ${venue[0].toUpperCase()}${venue.slice(1)}`; };
 const feed = () => {
   const wanted = new Set(kept.open.filter(name => TOOLS[name]?.feeds && body(name)).map(() => feedOf(lead()?.symbol)).filter(Boolean));
+  if (widgets_.size && !body('widget')) stop_();
   for (const [symbol, one] of feeds) if (!wanted.has(symbol)) { hears.delete(one.id); feeds.delete(symbol); tell({ do: 'leave', id: one.id }); }
   for (const symbol of wanted) {
     if (feeds.has(symbol)) continue;
@@ -646,6 +648,7 @@ const drop = () => {
   } else if (asks && !(asks.draft && body('order'))) inside.push(el('div', { class: 'q3' }, confirm(asks)));
   else {
     const said = (now.note || '').replace(/^Order \d+: /, '').replace(/ Filled [\d-]+ [\d:]+ UTC\.?/, '') || (talk.note?.length > 24 ? talk.note : talk.who === 'kwami' ? talk.text : talk.busy || talk.listening ? talk.text : '');
+    if (said !== drop.said) { clearTimeout(drop.soon); if (said && !talk.busy && !talk.listening) drop.soon = setTimeout(() => { dismissed = said; drop(); }, 9000 + said.length * 70); }
     drop.said = said; if (said && said !== dismissed) inside.push(el('div', { id: 'said' }, el('small', {}, now.note ? 'Quantika' : talk.who === 'you' ? 'You' : 'Kwami'), said));
   }
   if (drop.asked !== asks?.id || typing || !asks) { drop.asked = asks?.id; box.replaceChildren(...inside); }
@@ -674,7 +677,7 @@ addEventListener('keydown', event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === 'Escape') { if (now.question) tell({ do: 'no', id: now.question.id }); else { tell({ do: 'hush' }); dismissed = drop.said || ''; menu(false); every(false); drop(); } return; }
   if (event.key === ' ' && event.target === document.body) { event.preventDefault(); dismissed = ''; tell({ do: 'voice' }); return; }
-  if (event.key.length === 1 && event.key !== ' ') field.focus();
+  if (event.key.length === 1 && event.key !== ' ') listens().focus();
 });
 addEventListener('pointerdown', event => { if (!$('ask').contains(event.target) && !now.question) { dismissed = drop.said || ''; drop(); } });
 $('orb').addEventListener('click', event => { if (event.isTrusted) { dismissed = ''; $('orb').blur(); tell({ do: 'voice' }); } });
@@ -700,12 +703,12 @@ tool('map', { name: 'Heat map', about: 'The day of the main markets', at: 'right
 /*TOOLS*/
 const DRAW = {
   chart: () => { bars(); chart(); order(); draw('alerts'); if (feed.of !== lead()?.symbol) { feed.of = lead()?.symbol; feed(); for (const name of kept.open) if (TOOLS[name]?.led) draw(name); } if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, watch: () => { watch(); clock(); }, live: ticks, alerts: () => { draw('alerts'); chart(); },
-  tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); if (!now.question) { had.delete('runs'); draw('runs'); } }, kwami: drop, terms: () => ran(), sent: () => draw('email'), whatsapp: () => draw('whatsapp'), run: () => { if (now.run && !now.run.running) had.delete('runs'); draw('live'); },
+  tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); if (!now.question) { had.delete('runs'); draw('runs'); } }, kwami: drop, terms: () => ran(), sent: () => draw('email'), whatsapp: () => draw('whatsapp'), browser: () => draw('browser'), usage: () => meters(), run: () => { if (now.run && !now.run.running) had.delete('runs'); draw('live'); },
 };
 window.glass = {
   set: (key, value) => { now[key] = value; if (down) later.add(key); else DRAW[key]?.(); }, tool: toggle, now,
   got: (id, value, why) => { const one = waits.get(id); waits.delete(id); if (one) { if (why) one[1](why); else one[0](value); } },
-  term: drawn_, heard: (id, lines) => hears.get(id)?.heard(lines), ended: (id, why) => hears.get(id)?.ended(why),
+  term: drawn_, frame: frame_, heard: (id, lines) => hears.get(id)?.heard(lines), ended: (id, why) => hears.get(id)?.ended(why),
 };
 desk(); clock(); drop();
 const ready = () => (window.quantika ? tell({ do: 'ready' }) : setTimeout(ready, 30)); ready();

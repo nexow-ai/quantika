@@ -85,6 +85,13 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
   WhatsApp has your chats, with photos, files and voice messages. VPN connects the best one, or the
   one you pick, and checks it for leaks. An agent may read your mail and
   see which VPN is on, but what it wants sent or connected waits for your tap.
+- **The web, and your own charts.** Browser is a Chrome of the project's own, with its sign-ins kept.
+  What it can't do, such as Google's sign-in, opens in a Chrome window from its menu. Widget runs the
+  project's [widgets](widgets.md) once you trust it, and has an agent write a new one.
+- **Projects and accounts.** Projects makes, opens, copies, renames and archives them. Opening one
+  closes the programs in the panels, and asks first. Broker accounts shows what yours hold at
+  Binance, Hyperliquid, Alpaca and OANDA, the test ones or the real ones, and only reads them.
+  System has what the computer and Quantika use, second by second.
 - **Look closer.** Charts puts a group of markets side by side, your positions or a basket too.
   Signals shows which did something lately, Correlation which move together, and Basket what each
   member did for it. A click in any of them charts a market, and Shift-click compares it.

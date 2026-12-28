@@ -17,6 +17,7 @@ use ratatui::style::{Color, Modifier};
 use ratatui::text::Span;
 use serde_json::{Value, json};
 
+use super::own::Site;
 use crate::app::Event;
 use crate::claude;
 use crate::panes::companion::{self, Cli};
@@ -49,6 +50,8 @@ struct Shown {
 
 pub struct Apps {
     pub terms: Terminals,
+    /// The web, in the Browser's panel.
+    pub site: Site,
     shown: HashMap<u64, Shown>,
     tx: SyncSender<Event>,
     bridge: Option<Bridge>,
@@ -70,6 +73,7 @@ impl Apps {
         chats.insert("linked".into(), json!(whatsapp::linked()));
         Apps {
             terms: Terminals::new(root.to_owned(), tx.clone()),
+            site: Site::new(root, tx.clone()),
             shown: HashMap::new(),
             tx,
             bridge: None,
@@ -84,6 +88,7 @@ impl Apps {
             (shown.rows, shown.cursor) = (Vec::new(), Value::Null);
             shown.changed = true;
         }
+        self.site.forget();
     }
 
     fn keep(&mut self, number: u64, of: &str) {
@@ -114,6 +119,19 @@ impl Apps {
                     .find(|kind| kind.name() == program)
                     .ok_or("no such agent")?;
                 self.terms.start(kind, word("session"), word("prompt"))?
+            }
+            // The key of a broker's or an exchange's account, asked for in the terminal.
+            "portfolio" => {
+                let venue = word("venue").ok_or("which venue?")?;
+                let which = match asked["real"] == true {
+                    true => "live",
+                    false => "test",
+                };
+                let program = std::env::current_exe().map_err(|err| err.to_string())?;
+                let mut command = CommandBuilder::new(program);
+                let name = format!("{venue}-{which}");
+                command.args(["keys", "set", &name, "--venue", venue, "--use", which]);
+                return self.launch(of, command);
             }
             _ => {
                 let cli = Cli::of(of).ok_or("nothing to start there")?;
@@ -149,14 +167,19 @@ impl Apps {
             }
         };
         command.env("PATH", path);
+        self.launch(cli.key, command)
+    }
+
+    /// Runs `command` in the panel `of`, which shows what it said once it ends.
+    fn launch(&mut self, of: &str, command: CommandBuilder) -> Result<(), String> {
         let number = self.terms.run(command)?;
         // The one before it that ended has been read.
         let old: Vec<u64> = (self.shown.iter())
-            .filter(|(_, shown)| shown.of == cli.key && shown.ended)
+            .filter(|(_, shown)| shown.of == of && shown.ended)
             .map(|(number, _)| *number)
             .collect();
         old.into_iter().for_each(|number| self.end(number));
-        self.keep(number, cli.key);
+        self.keep(number, of);
         Ok(())
     }
 
@@ -182,11 +205,16 @@ impl Apps {
                 };
                 // What a shell or an agent said last goes with it, as they were told to end.
                 match self.shown.get_mut(&number) {
-                    Some(shown) if Cli::of(&shown.of).is_some() => shown.ended = true,
+                    Some(shown) if !["terminal", "agent"].contains(&&*shown.of) => {
+                        shown.ended = true;
+                    }
                     _ => self.end(number),
                 }
             }
-            Event::Wake => self.hear(),
+            Event::Wake => {
+                self.hear();
+                self.site.look();
+            }
             _ => return false,
         }
         true
@@ -476,7 +504,7 @@ pub fn photo(file: &str) -> Result<Value, String> {
 }
 
 /// The key the page says was pressed: what isn't text, or goes with Ctrl or Alt.
-fn key(said: &Value) -> Option<KeyEvent> {
+pub fn key(said: &Value) -> Option<KeyEvent> {
     let name = said["key"].as_str()?;
     let mut held = KeyModifiers::NONE;
     for (key, one) in [

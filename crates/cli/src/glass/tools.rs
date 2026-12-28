@@ -23,11 +23,13 @@ use quantika_run::project::{self, Running};
 use quantika_run::{commands, country};
 use serde_json::{Value, json};
 
-use super::{Words, lock, named};
+use super::{Words, lock, named, own};
+use crate::app;
 use crate::claude::AGENTS;
 use crate::panes::companion::{self, EMAIL, VPN};
 use crate::panes::signals::{KINDS, scan};
 use crate::panes::{globe, options, surface};
+use crate::{session, usage, widget};
 
 /// The commands a panel may run. `fetch` and `backtest` keep what they find in the project, and
 /// none trades, pays or signs in.
@@ -125,8 +127,35 @@ impl Tools {
 
     /// Hands the page `symbol`'s live quotes, book and trades as they come, until it's left.
     pub fn follow(&self, id: u64, symbol: &str) {
+        self.stream(id, start(&["tape", symbol, "--json"]), |line| line);
+    }
+
+    /// Runs the project's widget `name` and hands the page what it has to draw, or what's wrong
+    /// with it, until it's left. Only once the user let the project's programs run.
+    pub fn widget(&self, id: u64, name: &str) {
+        let started = here().and_then(|root| {
+            let config = session::load_config(&session::config_path());
+            if !app::trusts(&config, &root) {
+                return Err("This project's widgets may not run yet".into());
+            }
+            let mut all = widget::specs(&root).into_iter();
+            let spec = all.find(|(had, _)| had == name);
+            widget::start(&root, &spec.ok_or("there's no such widget")?.1?)
+        });
+        self.stream(id, started, |line| match widget::frame(&line) {
+            Ok(_) => line,
+            Err(why) => json!({"wrong": why}).to_string(),
+        });
+    }
+
+    /// Hands the page the lines of JSON a program prints, each as `look` has it, until it's left.
+    fn stream(
+        &self,
+        id: u64,
+        started: Result<project::Asked, String>,
+        look: impl Fn(String) -> String + Send + Sync + 'static,
+    ) {
         let says = self.says.clone();
-        let started = start(&["tape", symbol, "--json"]);
         let asked = match started {
             Ok(asked) => asked,
             Err(why) => return drop(says.send(format!("glass.ended({id},{})", json!(why)))),
@@ -139,7 +168,7 @@ impl Tools {
                 let line = match trouble {
                     true => json!({"trouble": line}).to_string(),
                     // Only what's JSON goes into a script.
-                    false if serde_json::from_str::<Value>(line).is_ok() => line.to_owned(),
+                    false if serde_json::from_str::<Value>(line).is_ok() => look(line.to_owned()),
                     false => return,
                 };
                 // A book is whole each time, so the last is all there is to show.
@@ -153,6 +182,9 @@ impl Tools {
                     let _ = says.send(format!("glass.heard({id},[{lines}])"));
                 }
             });
+            // What came since they were last handed over.
+            let lines = std::mem::take(&mut lock(&came).0).join(",");
+            let _ = says.send(format!("glass.heard({id},[{lines}])"));
             let why = ended.err().unwrap_or_else(|| "It ended".into());
             let _ = says.send(format!("glass.ended({id},{})", json!(why)));
         });
@@ -181,8 +213,12 @@ impl Tools {
 
 fn start(words: &[&str]) -> Result<project::Asked, String> {
     let quantika = std::env::current_exe().map_err(|err| err.to_string())?;
-    let root: PathBuf = std::env::current_dir().map_err(|err| err.to_string())?;
-    project::start(&quantika, &root, words)
+    project::start(&quantika, &here()?, words)
+}
+
+/// The project that's open.
+fn here() -> Result<PathBuf, String> {
+    std::env::current_dir().map_err(|err| err.to_string())
 }
 
 /// Whether a panel may have `words` run.
@@ -198,7 +234,7 @@ fn answer(
     running: &Mutex<HashMap<u64, Running>>,
 ) -> Result<String, String> {
     let first = words.first().map_or("", String::as_str);
-    if let Some(found) = own(first, words.get(1..).unwrap_or_default()) {
+    if let Some(found) = within(first, words.get(1..).unwrap_or_default()) {
         return found.map(|found| found.to_string());
     }
     if !may(words) {
@@ -225,7 +261,7 @@ fn answer(
 }
 
 /// What isn't a command's, but worked out here from what they know.
-fn own(first: &str, words: &[String]) -> Option<Result<Value, String>> {
+fn within(first: &str, words: &[String]) -> Option<Result<Value, String>> {
     let word = |at: usize| words.get(at).map_or("", String::as_str);
     Some(match first {
         // With all its points, to be worked with day by day.
@@ -253,6 +289,12 @@ fn own(first: &str, words: &[String]) -> Option<Result<Value, String>> {
         "run" => run(word(0)),
         "moves" => globe::moves().map(|moves| json!(moves)),
         "agents" => Ok(agents()),
+        "projects" => own::projects(),
+        "widgets" => here().map(|root| own::widgets(&root)),
+        "picture" => here().and_then(|root| own::picture(&root, word(0))),
+        "store" => quantika_run::catalog()
+            .map(|catalog| json!(usage::collect(catalog.home())))
+            .map_err(|err| err.to_string()),
         "photo" => super::apps::photo(word(0)),
         "vpn" => vpn(word(0)),
         "mail" => mail(words),

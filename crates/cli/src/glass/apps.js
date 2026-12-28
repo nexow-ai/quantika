@@ -48,9 +48,11 @@ const over = (on, of) => {
 /** What to redraw as programs start and end: what the VPN's or the mail's did may have changed what they show. */
 const ran = () => {
   for (const n of consoles.keys()) if (!(now.terms || []).some(one => one.n === n)) consoles.delete(n);
-  for (const of of ['vpn', 'email']) { const key_ = programs(of).map(one => `${one.n} ${one.ended}`).join(); if (known[of] !== undefined && known[of] !== key_) for (const words of had.keys()) if (words.startsWith(of === 'vpn' ? 'vpn' : 'mail')) had.get(words).at = 0; known[of] = key_; }
-  for (const name of ['terminal', 'agent', 'vpn', 'email']) draw(name);
+  for (const of of ['vpn', 'email', 'portfolio']) { const key_ = programs(of).map(one => `${one.n} ${one.ended}`).join(); if (known[of] !== undefined && known[of] !== key_) for (const words of had.keys()) if (words.startsWith(of === 'email' ? 'mail' : of)) had.get(words).at = 0; known[of] = key_; }
+  for (const name of ['terminal', 'agent', 'vpn', 'email', 'portfolio']) draw(name);
 };
+/** Where letters typed nowhere go: to a program in an open panel that may be asking for a key, never to Kwami then. */
+const listens = () => { const one = (now.terms || []).find(one => !one.ended && ['vpn', 'email', 'portfolio'].includes(one.of) && body(one.of)); return one ? console_(one.n).typing : field; };
 tool('terminal', { at: 'mid', group: 'Apps', draw: on => {
   const one = strip('terminal', () => start_('terminal')); if (one) return hold(on, one);
   if (!begun.terminal && now.terms) { begun.terminal = true; start_('terminal'); } on.replaceChildren(el('div', { class: 'none' }, el('button', { class: 'btn main', onclick: () => start_('terminal') }, 'Start a terminal')));
