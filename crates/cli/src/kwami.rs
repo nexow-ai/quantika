@@ -207,7 +207,7 @@ fn hands() -> Vec<Value> {
                 crate::glass::about()
             ),
             json!({
-                "name": {"type": "string", "enum": crate::glass::TOOLS},
+                "name": {"type": "string", "enum": &crate::glass::TOOLS[..]},
                 "open": {"type": "boolean", "description": "False to close it"},
                 "find": text("What it's to show, for those that look something up: words for markets"),
             }),

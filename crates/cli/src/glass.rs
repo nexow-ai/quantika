@@ -7,6 +7,7 @@
 //! or aloud, as [`says`] understands it. Claude can only prepare one: no tool of its gives the yes.
 //! What trades real money takes a touch, never a spoken yes.
 
+mod apps;
 mod tools;
 
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ use quantika_run::live::{self as running, Run};
 use quantika_run::{commands, prices};
 use serde_json::{Value, json};
 
+use self::apps::Apps;
 use self::tools::Tools;
 use crate::accounts::{self, Held, Seen, with_looks};
 use crate::alerts;
@@ -42,6 +44,7 @@ use crate::blob::Mood;
 use crate::browser::{Chrome, Page};
 use crate::control;
 use crate::kwami::{Kwami, Said};
+use crate::panes::companion::{self, Cli, EMAIL};
 use crate::panes::{self, live::LiveRun};
 use crate::session;
 
@@ -51,7 +54,7 @@ pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
 /// The panels around the chart, by their names in the page. Those that are the terminal's too go by
 /// its panes' keys, and have their icons.
-pub const TOOLS: [&str; 31] = [
+pub const TOOLS: [&str; 36] = [
     "watch",
     "markets",
     "order",
@@ -83,6 +86,11 @@ pub const TOOLS: [&str; 31] = [
     "monte-carlo",
     "runs",
     "live",
+    "agent",
+    "terminal",
+    "email",
+    "whatsapp",
+    "vpn",
 ];
 
 /// What each panel shows, for Kwami.
@@ -103,13 +111,14 @@ pub fn about() -> String {
 }
 
 /// The page's own scripts, which it can't load from files.
-const SCRIPTS: [&str; 6] = [
+const SCRIPTS: [&str; 7] = [
     include_str!("glass/charts.js"),
     include_str!("glass/trade.js"),
     include_str!("glass/options.js"),
     include_str!("glass/world.js"),
     include_str!("glass/globe.js"),
     include_str!("glass/lab.js"),
+    include_str!("glass/apps.js"),
 ];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
@@ -130,16 +139,31 @@ const RUN_EVERY: Duration = Duration::from_secs(1);
 /// How much of the live run's log and of its curve the page is told.
 const SAID: usize = 200;
 const CURVE: usize = 600;
+/// How many of Claude Code's conversations are kept to go on with.
+const TALKS: usize = 6;
 /// How many of the account's orders the page lists.
 const ORDERS: usize = 40;
-const FONTS: [(u16, &[u8]); 2] = [
+/// The interface's font, and M, the terminals'.
+const FONTS: [(&str, u16, &[u8]); 4] = [
     (
+        "Q",
         400,
         include_bytes!("../../../desktop/fonts/Inter-Regular.ttf"),
     ),
     (
+        "Q",
         600,
         include_bytes!("../../../desktop/fonts/Inter-SemiBold.ttf"),
+    ),
+    (
+        "M",
+        400,
+        include_bytes!("../../../desktop/fonts/FiraCode-Light.ttf"),
+    ),
+    (
+        "M",
+        700,
+        include_bytes!("../../../desktop/fonts/FiraCode-Bold.ttf"),
     ),
 ];
 
@@ -193,6 +217,8 @@ enum Then {
     Answer(control::Answer),
     /// Deletes a kept run.
     Forget(i64),
+    /// What an agent asks one of the programs with a panel to do.
+    Run(&'static Cli, Words),
 }
 
 struct Glass {
@@ -221,6 +247,11 @@ struct Glass {
     running: Arc<Mutex<LiveRun>>,
     home: Option<PathBuf>,
     ran: Instant,
+    /// The programs in the panels, and what came of the last mail that was sent.
+    apps: Apps,
+    sent: Value,
+    /// Claude Code's last conversations here, the newest first.
+    talks: Vec<String>,
     /// The coin's book, which changes too often to go through `jobs`: each has all worked out anew.
     depth: Arc<Mutex<Value>>,
     question: Option<Question>,
@@ -290,8 +321,13 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
     let (changed, look) = mpsc::channel();
     let kept = dir.join("screen.json");
     let saved = session::load_config(&kept);
+    let apps = Apps::new(root, tx.clone());
     let kwami = Kwami::start(root, &quantika, tx, true);
-    let mut glass = Glass::new((chrome, page), kwami, jobs.clone(), changed, kept);
+    let mut glass = Glass::new((chrome, page), kwami, jobs.clone(), changed, kept, apps);
+    let talks = saved["talks"].as_array().into_iter().flatten();
+    glass.talks = talks
+        .filter_map(|one| one.as_str().map(str::to_owned))
+        .collect();
     glass.account = saved["account"].as_str().unwrap_or_default().to_owned();
     let range = saved["range"].as_u64().unwrap_or(2) as usize;
     let symbols: Vec<String> = (saved["symbols"].as_array().into_iter().flatten())
@@ -326,9 +362,20 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
     loop {
         match events.recv_timeout(Duration::from_millis(33)) {
             Ok(Event::Control(request, answer)) => glass.control(&request, answer),
-            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            // What more a program printed goes with it, in one drawing.
+            Ok(event) => {
+                glass.apps.on_event(event);
+                for event in events.try_iter().take(256) {
+                    match event {
+                        Event::Control(request, answer) => glass.control(&request, answer),
+                        event => drop(glass.apps.on_event(event)),
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        glass.apps.terms.tick(Instant::now());
         for job in done.try_iter() {
             job(&mut glass);
             glass.stale = true;
@@ -340,7 +387,8 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         for told in told {
             if let Ok(told) = serde_json::from_str::<Value>(&told) {
                 // What a panel asks for changes nothing here.
-                let asks = matches!(told["do"].as_str(), Some("get" | "follow" | "leave"));
+                let asks = ["get", "follow", "leave", "term"]
+                    .contains(&told["do"].as_str().unwrap_or_default());
                 glass.stale |= !asks;
                 glass.on_touch(&told);
             }
@@ -367,10 +415,10 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
 
 /// The page, with its fonts inside: a file can't load another.
 fn html() -> String {
-    let faces = FONTS.map(|(weight, font)| {
+    let faces = FONTS.map(|(name, weight, font)| {
         let font = Base64::encode_string(font);
         format!(
-            "@font-face{{font-family:Q;font-weight:{weight};\
+            "@font-face{{font-family:{name};font-weight:{weight};\
              src:url(data:font/ttf;base64,{font})}}"
         )
     });
@@ -774,6 +822,7 @@ impl Glass {
         jobs: Sender<Job>,
         changed: Sender<()>,
         kept: PathBuf,
+        apps: Apps,
     ) -> Glass {
         Glass {
             chrome,
@@ -798,6 +847,9 @@ impl Glass {
                 .ok()
                 .map(|one| one.home().to_owned()),
             ran: Instant::now(),
+            apps,
+            sent: Value::Null,
+            talks: Vec::new(),
             depth: Arc::default(),
             question: None,
             asked: 0,
@@ -975,7 +1027,8 @@ impl Glass {
     fn keep(&mut self) {
         let want = lock(&self.want).clone();
         let symbols: Vec<&str> = want.chart.iter().map(|one| one.symbol.as_str()).collect();
-        let kept = json!({"symbols": symbols, "range": want.range, "account": self.account});
+        let kept = json!({"symbols": symbols, "range": want.range, "account": self.account,
+            "talks": self.talks});
         if let Err(err) = session::write_atomic(&self.kept, kept.to_string().as_bytes()) {
             self.note = format!("The screen can't be kept: {err}");
         }
@@ -1124,6 +1177,12 @@ impl Glass {
                     true => json!({"ok": true}),
                     false => control::failed("not run: the user said no in Quantika"),
                 });
+                return said(answer, if yes { "Going." } else { "Left it." });
+            }
+            Then::Run(cli, args) => {
+                if yes && let Err(why) = self.apps.run(cli, &cli.command(&args, false), false) {
+                    self.note = why;
+                }
                 return said(answer, if yes { "Going." } else { "Left it." });
             }
             Then::Forget(id) => {
@@ -1301,6 +1360,11 @@ impl Glass {
                     self.ask(what, None, Value::Null, true, Then::Answer(answer));
                 }
                 "trade" => self.trade(request, answer),
+                one if Cli::of(one).is_some() => {
+                    if let Some(cli) = Cli::of(one) {
+                        self.companion(cli, request, answer);
+                    }
+                }
                 _ => drop(answer.send(control::failed("no verb for the glass screen"))),
             };
         }
@@ -1451,7 +1515,23 @@ impl Glass {
             "ready" => {
                 self.told.clear();
                 self.tools.leave_all();
+                self.apps.forget();
             }
+            // Typed and pressed in a program's terminal.
+            "term" => {
+                let act = word("act");
+                self.apps.on_touch(&act, touched);
+            }
+            "start" => match self.apps.start(touched) {
+                Ok(()) => self.remember(),
+                Err(why) => self.note = why,
+            },
+            "chats" => {
+                if let Err(why) = self.apps.chat(touched) {
+                    self.note = why;
+                }
+            }
+            "mail" => self.send_mail(touched),
             // What a panel shows: what a command says, or a market's trades as they come.
             "get" => {
                 let words = touched["words"].as_array().into_iter().flatten();
@@ -1597,6 +1677,82 @@ impl Glass {
             "voice" => self.kwami.voice(),
             "hush" => self.kwami.stop(),
             _ => {}
+        }
+    }
+
+    /// Keeps Claude Code's conversations here, to go on with later.
+    fn remember(&mut self) {
+        let programs = self.apps.terms.programs();
+        for id in programs.into_iter().filter_map(|one| one.session) {
+            if !self.talks.contains(&id) {
+                self.talks.insert(0, id);
+            }
+        }
+        self.talks.truncate(TALKS);
+        self.keep();
+    }
+
+    /// Sends the mail the user wrote, as they saw it would go.
+    fn send_mail(&mut self, touched: &Value) {
+        let mail = touched["mail"].as_array().into_iter().flatten();
+        let mail: Words = mail
+            .filter_map(|word| word.as_str().map(str::to_owned))
+            .collect();
+        let words = tools::send(&mail, false);
+        self.sent = json!({"busy": true});
+        self.spawn(
+            move || EMAIL.does(&words, &companion::path_of(&[])),
+            |glass, done| {
+                glass.sent = match done {
+                    Ok(said) => json!({"ok": true, "said": said}),
+                    Err(why) => json!({"why": why}),
+                };
+            },
+        );
+    }
+
+    /// What an agent that runs here asks vpn-cli or email-cli: what only reads is answered, and
+    /// the rest waits for the user's touch.
+    fn companion(&mut self, cli: &'static Cli, request: &Value, answer: control::Answer) {
+        let args = request["args"].as_array().into_iter().flatten();
+        let args: Words = args
+            .filter_map(|arg| arg.as_str().map(str::to_owned))
+            .collect();
+        let path = companion::path_of(&[]);
+        let said = |said: Result<String, String>| match said {
+            Ok(text) => json!({"ok": true, "text": text}),
+            Err(why) => control::failed(&why),
+        };
+        match cli.waits(&args) {
+            Err(why) => drop(answer.send(control::failed(&why))),
+            Ok(false) => {
+                thread::spawn(move || drop(answer.send(said(cli.read(&args, &path)))));
+            }
+            Ok(true) if self.question.is_some() => {
+                drop(answer.send(control::failed(control::BUSY)));
+            }
+            Ok(true) => {
+                let asked = args.clone();
+                self.spawn(
+                    move || cli.question(&cli.found(&path)?, &args, &path),
+                    move |glass, question| {
+                        let _ = answer.send(match question {
+                            Err(why) => control::failed(&why),
+                            // Another came first while this one was worked out.
+                            Ok(_) if glass.question.is_some() => control::failed(control::BUSY),
+                            Ok(question) => {
+                                let then = Then::Run(cli, asked);
+                                glass.ask(question, None, Value::Null, true, then);
+                                said(Ok(format!(
+                                    "Nothing has run yet: the screen asks the user, and only they \
+                                     say yes there. Tell them it waits. {}",
+                                    cli.after
+                                )))
+                            }
+                        });
+                    },
+                );
+            }
         }
     }
 
@@ -1753,6 +1909,8 @@ impl Glass {
             all.push(("alerts", self.alerts_now()));
             all.push(("note", json!(self.note)));
             all.push(("question", self.question_now()));
+            all.push(("sent", self.sent.clone()));
+            all.push(("talks", json!(self.talks)));
         }
         if self.lived.elapsed() >= LIVE_EVERY {
             self.lived = Instant::now();
@@ -1762,6 +1920,14 @@ impl Glass {
         if self.ran.elapsed() >= RUN_EVERY {
             self.ran = Instant::now();
             all.push(("run", self.run_now()));
+        }
+        all.push(("terms", self.apps.list()));
+        if self.open.iter().any(|one| one == "whatsapp") {
+            all.push(("whatsapp", self.apps.chats()));
+        }
+        for script in self.apps.scripts(&self.open) {
+            let params = json!({"expression": script});
+            self.chrome.send(&self.page, "Runtime.evaluate", params);
         }
         for script in self.tools.scripts() {
             let script = format!("window.glass&&{script}");
@@ -1787,6 +1953,7 @@ impl Glass {
         json!({
             "id": question.id, "text": question.text, "draft": draft,
             "touched": question.touched, "tap": question.tap,
+            "run": matches!(question.then, Then::Run(..)),
         })
     }
 
@@ -1982,10 +2149,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quantika-glass-{}", std::process::id()));
         let (tx, _events) = mpsc::sync_channel(8);
         let chrome = Chrome::screen(&dir, "file:///page", false, &tx);
+        let apps = Apps::new(&dir, tx.clone());
         let kwami = Kwami::start(&dir, Path::new("quantika-cli"), tx, true);
         let ((jobs, done), (changed, _look)) = (mpsc::channel(), mpsc::channel());
         (
-            Glass::new(chrome, kwami, jobs, changed, dir.join("screen.json")),
+            Glass::new(chrome, kwami, jobs, changed, dir.join("screen.json"), apps),
             done,
         )
     }
