@@ -4,6 +4,38 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.57.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.56.1-dev.2...v0.57.0-dev.1) (2026-12-28)
+
+### Features
+
+* **cli:** add the glass screen, with Kwami in the middle to trade by voice ([0997bd5](https://github.com/nexow-ai/quantika/commit/0997bd5f815a3b0e54a4a63f81260d3b64c52662))
+* **cli:** make the glass screen a trading desk, with its tools in panels ([8a0a075](https://github.com/nexow-ai/quantika/commit/8a0a07552d01e172197714ee95aadbabdbd8abc0))
+
+### Code Refactoring
+
+* **cli:** work out the prices an order is tried at in one place ([5e73160](https://github.com/nexow-ai/quantika/commit/5e731608355f0c3b0b8a06c0c1b8f98915f264a0))
+
+### Documentation
+
+* describe the glass screen ([cf558cf](https://github.com/nexow-ai/quantika/commit/cf558cfda7e460cc3b24e50764d91e436282d44c))
+* the glass screen's panels, order panel and Kwami's bar ([751b5bb](https://github.com/nexow-ai/quantika/commit/751b5bb37820f75d50fae8321b19b0d0d403a21a))
+
+## [0.56.1-dev.2](https://github.com/nexow-ai/quantika/compare/v0.56.1-dev.1...v0.56.1-dev.2) (2026-12-28)
+
+### Documentation
+
+* **contributing:** say prereleases get no GitHub Release ([06092b1](https://github.com/nexow-ai/quantika/commit/06092b1d7bb9b5720d6a9971db3eb56f0377f499))
+
+### Continuous Integration
+
+* **release:** create a GitHub Release for stable versions only ([0166a13](https://github.com/nexow-ai/quantika/commit/0166a1332269999191e5479ca346cf8b37e45a59))
+
+## [0.56.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.56.0...v0.56.1-dev.1) (2026-12-28)
+
+### Bug Fixes
+
+* **site:** name the markets, not two venues, in the page summary ([b0efece](https://github.com/nexow-ai/quantika/commit/b0efece23e07445a7e8e00fd7c734ed631f68d6d))
+
 ## [0.56.0](https://github.com/nexow-ai/quantika/compare/v0.55.0...v0.56.0) (2026-12-28)
 
 ### Features

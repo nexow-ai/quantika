@@ -15,6 +15,7 @@ mod examples;
 mod face;
 mod form;
 mod git;
+mod glass;
 mod globe;
 mod grid;
 mod heat;
@@ -70,6 +71,9 @@ use app::{App, Event};
 
 const USAGE: &str = "usage:
   quantika-cli [FOLDER]         the terminal app, in a project folder
+  quantika-cli glass [FOLDER] [--window]
+                                the glass screen: lines that compare markets, and Kwami to trade
+                                by voice. Full screen, or in a window
   quantika-cli fetch SYMBOL… [--interval 1d] [--from YYYY-MM-DD]
                                 Yahoo's SPY, or binance:BTCUSDT, binance-usdm:BTCUSDT,
                                 hyperliquid:BTC, deribit:BTC-PERPETUAL, dex:solana:POOL,
@@ -148,7 +152,8 @@ fn help() -> String {
 }
 
 /// The commands. Any other first argument is the folder the app opens.
-const COMMANDS: [&str; 35] = [
+const COMMANDS: [&str; 36] = [
+    "glass",
     "app",
     "bars",
     "fetch",
@@ -328,6 +333,7 @@ fn run(command: &str, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "app" => control::command(args),
+        "glass" => glass::command(args),
         "bars" => bars(args),
         "widget" => widget::command(args),
         "tool" => tools::command(args),

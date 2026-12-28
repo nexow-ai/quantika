@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use quantika_broker::{
-    Broker, Challenge, Day, Dealer, Entry, Line, Look, Order, Product, Standing, Status, What,
-    World,
+    Broker, Challenge, Day, Dealer, Entry, Line, Look, Mark, Order, Product, Standing, Status,
+    What, World,
 };
 use quantika_core::time::now;
 use quantika_core::{Price, Qty, Ts};
@@ -327,6 +327,27 @@ impl Accounts {
     pub fn is_reading(&self) -> bool {
         self.seen.is_none() && self.dir.join("accounts.db").exists()
     }
+}
+
+/// `world` with the prices in `looks`, just asked for, of the market `found` and the currencies an
+/// order there needs, and when it opens if it's shut: what the order is tried in.
+pub fn with_looks(world: &World, found: &Market, looks: &[(String, Look)]) -> World {
+    let mut world = world.clone();
+    let looked = world.now();
+    for (symbol, look) in looks {
+        let mark = world.marks.0.entry(symbol.clone()).or_default();
+        // The accounts' own can be newer.
+        if look.at >= mark.look.at {
+            *mark = Mark {
+                look: *look,
+                looked,
+                doubt: None,
+            };
+        }
+    }
+    let opens = found.turns(looked).filter(|_| !found.look.open);
+    (world.opens).extend(opens.map(|at| (found.ways[0].symbol.clone(), at)));
+    world
 }
 
 /// How `broker`'s accounts are now, with why anything is `missing`. `had` is what it read of their

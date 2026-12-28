@@ -1,6 +1,7 @@
 # Commit-driven releases. semantic-release reads the Conventional Commits since the last `v*` tag,
 # works out the next version, writes it into Cargo.toml and Cargo.lock, regenerates CHANGELOG.md,
-# commits that as `chore(release): vX.Y.Z [skip actions]`, tags it and creates a GitHub Release.
+# commits that as `chore(release): vX.Y.Z [skip actions]`, tags it and, on main, creates a GitHub
+# Release. A prerelease is a version and a tag only, so the Releases page lists stable versions.
 #
 #   main  0.2.0         a `feat` or a breaking change is a minor while Quantika is 0.x,
 #                       anything else a patch (.releaserc.json)
@@ -96,6 +97,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # dev and stg cut a version and a tag, but no GitHub Release: their numbering comes from
+          # the tags, and the Releases page keeps to the stable versions.
+          if [ "$BRANCH" != main ]; then
+            jq '.plugins |= map(select((if type == "array" then .[0] else . end) != "@semantic-release/github"))' \
+              .releaserc.json > "$RUNNER_TEMP/releaserc.json"
+            mv "$RUNNER_TEMP/releaserc.json" .releaserc.json
+          fi
           git tag | sort > "$RUNNER_TEMP/tags-before"
           npx --yes \
             -p semantic-release@25 \

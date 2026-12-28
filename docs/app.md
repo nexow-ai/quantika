@@ -42,6 +42,29 @@ iTerm2 and terminals that take sixel, and in half blocks elsewhere.
 A file dropped on the window pastes its path, as in a terminal. Closing the window from the desktop
 asks first, as `Ctrl+Q` does; asked twice, it closes.
 
+## The glass screen
+
+`quantika-cli glass [FOLDER]` opens a screen of its own, full screen, or in a window with
+`--window`: a chart of markets as lines from the same start, with tools in panels around it, your
+accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromium, Brave or Edge.
+
+- **Tools.** The icons on the left open and close them: the watchlist, the order panel, the market
+  depth of a coin, the day's heat map, the US rates and the portfolio. Drag the edge of a side to
+  resize it. What's open, and how big, is kept.
+- **Compare.** The lines are each market's change over the range at the top left. A click in the
+  watchlist charts a market, and Shift-click adds it beside those there, as the + does. The pointer
+  shows what each had done by then.
+- **Trade.** The order panel trades the chart's first market: at the market, at a limit or at a
+  stop, with a stop loss and a target. It works out the size, the risk and the gain as you type, and
+  shows them on the chart. An order goes only once you confirm it. The portfolio has your positions,
+  to protect with a stop, reverse or close, the orders that wait, and those you sent.
+- **Talk.** Click Kwami, or press Space, and speak; or just type, which finds markets and tools too.
+  It compares markets, opens tools, prepares orders and closes positions, and answers from the news,
+  the data and your backtests. It sends nothing itself: the app takes your yes or no, by touch or
+  aloud, and an order that isn't answered in a minute and a half is dropped. Voice needs the same
+  ElevenLabs key as Kwami's pane.
+- **Real money** goes only with a touch. A spoken yes isn't enough.
+
 ## Projects
 
 ### The bar on the left
