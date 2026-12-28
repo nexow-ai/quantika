@@ -33,7 +33,7 @@ if (missing.length) throw new Error(`crates/engine/src/stats.rs no longer has ${
 /** The coding agents besides Claude Code, not counting the plain terminal. */
 const AGENTS = facts.agents.length - 2;
 const MARKETS = facts.library.markets.toLocaleString('en-US');
-const desc = 'Quantika: a local-first, low-latency engine for algorithmic and agentic trading, in Rust. One event loop for research, backtests, tick replay and live execution on Binance spot and USDⓈ-M, and OANDA.';
+const desc = 'Quantika: a local-first, low-latency trading engine in Rust. Research, backtest, replay ticks and trade crypto, stocks and FX live, with AI agents by your side.';
 
 /** The capabilities: [box title, icon, heading, text, ASCII art]. */
 const FEATURES: [string, Icon, string, string, string][] = [
