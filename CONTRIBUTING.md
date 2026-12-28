@@ -26,8 +26,9 @@ ci/cache-msrv
 The type prefix is one of the Conventional Commit types below.
 
 `dev` and `stg` are release channels too, for when a change should soak before `main`: a merge
-into `dev` cuts a `-dev.N` prerelease and one into `stg` an `-rc.N`, and promoting the branch into
-`main` cuts the stable version. Neither is required: `feature/* → main` is the usual path.
+into `dev` cuts a `-dev.N` prerelease and one into `stg` an `-rc.N`, a version and a tag with no
+GitHub Release, and promoting the branch into `main` cuts the stable version. Neither is
+required: `feature/* → main` is the usual path.
 
 `main` takes no direct pushes. Nothing on GitHub enforces that yet; `make hooks` installs a
 `pre-push` hook that refuses them on your machine.
@@ -120,7 +121,7 @@ push to main, stg or dev
       release.yml   semantic-release, from the commits since the last v* tag:
                     version → Cargo.toml + Cargo.lock, CHANGELOG.md,
                     commit "chore(release): vX.Y.Z [skip actions]", tag vX.Y.Z,
-                    GitHub Release with the same notes
+                    GitHub Release with the same notes (main only)
 ```
 
 | Commits since the last release | `main` | `stg` | `dev` |
