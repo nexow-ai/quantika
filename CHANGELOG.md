@@ -4,6 +4,24 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.1...v0.58.0-dev.2) (2026-12-28)
+
+### Features
+
+* **cli:** give the glass screen the order book, tape, alerts and markets ([c35e9d6](https://github.com/nexow-ai/quantika/commit/c35e9d66097f7bf8ed826bd353874390709d0d7e))
+
+### Bug Fixes
+
+* **cli:** let the glass screen's order panel close what's held ([81e286a](https://github.com/nexow-ai/quantika/commit/81e286afbb57ad9e55b05c3e592ca0de86f21514))
+
+### Performance Improvements
+
+* **cli:** draw Kwami's resting face four times a second ([f3aca79](https://github.com/nexow-ai/quantika/commit/f3aca79ed9f62b8f8d5479ffd0e03f96cad97ba4))
+
+### Documentation
+
+* the glass screen's order book, tape, alerts and markets ([4e40a04](https://github.com/nexow-ai/quantika/commit/4e40a046909c9df5f9cf346f0ee559c5c63bc8c6))
+
 ## [0.58.0-dev.1](https://github.com/nexow-ai/quantika/compare/v0.57.0...v0.58.0-dev.1) (2026-12-28)
 
 ### Features
