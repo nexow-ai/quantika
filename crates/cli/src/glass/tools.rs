@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 
 use quantika_core::Ts;
 use quantika_core::time::{DAY, Interval, SECOND, fmt_date, now};
-use quantika_data::Watch;
 use quantika_data::geo;
 use quantika_data::library::{self, Category};
 use quantika_data::options::{Contract, Greeks};
 use quantika_data::yahoo::{self, Quote};
+use quantika_data::{RunInfo, Watch};
 use quantika_run::basket::{self, Basket};
 use quantika_run::project::{self, Running};
 use quantika_run::{commands, country};
@@ -64,8 +64,12 @@ const SCANNED: usize = 90;
 const DOWNLOADS: usize = 6;
 /// How often a stream's lines are handed over, at most.
 const STREAM_EVERY: Duration = Duration::from_millis(200);
-/// The points a small chart has, at most.
+/// The points a small chart has, at most, one of a list of them, and a whole run's.
 const POINTS: usize = 120;
+const LINE: usize = 60;
+const CURVE: usize = 1500;
+/// How many of a run's trades are shown, the last ones.
+const FILLS: usize = 2000;
 
 /// The threads that find what the panels ask for, and what's on its way to the page.
 pub struct Tools {
@@ -243,10 +247,133 @@ fn own(first: &str, words: &[String]) -> Option<Result<Value, String>> {
                 "about": made.about})
         }),
         "land" => Ok(land()),
+        "runs" => runs(),
+        "run" => run(word(0)),
         "moves" => globe::moves().map(|moves| json!(moves)),
         "basket" => made_of(word(0), word(1).parse().unwrap_or(365)),
         _ => return None,
     })
+}
+
+/// What a run's spec says of it: its symbols, its interval and its parameters.
+fn told(spec: &str) -> (Vec<&str>, &str, String) {
+    let words: Vec<&str> = spec.split_whitespace().collect();
+    let after = |flag: &str| {
+        let at = words.iter().position(|word| *word == flag)?;
+        words.get(at + 1).copied()
+    };
+    let symbols = after("--symbols").unwrap_or_default().split(',').collect();
+    let set = words.iter().filter(|word| word.contains('='));
+    let set: Vec<&str> = set.filter(|word| !word.contains(':')).copied().collect();
+    (
+        symbols,
+        after("--interval").unwrap_or("1d"),
+        set.join(" ").replace('=', " "),
+    )
+}
+
+fn why(err: Box<dyn std::error::Error + Send + Sync>) -> String {
+    err.to_string()
+}
+
+fn metrics(run: &RunInfo) -> Value {
+    (run.metrics.iter())
+        .map(|(name, value)| (name.clone(), json!(value)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// Every `step`th of `points` that leaves `most` or fewer, and the last.
+fn thin<T: Copy>(points: &[T], most: usize) -> Vec<T> {
+    let step = points.len() / most + 1;
+    let mut kept: Vec<T> = points.iter().copied().step_by(step).collect();
+    if points.len() % step != 1 && step > 1 {
+        kept.extend(points.last());
+    }
+    kept
+}
+
+/// The backtests and live runs kept, newest first.
+fn runs() -> Result<Value, String> {
+    let catalog = quantika_run::catalog()?;
+    let runs = catalog.runs().map_err(why)?;
+    let shown = runs.iter().map(|run| {
+        let equity = catalog.run_equity(run.id)?;
+        let line: Vec<f64> = (thin(&equity, LINE).iter())
+            .map(|(_, worth)| *worth)
+            .collect();
+        let (symbols, interval, set) = told(&run.spec);
+        Ok(
+            json!({"id": run.id, "strategy": run.strategy, "spec": run.spec, "symbols": symbols,
+            "interval": interval, "params": set, "from": run.from / SECOND, "to": run.to / SECOND,
+            "metrics": metrics(run), "line": line}),
+        )
+    });
+    shown
+        .collect::<Result<Vec<Value>, _>>()
+        .map(Value::Array)
+        .map_err(why)
+}
+
+/// Kept run `id`: its equity and how far below its best that is, its months and its trades.
+fn run(id: &str) -> Result<Value, String> {
+    let catalog = quantika_run::catalog()?;
+    let id: i64 = id.parse().map_err(|_| "which run?")?;
+    let runs = catalog.runs().map_err(why)?;
+    let run = runs.iter().find(|run| run.id == id);
+    let run = run.ok_or_else(|| format!("run {id} is gone"))?;
+    let (mut best, mut equity) = (f64::MIN, Vec::new());
+    for (at, worth) in catalog.run_equity(id).map_err(why)? {
+        best = best.max(worth);
+        equity.push((at / SECOND, worth, 1.0 - worth / best));
+    }
+    let fills = catalog.run_fills(id).map_err(why)?;
+    let last = &fills[fills.len().saturating_sub(FILLS)..];
+    let last: Vec<Value> = (last.iter())
+        .map(|one| {
+            json!([
+                one.ts / SECOND,
+                one.symbol,
+                one.side,
+                one.price.to_f64(),
+                one.qty.to_string(),
+                one.fee
+            ])
+        })
+        .collect();
+    let (symbols, interval, set) = told(&run.spec);
+    Ok(
+        json!({"id": id, "strategy": run.strategy, "spec": run.spec, "symbols": symbols,
+        "interval": interval, "params": set, "from": run.from / SECOND, "to": run.to / SECOND,
+        "metrics": metrics(run), "equity": thin(&equity, CURVE), "months": months(&equity),
+        "traded": fills.len(), "fills": last}),
+    )
+}
+
+/// What each month made, as a share of what it began with: its year, its number and that.
+fn months(equity: &[(Ts, f64, f64)]) -> Vec<(i32, u32, f64)> {
+    let mut made: Vec<(i32, u32, f64)> = Vec::new();
+    let Some(&(_, mut began, _)) = equity.first() else {
+        return made;
+    };
+    let mut last = began;
+    for &(at, worth, _) in equity {
+        let date = fmt_date(at * SECOND);
+        let part = |range: std::ops::Range<usize>| date.get(range).and_then(|n| n.parse().ok());
+        let (year, month) = (part(0..4).unwrap_or(0), part(5..7).unwrap_or(0) as u32);
+        if made
+            .last()
+            .is_none_or(|one| (one.0, one.1) != (year, month))
+        {
+            made.push((year, month, 0.0));
+            began = last;
+        }
+        if let Some(one) = made.last_mut() {
+            one.2 = worth / began - 1.0;
+        }
+        last = worth;
+    }
+    made
 }
 
 /// The prices of `words`' symbols over the first of them, a place in [`super::RANGES`].
@@ -497,6 +624,27 @@ fn bars(one: &Watch, range: usize) -> Option<Quote> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_s_months_go_on_from_each_other() {
+        let day = |date: &str| quantika_core::time::parse_date(date).unwrap() / SECOND;
+        let equity = [
+            (day("2026-01-02"), 100.0, 0.0),
+            (day("2026-01-30"), 110.0, 0.0),
+            (day("2026-02-10"), 99.0, 0.1),
+            (day("2026-02-27"), 121.0, 0.0),
+        ];
+        let made = months(&equity);
+        assert_eq!((made[0].0, made[0].1, made[1].1), (2026, 1, 2));
+        assert!((made[0].2 - 0.1).abs() < 1e-9 && (made[1].2 - 0.1).abs() < 1e-9);
+        assert_eq!(thin(&[1, 2, 3, 4, 5, 6], 2), [1, 5, 6]);
+        assert_eq!(thin(&[1, 2, 3], 5), [1, 2, 3]);
+        let (symbols, interval, set) = told("sma_cross --symbols SPY,econ:US.CPI fast=20 slow=100");
+        assert_eq!(
+            (symbols.len(), interval, set.as_str()),
+            (2, "1d", "fast 20 slow 100")
+        );
+    }
 
     #[test]
     fn a_panel_runs_only_what_reads() {

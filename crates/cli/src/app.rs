@@ -3,11 +3,9 @@
 //! that splits in place of its three panes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -2931,49 +2929,22 @@ impl App {
             self.modal = Some(Modal::input(title, "", Then::Mainnet));
             return;
         }
-        let log = live::log(&home);
-        let started = File::create(&log).and_then(|out| {
-            std::process::Command::new(std::env::current_exe()?)
-                .arg("live")
-                .args(&words)
-                .env("QUANTIKA_HOME", &home)
-                .stdin(Stdio::null())
-                .stdout(out.try_clone()?)
-                .stderr(out)
-                // Out of the terminal's process group, so closing the terminal leaves it be.
-                .process_group(0)
-                .spawn()
+        let tx = self.shared.tx.clone();
+        let started = panes::live::launch(&home, &words, move |served| match served {
+            Ok(stream) => attach(tx, stream),
+            Err(why) => drop(tx.send(Event::Live(Update::Done(Err(why))))),
         });
-        let mut child = match started {
-            Ok(child) => child,
+        match started {
+            // Asked before it started: when it asks again, as real money does, it's let at once.
+            Ok(id) => self.approved.push(id),
             Err(err) => {
                 self.message = Some(format!("Couldn't start the live run: {err}"));
                 return;
             }
-        };
-        // Asked before it started: when it asks again, as real money does, it's let at once.
-        self.approved.push(child.id());
+        }
         // Running from now, so a second Enter doesn't start another before this one serves.
         self.shared.live.run = Some(Run::new(spec));
         self.message = Some("Starting the live run".into());
-        let tx = self.shared.tx.clone();
-        thread::spawn(move || {
-            loop {
-                if let Ok(stream) = UnixStream::connect(&path) {
-                    attach(tx, stream);
-                    break;
-                }
-                if let Ok(Some(_)) = child.try_wait() {
-                    let said = fs::read_to_string(&log).unwrap_or_default();
-                    let why = said.lines().last().unwrap_or("it ended at once");
-                    let why = why.strip_prefix("quantika-cli: ").unwrap_or(why);
-                    let _ = tx.send(Event::Live(Update::Done(Err(why.to_owned()))));
-                    break;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            let _ = child.wait(); // Not to leave a zombie while the app runs.
-        });
     }
 
     /// Keys handled before the focused pane sees them, a program's too.

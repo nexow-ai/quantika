@@ -1,7 +1,13 @@
 //! The live run: its account, orders, equity and log.
 
+use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::Stdio;
+use std::thread;
+use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use quantika_core::time::now;
@@ -16,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::{Action, Chart, Cmd, Shared, View, right};
 use crate::chart::{Fill, Series};
-use crate::live::{Run, Update};
+use crate::live::{self, Run, Update};
 use crate::theme::{self, FALL, MUTED, RISE};
 use crate::ui;
 
@@ -78,6 +84,45 @@ impl LiveRun {
             None => "No live run to stop".into(),
         }
     }
+}
+
+/// Starts the live run `words` describe as a process of its own, which goes on when Quantika
+/// quits. Hands `served` the stream to follow it on, or why it ended before there was one.
+/// Returns its process.
+pub fn launch(
+    home: &Path,
+    words: &[String],
+    served: impl FnOnce(Result<UnixStream, String>) + Send + 'static,
+) -> std::io::Result<u32> {
+    let (path, log) = (live::socket(home), live::log(home));
+    let out = File::create(&log)?;
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .arg("live")
+        .args(words)
+        .env("QUANTIKA_HOME", home)
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        // Out of the terminal's process group, so closing the terminal leaves it be.
+        .process_group(0)
+        .spawn()?;
+    let id = child.id();
+    thread::spawn(move || {
+        let came = loop {
+            if let Ok(stream) = UnixStream::connect(&path) {
+                break Ok(stream);
+            }
+            if let Ok(Some(_)) = child.try_wait() {
+                let said = fs::read_to_string(&log).unwrap_or_default();
+                let why = said.lines().last().unwrap_or("it ended at once");
+                break Err(why.strip_prefix("quantika-cli: ").unwrap_or(why).to_owned());
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        served(came);
+        let _ = child.wait(); // Not to leave a zombie while the app runs.
+    });
+    Ok(id)
 }
 
 #[derive(Default)]

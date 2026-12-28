@@ -22,7 +22,7 @@ pub mod globe;
 mod job;
 mod kwami;
 mod liquidity;
-mod live;
+pub mod live;
 mod markets;
 mod monte_carlo;
 mod news;
