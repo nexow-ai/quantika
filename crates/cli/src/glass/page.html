@@ -703,7 +703,7 @@ tool('map', { name: 'Heat map', about: 'The day of the main markets', at: 'right
 /*TOOLS*/
 const DRAW = {
   chart: () => { bars(); chart(); order(); draw('alerts'); if (feed.of !== lead()?.symbol) { feed.of = lead()?.symbol; feed(); for (const name of kept.open) if (TOOLS[name]?.led) draw(name); } if (watch.lead !== lead()?.symbol) { watch.lead = lead()?.symbol; watch(); } }, account, map, depth, watch: () => { watch(); clock(); }, live: ticks, alerts: () => { draw('alerts'); chart(); },
-  tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); if (!now.question) { had.delete('runs'); draw('runs'); } }, kwami: drop, terms: () => ran(), sent: () => draw('email'), whatsapp: () => draw('whatsapp'), browser: () => draw('browser'), usage: () => meters(), run: () => { if (now.run && !now.run.running) had.delete('runs'); draw('live'); },
+  tried: () => { order(); chart(); }, found: drop, note: () => { dismissed = ''; drop(); const { note } = now; if (note) setTimeout(() => { if (now.note === note) { dismissed = drop.said; drop(); } }, 9000); }, question: () => { order(); drop(); chart(); if (!now.question) { had.delete('runs'); draw('runs'); } }, kwami: () => { drop(); heeds(); }, terms: () => ran(), sent: () => draw('email'), whatsapp: () => draw('whatsapp'), browser: () => draw('browser'), usage: () => meters(), run: () => { if (now.run && !now.run.running) had.delete('runs'); draw('live'); },
 };
 window.glass = {
   set: (key, value) => { now[key] = value; if (down) later.add(key); else DRAW[key]?.(); }, tool: toggle, now,

@@ -46,7 +46,7 @@ const backtest = name => work(name, ['backtest', ...recipe(name)], said => { con
 /** Takes up `spec`, as a run was made with, into the recipe. */
 const taken = spec => {
   const words = spec.split(/\s+/), set = lab(), after = flag => { const at = words.indexOf(flag); return at < 0 ? null : words[at + 1]; };
-  Object.assign(set, { strategy: words[0], symbols: (after('--symbols') || 'SPY').split(','), interval: after('--interval') || '1d', fee: +(after('--fee-bps') || 0), leverage: +(after('--leverage') || 1), cash: +(after('--cash') || 100000), short: words.includes('--short') });
+  Object.assign(set, { strategy: words[0], symbols: (after('--symbols') || 'SPY').split(','), interval: after('--interval') || '1d', fee: +(after('--fee-bps') || 0), leverage: +(after('--leverage') || 1), cash: +(after('--cash') || 100000), short: words.includes('--short'), years: after('--from') ? Math.round((Date.now() - Date.parse(after('--from'))) / 31557600000) || 1 : 0 });
   set.params[set.strategy] = Object.fromEntries(words.filter(word => /^\w+=[\d.]+$/.test(word)).map(word => { const [key_, value] = word.split('='); return [key_, +value]; }));
 };
 /** What `spec` runs, in words. */
@@ -92,6 +92,14 @@ const came = (name, on, id) => {
     price_?.length ? el('h3', { class: 'cap', style: 'margin:10px 12px 0' }, `${symbols[0]}, with what it bought and sold`) : '', price_?.length ? plot(W, 190, [{ name: symbols[0], tint: '#8e97ab', points: price_.map(bar => [bar[0], bar[4]]) }], { x: dated, y: (value, k = 2) => num(value, k), at: times, dots: marks }) : '',
     el('h3', { class: 'cap', style: 'margin:12px 12px 6px' }, 'Each month, %'), el('div', { class: 'months' }, el('span'), 'JFMAMJJASOND'.split('').map(one => el('span', { class: 'mute' }, one)), el('span', { class: 'mute' }, 'Year'), years.flatMap(year => { let all_ = 1; return [el('span', { class: 'mute' }, year), ...Array.from({ length: 12 }, (_, k) => { const one = run.months.find(had_ => had_[0] === year && had_[1] === k + 1); if (one) all_ *= 1 + one[2]; return el('span', { style: one ? `background:rgba(${one[2] < 0 ? REDS : GREENS},${(Math.min(1, Math.abs(one[2]) / deep_) * .75 + .05).toFixed(2)})` : '' }, one ? plain(one[2] * 100, 1) : ''); }), el('span', { class: tone(all_ - 1) }, plain((all_ - 1) * 100, 1))]; })),
     el('h3', { class: 'cap', style: 'margin:14px 12px 4px' }, `Its last ${Math.min(60, run.fills.length)} of ${run.traded} trades`), table([['When'], ['Market'], ['Side'], ['Quantity'], ['Price'], ['Fee']], run.fills.slice(-60).reverse().map(one => el('tr', {}, el('td', {}, dated(one[0])), el('td', {}, one[1]), el('td', { class: one[2] === 'buy' ? 'up' : 'down' }, one[2]), el('td', {}, num(+one[4], 4).replace(/\.?0+$/, '')), el('td', {}, num(one[3], 2)), el('td', {}, num(one[5], 2)))), 'It never traded.'));
+};
+/** A run Kwami makes shows in the tools as it speaks of it: the panel mustn't have another's numbers. */
+const heeds = async () => {
+  const { busy, text: said } = now.kwami; if (busy === heeds.busy && (!busy || said === heeds.said)) return; const starts = busy && !heeds.busy; Object.assign(heeds, { busy, said });
+  const all = await get('runs').catch(() => null); if (!all) return; if (starts || heeds.last === undefined) { heeds.last = all[0]?.id || 0; return; }
+  // Holding is what it compares with, unless it's all it ran.
+  const made = all.filter(run => run.id > heeds.last), one = made.find(run => run.strategy !== 'buy_hold') || made[0]; if (!one || one.id === lab().run) return;
+  had.delete('runs'); lab().run = one.id; taken(one.spec); relab();
 };
 const newest = name => (need(name, ['runs'], 60).value || [])[0]?.id;
 tool('backtest', { at: 'mid', group: 'Strategies', find: words => { const text_ = words.toLowerCase(), one = strategies('backtest').find(had_ => text_.includes(had_.name.replace(/_/g, ' ')) || text_.includes(had_.name)); if (one) lab().strategy = one.name; const symbols = words.match(/\b[A-Z][A-Z0-9.^=-]{1,11}\b/g); if (symbols) lab().symbols = symbols; }, draw: on => {

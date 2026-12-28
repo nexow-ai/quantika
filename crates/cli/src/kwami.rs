@@ -128,7 +128,8 @@ so put it there before. Asked for something a panel shows, open it and say in a 
 - alert has the app tell the user once a market gets to a price, and star puts a market on their \
 watchlist or takes it off. Both are done at once.
 - quantika runs quantika-cli for everything else, as its help below says: quote, news, calendar, \
-economy, options, library, search, backtest, orders, account… There are no panes here, so not app; \
+economy, options, library, search, backtest, orders, account… The backtest panel shows the last run \
+you make, so open it with one. There are no panes here, so not app; \
 and no buy, sell or close, which order and close are for.
 
 They say sizes and prices loosely: a quarter Bitcoin is 0.25, five thousand euros is 5000 EUR, a tenth \
