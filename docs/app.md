@@ -107,7 +107,7 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
 - **Talk.** Click Kwami, or press Space, and speak; or just type, which finds markets and tools too.
   `Ctrl+K` goes there from anywhere, and `Ctrl+Shift+K` from a terminal.
   It compares markets, opens tools, sets alerts, prepares orders and closes positions, and answers from the news,
-  the data and your backtests. It sends nothing itself: the app takes your yes or no, by touch or
+  the data and your backtests. Ask it to try a strategy, and the run shows in Backtest. It sends nothing itself: the app takes your yes or no, by touch or
   aloud, and an order that isn't answered in a minute and a half is dropped. Voice needs the same
   ElevenLabs key as Kwami's pane.
 - **Real money** goes only with a touch. A spoken yes isn't enough.

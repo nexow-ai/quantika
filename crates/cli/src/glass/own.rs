@@ -392,15 +392,28 @@ pub fn picture(root: &Path, path: &str) -> Result<Value, String> {
 
 /// The charts of the computer's use, or of Quantika's.
 pub fn tiles(usage: &Usage, quantika: bool) -> Value {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from) as f64;
     let tile = |one: &Tile| {
-        json!({"title": one.title, "value": one.value, "detail": one.detail,
-            "history": one.history, "max": one.max, "lines": one.lines})
+        let mut tile = json!({"title": one.title, "value": one.value, "detail": one.detail,
+            "history": one.history, "max": one.max, "lines": one.lines});
+        match one.title {
+            // Counted in tenths of a percent of a core, and said in percent of them all.
+            "CPU" if quantika => {
+                let part = |&tenths: &u64| tenths as f64 / 10.0 / cores;
+                tile["history"] = one.history.iter().map(part).collect();
+            }
+            "Processes" => tile["detail"] = json!(""),
+            _ => {}
+        }
+        tile
     };
     let of = match quantika {
         true => &usage.quantika,
         false => &usage.machine,
     };
-    json!({"tiles": of.iter().map(tile).collect::<Vec<_>>()})
+    // This screen has no tabs of projects.
+    let all = of.iter().filter(|one| one.title != "Project tabs");
+    json!({"tiles": all.map(tile).collect::<Vec<_>>()})
 }
 
 #[cfg(test)]
