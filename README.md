@@ -43,6 +43,7 @@ curl -fsSL https://quantika.trade/install.sh | sh
 - [Performance](#performance)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [The app](#the-app)
 - [The terminal app](#the-terminal-app)
 - [Venues and data](#venues-and-data)
 - [Commands](#commands)
@@ -86,7 +87,7 @@ you need it (it asks before doing so). Run it again to update.
 curl -fsSL https://quantika.trade/install.sh | sh
 ```
 
-The installer is [`install.sh`](./install.sh), under a hundred lines of POSIX shell; read it first
+The installer is [`install.sh`](./install.sh), about a hundred lines of POSIX shell; read it first
 if you like. It checks for `git`, `make`, `curl` and a C compiler (SQLite is built from source),
 clones the latest release tag into `~/quantika` (`QUANTIKA_SRC` picks another folder), and runs
 `make install`. It never touches a checkout with changes of your own.
@@ -115,9 +116,17 @@ quantika-cli live sma_cross --symbols binance:BTCUSDT --interval 1m --paper --bu
 quantika-cli live sma_cross --symbols AAPL,MSFT --interval 1h --account Main  # with virtual money
 quantika-cli library stocks --region JP                      # Japan's largest stocks, of 7,400 markets
 quantika-cli options SPY                                     # its expiries, implied volatility and open interest
-quantika-cli                                                 # the terminal app
-quantika                                                     # the same, in a window of its own
+quantika                                                     # the app: the glass screen
+quantika-cli                                                 # its terminal version
 ```
+
+## The app
+
+`quantika`, or its icon, opens one full screen: a chart that compares markets as lines from the same
+start, every tool in panels you open and drag around it, and Kwami, who charts, opens tools and
+prepares orders as you speak or type. Nothing is sent until you say yes. It's drawn by the Chrome,
+Chromium, Brave or Edge you have, and without one the terminal app opens in its place.
+[More about it](./docs/app.md#the-glass-screen).
 
 ## The terminal app
 
@@ -224,13 +233,13 @@ Quantika's shared data the first time you open the project. Keys never are in th
 kept in `~/.config/quantika/keys`, which only you can read, by `quantika-cli keys set`. Terminal
 panes and widgets never see them.
 
-`quantika` is the same app in a window of its own, with many projects open at once and nothing else
-to install. The first time, it asks where to save your projects (`~/Documents/quantika`, say): a
-name typed there later starts a project in a folder of its own inside, and Ctrl+P changes where.
-Your projects are on a bar on the left, thin or with their names, each with what its agents are
+`quantika --terminal` is the same app in a window of its own, with many projects open at once and
+nothing else to install. The first time, it asks where to save your projects
+(`~/Documents/quantika`, say): a name typed there later starts a project in a folder of its own
+inside, and Ctrl+P changes where. Your projects are on a bar on the left, thin or with their names, each with what its agents are
 doing: a click goes to one or opens it, a right click opens its menu, and Alt+E finds one by name.
 AltGr held with ↑/↓ goes between the open ones, which go on running their agents while another is in
-front. The window reopens them when it starts from its icon, and Ctrl+Q asks whether to quit one or
+front. The window reopens them the next time, and Ctrl+Q asks whether to quit one or
 all of them. The window opens in full screen, over the desktop's bars, and Alt+Enter brings it down
 to a smaller window and back. Turn off "Full screen over the desktop's bars" in the Layout menu to
 fill the screen only up to them.

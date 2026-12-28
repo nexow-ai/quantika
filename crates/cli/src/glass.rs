@@ -12,7 +12,7 @@ mod own;
 mod tools;
 
 use std::collections::HashMap;
-use std::fs::DirBuilder;
+use std::fs::{DirBuilder, File};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -139,6 +139,12 @@ const MAP: [&str; 14] = [
 const QUOTES_EVERY: Duration = Duration::from_secs(5);
 /// How long an order waits for its yes: its price is old by then.
 const WAITS: Duration = Duration::from_secs(90);
+
+/// How long a second start waits for the screen that's open to come to the front: it may be opening.
+const SHOWS: Duration = Duration::from_secs(20);
+
+/// What the screen keeps for its next start, in its own folder beside the settings.
+const KEPT: &str = "screen.json";
 /// How often the day's prices are asked for whole: those that trade come live between.
 const DAY_EVERY: Duration = Duration::from_secs(15);
 /// How often the page is told the live prices, at most.
@@ -228,8 +234,8 @@ enum Then {
     Forget(i64),
     /// What an agent asks one of the programs with a panel to do.
     Run(&'static Cli, Words),
-    /// Goes to another project, which ends the programs that run here.
-    Open(PathBuf),
+    /// Goes to another project, or quits, which ends the programs that run here.
+    Leave(Option<PathBuf>),
 }
 
 struct Glass {
@@ -263,8 +269,8 @@ struct Glass {
     sent: Value,
     /// Claude Code's last conversations here, the newest first.
     talks: Vec<String>,
-    /// The project to go to, once it's to.
-    next: Option<PathBuf>,
+    /// The project to go to, once it's to, or none to quit.
+    next: Option<Option<PathBuf>>,
     /// What the computer does, and which of the System panel's tabs it's for.
     usage: Value,
     measured: usize,
@@ -297,7 +303,7 @@ struct Glass {
 /// Runs the screen: `glass [FOLDER] [--window]`.
 pub fn command(args: &[String]) -> Result<(), String> {
     let mut folder = None;
-    let mut full = true;
+    let mut full = session::load_config(&session::config_path())["full_screen"] != false;
     for arg in args {
         match arg.as_str() {
             "--window" => full = false,
@@ -305,26 +311,38 @@ pub fn command(args: &[String]) -> Result<(), String> {
             path => folder = Some(PathBuf::from(path)),
         }
     }
-    let here = std::env::current_dir().map_err(|err| err.to_string())?;
-    let root = match folder {
-        Some(folder) => folder,
-        None if session::nowhere(&here) => {
-            let recent = session::recent(&session::config_path()).into_iter().next();
-            recent.unwrap_or(here)
-        }
-        None => here,
-    };
-    let root = root.canonicalize().ok().filter(|root| root.is_dir());
-    let root = root.ok_or("no such folder")?;
-    std::env::set_current_dir(&root).map_err(|err| err.to_string())?;
-    run(&root, full)
-}
-
-fn run(root: &Path, full: bool) -> Result<(), String> {
     let wrong = |err: std::io::Error| err.to_string();
+    let here = std::env::current_dir().map_err(wrong)?;
+    let folder = folder.or_else(|| (!session::nowhere(&here)).then_some(here));
+    let folder = match folder {
+        Some(folder) => {
+            let found = folder.canonicalize().ok().filter(|root| root.is_dir());
+            Some(found.ok_or("no such folder")?)
+        }
+        None => None,
+    };
     let dir = session::config_path().with_file_name("glass");
     let made = DirBuilder::new().recursive(true).mode(0o700).create(&dir);
     made.map_err(wrong)?;
+    // One screen at a time, as they'd share a Chrome: another start shows the one that's open.
+    let one = File::create(dir.join("lock")).map_err(wrong)?;
+    if one.try_lock().is_err() {
+        let until = Instant::now() + SHOWS;
+        while !control::show(folder.as_deref()) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(250));
+        }
+        return Ok(());
+    }
+    let root = match folder {
+        Some(folder) => folder,
+        None => own::last(&session::load_config(&dir.join(KEPT)))?,
+    };
+    std::env::set_current_dir(&root).map_err(wrong)?;
+    run(&root, &dir, full)
+}
+
+fn run(root: &Path, dir: &Path, full: bool) -> Result<(), String> {
+    let wrong = |err: std::io::Error| err.to_string();
     let page = dir.join("page.html");
     session::write_atomic(&page, html().as_bytes()).map_err(wrong)?;
     let (tx, events) = mpsc::sync_channel(32);
@@ -336,7 +354,7 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
     let (chrome, page) = Chrome::screen(&dir.join("profile"), &url, full, &tx);
     let quantika = std::env::current_exe().map_err(wrong)?;
     let (changed, look) = mpsc::channel();
-    let kept = dir.join("screen.json");
+    let kept = dir.join(KEPT);
     let saved = session::load_config(&kept);
     let apps = Apps::new(root, tx.clone());
     let kwami = Kwami::start(root, &quantika, tx, true);
@@ -424,7 +442,7 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         }
         glass.show();
     }
-    let Some(next) = glass.next.take() else {
+    let Some(Some(next)) = glass.next.take() else {
         return Ok(());
     };
     // Its Chrome closes first: the next one uses the same profile.
@@ -1055,8 +1073,9 @@ impl Glass {
     fn keep(&mut self) {
         let want = lock(&self.want).clone();
         let symbols: Vec<&str> = want.chart.iter().map(|one| one.symbol.as_str()).collect();
+        let root = std::env::current_dir().ok();
         let kept = json!({"symbols": symbols, "range": want.range, "account": self.account,
-            "talks": self.talks});
+            "talks": self.talks, "root": root});
         if let Err(err) = session::write_atomic(&self.kept, kept.to_string().as_bytes()) {
             self.note = format!("The screen can't be kept: {err}");
         }
@@ -1213,8 +1232,8 @@ impl Glass {
                 }
                 return said(answer, if yes { "Going." } else { "Left it." });
             }
-            Then::Open(root) => {
-                self.next = yes.then_some(root);
+            Then::Leave(to) => {
+                self.next = yes.then_some(to);
                 return said(answer, if yes { "Going." } else { "Left it." });
             }
             Then::Forget(id) => {
@@ -1375,6 +1394,15 @@ impl Glass {
             Err(why) => control::failed(&why),
         };
         let verb = word("verb");
+        // Another start of it, by anyone: it opens a folder as this one's user does.
+        if !ours && verb == "show" {
+            self.chrome.send(&self.page, "Page.bringToFront", json!({}));
+            let (root, here) = (PathBuf::from(word("root")), std::env::current_dir());
+            if root.is_dir() && here.is_ok_and(|here| here != root) {
+                self.on_project("open", root, String::new());
+            }
+            return drop(answer.send(json!({"ok": true})));
+        }
         if !ours {
             let pid = request["pid"]
                 .as_u64()
@@ -1565,26 +1593,56 @@ impl Glass {
         });
     }
 
+    /// Goes to the project in `to`, or quits, once its user agrees if that ends any program.
+    fn leave(&mut self, to: Option<PathBuf>) {
+        let programs = self.apps.list();
+        let on = programs.as_array().into_iter().flatten();
+        let on = on.filter(|one| one["ended"] != true).count();
+        if on == 0 {
+            self.next = Some(to);
+            return;
+        }
+        let what = match &to {
+            Some(root) => {
+                let name = root.file_name().unwrap_or_default().to_string_lossy();
+                format!("Open {name}")
+            }
+            None => "Quit".to_owned(),
+        };
+        let s = if on == 1 { "" } else { "s" };
+        let text = format!("{what}, which ends the {on} program{s} running in the panels here");
+        self.ask(text, None, Value::Null, false, Then::Leave(to));
+    }
+
+    /// Fills the screen, or comes down from it to a window, and starts that way from now on.
+    fn fill(&mut self) {
+        let jobs = self.jobs.clone();
+        let ask = "Browser.getWindowForTarget";
+        self.chrome.ask(&self.page, ask, json!({}), move |said| {
+            let Ok(said) = said else { return };
+            let _ = jobs.send(Box::new(move |glass| {
+                let full = said["bounds"]["windowState"] != "fullscreen";
+                let state = if full { "fullscreen" } else { "normal" };
+                let to = json!({"windowId": said["windowId"], "bounds": {"windowState": state}});
+                glass
+                    .chrome
+                    .send(&glass.page, "Browser.setWindowBounds", to);
+                let path = session::config_path();
+                let mut config = session::load_config(&path);
+                config["full_screen"] = json!(full);
+                if let Err(why) = session::save_config(&path, &config) {
+                    glass.note = why;
+                }
+            }));
+        });
+    }
+
     /// Goes to the project in `root`, shows its folder, or changes it as `act` says.
     fn on_project(&mut self, act: &str, root: PathBuf, name: String) {
         match act {
             "folder" => drop(crate::term::open_url(&root.to_string_lossy())),
             "open" if !root.is_dir() => self.note = "That folder is gone".into(),
-            "open" => {
-                let programs = self.apps.list();
-                let on = programs.as_array().into_iter().flatten();
-                match on.filter(|one| one["ended"] != true).count() {
-                    0 => self.next = Some(root),
-                    on => {
-                        let name = root.file_name().unwrap_or_default().to_string_lossy();
-                        let text = format!(
-                            "Open {name}, which ends the {on} program{} running in the panels here",
-                            if on == 1 { "" } else { "s" }
-                        );
-                        self.ask(text, None, Value::Null, false, Then::Open(root));
-                    }
-                }
-            }
+            "open" => self.leave(Some(root)),
             _ => {
                 let act = act.to_owned();
                 self.spawn(
@@ -1796,6 +1854,8 @@ impl Glass {
             }
             "voice" => self.kwami.voice(),
             "hush" => self.kwami.stop(),
+            "full" => self.fill(),
+            "quit" => self.leave(None),
             _ => {}
         }
     }
@@ -2306,6 +2366,27 @@ mod tests {
         glass.on_touch(&json!({"do": "yes", "id": id}));
         assert_eq!(answered.try_recv().unwrap()["ok"], true);
         assert!(glass.question.is_none());
+    }
+
+    #[test]
+    fn it_quits_at_a_touch_and_opens_the_folder_of_another_start() {
+        let (mut glass, _done) = screen();
+        glass.on_touch(&json!({"do": "quit"}));
+        assert_eq!(glass.next.take(), Some(None));
+
+        // Another start is no child of this one, as the socket says.
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let show = json!({"verb": "show", "root": root, "pid": 1});
+        assert_eq!(asked(&mut glass, show)["ok"], true);
+        assert_eq!(glass.next.take(), Some(Some(root.clone())));
+
+        // Without a folder, or with the one that's open, it only comes to the front.
+        for root in [Value::Null, json!(std::env::current_dir().unwrap())] {
+            let show = json!({"verb": "show", "root": root, "pid": 1});
+            assert_eq!(asked(&mut glass, show)["ok"], true);
+            assert_eq!(glass.next, None);
+        }
+        assert_eq!(own::last(&json!({"root": root})), Ok(root));
     }
 
     #[test]
