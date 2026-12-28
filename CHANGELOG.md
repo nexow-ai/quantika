@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.9](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.8...v0.58.0-dev.9) (2026-12-28)
+
+### Features
+
+* **desktop:** open the glass screen by default ([fbfac3a](https://github.com/nexow-ai/quantika/commit/fbfac3ab3124cb1b51383483a78a18b69484f0c8))
+* **glass:** reopen the last project, keep one screen at a time, and quit or leave full screen by a button ([cb0de91](https://github.com/nexow-ai/quantika/commit/cb0de91d28390d909679c21913aad59af3c7c285))
+
+### Documentation
+
+* say that quantika opens the glass screen ([2449895](https://github.com/nexow-ai/quantika/commit/2449895a693bdf41db79f6c80afc2cee82f69193))
+
 ## [0.58.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.7...v0.58.0-dev.8) (2026-12-28)
 
 ### Features
