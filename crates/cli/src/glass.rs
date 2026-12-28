@@ -20,11 +20,10 @@ use std::time::{Duration, Instant};
 
 use base64ct::{Base64, Encoding};
 use quantika_broker::{Dealer, Order, World, amount_text, qty_text};
-use quantika_core::time::{DAY, SECOND, now};
+use quantika_core::time::SECOND;
 use quantika_core::{Money, Price, Qty, Side};
 use quantika_data::book::Book;
 use quantika_data::catalog::Watch;
-use quantika_data::curves::{self, Tenor};
 use quantika_data::live::{self, Following};
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog};
@@ -50,7 +49,7 @@ pub const RANGES: [(&str, usize); 5] = [("1D", 2), ("1M", 4), ("3M", 5), ("1Y", 
 const FIRST: [&str; 5] = ["BTC-USD", "NVDA", "GC=F", "AAPL", "^GSPC"];
 /// The panels around the chart, by their names in the page. Those that are the terminal's too go by
 /// its panes' keys, and have their icons.
-pub const TOOLS: [&str; 19] = [
+pub const TOOLS: [&str; 23] = [
     "watch",
     "markets",
     "order",
@@ -59,7 +58,11 @@ pub const TOOLS: [&str; 19] = [
     "tape",
     "depth",
     "alerts",
+    "options",
+    "liquidity",
+    "footprint",
     "map",
+    "globe",
     "world",
     "charts",
     "signals",
@@ -82,7 +85,6 @@ pub fn about() -> String {
             "account" => "the portfolio: positions, orders and results",
             "depth" => "who buys and sells a coin near its price",
             "map" => "the heat map of the day",
-            "surface" => "the US rates in 3D",
             _ => pane.map_or("", |kind| kind.about),
         };
         format!("{key}: {about}")
@@ -91,10 +93,12 @@ pub fn about() -> String {
 }
 
 /// The page's own scripts, which it can't load from files.
-const SCRIPTS: [&str; 3] = [
+const SCRIPTS: [&str; 5] = [
     include_str!("glass/charts.js"),
     include_str!("glass/trade.js"),
+    include_str!("glass/options.js"),
     include_str!("glass/world.js"),
+    include_str!("glass/globe.js"),
 ];
 /// The most lines that can still be told apart.
 const MOST: usize = 8;
@@ -197,7 +201,6 @@ struct Glass {
     lived: Instant,
     /// The coin's book, which changes too often to go through `jobs`: each has all worked out anew.
     depth: Arc<Mutex<Value>>,
-    surface: Value,
     question: Option<Question>,
     asked: u64,
     /// What came of the last order, for Kwami and for a line on the screen.
@@ -298,13 +301,6 @@ fn run(root: &Path, full: bool) -> Result<(), String> {
         });
     });
     depths(glass.want.clone(), glass.depth.clone());
-    thread::spawn(move || {
-        // ponytail: once, as the day's yields come once a day; ask again if it stays open for days.
-        if let Ok(tenors) = curves::yields("US", now() - 366 * DAY, None) {
-            let surface = surface(&tenors);
-            let _ = jobs.send(Box::new(move |glass| glass.surface = surface));
-        }
-    });
     loop {
         match events.recv_timeout(Duration::from_millis(33)) {
             Ok(Event::Control(request, answer)) => glass.control(&request, answer),
@@ -454,16 +450,6 @@ fn depth(symbol: &str, book: &Book) -> Value {
         "bids": side(&mut book.bids.iter().rev()),
         "asks": side(&mut book.asks.iter()),
     })
-}
-
-/// A year of yields, a row for each of some weeks, the oldest first, and a column a maturity.
-fn surface(tenors: &[Tenor]) -> Value {
-    let rows: Vec<Vec<f64>> = (0..14)
-        .map(|week| now() - (13 - week) * 28 * DAY)
-        .map(|day| tenors.iter().filter_map(|tenor| tenor.on(day)).collect())
-        .filter(|row: &Vec<f64>| row.len() == tenors.len() && row.len() > 1)
-        .collect();
-    json!({"names": tenors.iter().map(|one| &one.name).collect::<Vec<_>>(), "rows": rows})
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -770,7 +756,6 @@ impl Glass {
             following: None,
             lived: Instant::now(),
             depth: Arc::default(),
-            surface: Value::Null,
             question: None,
             asked: 0,
             last: String::new(),
@@ -1657,7 +1642,6 @@ impl Glass {
                 json!({"symbol": one.symbol, "label": one.label, "name": one.name, "change": one.change})
             });
             all.push(("map", map.collect()));
-            all.push(("surface", self.surface.clone()));
             all.push(("found", self.found.clone()));
             all.push(("tried", self.tried.clone()));
             all.push(("watch", self.watch_now()));
@@ -2055,6 +2039,22 @@ mod tests {
         }
         assert_eq!(page.matches("\ntool('").count(), TOOLS.len());
         assert!(!page.contains("/*TOOLS*/") && !page.contains("/*PANES*/"));
+    }
+
+    /// The scripts are one: a name made twice in them leaves the whole screen blank.
+    #[test]
+    fn no_name_of_the_page_s_is_made_twice() {
+        let page = html();
+        let name = |line: &str| {
+            let line = (line.strip_prefix("const ")).or_else(|| line.strip_prefix("let "))?;
+            let end = line.find(|c: char| !c.is_alphanumeric() && c != '_')?;
+            (end > 0).then(|| line[..end].to_owned())
+        };
+        let mut made: Vec<String> = page.lines().filter_map(name).collect();
+        assert!(made.len() > 100);
+        made.sort();
+        let twice: Vec<_> = made.windows(2).filter(|two| two[0] == two[1]).collect();
+        assert!(twice.is_empty(), "{twice:?}");
     }
 
     #[test]

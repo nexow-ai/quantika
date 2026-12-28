@@ -61,6 +61,14 @@ accounts of virtual money, and Kwami's bar at the top. It needs a Chrome, Chromi
   Economy has a figure of every country with its history, and the curves of yields. Country has all
   that's known of one, News where from you like, and Calendar the week's releases, what's expected of
   each and how long to the next.
+- **The globe.** Each country by its stock market's day, with the wars, disasters, straits, travel
+  warnings and odds you pick. Drag it, roll to zoom, and click an event for the markets it touches,
+  or a country for all that's known of it. It can be a flat map too.
+- **Options.** A chain with the odds of each strike, how far the market thinks the price goes by
+  then, and of the contract you click what it would make, its greeks, and buttons to buy and sell it.
+  Surface has the volatility of any options, or a country's yields, in 3D or as lines.
+- **Order flow.** The Order Surface draws the book second by second, with the big trades on it, and
+  the Trade Surface what was sold and bought at each price of each bar.
 - **Look closer.** Charts puts a group of markets side by side, your positions or a basket too.
   Signals shows which did something lately, Correlation which move together, and Basket what each
   member did for it. A click in any of them charts a market, and Shift-click compares it.
