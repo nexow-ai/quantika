@@ -9,18 +9,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const USAGE: &str =
-    "keys [set NAME --venue VENUE [--key KEY] [--secret-file FILE] | remove NAME]
+    "keys [set NAME --venue VENUE [--key KEY] [--secret-file FILE] [--use test|live] | remove NAME]
          Keys to the venues' accounts, kept in ~/.config/quantika/keys, outside every project:
          lists them, never their secrets. set asks for the key, and for the secret without
          showing it, or takes it from FILE, as Binance's Ed25519 private key. The key is the API
          key for binance and alpaca, and the account for oanda and hyperliquid. For elevenlabs,
          Kwami's voice, the secret is the API key and the key a voice ID, or none for LEX's. For
          cartesia, deepgram, openai and gemini, its other voices, the secret is the API key. A
-         project's
-         quantika.json names those it uses, for its test accounts and its live ones:
+         project's quantika.json names those it uses, for its test accounts and its live ones,
+         which --use writes there:
          {\"connections\": {\"binance\": {\"test\": \"NAME\", \"live\": \"NAME\"},
                           \"ibkr\": {\"address\": \"127.0.0.1:4002\", \"account\": \"DU1\"}}}
          The live keys are used for live --mainnet only, and a variable already set wins.";
@@ -111,14 +111,30 @@ pub fn command(args: &[String]) -> Result<(), String> {
                 .ok_or_else(|| format!("set {name} --venue what? {}", VENUES.join(", ")))?;
             let key = match option("--key") {
                 Some(key) => key.to_owned(),
-                None => ask(&format!("{name}'s key, or Enter for none: "), true)?,
+                None => ask(&format!("{}: ", asked(venue).0), true)?,
             };
             let secret = match option("--secret-file") {
                 Some(file) => fs::read(file).map_err(|err| format!("{file}: {err}"))?,
-                None => ask(&format!("{name}'s secret, not shown: "), false)?.into_bytes(),
+                // Its secret is a file, too long to type, unless it's piped in.
+                None if venue == "binance" && io::stdin().is_terminal() => {
+                    let typed = ask(&format!("{}: ", asked(venue).1), true)?;
+                    let file = crate::welcome::expand(typed.trim(), &crate::welcome::home());
+                    fs::read(&file).map_err(|err| format!("{}: {err}", file.display()))?
+                }
+                None => ask(&format!("{}, not shown: ", asked(venue).1), false)?.into_bytes(),
             };
+            let using = option("--use");
+            if using.is_some_and(|which| !["test", "live"].contains(&which)) {
+                return Err("--use what? test or live".into());
+            }
             set(&keys, name, venue, &key, &secret)?;
             println!("Saved {name}, for {venue}");
+            if let Some(which) = using {
+                let here = std::env::current_dir().map_err(|err| err.to_string())?;
+                let root = project(&here).unwrap_or(here);
+                uses(&root, venue, which, name)?;
+                println!("This project uses it as its {which} account");
+            }
             Ok(())
         }
         _ => Err(format!("usage: quantika-cli {USAGE}")),
@@ -242,6 +258,46 @@ pub fn project(dir: &Path) -> Option<PathBuf> {
         .take_while(|dir| Some(*dir) != home.as_deref() && dir.parent().is_some())
         .find(|dir| dir.join(FILE).is_file() || dir.join(quantika_data::PROJECT_HOME).is_dir())
         .map(Path::to_owned)
+}
+
+/// What `venue`'s key and its secret are, to ask for them.
+fn asked(venue: &str) -> (&'static str, &'static str) {
+    match venue {
+        "binance" => ("The API key", "The file with its Ed25519 private key"),
+        "alpaca" => ("The API key ID", "Its secret key"),
+        "oanda" => (
+            "The account, as 101-004-1234567-001",
+            "Its personal access token",
+        ),
+        "hyperliquid" => (
+            "The account's address, 0x and on",
+            "The private key of its API wallet",
+        ),
+        _ => ("The key, or Enter for none", "The secret"),
+    }
+}
+
+/// Has the project in `root` use the key `name` as `venue`'s `which`, test or live, keeping the
+/// rest of its file.
+fn uses(root: &Path, venue: &str, which: &str, name: &str) -> Result<(), String> {
+    let file = root.join(FILE);
+    let mut json = match fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str::<Value>(&text)
+            .ok()
+            .filter(Value::is_object)
+            .ok_or_else(|| format!("{FILE} isn't JSON: name {name} in it yourself"))?,
+        Err(_) => json!({}),
+    };
+    if !json["connections"].is_object() {
+        json["connections"] = json!({});
+    }
+    if !json["connections"][venue].is_object() {
+        json["connections"][venue] = json!({});
+    }
+    json["connections"][venue][which] = json!(name);
+    let text = serde_json::to_string_pretty(&json).map_err(|err| err.to_string())?;
+    crate::session::write_atomic(&file, format!("{text}\n").as_bytes())
+        .map_err(|err| format!("{FILE}: {err}"))
 }
 
 /// The variables the project in `root` gives values to, from its connections and the keys they

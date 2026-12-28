@@ -126,3 +126,32 @@ fn a_project_s_connections_give_its_venues_the_keys_they_name() {
     assert_eq!(project(&dir), None);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_key_is_named_in_the_project_with_the_rest_of_its_file_kept() {
+    let root = std::env::temp_dir().join(format!("quantika-keys-use-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let read = || -> Value { serde_json::from_slice(&fs::read(root.join(FILE)).unwrap()).unwrap() };
+    uses(&root, "binance", "test", "binance-test").unwrap();
+    uses(&root, "binance", "live", "mine").unwrap();
+    uses(&root, "oanda", "test", "oanda-test").unwrap();
+    let connections = json!({"binance": {"test": "binance-test", "live": "mine"},
+        "oanda": {"test": "oanda-test"}});
+    assert_eq!(read(), json!({"connections": connections}));
+
+    fs::write(
+        root.join(FILE),
+        r#"{"name": "tides", "connections": {"ibkr": {"account": "DU1"}}}"#,
+    )
+    .unwrap();
+    uses(&root, "alpaca", "test", "paper").unwrap();
+    assert_eq!(read()["name"], "tides");
+    assert_eq!(read()["connections"]["ibkr"]["account"], "DU1");
+    assert_eq!(read()["connections"]["alpaca"]["test"], "paper");
+
+    // One it can't read is left as it is.
+    fs::write(root.join(FILE), "{").unwrap();
+    assert!(uses(&root, "alpaca", "test", "paper").is_err());
+    assert_eq!(fs::read_to_string(root.join(FILE)).unwrap(), "{");
+    fs::remove_dir_all(&root).unwrap();
+}
