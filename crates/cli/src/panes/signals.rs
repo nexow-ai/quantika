@@ -41,7 +41,7 @@ pub enum Kind {
     Turn,
 }
 
-const KINDS: [(Kind, &str); 6] = [
+pub const KINDS: [(Kind, &str); 6] = [
     (Kind::Cross, "Crosses"),
     (Kind::Rsi, "RSI"),
     (Kind::Year, "52-week"),

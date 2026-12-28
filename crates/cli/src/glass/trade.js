@@ -72,10 +72,10 @@ const card = (one, day) => el('div', { class: 'card', role: 'button', tabindex: 
 /** Charts `one`, with the order panel set to `side`. */
 const trade = (one, side) => { if (!kept.open.includes('order')) kept.open.push('order'); kept.mid = 'chart'; ticket.side = side; keep(); chartIt(one.symbol); desk(); };
 /** The days of `symbols`: Yahoo's by twenties, and the venues' own from their lists. */
-const days = (name, symbols, every = 45, range = 2) => {
-  const found = new Map(), yahoo = symbols.filter(symbol => !symbol.includes(':')), venues = new Set(symbols.filter(symbol => symbol.includes(':')).map(symbol => symbol.split(':')[0]));
+const days = (name, symbols, every = 45, range = 0) => {
+  const listed = symbol => /^(binance|binance-usdm|binance-coinm|hyperliquid|deribit):/.test(symbol), found = new Map(), yahoo = symbols.filter(symbol => !listed(symbol)), venues = new Set(symbols.filter(listed).map(symbol => symbol.split(':')[0]));
   for (let k = 0; k < yahoo.length; k += 20) for (const one of need(name, ['spark', range, ...yahoo.slice(k, k + 20)], every).value || []) found.set(one.symbol, one);
-  for (const venue of venues) if (/^(binance|binance-usdm|binance-coinm|hyperliquid|deribit)$/.test(venue)) for (const one of need(name, ['tickers', venue, '--json'], every).value || []) if (one.price) found.set(one.symbol, { ...one, decimals: Math.min(8, Math.max(2, Math.ceil(3 - Math.log10(one.price)))) });
+  for (const venue of venues) for (const one of need(name, ['tickers', venue, '--json'], every).value || []) if (one.price) found.set(one.symbol, { ...one, decimals: Math.min(8, Math.max(2, Math.ceil(3 - Math.log10(one.price)))) });
   return found;
 };
 tool('markets', { at: 'mid', group: 'Trade', every: 45, find: text => { mine('markets', {}).text = text; }, draw: on => {

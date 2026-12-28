@@ -5,18 +5,23 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use quantika_core::time::{DAY, SECOND, fmt_date, now};
+use quantika_core::time::{DAY, Interval, SECOND, fmt_date, now};
 use quantika_data::Watch;
+use quantika_data::library::{self, Category};
 use quantika_data::yahoo::{self, Quote};
+use quantika_run::basket::{self, Basket};
 use quantika_run::project::{self, Running};
+use quantika_run::{commands, country};
 use serde_json::{Value, json};
 
 use super::{Words, lock, named};
+use crate::panes::signals::{KINDS, scan};
 
 /// The commands a panel may run. `fetch` and `backtest` keep what they find in the project, and
 /// none trades, pays or signs in.
@@ -48,7 +53,11 @@ const ACCOUNT: [&str; 4] = ["list", "performance", "records", "statement"];
 const AT_ONCE: usize = 4;
 /// How long most may take. What works on the past has no limit, and ends as its panel is closed.
 const PATIENCE: Duration = Duration::from_secs(60);
-const LONG: [&str; 5] = ["backtest", "fetch", "mc", "sweep", "walk"];
+/// The world's odds take a while the first time, and are kept.
+const LONG: [&str; 6] = ["backtest", "fetch", "mc", "sweep", "walk", "world"];
+/// How many markets are looked through for signals, and how many of them at once.
+const SCANNED: usize = 90;
+const DOWNLOADS: usize = 6;
 /// How often a stream's lines are handed over, at most.
 const STREAM_EVERY: Duration = Duration::from_millis(200);
 /// The points a small chart has, at most.
@@ -179,8 +188,8 @@ fn answer(
     running: &Mutex<HashMap<u64, Running>>,
 ) -> Result<String, String> {
     let first = words.first().map_or("", String::as_str);
-    if first == "spark" {
-        return spark(&words[1..]).map(|found| found.to_string());
+    if let Some(found) = own(first, words.get(1..).unwrap_or_default()) {
+        return found.map(|found| found.to_string());
     }
     if !may(words) {
         return Err(format!("{first} isn't for a panel"));
@@ -205,21 +214,109 @@ fn answer(
     }
 }
 
-/// The prices of `words`' symbols over the first of them, a place in [`yahoo::TIMEFRAMES`].
-fn spark(words: &[String]) -> Result<Value, String> {
-    let timeframe = words.first().and_then(|word| word.parse::<usize>().ok());
-    let timeframe = timeframe.filter(|at| *at < yahoo::TIMEFRAMES.len());
-    let timeframe = timeframe.ok_or("no such range")?;
-    // A venue's own aren't Yahoo's to ask for.
-    let ours = words[1..].iter().filter(|word| !word.contains(':'));
-    let watch: Vec<_> = ours.map(|symbol| named(symbol)).collect();
-    let (quotes, _) =
-        yahoo::quotes(&watch, timeframe).ok_or("No prices: is there a connection?")?;
-    Ok(quotes.iter().map(quote_json).collect())
+/// What isn't a command's, but worked out here from what they know.
+fn own(first: &str, words: &[String]) -> Option<Result<Value, String>> {
+    let word = |at: usize| words.get(at).map_or("", String::as_str);
+    Some(match first {
+        // With all its points, to be worked with day by day.
+        "closes" => spark(words, usize::MAX),
+        "spark" => spark(words, POINTS),
+        "countries" => Ok((country::codes().into_iter())
+            .filter_map(|code| Some(json!([code, country::name(code)?])))
+            .collect()),
+        "part" => match country::Part::named(word(1)) {
+            Some(part) => country::part(word(0), part).map(Value::Array),
+            None => Err(format!("no part {}", word(1))),
+        },
+        "signals" => signals(words),
+        "baskets" => Ok((basket::names().iter())
+            .filter_map(|name| Some(json!([name, Basket::named(name).ok()?.title])))
+            .collect()),
+        "basket" => made_of(word(0), word(1).parse().unwrap_or(365)),
+        _ => return None,
+    })
 }
 
-fn quote_json(one: &Quote) -> Value {
-    let every = one.chart.len().div_ceil(POINTS).max(1);
+/// The prices of `words`' symbols over the first of them, a place in [`super::RANGES`].
+fn spark(words: &[String], most: usize) -> Result<Value, String> {
+    let range = words.first().and_then(|word| word.parse::<usize>().ok());
+    let range = range.filter(|at| *at < super::RANGES.len());
+    let range = range.ok_or("no such range")?;
+    let watch: Vec<_> = words[1..].iter().map(|symbol| named(symbol)).collect();
+    let quotes = quotes(&watch, range, &mut Venues::new());
+    let quotes = quotes.ok_or("No prices: is there a connection?")?;
+    Ok(quotes.iter().map(|one| quote_json(one, most)).collect())
+}
+
+/// What the watchlist's markets did lately, or those of a category of the library and a region.
+fn signals(words: &[String]) -> Result<Value, String> {
+    let watch: Vec<Watch> = match words {
+        [all] if all == "watch" => {
+            let catalog = quantika_run::catalog()?;
+            catalog.watchlist().map_err(|err| err.to_string())?
+        }
+        [category, region] => {
+            let category = Category::from_key(category).ok_or("no such markets")?;
+            let markets = library::search(Some(category), Some(region), "");
+            markets.map(|one| named(one.symbol)).collect()
+        }
+        _ => return Err("signals of what?".into()),
+    };
+    let (next, found) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let watch: Vec<Watch> = watch.into_iter().take(SCANNED).collect();
+    thread::scope(|scope| {
+        for _ in 0..DOWNLOADS {
+            scope.spawn(|| {
+                while let Some(one) = watch.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let from = now() - 430 * DAY;
+                    let bars = commands::history(&one.symbol, Interval::D1, from, now());
+                    let Ok(bars) = bars else { continue };
+                    let closes: Vec<f64> = (bars.bars.iter().rev().take(60).rev())
+                        .map(|bar| bar.close.to_f64())
+                        .collect();
+                    let signals: Vec<Value> = (scan(&bars.bars).iter())
+                        .map(|signal| {
+                            let kind = KINDS.iter().find(|(kind, _)| *kind == signal.kind);
+                            json!({"kind": kind.map(|(_, name)| name), "up": signal.up,
+                                "said": signal.said, "strength": signal.strength,
+                                "at": signal.at / SECOND})
+                        })
+                        .collect();
+                    lock(&found).push(json!({"symbol": one.symbol, "label": one.label,
+                        "name": one.name, "closes": closes, "signals": signals}));
+                }
+            });
+        }
+    });
+    let found = found.into_inner().unwrap_or_default();
+    if found.is_empty() && !watch.is_empty() {
+        return Err("No prices: is there a connection?".into());
+    }
+    Ok(json!({"of": watch.len(), "markets": found}))
+}
+
+/// What the basket `name` is made of, and what it and each of its members did over `days`.
+fn made_of(name: &str, days: i64) -> Result<Value, String> {
+    let (basket, all) = basket::breakdown(name)?;
+    let from = now() - days * DAY;
+    let shown = &all[all.partition_point(|day| day.bar.ts < from)..];
+    let members = basket::members(&basket, shown).into_iter().map(|one| {
+        let market = named(&one.symbol);
+        json!({"symbol": one.symbol, "label": market.label, "name": market.name,
+            "weight": one.weight, "now": one.now, "moved": one.moved, "made": one.made,
+            "together": one.together})
+    });
+    let every = shown.len().div_ceil(260).max(1);
+    let days = shown.iter().enumerate();
+    let days = days.filter(|(at, _)| at % every == 0 || at + 1 == shown.len());
+    let days =
+        days.map(|(_, day)| json!([day.bar.ts / SECOND, day.bar.close.to_f64(), day.closes]));
+    Ok(json!({"title": basket.title, "currency": basket.currency,
+        "members": members.collect::<Vec<_>>(), "days": days.collect::<Vec<_>>()}))
+}
+
+fn quote_json(one: &Quote, most: usize) -> Value {
+    let every = one.chart.len().div_ceil(most).max(1);
     let last = one.chart.len().saturating_sub(1);
     let points: Vec<(i64, f64)> = (one.chart.iter().enumerate())
         .filter(|(at, _)| at % every == 0 || *at == last)
@@ -228,6 +325,7 @@ fn quote_json(one: &Quote) -> Value {
     json!({
         "symbol": one.symbol, "label": one.label, "name": one.name, "price": one.price,
         "decimals": one.decimals, "change": one.change, "open": one.open, "points": points,
+        "hours": one.hours.map(|(from, to, _)| [from / SECOND, to / SECOND]),
     })
 }
 
@@ -282,6 +380,9 @@ fn bars(one: &Watch, range: usize) -> Option<Quote> {
     if one.symbol.starts_with("econ:") {
         // A figure comes once a month, or a quarter.
         (interval, days) = ("1d", days.max(730));
+    } else if one.symbol.starts_with("curve:") {
+        // Yields come once a day: the day's change is from the one before.
+        (interval, days) = ("1d", days.max(10));
     } else if one.symbol.starts_with("basket:") && range == 0 {
         (interval, days) = ("1h", 2);
     }
@@ -302,6 +403,10 @@ fn bars(one: &Watch, range: usize) -> Option<Quote> {
         .filter_map(|bar| Some((bar[0].as_f64()?, bar[4].as_f64()?)))
         .filter(|(at, _)| *at >= (since / SECOND) as f64)
         .collect();
+    let chart = match one.symbol.starts_with("curve:") && range == 0 {
+        true => chart[chart.len().saturating_sub(2)..].to_vec(),
+        false => chart,
+    };
     let (first, last) = (chart.first()?.1, chart.last()?.1);
     let decimals = |price: f64| {
         let text = price.to_string();
@@ -375,7 +480,7 @@ mod tests {
             hours: None,
             chart,
         };
-        let made = quote_json(&one);
+        let made = quote_json(&one, POINTS);
         let points = made["points"].as_array().unwrap();
         assert!(points.len() <= POINTS + 1);
         assert_eq!(
