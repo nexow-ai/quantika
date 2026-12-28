@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.5...v0.58.0-dev.6) (2026-12-28)
+
+### Features
+
+* **glass:** terminals, agents, mail, WhatsApp and the VPN on the graphical screen ([fc67793](https://github.com/nexow-ai/quantika/commit/fc67793efe59d0202a0c8cb6d087a42d506a90d4))
+
+### Code Refactoring
+
+* **panes:** share what the WhatsApp, mail and VPN panes do with other screens ([ce8718d](https://github.com/nexow-ai/quantika/commit/ce8718d20300d4e3a4ecbabfa9187f926fe3524e))
+
+### Documentation
+
+* **app:** describe the graphical screen's agents, mail, chats and VPN ([d0e5cc2](https://github.com/nexow-ai/quantika/commit/d0e5cc2aaa453ecd9601b5ebf03cfcc075763789))
+
 ## [0.58.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.4...v0.58.0-dev.5) (2026-12-28)
 
 ### Features
