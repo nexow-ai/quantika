@@ -123,7 +123,10 @@ stop. If they change something, call it again.
 - close prepares the closing of a position, or of all, or the cancelling of an order that waits, the \
 same way.
 - account shows another of their accounts.
-- tool opens or closes one of the panels around the chart.
+- tool opens or closes one of the panels around the chart. Those about one market show the chart's first, \
+so put it there before. Asked for something a panel shows, open it and say in a sentence what stands out.
+- alert has the app tell the user once a market gets to a price, and star puts a market on their \
+watchlist or takes it off. Both are done at once.
 - quantika runs quantika-cli for everything else, as its help below says: quote, news, calendar, \
 economy, options, library, search, backtest, orders, account… There are no panes here, so not app; \
 and no buy, sell or close, which order and close are for.
@@ -146,7 +149,9 @@ The web: web_search finds news and facts Quantika has no command for.
 Answer in the language the user writes or speaks in.";
 
 /// The tools it has there besides quantika-cli, which the screen does itself.
-const HANDS: [&str; 5] = ["chart", "order", "close", "account", "tool"];
+const HANDS: [&str; 7] = [
+    "chart", "order", "close", "account", "tool", "alert", "star",
+];
 
 fn hands() -> Vec<Value> {
     let tool = |name: &str, about: &str, fields: Value, needed: Value| {
@@ -197,14 +202,31 @@ fn hands() -> Vec<Value> {
         ),
         tool(
             "tool",
-            "Opens a panel beside the chart, or closes it: watch is the watchlist, order the order \
-             panel, depth who buys and sells a coin now, map the day's heat map, surface the US \
-             rates and account the portfolio.",
+            &format!(
+                "Opens a panel of the screen, or closes it. {}",
+                crate::glass::about()
+            ),
             json!({
                 "name": {"type": "string", "enum": crate::glass::TOOLS},
                 "open": {"type": "boolean", "description": "False to close it"},
+                "find": text("What it's to show, for those that look something up: words for markets"),
             }),
             json!(["name", "open"]),
+        ),
+        tool(
+            "alert",
+            "Tells the user once a market gets to a price, on the screen and the desktop.",
+            json!({"symbol": text("Its name or symbol"), "price": {"type": "number"}}),
+            json!(["symbol", "price"]),
+        ),
+        tool(
+            "star",
+            "Puts a market on the user's watchlist, or takes it off.",
+            json!({
+                "symbol": text("Its name or symbol"),
+                "on": {"type": "boolean", "description": "False to take it off"},
+            }),
+            json!(["symbol", "on"]),
         ),
     ]
 }
