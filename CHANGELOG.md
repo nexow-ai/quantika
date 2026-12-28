@@ -4,6 +4,17 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.0-dev.8](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.7...v0.58.0-dev.8) (2026-12-28)
+
+### Features
+
+* **glass:** show the run that Kwami makes in the Backtest panel ([15586b4](https://github.com/nexow-ai/quantika/commit/15586b4b7722907e53de746713065bbe1ffd5294))
+
+### Bug Fixes
+
+* **glass:** draw what's kept, and mend the options table, the runs' chart and Quantika's CPU axis ([987b80d](https://github.com/nexow-ai/quantika/commit/987b80d44ab77efbecbc24ae93aee09d98d84d73))
+* **options:** say how the greeks are worked out in plain words ([52aa3ba](https://github.com/nexow-ai/quantika/commit/52aa3ba82428db4c9897cad936e005a0c7d2588f))
+
 ## [0.58.0-dev.7](https://github.com/nexow-ai/quantika/compare/v0.58.0-dev.6...v0.58.0-dev.7) (2026-12-28)
 
 ### Features
