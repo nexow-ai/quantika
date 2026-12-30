@@ -121,7 +121,11 @@ push to main, stg or dev
       release.yml   semantic-release, from the commits since the last v* tag:
                     version → Cargo.toml + Cargo.lock, CHANGELOG.md,
                     commit "chore(release): vX.Y.Z [skip actions]", tag vX.Y.Z,
-                    GitHub Release with the same notes (main only)
+                    draft GitHub Release with the same notes (main only)
+        │ main only
+        ▼
+      installers.yml   Quantika desktop's installers, made, installed and opened on Linux,
+                    macOS and Windows, then put in the GitHub Release, which is published
 ```
 
 | Commits since the last release | `main` | `stg` | `dev` |
@@ -147,4 +151,9 @@ Three things follow from how the release is pushed:
 - If `main` is ever protected, the `github-actions` app needs to be allowed to push to it.
 
 A release that failed after its checks passed can be re-run by hand: Actions → release → Run
-workflow, on the branch to release.
+workflow, on the branch to release. One whose installers failed stays a draft, and the links to the
+latest installers keep giving the ones before: Actions → installers → Run workflow, with its tag,
+makes them again and publishes it.
+
+A pull request that changes `desktop/` makes and opens the installers too. Each run keeps them, and
+a picture of the screen they opened, among its artifacts.
