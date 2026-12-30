@@ -2,6 +2,8 @@
 //! use, as small charts. From kalipso's stats.rs, with a Data tab in place of its Repo tab.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::env::consts::EXE_SUFFIX;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -218,8 +220,8 @@ impl Sampler {
         // No further than this: on Windows, where numbers are used again, parents can go in a circle.
         let above = std::iter::successors(Some(me), |pid| system.process(*pid)?.parent()).take(64);
         let window = above.into_iter().find(|pid| {
-            let name = system.process(*pid).map(|p| p.name().to_string_lossy());
-            name.is_some_and(|name| name == "quantika")
+            let process = system.process(*pid);
+            process.is_some_and(|p| is(p.name(), "quantika"))
         });
         Sampler {
             system,
@@ -286,7 +288,7 @@ impl Sampler {
             .sum();
         // Each project tab is a quantika-cli, in its project's folder.
         let tabs: Vec<String> = (processes())
-            .filter(|p| p.name() == "quantika-cli")
+            .filter(|p| is(p.name(), "quantika-cli"))
             .map(|p| {
                 let tab = family(system, p.pid());
                 let tab = || tab.iter().filter_map(|pid| system.process(*pid));
@@ -454,6 +456,11 @@ fn measured() -> ProcessRefreshKind {
         .with_disk_usage()
         .with_cwd(UpdateKind::OnlyIfNotSet)
         .without_tasks() // Threads, which share their process's memory.
+}
+
+/// Whether a process's `name` is that of our `program`, which on Windows ends in `.exe`.
+fn is(name: &OsStr, program: &str) -> bool {
+    name.to_string_lossy().strip_suffix(EXE_SUFFIX) == Some(program)
 }
 
 /// `root` and every process under it.
