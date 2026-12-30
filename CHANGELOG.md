@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.59.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.5...v0.59.0-dev.6) (2026-12-30)
+
+### Features
+
+* **site:** offer Quantika desktop for Windows, macOS and Linux ([7c72ade](https://github.com/nexow-ai/quantika/commit/7c72ade9bd4d4965bce938ff735f040a10372429))
+
+### Documentation
+
+* say where to download Quantika desktop ([3c45a1d](https://github.com/nexow-ai/quantika/commit/3c45a1db8c784f95c03cd621bc25e2596bce015f))
+
 ## [0.59.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.4...v0.59.0-dev.5) (2026-12-30)
 
 ### Features

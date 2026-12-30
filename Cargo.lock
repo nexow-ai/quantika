@@ -3167,7 +3167,7 @@ dependencies = [
 
 [[package]]
 name = "quantika"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "image",
  "muda",
@@ -3179,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "quantika-agents"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "quantika-core",
  "quantika-data",
@@ -3190,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "quantika-broker"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "quantika-core",
  "quantika-data",
@@ -3200,7 +3200,7 @@ dependencies = [
 
 [[package]]
 name = "quantika-cli"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "base64ct",
  "cpal",
@@ -3232,14 +3232,14 @@ dependencies = [
 
 [[package]]
 name = "quantika-core"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "quantika-data"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "base64ct",
  "bytemuck",
@@ -3261,14 +3261,14 @@ dependencies = [
 
 [[package]]
 name = "quantika-engine"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "quantika-core",
 ]
 
 [[package]]
 name = "quantika-exec"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -3285,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "quantika-run"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "quantika-broker",
  "quantika-core",
@@ -3301,7 +3301,7 @@ dependencies = [
 
 [[package]]
 name = "quantika-strategies"
-version = "0.59.0-dev.5"
+version = "0.59.0-dev.6"
 dependencies = [
  "quantika-agents",
  "quantika-core",
