@@ -4,6 +4,21 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.59.0-dev.5](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.4...v0.59.0-dev.5) (2026-12-30)
+
+### Features
+
+* **desktop:** make installers for Linux, macOS and Windows ([b867256](https://github.com/nexow-ai/quantika/commit/b867256068957d2ba25d06188a6abfbc048ce3b5))
+
+### Bug Fixes
+
+* **data:** read Binance's spot prices where its main address refuses to ([c412e69](https://github.com/nexow-ai/quantika/commit/c412e69c04e9f28d81587b4ad8f59836e114c4ba))
+* **glass:** draw dark scroll bars on macOS ([507a121](https://github.com/nexow-ai/quantika/commit/507a12133e77bb8d69c36e326b6e87386ec84138))
+
+### Continuous Integration
+
+* publish a release once its installers are in it ([41d6492](https://github.com/nexow-ai/quantika/commit/41d6492408b16a66c76303fced1c353047b3bee8))
+
 ## [0.59.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.3...v0.59.0-dev.4) (2026-12-30)
 
 ### Features
