@@ -1,0 +1,123 @@
+# Quantika desktop's installers: made on each system, installed and opened there, and with a release's
+# tag, put in its GitHub Release, which is a draft until they are. Their names never change, so
+# https://github.com/nexow-ai/quantika/releases/latest/download/NAME is always the newest.
+#
+# Each trial keeps a picture of the screen, `screen-…` among the run's artifacts. A run started by
+# hand makes a release's again, for when one failed.
+name: installers
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release they're for
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release they're for, such as v0.59.0
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - assets/brand/**
+      - desktop/**
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  make:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # RUSTFLAGS take the place of .cargo/config.toml's, which are for the machine it's built on:
+        # these are for any processor since about 2009, and any Apple silicon.
+        include:
+          # The oldest there is: what's built with its glibc runs on what's newer.
+          - name: Quantika-linux.AppImage
+            on: ubuntu-22.04
+            flags: -C target-cpu=x86-64-v2
+          - name: Quantika-mac-apple-silicon.dmg
+            on: macos-15
+            flags: ""
+          - name: Quantika-mac-intel.dmg
+            on: macos-15-intel
+            flags: -C target-cpu=x86-64-v2
+          # With Microsoft's C runtime in it, which not every Windows has.
+          - name: Quantika-windows-setup.exe
+            on: windows-2025
+            flags: -C target-cpu=x86-64-v2 -C target-feature=+crt-static
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      INSTALLER: ${{ matrix.name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libwebkit2gtk-4.1-dev xvfb imagemagick
+      - run: cargo build --release --locked -p quantika -p quantika-cli
+      - if: runner.os == 'Linux'
+        run: desktop/installer/appimage.sh target/release "$INSTALLER"
+      - if: runner.os != 'Linux'
+        run: |
+          # For this machine, whatever Quantika is for.
+          RUSTFLAGS="" cargo install --locked cargo-packager@0.11.8
+          format=nsis
+          if [ "$RUNNER_OS" = macOS ]; then
+            format=dmg
+            # The window's program can only be signed after it, which the packager doesn't see to.
+            codesign --force --sign - target/release/quantika-cli
+          fi
+          cargo packager --release --packages quantika --formats "$format" --out-dir "$PWD/made"
+          find made -type f \( -name '*.dmg' -o -name '*-setup.exe' \) -exec mv {} "$INSTALLER" \;
+      - run: ls -l "$INSTALLER"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}
+      - run: desktop/installer/try.sh "$PWD/$INSTALLER" screen.png
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screen-${{ matrix.name }}
+          path: screen.png
+
+  release:
+    name: Publish them
+    if: inputs.tag
+    needs: make
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Quantika-*
+          path: made
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release upload "$TAG" made/* --clobber
+          gh release edit "$TAG" --draft=false

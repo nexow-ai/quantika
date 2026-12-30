@@ -200,7 +200,7 @@ impl Source {
     fn url(self) -> &'static str {
         match self {
             Source::Yahoo => "wss://streamer.finance.yahoo.com/?version=2",
-            Source::Binance => "wss://stream.binance.com:9443/stream",
+            Source::Binance => "wss://data-stream.binance.vision/stream",
         }
     }
 

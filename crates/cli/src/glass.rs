@@ -1637,6 +1637,7 @@ impl Glass {
                 self.told.clear();
                 self.tools.leave_all();
                 self.apps.forget();
+                self.keep(); // Which shows the installers' trial that it opened.
             }
             // Typed and pressed in a program's terminal.
             "term" => {

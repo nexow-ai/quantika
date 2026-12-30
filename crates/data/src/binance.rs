@@ -51,9 +51,11 @@ impl Market {
             .find(|market| market.venue() == venue)
     }
 
+    /// Where prices are read. Spot's is Binance's address for public data alone, which also answers
+    /// where its main one refuses to, as in the US.
     pub(crate) fn rest(self, testnet: bool) -> &'static str {
         match (self, testnet) {
-            (Market::Spot, false) => "https://api.binance.com/api/v3",
+            (Market::Spot, false) => "https://data-api.binance.vision/api/v3",
             (Market::Spot, true) => "https://testnet.binance.vision/api/v3",
             (Market::UsdM, false) => "https://fapi.binance.com/fapi/v1",
             (Market::UsdM, true) => "https://testnet.binancefuture.com/fapi/v1",
@@ -618,7 +620,7 @@ fn parse_diff(text: &str) -> Option<Diff> {
 /// every 5 seconds.
 pub fn book(market: Market, symbol: &str, first: Option<(Book, u64)>, books: Sender<Book>) {
     let host = match market {
-        Market::Spot => "wss://stream.binance.com:9443",
+        Market::Spot => "wss://data-stream.binance.vision",
         Market::UsdM => "wss://fstream.binance.com/public",
     };
     let url = format!(
