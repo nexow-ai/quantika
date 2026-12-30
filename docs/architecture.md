@@ -13,7 +13,7 @@
                /    \
             cli    a project's program
 
-            desktop         quantika: a native window running quantika-cli
+            desktop         quantika: a native window with quantika-cli's glass screen
 ```
 
 | Crate | Holds |
@@ -26,7 +26,7 @@
 | `quantika-strategies` | The strategies that ship and their registry ([Strategies](./strategies.md)) |
 | `quantika-run` | The commands, the accounts' commands, the loop that keeps their prices and the `Venue` that lets a strategy trade one, the live daemon ([Live trading](./live.md)), and building a project's own strategies into a program that runs the same commands with them |
 | `quantika-cli` | The terminal app — panes split as the user likes and filled from a grid: charts, lists, runs, the live run, the portfolio, widgets, and shells and coding agents each in a pty, with the layout kept in the project — its socket for the agents in its terminals (`quantika-cli app`), the keys and connections, and the command line. A command that needs one of the project's strategies becomes the project's program |
-| `quantika` (desktop) | Starts the app: `quantika-cli glass`, the screen a Chrome draws, or with `--terminal`, or no Chrome, a window with `quantika-cli` in a pty per project tab, drawn with OpenGL. It links none of the crates above |
+| `quantika` (desktop) | The app's window: it starts `quantika-cli glass` beside it, shows the page that one hands over in the system's own web engine (WebKitGTK, WebKit or WebView2), and carries what they say to each other, a line of JSON at a time. It links none of the crates above |
 
 Feeds (data in) live in `data` and order adapters (data out) in `exec`, so a backtest never links
 anything that can place an order. `broker` sends nothing anywhere: it needs `data`, for prices, and
