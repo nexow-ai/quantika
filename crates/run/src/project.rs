@@ -1,7 +1,7 @@
 //! A project's own strategies: the Rust files in its `strategies/` folder, a strategy each, run
-//! by file name. They are built, with the engine and commands of the Quantika checkout this
-//! program was built from, into a program of their own, so they never have to be added to its
-//! source. The builds are kept in Quantika's shared data, `~/.local/share/quantika/build`, or in
+//! by file name. They are built, with the engine and commands of Quantika's own source, into a
+//! program of their own, so they never have to be added to it. That's the checkout this program was
+//! built from, or where there's none, as with an installer's, a copy from GitHub. The builds are kept in Quantika's shared data, `~/.local/share/quantika/build`, or in
 //! `$QUANTIKA_HOME/build`: every project's, as they share all but their strategies.
 
 use std::fs;
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use quantika_data::os;
 use quantika_data::shared_home;
@@ -23,10 +24,96 @@ pub const FOLDER: &str = "strategies";
 /// The longest line a program's output may have: a widget's frame is one.
 pub const LINE: u64 = 8 << 20;
 
-/// The Quantika checkout this program was built from, which projects are built with.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Quantika's source, which projects are built with: the checkout this program was built from, or
+/// where there's none, the copy [`fetch`] makes.
 pub fn source() -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    here.ancestors().nth(2).unwrap_or(here).to_owned()
+    match here.join("Cargo.toml").is_file() {
+        true => here.ancestors().nth(2).unwrap_or(here).to_owned(),
+        false => shared().join("source"),
+    }
+}
+
+/// Quantika's shared data, whatever the project.
+fn shared() -> PathBuf {
+    let home = std::env::var_os("QUANTIKA_HOME").map(PathBuf::from);
+    home.unwrap_or_else(shared_home)
+}
+
+/// Has [`source`] there and of this program's version, from GitHub if need be, for who has the
+/// Rust it's to be built with. It says so on the way if it `tells`.
+pub fn fetch(tells: bool) -> Result<PathBuf, String> {
+    let source = source();
+    if source != shared().join("source") || is_this_version(&source) {
+        return Ok(source);
+    }
+    if !Path::new(cargo().get_program()).is_absolute() {
+        return Err(
+            "your own strategies are compiled with Rust, which isn't installed: get it from \
+             https://rustup.rs, then try again"
+                .into(),
+        );
+    }
+    if tells {
+        eprintln!("Fetching Quantika {VERSION}'s source, to build your strategies with");
+    }
+    let new = source.with_file_name(format!("source-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&new);
+    let done = fs::create_dir_all(&new)
+        .map_err(|err| format!("{}: {err}", new.display()))
+        .and_then(|()| {
+            let url =
+                format!("https://github.com/nexow-ai/quantika/archive/refs/tags/v{VERSION}.tar.gz");
+            // Of HTTPS only, wherever GitHub sends it on to.
+            let only = ["--proto", "=https", "--proto-redir", "=https"];
+            let more = ["-fsSL", "--retry", "2", "-o", ARCHIVE, &url];
+            runs(&new, "curl", &[&only[..], &more[..]].concat())
+        })
+        .and_then(|()| unpack(&new, &source));
+    let _ = fs::remove_dir_all(&new);
+    done.map(|()| source)
+        .map_err(|why| format!("Quantika's source, which strategies are built with: {why}"))
+}
+
+/// GitHub's archive of the source, in the folder it's unpacked in.
+const ARCHIVE: &str = "source.tar.gz";
+
+fn is_this_version(source: &Path) -> bool {
+    let manifest = fs::read_to_string(source.join("Cargo.toml")).unwrap_or_default();
+    let version = format!("version = \"{VERSION}\"");
+    manifest.lines().any(|line| line == version)
+}
+
+/// Puts what's in the archive in the folder `new` at `source`, in the place of what was there.
+fn unpack(new: &Path, source: &Path) -> Result<(), String> {
+    // By its name alone: some take a Windows path for another computer's.
+    runs(new, "tar", &["-xzf", ARCHIVE, "--strip-components=1"])?;
+    if !is_this_version(new) {
+        return Err(format!("what came isn't {VERSION}'s"));
+    }
+    let wrong = |err: std::io::Error| format!("{}: {err}", source.display());
+    fs::remove_file(new.join(ARCHIVE)).map_err(wrong)?;
+    if source.exists() {
+        fs::remove_dir_all(source).map_err(wrong)?;
+    }
+    fs::rename(new, source).map_err(wrong)
+}
+
+/// Runs `program` in `folder` with `args`, for no longer than a slow connection takes.
+fn runs(folder: &Path, program: &str, args: &[&str]) -> Result<(), String> {
+    let mut command = Command::new(program);
+    command.args(args).current_dir(folder);
+    let out = os::alone(&mut command, Duration::from_secs(900));
+    let out = out.map_err(|err| format!("{program}: {err}"))?;
+    match out.status.success() {
+        true => Ok(()),
+        false => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            Err(said.lines().last().unwrap_or(program).trim().to_owned())
+        }
+    }
 }
 
 /// The strategies in `root`, by file name, in order. Other files and folders there, such as a
@@ -95,22 +182,14 @@ impl Project {
 
     /// Builds the strategies, if they or Quantika changed, and returns the program.
     fn build(&self) -> Result<PathBuf, String> {
-        let source = source();
-        if !source.join("crates/run/Cargo.toml").is_file() {
-            return Err(format!(
-                "a project's strategies are built with Quantika's source, which isn't in {} any \
-                 more: install Quantika again",
-                source.display()
-            ));
-        }
+        let source = fetch(true)?;
         let mut hasher = DefaultHasher::new();
         self.root.hash(&mut hasher);
         // Of its own name, as every project's program goes in the one target folder: they share
         // the build of everything but their strategies.
         let id = format!("project-{:016x}", hasher.finish());
         // Not in the project's own data: the build of all but its strategies is the same.
-        let shared = std::env::var_os("QUANTIKA_HOME").map(PathBuf::from);
-        let build = shared.unwrap_or_else(shared_home).join("build");
+        let build = shared().join("build");
         let dir = build.join(&id);
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
         fs::create_dir_all(dir.join("src")).map_err(wrong)?;
@@ -549,6 +628,35 @@ mod tests {
         assert_eq!(unbuilt(&empty), commands::infos());
         let listed = unbuilt(&root);
         assert_eq!(listed.last().map(|info| info.name), Some("zscore"));
+    }
+
+    #[test]
+    fn the_source_fetched_takes_the_old_one_s_place_only_if_it_s_this_version_s() {
+        let dir = std::env::temp_dir().join(format!("quantika-source-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (new, source) = (dir.join("new"), dir.join("source"));
+        fs::create_dir_all(source.join("old")).unwrap();
+        let archive = |version: &str| {
+            let _ = fs::remove_dir_all(&new);
+            let inside = new.join("quantika");
+            fs::create_dir_all(inside.join("crates")).unwrap();
+            let manifest = format!("[workspace.package]\nversion = \"{version}\"\n");
+            fs::write(inside.join("Cargo.toml"), manifest).unwrap();
+            runs(&new, "tar", &["-czf", ARCHIVE, "quantika"]).unwrap();
+            fs::remove_dir_all(inside).unwrap();
+        };
+
+        archive("0.0.1");
+        let why = unpack(&new, &source).unwrap_err();
+        assert!(why.starts_with("what came isn't"), "{why}");
+        assert!(source.join("old").is_dir() && !is_this_version(&source));
+
+        archive(VERSION);
+        assert_eq!(unpack(&new, &source), Ok(()));
+        assert!(is_this_version(&source) && source.join("crates").is_dir());
+        assert!(!source.join("old").exists() && !source.join(ARCHIVE).exists());
+        assert!(!new.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

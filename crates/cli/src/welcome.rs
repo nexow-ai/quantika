@@ -198,6 +198,8 @@ pub fn start_project(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path.join(project::FOLDER))?;
     let source = project::source().display().to_string();
     fs::write(path.join("AGENTS.md"), AGENTS.replace("{SOURCE}", &source))?;
+    // What those rules point to, where it isn't there yet: without it, they do with the help.
+    std::thread::spawn(|| project::fetch(false).map(drop));
     fs::write(path.join("CLAUDE.md"), "@AGENTS.md\n")
 }
 
