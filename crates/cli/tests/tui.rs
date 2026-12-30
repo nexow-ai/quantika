@@ -799,10 +799,13 @@ fn an_alert_fires_once_and_stays_fired() {
     let tui = desk.open();
     tui.sees("✓ ^GSPC").sees(" at 5,999.50").sees("BTC");
     tui.quit();
-    assert_eq!(
-        notified(),
-        "--app-name=Quantika -- Quantika alert ^GSPC under 6,000.00: 5,999.50 now\n"
-    );
+    // The others show it themselves, without a program to stand in for.
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            notified(),
+            "--app-name=Quantika -- Quantika alert ^GSPC under 6,000.00: 5,999.50 now\n"
+        );
+    }
 }
 
 #[test]

@@ -19,6 +19,8 @@ quantika-run = { path = "crates/run" }
 quantika-strategies = { path = "crates/strategies" }
 base64ct = { version = "1", features = ["alloc"] }
 bytemuck = { version = "1", features = ["derive"] }
+# The microphone and the speaker on macOS and Windows. Linux has programs for both.
+cpal = "0.18"
 # use-dev-tty: its other reader loses keys that come with a resize, until the next one.
 crossterm = { version = "0.29", features = ["osc52", "use-dev-tty"] }
 ed25519-dalek = { version = "3", features = ["pkcs8", "pem"] }
@@ -34,6 +36,8 @@ libc = "0.2"
 memmap2 = "0.9"
 # Binance's archives are zips. Already built, under flate2.
 miniz_oxide = "0.9"
+# Notices on macOS and Windows, as notify-send shows them on Linux.
+notify-rust = "4"
 portable-pty = "0.9"
 # Without underline-color, which Quantika doesn't use and locks the crates of every other backend.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }

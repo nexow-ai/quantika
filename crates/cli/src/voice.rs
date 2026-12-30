@@ -536,7 +536,9 @@ impl Setup {
             }
         };
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
-        let record = if have("parec") {
+        let record = if OWN_SOUND {
+            own_sound("hear")?
+        } else if have("parec") {
             words(&[
                 "parec",
                 "--raw",
@@ -573,10 +575,22 @@ fn have(program: &str) -> bool {
     quantika_data::os::on_path(&path, program).is_some()
 }
 
+/// Whether this program is itself what hears and plays sound: see `sound.rs`.
+const OWN_SOUND: bool = cfg!(any(windows, target_os = "macos"));
+
+fn own_sound(does: &str) -> Result<Vec<String>, String> {
+    let this = std::env::current_exe().map_err(|err| err.to_string())?;
+    let this = this.into_os_string().into_string();
+    let this = this.map_err(|_| "quantika-cli is in a folder whose name isn't text")?;
+    Ok(vec![this, "sound".into(), does.into()])
+}
+
 /// What plays 24 kHz 16-bit mono sound from its input, or why nothing does.
 fn player() -> Result<Vec<String>, String> {
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
-    let play = if have("pacat") {
+    let play = if OWN_SOUND {
+        own_sound("say")?
+    } else if have("pacat") {
         words(&[
             "pacat",
             "--raw",

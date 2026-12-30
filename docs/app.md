@@ -624,9 +624,9 @@ What came of the order stays in the footer until you click it, press `Esc` or se
 once it's filled, yellow while it waits, with when it should fill, and red if it was refused.
 
 When an order that waited fills, or is refused or given up, the footer says so for 30 seconds, and
-so does a desktop notice where `notify-send` is installed. So it does for what an agent trades, and
-when the account runs out of margin. What happened while Quantika was closed is told as it opens.
-[Trading with virtual money](./trading.md) has how the accounts work.
+so does a desktop notice, which on Linux needs `notify-send`. So it does for what an agent trades,
+and when the account runs out of margin. What happened while Quantika was closed is told as it
+opens. [Trading with virtual money](./trading.md) has how the accounts work.
 
 **Portfolio** shows what your accounts of virtual money hold, and then those the project connects,
 venue by venue: balances, positions and totals per currency, none converted, read only, again every
@@ -709,7 +709,7 @@ window, and write a caption after it. `.jpg` and `.png` pictures go as photos, `
 as videos, `.mp3`, `.m4a`, `.ogg` and `.opus` as audio, and anything else as a document.
 
 New messages, but those of muted chats and of the chat you have open and focused, show as desktop
-notices, through `notify-send`.
+notices, on Linux through `notify-send`.
 
 ### Signing out
 
@@ -847,7 +847,7 @@ symbol, and `a` in the Alerts pane for any. Alerts go by Yahoo's prices, so by Y
 (`BTC-USD`, `EURUSD=X`), and are kept in the project's catalog.
 
 They're checked with the watchlist's quotes, every minute. One that fires holds the footer for 30
-seconds, and shows as a desktop notice titled `Quantika alert`, where `notify-send` is installed.
+seconds, and shows as a desktop notice titled `Quantika alert`, which on Linux needs `notify-send`.
 Each fires once. In the Alerts pane, `r` has one that fired wait again, `d` removes one, and `Enter`
 charts its symbol.
 

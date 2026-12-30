@@ -34,6 +34,8 @@ mod session;
 mod shell;
 mod skills;
 mod soul;
+#[cfg(any(windows, target_os = "macos", test))]
+mod sound;
 mod surface;
 mod term;
 mod theme;
@@ -214,6 +216,8 @@ fn main() -> ExitCode {
             }
             run(command, &rest)
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        Some("sound") => sound::command(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{}", help());
             Ok(())
