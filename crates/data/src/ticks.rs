@@ -250,8 +250,8 @@ impl Ticks {
     }
 }
 
-/// Opens the file at `path` to append ticks to, making it if need be, and cutting off a torn
-/// last record so the next one lands where it should.
+/// Opens the file at `path` to append ticks to, making it if need be. The next one lands on a torn
+/// last record, which is shorter: Windows cuts nothing off a file that's being read.
 fn open_for_append(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -274,9 +274,6 @@ fn open_for_append(path: &Path) -> io::Result<File> {
         return open_for_append(path);
     }
     let whole = HEADER + (len - HEADER) / RECORD * RECORD;
-    if whole != len {
-        file.set_len(whole)?;
-    }
     file.seek(SeekFrom::Start(whole))?;
     Ok(file)
 }
@@ -494,7 +491,7 @@ mod tests {
         let tomorrow = Ticks::open(&path(&home, "binance", "BTCUSDT", day + DAY)).unwrap();
         assert_eq!(tomorrow.ticks().len(), 1);
 
-        // A torn record from a crash is cut off, and a later run appends after the last whole one.
+        // A torn record from a crash is written over, and a later run appends after the last whole one.
         let file = path(&home, "binance", "BTCUSDT", day);
         let mut torn = OpenOptions::new().append(true).open(&file).unwrap();
         torn.write_all(&[7; 20]).unwrap();
@@ -509,6 +506,7 @@ mod tests {
             Some(trade(day + 30, 99.0))
         );
 
+        drop((today, ticks));
         fs::write(&file, b"not ticks").unwrap();
         assert!(Ticks::open(&file).is_err());
         assert!(
