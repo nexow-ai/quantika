@@ -180,6 +180,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "the paused clock runs on while an answer is on its way, which only Linux gives at once"
+    )]
     async fn a_quiet_socket_is_pinged_and_a_dead_one_given_up() {
         let mut socket = connect(server(true).await).await.unwrap();
         let MaybeTlsStream::Plain(stream) = socket.get_ref() else {

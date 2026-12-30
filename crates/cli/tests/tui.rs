@@ -5,6 +5,8 @@
 //!
 //! Tests wait for what they expect to see rather than sleep, and fail with the screen as it was.
 
+#![cfg(unix)] // Its stand-ins for programs are shell scripts.
+
 mod common;
 
 use std::fs;
@@ -299,7 +301,9 @@ impl Tui {
             true => command.env("XDG_DATA_HOME", desk.0.join("share")),
             false => command.env("QUANTIKA_HOME", desk.data()),
         }
-        command.env("SHELL", "/bin/sh");
+        // Debian's `sh`, on a Mac too: the bash 3.2 there loses keys typed as it's resized.
+        let dash = Path::new("/bin/dash").is_file();
+        command.env("SHELL", if dash { "/bin/dash" } else { "/bin/sh" });
         command.env("PS1", "$ ");
         command.env("LANG", "C.UTF-8");
         command.env("TERM", "xterm-256color");
