@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.59.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.2...v0.59.0-dev.3) (2026-12-30)
+
+### Features
+
+* hear and speak on macOS and Windows, and show notices there ([290004b](https://github.com/nexow-ai/quantika/commit/290004bc68022f3e8585b465f1aae981ddfaa623))
+
+### Documentation
+
+* say that only Linux needs notify-send and parec ([c53f3d1](https://github.com/nexow-ai/quantika/commit/c53f3d1c9011754633e2f5e8739a1fc5ab455106))
+
 ## [0.59.0-dev.2](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.1...v0.59.0-dev.2) (2026-12-30)
 
 ### ⚠ BREAKING CHANGES
