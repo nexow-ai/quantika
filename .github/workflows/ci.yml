@@ -74,11 +74,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: make test-e2e
 
-  # The same engine on a Mac: its own sockets, folders and programs. The window isn't built there yet.
-  macos:
-    name: macos
+  # The same engine on the other systems: their own sockets, folders and programs. The window isn't
+  # built there yet.
+  systems:
+    name: ${{ matrix.system }}
     if: github.event_name == 'push' || !github.event.pull_request.draft
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos, windows]
+    runs-on: ${{ matrix.system }}-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
