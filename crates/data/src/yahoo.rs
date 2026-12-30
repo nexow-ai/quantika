@@ -854,7 +854,7 @@ fn session() -> Result<(String, String), String> {
     if let Some(session) = held.as_ref() {
         return Ok(session.clone());
     }
-    let jar = crate::curl_out(&["-c", "-", "-o", "/dev/null", "https://fc.yahoo.com/"])
+    let jar = crate::curl_out(&["-c", "-", "-o", crate::os::NOWHERE, "https://fc.yahoo.com/"])
         .map_err(|err| format!("Yahoo: {err}"))?;
     let cookie = cookies(&String::from_utf8_lossy(&jar)).ok_or("Yahoo gave no cookie")?;
     let header = format!("Cookie: {cookie}");

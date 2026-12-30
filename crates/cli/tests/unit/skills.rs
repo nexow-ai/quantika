@@ -136,7 +136,7 @@ fn finds_each_agents_skills_and_which_are_off() {
         ["claude", "codex", "goose"],
         "and those in a tab"
     );
-    fs::remove_dir_all(top).unwrap();
+    let _ = fs::remove_dir_all(top);
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn turns_a_skill_off_and_on_in_each_agents_own_config() {
         set(spec("cursor-agent"), &dirs, "x", false).is_err(),
         "no switch"
     );
-    fs::remove_dir_all(top).unwrap();
+    let _ = fs::remove_dir_all(top);
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn reads_the_skills_a_conversation_called() {
     assert_eq!(used.len(), 2, "{used:?}");
     assert!(named(&used, "ponytail:ponytail") && named(&used, "x:solana-dev"));
     assert!(!named(&used, "simplify"));
-    fs::remove_dir_all(top).unwrap();
+    let _ = fs::remove_dir_all(top);
 }
 
 #[test]

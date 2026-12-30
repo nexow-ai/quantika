@@ -600,7 +600,8 @@ fn an_account_is_kept_with_all_that_happened_and_nothing_happens_twice() {
         .map(|a| (a.id, a.ended))
         .collect();
     assert_eq!(all, [(again.id, None), (account.id, Some(10))]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    drop(store); // Windows keeps a file that's open.
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

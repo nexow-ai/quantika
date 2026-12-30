@@ -4,7 +4,6 @@
 //! source. The builds are kept in Quantika's shared data, `~/.local/share/quantika/build`, or in
 //! `$QUANTIKA_HOME/build`: every project's, as they share all but their strategies.
 
-use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read};
@@ -76,7 +75,7 @@ pub fn needed(root: &Path, command: &str, args: &[String]) -> Result<Option<Proj
             ));
         }
     }
-    let root = (root.canonicalize()).map_err(|err| format!("{}: {err}", root.display()))?;
+    let root = os::real(root).map_err(|err| format!("{}: {err}", root.display()))?;
     Ok(Some(Project { root, names }))
 }
 
@@ -115,7 +114,7 @@ impl Project {
         let dir = build.join(&id);
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
         fs::create_dir_all(dir.join("src")).map_err(wrong)?;
-        let dir = dir.canonicalize().map_err(wrong)?;
+        let dir = os::real(&dir).map_err(wrong)?;
         // Quantika's versions of its dependencies, again whenever it changes them.
         let locked = fs::read_to_string(source.join("Cargo.lock")).map_err(wrong)?;
         if write(&dir.join("quantika.lock"), &locked).map_err(wrong)? {
@@ -222,14 +221,12 @@ fn write(path: &Path, text: &str) -> std::io::Result<bool> {
 fn cargo() -> Command {
     let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let home = home.or_else(|| std::env::home_dir().map(|home| home.join(".cargo")));
-    let mut path = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(home) = home {
-        path.push(OsString::from(":"));
-        path.push(home.join("bin"));
-    }
-    // By `env`, as a Command looks its program up on the PATH it was started with.
-    let mut cargo = Command::new("/usr/bin/env");
-    cargo.arg("cargo").env("PATH", path);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path).chain(home.map(|home| home.join("bin")));
+    let path = std::env::join_paths(dirs).unwrap_or(path);
+    // Looked up here, as a Command may do it on the PATH it was started with.
+    let mut cargo = Command::new(os::on_path(&path, "cargo").unwrap_or_else(|| "cargo".into()));
+    cargo.env("PATH", path);
     cargo
 }
 
@@ -497,9 +494,12 @@ mod tests {
     #[test]
     fn canceling_ends_what_the_command_started_too() {
         let dir = std::env::temp_dir();
-        let shell = Path::new("/bin/sh");
         // Its child holds the pipe open, as a compiler does.
-        let asked = start(shell, &dir, &["-c", "sleep 60 & echo started; wait"]).unwrap();
+        let words = match cfg!(windows) {
+            true => ["cmd", "/C", "echo started & ping -n 60 127.0.0.1"],
+            false => ["/bin/sh", "-c", "sleep 60 & echo started; wait"],
+        };
+        let asked = start(Path::new(words[0]), &dir, &words[1..]).unwrap();
         let running = asked.running();
         let waits = thread::spawn(move || asked.answer());
         thread::sleep(std::time::Duration::from_millis(100));
@@ -510,25 +510,29 @@ mod tests {
         assert!(at.elapsed().as_secs() < 30, "the sleep ended with it");
         running.cancel(); // Nothing left to end.
 
-        assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
-        let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
-        assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
-        // Line by line, as it comes, on both.
-        let heard = Mutex::new(Vec::new());
-        let says = "echo one; echo oops >&2; sleep 0.1; echo two; exit 3";
-        let ended = (start(shell, &dir, &["-c", says]).unwrap())
-            .follow(|line, error| heard.lock().unwrap().push((line.to_owned(), error)));
-        assert_eq!(ended, Err("oops".into()));
-        let mut heard = heard.into_inner().unwrap();
-        heard.sort();
-        let said = |line: &str, error| (line.to_owned(), error);
-        assert_eq!(
-            heard,
-            [said("one", false), said("oops", true), said("two", false)]
-        );
-        // More than a pipe holds, on both.
-        let much = "yes | head -c 300000 >&2; yes | head -c 300000";
-        assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);
+        #[cfg(unix)]
+        {
+            let shell = Path::new("/bin/sh");
+            assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
+            let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
+            assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
+            // Line by line, as it comes, on both.
+            let heard = Mutex::new(Vec::new());
+            let says = "echo one; echo oops >&2; sleep 0.1; echo two; exit 3";
+            let ended = (start(shell, &dir, &["-c", says]).unwrap())
+                .follow(|line, error| heard.lock().unwrap().push((line.to_owned(), error)));
+            assert_eq!(ended, Err("oops".into()));
+            let mut heard = heard.into_inner().unwrap();
+            heard.sort();
+            let said = |line: &str, error| (line.to_owned(), error);
+            assert_eq!(
+                heard,
+                [said("one", false), said("oops", true), said("two", false)]
+            );
+            // More than a pipe holds, on both.
+            let much = "yes | head -c 300000 >&2; yes | head -c 300000";
+            assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);
+        }
     }
 
     #[test]
@@ -566,11 +570,13 @@ mod tests {
         let root = PathBuf::from("/tmp/a \"quoted\" project");
         let names = vec!["loop".into(), "zscore".into()];
         let program = Project { root, names }.program().unwrap();
+        let program = program.replace(r"\\", "/"); // Windows' own between folders, escaped.
         assert!(program.contains(
             "#[path = \"/tmp/a \\\"quoted\\\" project/strategies/zscore.rs\"]\nmod r#zscore;"
         ));
         assert!(program.contains("(\"loop\", r#loop::ENTRY),"));
         let manifest = manifest("project-1", Path::new("/q \"x\"")).unwrap();
+        let manifest = manifest.replace(r"\\", "/");
         assert!(manifest.contains("quantika-run = { path = \"/q \\\"x\\\"/crates/run\" }"));
     }
 }

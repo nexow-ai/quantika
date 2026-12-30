@@ -5,7 +5,6 @@
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
@@ -13,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use quantika_data::os;
 use ratatui::Frame;
 use ratatui::buffer;
 use ratatui::layout::Rect;
@@ -238,20 +238,11 @@ impl Term {
         if self.ended {
             return None;
         }
-        let pid = (self.master.process_group_leader())
-            .or_else(|| self.child.process_id().map(|pid| pid as i32))?;
-        if let Ok(dir) = std::fs::read_link(format!("/proc/{pid}/cwd")) {
-            return Some(dir);
-        }
-        // macOS has no /proc. Its lsof is in /usr/sbin, which a PATH can leave out.
-        let out = Command::new("/usr/sbin/lsof")
-            .args(["-a", "-d", "cwd", "-Fn", "-p", &pid.to_string()])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        let text = String::from_utf8(out.stdout).ok()?;
-        let dir = text.lines().find_map(|line| line.strip_prefix('n'))?;
-        Some(PathBuf::from(dir))
+        #[cfg(unix)]
+        let leader = (self.master.process_group_leader()).map(|pid| pid as u32);
+        #[cfg(windows)]
+        let leader = None;
+        crate::programs::folder(leader.or_else(|| self.child.process_id())?)
     }
 
     /// What the program is doing: as it says, or else, for a coding agent, as its output
@@ -612,6 +603,11 @@ impl Term {
     }
 }
 
+/// Why Claude Code doesn't start on Windows.
+const NO_SANDBOX: &str = "Claude Code has no sandbox on Windows, and without one it could read the \
+                          keys you trade with, so it doesn't start here. Kwami works as it does \
+                          everywhere.";
+
 /// What a new pane of `kind` runs in `root`. Tests run `sh`, so they never start a real program.
 /// `conversation` is Claude's, `resume_last` whether another agent picks up its last session.
 fn program(
@@ -625,7 +621,7 @@ fn program(
 ) -> CommandBuilder {
     match kind {
         _ if cfg!(test) => {
-            let mut command = CommandBuilder::new("/bin/sh");
+            let mut command = CommandBuilder::new(os::shell("")[0]);
             command.cwd(root);
             command
         }
@@ -823,19 +819,7 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     if cfg!(test) {
         return Ok(());
     }
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = Command::new(program)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    thread::spawn(move || child.wait()); // Not left a zombie.
-    Ok(())
+    os::open(url)
 }
 
 /// A program that runs, as the Skills popover lists it.
@@ -947,6 +931,9 @@ impl Terminals {
         saved: Option<&str>,
         prompt: Option<&str>,
     ) -> Result<u64, String> {
+        if cfg!(all(windows, not(test))) && kind == Kind::Claude {
+            return Err(NO_SANDBOX.into());
+        }
         let session = (kind == Kind::Claude).then(|| {
             (saved.filter(|id| crate::claude::is_id(id)))
                 .map_or_else(crate::claude::new_id, str::to_owned)

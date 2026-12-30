@@ -11,6 +11,7 @@ use std::sync::mpsc::SyncSender;
 use base64ct::{Base64, Encoding};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use portable_pty::CommandBuilder;
+use quantika_data::os;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
@@ -156,9 +157,8 @@ impl Apps {
         let path = companion::path_of(&self.terms.env);
         let mut command = match install {
             true => {
-                let mut command = CommandBuilder::new("sh");
-                command.args(["-c", cli.install]);
-                command
+                let words = os::shell(cli.install).into_iter().map(Into::into);
+                CommandBuilder::from_argv(words.collect())
             }
             false => {
                 let mut command = CommandBuilder::new(cli.found(&path)?);
@@ -659,11 +659,16 @@ mod tests {
     #[test]
     fn a_shell_s_screen_goes_to_the_page_once() {
         let (tx, events) = std::sync::mpsc::sync_channel(64);
-        let mut apps = Apps::new(Path::new("/tmp"), tx);
+        let mut apps = Apps::new(&std::env::temp_dir(), tx);
+        // As the shell is typed to, so its echo isn't what it says.
+        let types = match cfg!(windows) {
+            true => "echo gl^ass",
+            false => "echo gl''ass",
+        };
         apps.start(&json!({"of": "terminal"})).unwrap();
         let number = apps.list()[0]["n"].as_u64().unwrap();
         apps.on_touch("size", &json!({"n": number, "x": 40, "y": 5}));
-        apps.on_touch("type", &json!({"n": number, "text": "echo gl''ass"}));
+        apps.on_touch("type", &json!({"n": number, "text": types}));
         apps.on_touch("key", &json!({"n": number, "key": "Enter"}));
         let open = ["terminal".to_owned()];
         let mut said = String::new();

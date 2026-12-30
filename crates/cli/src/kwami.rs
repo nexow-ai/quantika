@@ -1379,6 +1379,6 @@ data: {"type":"message_stop"}"#;
         ] {
             assert_eq!(own_code(&root, &words(asked)), own, "{asked}");
         }
-        fs::remove_dir_all(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 }

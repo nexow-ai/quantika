@@ -1139,6 +1139,8 @@ fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
     let desk = Desk::new("typed");
     let tui = desk.start();
     tui.send(&alt('t')).pick("Terminal").sees("$ ");
+    // In place of the shell, which may write its prompt again amid what's typed.
+    tui.send("exec cat\r").sees("exec cat");
     for turn in 0..60 {
         // Not at the next key, which never comes.
         tui.resize(if turn % 2 == 0 { 120 } else { 100 }, 30);

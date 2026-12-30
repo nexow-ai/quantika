@@ -683,7 +683,7 @@ mod tests {
             "Rolled: +1 MGCG27 CFD at 3,620.00",
         ];
         assert_eq!(told(&broker), rolled);
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -694,6 +694,6 @@ mod tests {
         assert!(one.heralds() && one.heralds() && !other.heralds());
         drop(one);
         assert!(other.heralds(), "the next takes over");
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

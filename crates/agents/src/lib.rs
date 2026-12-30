@@ -515,7 +515,7 @@ mod tests {
         });
         assert!(capped.unwrap_err().contains("calls="));
         assert_eq!(ASKED.load(SeqCst), 39);
-        fs::remove_dir_all(&kept).unwrap();
+        let _ = fs::remove_dir_all(&kept);
     }
 
     #[test]

@@ -60,9 +60,12 @@ tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "sig
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 # Without its vt100 feature: 0.3 is built on vt100 0.16, so term.rs draws 0.18 itself.
 tui-term = { version = "0.3", default-features = false }
+# Unix sockets on Windows, which has them though Rust's library leaves them out there.
+uds_windows = "1"
 unicode-width = "0.2"
 # The terminal pane's emulator.
 vt100 = "=0.18.1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
 
 [profile.release]
 lto = "fat"

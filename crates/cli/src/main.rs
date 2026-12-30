@@ -62,6 +62,7 @@ use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTit
 use quantika_core::time::{SECOND, fmt_rfc3339, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
 use quantika_data::library::{self, Category};
+use quantika_data::os;
 use quantika_data::yahoo::Action;
 use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
 use quantika_run::commands::To;
@@ -473,7 +474,7 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     // SAFETY: as above. One started in another's terminal answers its own agents, not that one's.
     unsafe { std::env::remove_var(control::VAR) };
     let root = PathBuf::from(folder.as_deref().unwrap_or("."));
-    let root = match root.canonicalize() {
+    let root = match os::real(&root) {
         Ok(root) if root.is_dir() => root,
         _ => return Err(format!("{} isn't a folder\n{USAGE}", root.display())),
     };

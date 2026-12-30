@@ -134,7 +134,7 @@ fn backgrounds_are_none_the_built_in_one_and_the_wallpapers_folder() {
     assert_eq!(found[0].1, "", "none tells the window nothing");
     assert_eq!(found[1].1, BUILT_IN, "the window has the built-in one");
     assert_eq!(found[2].1, pictures[0], "the user's own, while it's there");
-    assert!(found[4].1.ends_with("wallpapers/more/Neon_City.PNG"));
+    assert!(Path::new(&found[4].1).ends_with("wallpapers/more/Neon_City.PNG"));
     fs::remove_dir_all(&home).unwrap();
     assert!(is_picture(Path::new("a.JPEG")) && !is_picture(Path::new("a.gif")));
 

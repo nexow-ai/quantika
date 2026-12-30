@@ -39,12 +39,12 @@ test: test-unit test-e2e
 # Beside the code: each crate's #[cfg(test)] modules.
 .PHONY: test-unit
 test-unit:
-	cargo test $(WORKSPACE) --locked --lib --bins
+	cargo test $(WORKSPACE) --locked --no-fail-fast --lib --bins
 
 # Each crate's tests/: the real binaries against a QUANTIKA_HOME of their own. No network.
 .PHONY: test-e2e
 test-e2e:
-	cargo test $(WORKSPACE) --locked --test '*'
+	cargo test $(WORKSPACE) --locked --no-fail-fast --test '*'
 
 .PHONY: msrv
 msrv:

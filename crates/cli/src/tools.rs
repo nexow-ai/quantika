@@ -672,6 +672,6 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         assert!(names.iter().all(|name| !name.contains("part")), "{names:?}");
-        fs::remove_dir_all(&home).unwrap();
+        let _ = fs::remove_dir_all(&home);
     }
 }

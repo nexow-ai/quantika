@@ -7,7 +7,6 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender, SyncSender};
@@ -233,9 +232,7 @@ pub const NOT_MINE: &str = "not started from this Quantika";
 /// XDG_RUNTIME_DIR be unset or changed. QUANTIKA_SOCKET's first, if it's set.
 fn sockets() -> Vec<PathBuf> {
     let mut dirs = vec![folder()];
-    if let Ok(me) = fs::metadata("/proc/self") {
-        dirs.push(PathBuf::from(format!("/run/user/{}/quantika", me.uid())));
-    }
+    dirs.extend(os::me().map(|me| PathBuf::from(format!("/run/user/{me}/quantika"))));
     let mut paths: Vec<PathBuf> = std::env::var_os(VAR)
         .map(PathBuf::from)
         .into_iter()
@@ -543,7 +540,6 @@ mod tests {
 
     #[test]
     fn a_request_reaches_the_app_through_a_folder_only_the_user_opens() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("quantika-control-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         // One left by an app that crashed, and a file that isn't one of ours.
@@ -552,8 +548,12 @@ mod tests {
         fs::write(dir.join("notes"), "kept").unwrap();
         let (tx, rx) = mpsc::sync_channel(4);
         let listening = listen_in(&dir, tx).unwrap();
-        let mode = fs::metadata(&dir).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
         assert!(!dir.join("app-1.sock").exists() && dir.join("notes").exists());
 
         let app = thread::spawn(move || {
@@ -588,7 +588,7 @@ mod tests {
                 .unwrap_err()
                 .contains("can't reach")
         );
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -597,10 +597,14 @@ mod tests {
 
         // A process and its own: however far down, and not the other way.
         let me = std::process::id();
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", "sleep 30"])
-            .spawn()
-            .unwrap();
+        let waits = os::shell(match cfg!(windows) {
+            true => "ping -n 30 127.0.0.1 >NUL",
+            false => "sleep 30",
+        });
+        let mut child = (std::process::Command::new(waits[0])
+            .args(&waits[1..])
+            .spawn())
+        .unwrap();
         assert!(descends(child.id(), me) && descends(me, me));
         assert!(!descends(me, child.id()) && !descends(1, me));
         assert!(!descends(u32::MAX, me), "a process that isn't there");
@@ -633,6 +637,6 @@ mod tests {
             let shown = fs::read_to_string(&tty).unwrap();
             assert!(shown.ends_with("Type yes: "), "{shown}");
         }
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

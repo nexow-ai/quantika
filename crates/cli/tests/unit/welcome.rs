@@ -9,7 +9,7 @@ fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("quantika-welcome-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    os::real(&dir).unwrap()
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn it_finds_repositories_but_not_hidden_nested_or_deep_ones() {
     find_repos(&home, DEPTH, &mut found);
     found.sort();
     assert_eq!(found, [home.join("a/b/c"), home.join("code/app")]);
-    fs::remove_dir_all(&home).unwrap();
+    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn typing_filters_projects_or_completes_a_path() {
     let absolute = format!("{}/no", home.display());
     assert_eq!(folders(&absolute), [(home.join("notes"), "git")]);
     assert!(folders("~/nothing/").is_empty());
-    fs::remove_dir_all(&home).unwrap();
+    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn keys_stop_short_of_the_more_row_and_tab_completes_the_folder() {
         Break(Some(home.join("code/app"))),
         "Enter opens the folder itself"
     );
-    fs::remove_dir_all(&home).unwrap();
+    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn the_first_time_it_asks_where_projects_go_and_new_ones_go_there() {
     );
     assert!(!welcome.asking && world.join("AGENTS.md").is_file());
     let saved = session::load_config(&config);
-    assert_eq!(saved[PROJECTS], json!(folder));
+    assert_eq!(Path::new(saved[PROJECTS].as_str().unwrap()), folder);
     assert_eq!(saved["theme"], "Netrunner", "the other settings stay");
     // Asked again, it doesn't make them again.
     welcome.ask();
@@ -232,7 +232,7 @@ fn the_first_time_it_asks_where_projects_go_and_new_ones_go_there() {
         Break(Some(memes.clone()))
     );
     assert!(memes.join("AGENTS.md").is_file());
-    fs::remove_dir_all(&home).unwrap();
+    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]

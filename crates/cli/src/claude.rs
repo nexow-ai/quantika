@@ -348,8 +348,12 @@ fn command(
     root: &Path,
     env: &[(String, String)],
 ) -> CommandBuilder {
-    let mut command = CommandBuilder::new("/bin/sh");
-    command.args(["-c", LAUNCH, "quantika", program, name, install]);
+    // Windows' own shell, which finds the scripts npm installs there, and says if there's none.
+    let words = match cfg!(windows) {
+        true => vec!["cmd", "/D", "/C", program],
+        false => vec!["/bin/sh", "-c", LAUNCH, "quantika", program, name, install],
+    };
+    let mut command = CommandBuilder::from_argv(words.into_iter().map(Into::into).collect());
     command.cwd(root);
     for (key, value) in env {
         command.env(key, value);
@@ -357,6 +361,7 @@ fn command(
     command
 }
 
-#[cfg(test)]
+// Their stand-ins for programs are shell scripts.
+#[cfg(all(test, unix))]
 #[path = "../tests/unit/claude.rs"]
 mod tests;

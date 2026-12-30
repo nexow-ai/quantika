@@ -2,12 +2,12 @@
 //! the three panes before 0.21 reads now. Also where the settings live, and writing both safely.
 //! From kalipso's session.rs, with `write_atomic` from kalipso's editor.rs.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use quantika_data::os::real;
 use serde_json::{Value, json};
 
 /// `$XDG_CONFIG_HOME/quantika/config.json`, else `~/.config/quantika/config.json`. Tests get one
@@ -122,7 +122,7 @@ fn write(path: &Path, value: &Value) -> io::Result<()> {
 
 /// Whether `dir` is the home folder or `/`: where the app's icon starts, and no project.
 pub fn nowhere(dir: &Path) -> bool {
-    let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
+    let home = std::env::home_dir().and_then(|home| real(&home).ok());
     dir.parent().is_none() || Some(dir) == home.as_deref()
 }
 
@@ -297,17 +297,21 @@ pub fn upgraded(saved: Value, config: &Value) -> Value {
 /// Creates the temp file for a save. It holds what the real file holds, so it must never be
 /// readable by anyone the real file isn't, not even for the moment before it's renamed.
 fn open_temp(tmp: &Path, existing: Option<&fs::Metadata>) -> io::Result<fs::File> {
-    let mut options = OpenOptions::new();
+    let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
+    #[cfg(unix)]
     if let Some(meta) = existing {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         options.mode(meta.permissions().mode() & 0o7777);
     }
+    #[cfg(windows)]
+    let _ = existing; // The folder says who may read it.
     options.open(tmp)
 }
 
 /// Writes through a temp file and rename, so a crash can't leave a half-written file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = real(path).unwrap_or_else(|_| path.to_path_buf());
     let name = target
         .file_name()
         .ok_or_else(|| io::Error::other("not a file path"))?;

@@ -201,7 +201,7 @@ fn an_account_s_mistakes_show_under_their_fields() {
     retype(&mut form, "2020-02-14");
     let words = form.check(&catalog).unwrap().join(" ");
     assert!(words.ends_with("--from 2020-02-14"), "{words}");
-    std::fs::remove_dir_all(home).unwrap();
+    let _ = std::fs::remove_dir_all(home);
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn a_sweep_tries_values_around_a_backtests_and_keeps_those_of_a_sweep() {
         .skip_while(|line| !line.contains("50..10"))
         .nth(1);
     assert!(under.unwrap().contains("✗ slow="), "{shown}");
-    std::fs::remove_dir_all(home).unwrap();
+    let _ = std::fs::remove_dir_all(home);
 }
 
 #[test]
@@ -312,5 +312,5 @@ fn a_monte_carlo_is_a_backtest_and_how_often_its_trades_are_drawn() {
         under.unwrap().contains("✗ --paths is a number from 1"),
         "{shown}"
     );
-    std::fs::remove_dir_all(home).unwrap();
+    let _ = std::fs::remove_dir_all(home);
 }

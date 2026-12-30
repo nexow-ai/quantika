@@ -4,6 +4,8 @@
 //! refused, and a frame never opens it. What they ask of the program with `quantika-cli vpn …` or
 //! `email …` runs at once where it only reads, and else waits in a new pane for the user's `y`.
 
+use std::env::consts::EXE_SUFFIX;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -12,7 +14,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 use portable_pty::CommandBuilder;
-use quantika_data::os::alone;
+use quantika_data::os::{self, alone};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -407,16 +409,30 @@ impl Companion {
     }
 
     fn go(&mut self, then: Then, shared: &mut Shared) {
-        let mut command = CommandBuilder::new("/bin/sh");
-        command.args(["-c", RUN, "quantika"]);
-        match &then {
-            Then::Install => command.arg(self.cli.install),
-            Then::Open(program) => command.args([Path::new("\"$1\""), program.as_path()]),
-            Then::Run(program, args) => {
-                command.args([Path::new(SHOW), program.as_path()]);
-                command.args(self.cli.command(args, false));
-            }
+        // What to run with `sh`, and its arguments.
+        let mut words: Vec<OsString> = match &then {
+            Then::Install => vec![self.cli.install.into()],
+            Then::Open(program) => vec!["\"$1\"".into(), program.into()],
+            Then::Run(program, _) => vec![SHOW.into(), program.into()],
+        };
+        if let Then::Run(_, args) = &then {
+            words.extend(self.cli.command(args, false).into_iter().map(Into::into));
         }
+        let mut command = match (cfg!(windows), &then) {
+            (false, _) => {
+                let mut command = CommandBuilder::new("/bin/sh");
+                command.args(["-c", RUN, "quantika"]);
+                command.args(words);
+                command
+            }
+            // ponytail: Windows has no `sh` to keep what it said on screen, so the pane closes
+            // with the program. The glass screen, its app there, keeps it.
+            (true, Then::Install) => {
+                let words = os::shell(self.cli.install).into_iter().map(Into::into);
+                CommandBuilder::from_argv(words.collect())
+            }
+            (true, _) => CommandBuilder::from_argv(words.split_off(1)),
+        };
         command.env("PATH", path(shared));
         match shared.terms.run(command) {
             Ok(number) => self.now = Now::Runs(number, then),
@@ -738,19 +754,16 @@ pub fn path_of(env: &[(String, String)]) -> String {
         return path.clone();
     }
     let path = std::env::var("PATH").unwrap_or_default();
-    match std::env::home_dir() {
-        Some(home) => {
-            let home = home.display();
-            format!("{path}:{home}/.local/bin:{home}/.cargo/bin")
-        }
-        None => path,
-    }
+    let home = std::env::home_dir().into_iter();
+    let theirs = home.flat_map(|home| [home.join(".local/bin"), home.join(".cargo/bin")]);
+    let all = std::env::join_paths(std::env::split_paths(&path).chain(theirs));
+    (all.ok().and_then(|all| all.into_string().ok())).unwrap_or(path)
 }
 
 /// The first of `cli`'s program on `path` that's it, and new enough: another may have its name.
 fn find(cli: &Cli, path: &str) -> Option<PathBuf> {
     std::env::split_paths(path)
-        .map(|dir| dir.join(cli.program))
+        .map(|dir| dir.join(format!("{}{EXE_SUFFIX}", cli.program)))
         .filter(|program| program.is_file())
         .find(|program| {
             let mut command = Command::new(program);
@@ -772,6 +785,7 @@ fn fits(cli: &Cli, said: &str) -> bool {
     (name == cli.name || name == cli.program) && numbers.len() == 3 && numbers[..] >= cli.oldest[..]
 }
 
-#[cfg(test)]
+// Their stand-ins for programs are shell scripts.
+#[cfg(all(test, unix))]
 #[path = "../../tests/unit/companion.rs"]
 mod tests;

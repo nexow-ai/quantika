@@ -2,6 +2,8 @@
 //! stand-in for `curl` that answers as Yahoo does. Accounts are opened through `quantika-broker`
 //! where they need a past, so nothing here needs the network, nor waits for time to go by.
 
+#![cfg(unix)] // Its stand-in for curl is a shell script.
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;

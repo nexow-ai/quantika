@@ -315,7 +315,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
     let folder = folder.or_else(|| (!session::nowhere(&here)).then_some(here));
     let folder = match folder {
         Some(folder) => {
-            let found = folder.canonicalize().ok().filter(|root| root.is_dir());
+            let found = os::real(&folder).ok().filter(|root| root.is_dir());
             Some(found.ok_or("no such folder")?)
         }
         None => None,

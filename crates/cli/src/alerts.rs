@@ -222,6 +222,6 @@ mod tests {
             waiting.map(|alert| alert.symbol).collect::<Vec<_>>(),
             ["GONE"]
         );
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

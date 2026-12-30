@@ -9,7 +9,7 @@ use std::env;
 use std::fs;
 use std::io;
 use std::ops::ControlFlow::{self, Break, Continue};
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
@@ -165,7 +165,7 @@ pub fn reexec(folder: Option<&Path>, said: Option<&str>) -> io::Error {
 /// The home folder, as `canonicalize` gives it, so the projects' paths start with it.
 pub fn home() -> PathBuf {
     let home = env::home_dir().unwrap_or_default();
-    home.canonicalize().unwrap_or(home)
+    os::real(&home).unwrap_or(home)
 }
 
 /// Git repositories in `dir`, down to `depth` folders deep, skipping hidden folders and those
@@ -267,8 +267,18 @@ pub fn suggested(home: &Path) -> PathBuf {
 pub fn expand(text: &str, home: &Path) -> PathBuf {
     match text.strip_prefix('~') {
         Some("") => home.to_path_buf(),
-        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        Some(rest) if rest.starts_with(is_separator) => {
+            home.join(rest.trim_start_matches(is_separator))
+        }
         _ => home.join(text),
+    }
+}
+
+/// `path` with `/` between its folders, as they're written and typed here on Windows too.
+fn slashes(path: &str) -> String {
+    match cfg!(windows) {
+        true => path.replace('\\', "/"),
+        false => path.to_owned(),
     }
 }
 
@@ -276,7 +286,7 @@ pub fn expand(text: &str, home: &Path) -> PathBuf {
 pub fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Ok(rest) => format!("~/{}", rest.display()),
+        Ok(rest) => format!("~/{}", slashes(&rest.to_string_lossy())),
         Err(_) => path.display().to_string(),
     }
 }
@@ -291,7 +301,8 @@ fn candidates(
     if text.is_empty() {
         return projects.to_vec();
     }
-    if !(text.starts_with('/') || text == "~" || text.starts_with("~/")) {
+    let text = &*slashes(text);
+    if !(Path::new(text).is_absolute() || text == "~" || text.starts_with("~/")) {
         // An example by its name: their folders' path would match most of what's typed.
         let name = |(path, _): &(PathBuf, &str)| match examples::of(path) {
             Some(example) => example.name.to_owned(),
@@ -308,7 +319,9 @@ fn candidates(
         None => text.to_owned(),
     };
     let (dir, prefix) = expanded.rsplit_once('/').unwrap_or(("", &expanded));
-    let dir = Path::new(if dir.is_empty() { "/" } else { dir });
+    // The top one needs its slash, and no other has one.
+    let dir: PathBuf = Path::new(&format!("{dir}/")).components().collect();
+    let dir = &*dir;
     let tag = |path: &Path| {
         (projects.iter())
             .find(|(root, _)| root == path)
@@ -377,7 +390,7 @@ impl Welcome {
         let folder = expand(text, &self.home);
         let wrong = |err: io::Error| format!("{}: {err}", tilde(&folder, &self.home));
         fs::create_dir_all(&folder).map_err(wrong)?;
-        let folder = folder.canonicalize().map_err(wrong)?;
+        let folder = os::real(&folder).map_err(wrong)?;
         let mut settings = session::load_config(&self.config);
         settings[PROJECTS] = json!(folder);
         session::save_config(&self.config, &settings)?;
@@ -526,7 +539,7 @@ impl Welcome {
             Row::New(path) => {
                 let started = start_project(path).and_then(|()| {
                     // Not one empty pane: Home, and the desks to trade.
-                    let root = path.canonicalize()?;
+                    let root = os::real(path)?;
                     let screens = examples::new_session(&root);
                     session::save(&self.config, &root, &screens)
                 });

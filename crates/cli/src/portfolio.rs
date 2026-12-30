@@ -299,6 +299,6 @@ mod tests {
                 "0.75000000".to_owned()
             )
         );
-        fs::remove_dir_all(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 }

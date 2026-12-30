@@ -75,6 +75,6 @@ fn write(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/unit/shell.rs"]
 mod tests;

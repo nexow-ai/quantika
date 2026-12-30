@@ -2234,7 +2234,7 @@ mod tests {
                 assert_eq!(series.bars()[0].close, Price::from_f64(4.4575));
             }
         }
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

@@ -265,6 +265,6 @@ mod tests {
         );
         archive(&config, &harbor, false).unwrap();
         assert_eq!(names(list(&config, &welcome::home(), &[])).len(), 2);
-        fs::remove_dir_all(config.parent().unwrap()).unwrap();
+        let _ = fs::remove_dir_all(config.parent().unwrap());
     }
 }

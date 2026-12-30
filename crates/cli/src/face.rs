@@ -10,7 +10,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use quantika_data::os::private_folder;
+use quantika_data::os::{mine, private_folder};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use serde_json::{Map, Value, json};
@@ -669,9 +669,6 @@ impl Drop for Face {
 /// Takes away the folders in `temp` of this user's faces whose Quantika has ended: one that ends
 /// right after its face does leaves its folder, its drop's thread ending with it.
 fn sweep(temp: &Path) {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: it only says who runs this.
-    let me = unsafe { libc::getuid() };
     for entry in fs::read_dir(temp).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(pid) = (name.strip_prefix("quantika-kwami-"))
@@ -683,7 +680,7 @@ fn sweep(temp: &Path) {
         let ended = !programs::alive(pid);
         let mine = entry
             .metadata()
-            .is_ok_and(|folder| folder.is_dir() && folder.uid() == me);
+            .is_ok_and(|folder| folder.is_dir() && mine(&folder));
         if ended && mine {
             let _ = fs::remove_dir_all(entry.path());
         }
@@ -773,7 +770,7 @@ mod tests {
         );
         fs::write(&file, r#"{"kind": "", "voice": 3}"#).unwrap();
         assert_eq!(read(&file), Settings::default());
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
