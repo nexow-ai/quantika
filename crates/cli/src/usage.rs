@@ -215,11 +215,12 @@ impl Sampler {
         system.refresh_cpu_usage();
         system.refresh_processes_specifics(ProcessesToUpdate::All, true, measured());
         let me = Pid::from_u32(std::process::id());
-        let window =
-            std::iter::successors(Some(me), |pid| system.process(*pid)?.parent()).find(|pid| {
-                let name = system.process(*pid).map(|p| p.name().to_string_lossy());
-                name.is_some_and(|name| name == "quantika")
-            });
+        // No further than this: on Windows, where numbers are used again, parents can go in a circle.
+        let above = std::iter::successors(Some(me), |pid| system.process(*pid)?.parent()).take(64);
+        let window = above.into_iter().find(|pid| {
+            let name = system.process(*pid).map(|p| p.name().to_string_lossy());
+            name.is_some_and(|name| name == "quantika")
+        });
         Sampler {
             system,
             disks: Disks::new_with_refreshed_list(),
@@ -466,7 +467,8 @@ fn family(system: &System, root: Pid) -> Vec<Pid> {
     let mut family = vec![root];
     let mut next = 0;
     while let Some(pid) = family.get(next) {
-        family.extend(children.get(pid).into_iter().flatten());
+        // Taken once: they can go in a circle on Windows, where numbers are used again.
+        family.extend(children.remove(pid).into_iter().flatten());
         next += 1;
     }
     family
