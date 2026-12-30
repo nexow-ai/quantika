@@ -26,22 +26,16 @@ pub fn default_home() -> PathBuf {
     (here.as_deref().and_then(project_home)).unwrap_or_else(shared_home)
 }
 
-/// Quantika's own data, no project's: `$XDG_DATA_HOME/quantika`, else
-/// `~/.local/share/quantika`. What a project's data starts as a copy of, and where its
-/// strategies are built.
+/// Quantika's own data, no project's: [`crate::os::data`]. What a project's data starts as a copy
+/// of, and where its strategies are built.
 pub fn shared_home() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("quantika")
+    crate::os::data()
 }
 
 /// The data of the project `dir` is in: the nearest [`PROJECT_HOME`] from it up. The home folder
 /// and `/` are no project, so it stops short of them.
 pub fn project_home(dir: &Path) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     project_home_under(dir, home.as_deref())
 }
 
@@ -147,7 +141,7 @@ pub fn copy_one(entry: &std::fs::DirEntry, to: &Path, link: bool) -> std::io::Re
     if kind.is_dir() {
         copy(&from, to, link)
     } else if kind.is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(&from)?, to)
+        crate::os::link(&from, to)
     } else if kind.is_file() && !(link && std::fs::hard_link(&from, to).is_ok()) {
         std::fs::copy(&from, to).map(drop)
     } else {

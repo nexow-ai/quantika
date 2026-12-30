@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -22,6 +21,7 @@ use quantika_core::{Bar, Interval, Ts};
 use quantika_data::library::{self, Market};
 use quantika_data::live::{Following, Tick};
 use quantika_data::oanda::Env;
+use quantika_data::os::UnixStream;
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
@@ -56,6 +56,7 @@ use crate::oanda;
 use crate::panes::{
     self, Chart, Cmd, MonteCarlo, Pane, Program, Replay, RunPane, Shared, Sweep, Tape, Widget,
 };
+use crate::programs;
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -1497,9 +1498,7 @@ impl App {
 
     fn skill_dirs(&self) -> skills::Dirs {
         skills::Dirs {
-            home: std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            home: std::env::home_dir().unwrap_or_default(),
             claude: claude::claude_dir(),
             root: self.shared.root.clone(),
         }
@@ -3416,7 +3415,7 @@ impl App {
                 self.approved.swap_remove(at);
                 return drop(answer.send(json!({"ok": true, "text": "confirmed"})));
             }
-            if !control::descends(pid, std::process::id()) {
+            if !programs::descends(pid, std::process::id()) {
                 return drop(answer.send(control::failed(control::NOT_MINE)));
             }
         }

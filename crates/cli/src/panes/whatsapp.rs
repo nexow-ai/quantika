@@ -3,9 +3,8 @@
 //! talking, with Baileys: the pane runs it, and they say JSON lines to each other.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +15,7 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use image::{DynamicImage, GrayImage, Luma};
 use qrcode::{EcLevel, QrCode};
+use quantika_data::os::private_folder;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -93,12 +93,7 @@ impl Bridge {
         }
         let dir = folder();
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(wrong)?;
-        fs::set_permissions(&dir, Permissions::from_mode(0o700)).map_err(wrong)?;
+        private_folder(&dir).map_err(wrong)?;
         fs::write(dir.join("bridge.mjs"), BRIDGE).map_err(wrong)?;
         let mut command = Command::new("node");
         // Without the keys the project's connections put in this one's environment.
@@ -284,7 +279,7 @@ fn attachment(draft: &str) -> Option<(PathBuf, String)> {
             .unwrap_or(path)
             .replace("\\ ", " ");
         let path = match path.strip_prefix("~/") {
-            Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+            Some(rest) => std::env::home_dir()?.join(rest),
             None => PathBuf::from(path),
         };
         (path.is_absolute() && path.is_file()).then_some(path)

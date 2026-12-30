@@ -6,14 +6,14 @@
 //! The conversation is kept in `~/.config/quantika/kwami/`, outside the project, as it may hold
 //! what the accounts have.
 
-use std::fs::{self, DirBuilder, Permissions};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use quantika_data::os::private_folder;
 use quantika_run::project;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -375,12 +375,7 @@ fn load(file: &Path) -> Vec<Value> {
 fn save(file: &Path, messages: &[Value]) -> Result<(), String> {
     let wrong = |err: std::io::Error| format!("{}: {err}", file.display());
     if let Some(dir) = file.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(wrong)?;
-        fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(wrong)?;
+        private_folder(dir).map_err(wrong)?;
     }
     let text = json!({ "messages": messages }).to_string();
     crate::session::write_atomic(file, text.as_bytes()).map_err(wrong)

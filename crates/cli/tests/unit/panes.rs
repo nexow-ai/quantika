@@ -784,7 +784,7 @@ fn a_narrow_pane_never_cuts_a_number() {
 /// Whether the program that wrote its id in `file` runs.
 fn runs(rig: &Rig, file: &str) -> bool {
     let id = fs::read_to_string(rig.root.join(file)).unwrap_or_default();
-    !id.trim().is_empty() && Path::new("/proc").join(id.trim()).exists()
+    id.trim().parse().is_ok_and(crate::programs::alive)
 }
 
 /// Waits until `right`, for as long as a busy machine may need.

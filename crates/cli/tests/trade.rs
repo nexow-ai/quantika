@@ -551,8 +551,12 @@ fn a_strategy_trades_an_account_its_user_lets_it_until_that_ends() {
     assert!(let_it);
 
     // Not for ever, should it not end.
-    let mut run = Command::new("timeout")
-        .args(["60", env!("CARGO_BIN_EXE_quantika-cli")])
+    let mut run = Command::new("perl")
+        .args([
+            "-e",
+            "alarm 60; exec @ARGV",
+            env!("CARGO_BIN_EXE_quantika-cli"),
+        ])
         .args(&words)
         .env_clear()
         .envs(desk.env())

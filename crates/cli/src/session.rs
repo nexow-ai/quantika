@@ -19,12 +19,7 @@ pub fn config_path() -> PathBuf {
         let dir = format!("quantika-config-{}-{n}", std::process::id());
         return std::env::temp_dir().join(dir).join("config.json");
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("quantika/config.json")
+    quantika_data::os::settings().join("config.json")
 }
 
 /// The settings saved at `path`, or none.
@@ -127,7 +122,7 @@ fn write(path: &Path, value: &Value) -> io::Result<()> {
 
 /// Whether `dir` is the home folder or `/`: where the app's icon starts, and no project.
 pub fn nowhere(dir: &Path) -> bool {
-    let home = std::env::var_os("HOME").and_then(|home| Path::new(&home).canonicalize().ok());
+    let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
     dir.parent().is_none() || Some(dir) == home.as_deref()
 }
 
