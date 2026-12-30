@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use quantika_data::os;
 use quantika_data::{Catalog, PROJECT_HOME};
 use serde_json::{Value, json};
 
@@ -611,7 +612,7 @@ pub fn create(config: &Path, folder: &Path, example: &Example) -> io::Result<Pat
         return Ok(root);
     }
     welcome::start_project(&root)?;
-    let root = root.canonicalize()?;
+    let root = os::real(&root)?;
     let mut rules = fs::read_to_string(root.join("AGENTS.md"))?;
     rules += &format!(
         "\n## This example: {}\n\n{}\n\nTry asking:\n\n",

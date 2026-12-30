@@ -570,7 +570,7 @@ impl Setup {
 /// Whether `program` is on the PATH.
 fn have(program: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+    quantika_data::os::on_path(&path, program).is_some()
 }
 
 /// What plays 24 kHz 16-bit mono sound from its input, or why nothing does.

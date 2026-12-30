@@ -165,7 +165,7 @@ pub fn reexec(folder: Option<&Path>, said: Option<&str>) -> io::Error {
 /// The home folder, as `canonicalize` gives it, so the projects' paths start with it.
 pub fn home() -> PathBuf {
     let home = env::home_dir().unwrap_or_default();
-    home.canonicalize().unwrap_or(home)
+    os::real(&home).unwrap_or(home)
 }
 
 /// Git repositories in `dir`, down to `depth` folders deep, skipping hidden folders and those
@@ -377,7 +377,7 @@ impl Welcome {
         let folder = expand(text, &self.home);
         let wrong = |err: io::Error| format!("{}: {err}", tilde(&folder, &self.home));
         fs::create_dir_all(&folder).map_err(wrong)?;
-        let folder = folder.canonicalize().map_err(wrong)?;
+        let folder = os::real(&folder).map_err(wrong)?;
         let mut settings = session::load_config(&self.config);
         settings[PROJECTS] = json!(folder);
         session::save_config(&self.config, &settings)?;
@@ -526,7 +526,7 @@ impl Welcome {
             Row::New(path) => {
                 let started = start_project(path).and_then(|()| {
                     // Not one empty pane: Home, and the desks to trade.
-                    let root = path.canonicalize()?;
+                    let root = os::real(path)?;
                     let screens = examples::new_session(&root);
                     session::save(&self.config, &root, &screens)
                 });

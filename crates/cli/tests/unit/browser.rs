@@ -1,5 +1,4 @@
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 
 use serde_json::json;
 
@@ -91,8 +90,12 @@ fn zoom_steps_as_chrome_s_and_stays_kept() {
     assert_eq!(zoom(&root), 1.0, "none kept");
     set_zoom(&root, 1.5).unwrap();
     assert_eq!(zoom(&root), 1.5);
-    let mode = fs::metadata(profile(&root)).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o700, "only the user opens the profile");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(profile(&root)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "only the user opens the profile");
+    }
     fs::write(profile(&root).join("zoom"), "40").unwrap();
     assert_eq!(zoom(&root), 1.0, "one out of reach");
     let _ = fs::remove_dir_all(profile(&root));

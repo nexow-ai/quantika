@@ -1,5 +1,7 @@
 //! The programs that run on this computer, by their process ids.
 
+use std::path::{Path, PathBuf};
+
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// What `asks` says of process `pid`, or `None` once it has ended.
@@ -22,6 +24,12 @@ pub fn started_with(pid: u32, word: &str) -> bool {
         words.any(|one| one.to_string_lossy().contains(word))
     };
     look(pid, what, has).unwrap_or_default()
+}
+
+/// The folder process `pid` works in.
+pub fn folder(pid: u32) -> Option<PathBuf> {
+    let what = ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always);
+    look(pid, what, |of| of.cwd().map(Path::to_owned)).flatten()
 }
 
 /// Whether process `pid` is `from`, or was started by it however far down. A process whose parent

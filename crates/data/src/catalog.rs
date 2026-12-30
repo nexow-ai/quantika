@@ -138,7 +138,9 @@ fn copy(from: &Path, to: &Path, link: bool) -> std::io::Result<()> {
 /// left behind.
 pub fn copy_one(entry: &std::fs::DirEntry, to: &Path, link: bool) -> std::io::Result<()> {
     let (kind, from) = (entry.file_type()?, entry.path());
-    if kind.is_dir() {
+    if from.extension().is_some_and(|kind| kind == "sock") {
+        Ok(()) // Windows takes one for a file.
+    } else if kind.is_dir() {
         copy(&from, to, link)
     } else if kind.is_symlink() {
         crate::os::link(&from, to)
@@ -965,8 +967,9 @@ mod tests {
         std::fs::create_dir_all(from.join("ticks/binance")).unwrap();
         std::fs::write(from.join("ticks/binance/BTCUSDT.bin"), "ticks").unwrap();
         std::fs::write(from.join("layout.json"), "{}").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("layout.json", from.join("linked")).unwrap();
-        let socket = std::os::unix::net::UnixListener::bind(from.join("live.sock")).unwrap();
+        let socket = crate::os::UnixListener::bind(from.join("live.sock")).unwrap();
         assert_eq!(runs_in(&from), Some(0));
         assert_eq!(runs_in(&to), None, "nothing made where none was");
         assert!(!to.exists());
@@ -979,6 +982,7 @@ mod tests {
             1,
             "the project copied keeps its own"
         );
+        #[cfg(unix)]
         assert_eq!(std::fs::read_to_string(to.join("linked")).unwrap(), "{}");
         let ticks = to.join("ticks/binance/BTCUSDT.bin");
         assert_eq!(std::fs::read_to_string(ticks).unwrap(), "ticks");

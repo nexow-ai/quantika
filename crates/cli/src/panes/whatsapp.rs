@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -15,7 +15,7 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use image::{DynamicImage, GrayImage, Luma};
 use qrcode::{EcLevel, QrCode};
-use quantika_data::os::private_folder;
+use quantika_data::os::{open, private_folder};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -295,20 +295,10 @@ fn attachment(draft: &str) -> Option<(PathBuf, String)> {
 
 /// Opens `file` with the program the desktop opens it with.
 pub fn view(file: &str) -> Result<(), String> {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = (Command::new(opener).arg(file))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| format!("{opener}: {err}"))?;
-    // Waited for, or it stays as a zombie.
-    thread::spawn(move || child.wait());
-    Ok(())
+    // Windows runs a file that's a program, whoever sent it: there, its folder opens.
+    let folder = Path::new(file).parent().and_then(Path::to_str);
+    let what = folder.filter(|_| cfg!(windows)).unwrap_or(file);
+    open(what).map_err(|err| format!("can't open it: {err}"))
 }
 
 /// Plays a sound without a window where ffplay is, else opens it as any file.

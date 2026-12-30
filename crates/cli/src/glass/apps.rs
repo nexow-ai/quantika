@@ -11,6 +11,7 @@ use std::sync::mpsc::SyncSender;
 use base64ct::{Base64, Encoding};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use portable_pty::CommandBuilder;
+use quantika_data::os;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
@@ -156,9 +157,8 @@ impl Apps {
         let path = companion::path_of(&self.terms.env);
         let mut command = match install {
             true => {
-                let mut command = CommandBuilder::new("sh");
-                command.args(["-c", cli.install]);
-                command
+                let words = os::shell(cli.install).into_iter().map(Into::into);
+                CommandBuilder::from_argv(words.collect())
             }
             false => {
                 let mut command = CommandBuilder::new(cli.found(&path)?);

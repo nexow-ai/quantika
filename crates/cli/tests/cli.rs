@@ -251,7 +251,7 @@ fn a_projects_own_strategies_run_by_file_name() {
     assert!(err.contains("its ENTRY is called yours, not mine"), "{err}");
     std::fs::write(strategies.join("mine.rs"), "oops").unwrap();
     let err = stderr(&cli_in(&project, &home, &args));
-    assert!(err.contains("strategies/mine.rs:1"), "{err}");
+    assert!(err.contains("mine.rs:1"), "{err}");
     let last = err.lines().last().unwrap();
     assert!(last.contains("strategies/ doesn't compile"), "{err}");
 }

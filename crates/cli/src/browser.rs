@@ -7,9 +7,9 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64ct::{Base64, Encoding};
-use quantika_data::os::private_folder;
+use quantika_data::os::{self, private_folder};
 use serde_json::{Value, json};
 
 use crate::app::Event;
@@ -35,11 +35,21 @@ const PROGRAMS: [&str; 7] = [
 ];
 
 /// And where macOS keeps them.
+#[cfg(not(windows))]
 const APPS: [&str; 4] = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+];
+
+/// And Windows, in one of the folders it has for programs.
+#[cfg(windows)]
+const APPS: [&str; 4] = [
+    r"Google\Chrome\Application\chrome.exe",
+    r"Chromium\Application\chrome.exe",
+    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"Microsoft\Edge\Application\msedge.exe",
 ];
 
 pub const NO_CHROME: &str = "This runs in the Chrome, Chromium, Brave or Edge installed here, and \
@@ -116,26 +126,34 @@ pub fn step(zoom: f64, closer: bool) -> f64 {
 
 fn program() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let folders: Vec<PathBuf> = match cfg!(windows) {
+        true => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+            .collect(),
+        false => vec![PathBuf::new()],
+    };
+    let mut apps = (APPS.iter()).flat_map(|app| folders.iter().map(move |folder| folder.join(app)));
     (PROGRAMS.iter())
-        .find_map(|name| {
-            (dirs.iter())
-                .map(|dir| dir.join(name))
-                .find(|path| path.is_file())
-        })
-        .or_else(|| APPS.iter().map(PathBuf::from).find(|path| path.is_file()))
+        .find_map(|name| os::on_path(&path, name))
+        .or_else(|| apps.find(|path| path.is_file()))
 }
 
 /// What the user agent says once it doesn't say Chrome runs headless: what Chrome itself says,
 /// as it's said since Chrome 110, by its major version. A person browses here, and sites refuse
 /// `HeadlessChrome`.
 fn agent(program: &Path) -> Option<String> {
-    let said = (Command::new(program).arg("--version"))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&said.stdout);
+    let text = match cfg!(windows) {
+        // It opens a window there, whatever it's asked. Its version is the name of a folder.
+        true => (program.parent()?.read_dir().ok()?.flatten())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.split('.').count() == 4 && name.starts_with(char::is_numeric))?,
+        false => {
+            let mut asks = Command::new(program);
+            let said = os::alone(asks.arg("--version"), Duration::from_secs(20)).ok()?;
+            String::from_utf8_lossy(&said.stdout).into_owned()
+        }
+    };
     let major: u32 = text
         .split_whitespace()
         .find(|word| word.contains('.'))?
@@ -145,9 +163,10 @@ fn agent(program: &Path) -> Option<String> {
         .ok()
         // Not Chromium's version, as Brave's may be: Chrome's own user agent then.
         .filter(|&major| major >= 100)?;
-    let platform = match cfg!(target_os = "macos") {
-        true => "Macintosh; Intel Mac OS X 10_15_7",
-        false => "X11; Linux x86_64",
+    let platform = match std::env::consts::OS {
+        "macos" => "Macintosh; Intel Mac OS X 10_15_7",
+        "windows" => "Windows NT 10.0; Win64; x64",
+        _ => "X11; Linux x86_64",
     };
     Some(format!(
         "Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 \
@@ -157,6 +176,10 @@ fn agent(program: &Path) -> Option<String> {
 
 /// Whether another Chrome has `dir` open: another Quantika tab on the project, or a window.
 fn locked(dir: &Path) -> bool {
+    // On Windows a file, there while Chrome has it open.
+    if cfg!(windows) {
+        return dir.join("lockfile").exists();
+    }
     // Chrome's lock is a link to `host-pid`, left behind when it crashes.
     let Ok(to) = fs::read_link(dir.join("SingletonLock")) else {
         return false;
@@ -286,7 +309,7 @@ type Then = Box<dyn FnOnce(Result<Value, String>) + Send>;
 
 struct Inner {
     tx: SyncSender<Event>,
-    input: OnceLock<Mutex<ChildStdin>>,
+    input: OnceLock<Mutex<PipeWriter>>,
     child: Mutex<Option<Child>>,
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, Then>>,
@@ -560,8 +583,8 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
         // face takes several cores. Through EGL, with no display server: any, as Xvfb, can
         // leave it without WebGL.
         (How::Face(_), None) => {
-            let flags = ["--headless=new", "--enable-gpu", "--use-angle=gles-egl"];
-            args.extend(flags.map(str::to_owned));
+            args.extend(["--headless=new", "--enable-gpu"].map(str::to_owned));
+            args.extend(cfg!(target_os = "linux").then(|| "--use-angle=gles-egl".to_owned()));
             args.extend(["--force-device-scale-factor=1", "--mute-audio"].map(str::to_owned));
         }
         (How::Pages { zoom, .. }, None) => {
@@ -573,31 +596,19 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
             }
         }
     }
-    // Chrome reads the pipe from its descriptor 3 and writes to 4: this one's stdin and stdout.
-    let mut command = Command::new("sh");
-    command
-        .args(["-c", r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#])
-        .arg(&program)
-        .args(&args);
-    // Without the keys the project's connections put in this one's environment, or the way to
-    // drive the app: pages are the web's.
-    for var in crate::keys::applied() {
-        command.env_remove(var);
-    }
-    command.env_remove(crate::control::VAR);
-    if let How::Face(_) = how {
-        command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
-    }
-    let mut child = (command.stdin(Stdio::piped()))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("{}: {err}", program.display()))?;
-    let (Some(input), Some(out), Some(errors)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return Err("Chrome started without its pipes".into());
-    };
+    let started = os::over_pipes(&program, &args, |command| {
+        // Without the keys the project's connections put in this one's environment, or the way to
+        // drive the app: pages are the web's.
+        for var in crate::keys::applied() {
+            command.env_remove(var);
+        }
+        command.env_remove(crate::control::VAR);
+        if let How::Face(_) = how {
+            command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+        }
+    });
+    let (mut child, input, out) = started.map_err(|err| format!("{}: {err}", program.display()))?;
+    let errors = (child.stderr.take()).ok_or("Chrome started without its pipes")?;
     let _ = inner.input.set(Mutex::new(input));
     *lock(&inner.child) = Some(child);
     let said = Arc::clone(inner);

@@ -4,7 +4,6 @@
 //! source. The builds are kept in Quantika's shared data, `~/.local/share/quantika/build`, or in
 //! `$QUANTIKA_HOME/build`: every project's, as they share all but their strategies.
 
-use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read};
@@ -76,7 +75,7 @@ pub fn needed(root: &Path, command: &str, args: &[String]) -> Result<Option<Proj
             ));
         }
     }
-    let root = (root.canonicalize()).map_err(|err| format!("{}: {err}", root.display()))?;
+    let root = os::real(root).map_err(|err| format!("{}: {err}", root.display()))?;
     Ok(Some(Project { root, names }))
 }
 
@@ -115,7 +114,7 @@ impl Project {
         let dir = build.join(&id);
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
         fs::create_dir_all(dir.join("src")).map_err(wrong)?;
-        let dir = dir.canonicalize().map_err(wrong)?;
+        let dir = os::real(&dir).map_err(wrong)?;
         // Quantika's versions of its dependencies, again whenever it changes them.
         let locked = fs::read_to_string(source.join("Cargo.lock")).map_err(wrong)?;
         if write(&dir.join("quantika.lock"), &locked).map_err(wrong)? {
@@ -222,14 +221,12 @@ fn write(path: &Path, text: &str) -> std::io::Result<bool> {
 fn cargo() -> Command {
     let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let home = home.or_else(|| std::env::home_dir().map(|home| home.join(".cargo")));
-    let mut path = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(home) = home {
-        path.push(OsString::from(":"));
-        path.push(home.join("bin"));
-    }
-    // By `env`, as a Command looks its program up on the PATH it was started with.
-    let mut cargo = Command::new("/usr/bin/env");
-    cargo.arg("cargo").env("PATH", path);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path).chain(home.map(|home| home.join("bin")));
+    let path = std::env::join_paths(dirs).unwrap_or(path);
+    // Looked up here, as a Command may do it on the PATH it was started with.
+    let mut cargo = Command::new(os::on_path(&path, "cargo").unwrap_or_else(|| "cargo".into()));
+    cargo.env("PATH", path);
     cargo
 }
 

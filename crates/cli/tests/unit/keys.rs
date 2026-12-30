@@ -1,5 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
-
 use serde_json::json;
 
 use super::*;
@@ -11,7 +9,9 @@ fn temp(name: &str) -> PathBuf {
     dir
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
@@ -27,7 +27,9 @@ fn keys_are_kept_where_only_the_user_reads_them_and_never_listed_whole() {
     )
     .unwrap();
     set(&keys, "practice", "oanda", "101-004-1", b"token-secret").unwrap();
+    #[cfg(unix)]
     assert_eq!(mode(&keys.join("main")), 0o700);
+    #[cfg(unix)]
     for file in ["venue", "key", "secret"] {
         assert_eq!(mode(&keys.join("main").join(file)), 0o600, "{file}");
     }
