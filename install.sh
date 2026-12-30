@@ -26,11 +26,8 @@ has cc || has gcc || has clang || die "A C compiler is missing (SQLite is built 
 # Claude Code panes run their commands in a sandbox, and don't start without one.
 has bwrap && has socat || printf '\033[33m!\033[0m %s\n' "Claude Code panes need bubblewrap and socat, the sandbox that keeps your keys from their commands: sudo apt install bubblewrap socat" >&2
 
-chrome=
-for name in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge microsoft-edge-stable; do
-  if has "$name"; then chrome=$name; fi
-done
-[ -n "$chrome" ] || printf '\033[33m!\033[0m %s\n' "Quantika's screen is drawn by Chrome, Chromium, Brave or Edge, and there's none here: until you install one, quantika opens its terminal version" >&2
+# The app's window is drawn by the system's own web engine.
+pkg-config --exists webkit2gtk-4.1 2>/dev/null || die "WebKitGTK's build files are missing: install them, for example with: sudo apt install libwebkit2gtk-4.1-dev, or on Fedora: sudo dnf install webkit2gtk4.1-devel, or on Arch: sudo pacman -S webkit2gtk-4.1"
 
 # Rust: the one on PATH or rustup's, else rustup, if you say so.
 if ! has cargo && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
