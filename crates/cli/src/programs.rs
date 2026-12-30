@@ -1,0 +1,43 @@
+//! The programs that run on this computer, by their process ids.
+
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+/// What `asks` says of process `pid`, or `None` once it has ended.
+fn look<T>(pid: u32, what: ProcessRefreshKind, asks: impl FnOnce(&Process) -> T) -> Option<T> {
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), false, what);
+    system.process(pid).map(asks)
+}
+
+pub fn alive(pid: u32) -> bool {
+    look(pid, ProcessRefreshKind::nothing(), |_| ()).is_some()
+}
+
+/// Whether process `pid` was started with `word` among its words.
+pub fn started_with(pid: u32, word: &str) -> bool {
+    let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    let has = |of: &Process| {
+        let mut words = of.cmd().iter();
+        words.any(|one| one.to_string_lossy().contains(word))
+    };
+    look(pid, what, has).unwrap_or_default()
+}
+
+/// Whether process `pid` is `from`, or was started by it however far down. A process whose parent
+/// ended is taken by another, and isn't `from`'s any more.
+pub fn descends(mut pid: u32, from: u32) -> bool {
+    for _ in 0..256 {
+        if pid == from {
+            return true;
+        }
+        if pid <= 1 {
+            return false;
+        }
+        match look(pid, ProcessRefreshKind::nothing(), Process::parent) {
+            Some(Some(parent)) => pid = parent.as_u32(),
+            _ => return false,
+        }
+    }
+    false
+}

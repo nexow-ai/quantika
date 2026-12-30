@@ -9,7 +9,6 @@ use std::env;
 use std::fs;
 use std::io;
 use std::ops::ControlFlow::{self, Break, Continue};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering;
@@ -20,6 +19,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::style::Print;
+use quantika_data::os;
 use quantika_run::project;
 use ratatui::layout::{Constraint, Layout, Position, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
@@ -159,12 +159,12 @@ pub fn reexec(folder: Option<&Path>, said: Option<&str>) -> io::Error {
     if let Some(said) = said {
         command.env(SAID, said);
     }
-    command.exec()
+    os::replace(&mut command)
 }
 
 /// The home folder, as `canonicalize` gives it, so the projects' paths start with it.
 pub fn home() -> PathBuf {
-    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = env::home_dir().unwrap_or_default();
     home.canonicalize().unwrap_or(home)
 }
 

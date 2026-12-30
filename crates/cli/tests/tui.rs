@@ -1018,7 +1018,12 @@ fn a_widget_asks_once_then_shows_its_frames_live_and_ends_with_its_pane() {
 
     // Closing its pane ends its program.
     let pid = fs::read_to_string(folder.join("pid")).unwrap();
-    let alive = || Path::new("/proc").join(pid.trim()).exists();
+    let alive = || {
+        let asked = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output();
+        asked.unwrap().status.success()
+    };
     assert!(alive());
     tui.send(&alt('w')).loses("BTC · 1d");
     let start = Instant::now();

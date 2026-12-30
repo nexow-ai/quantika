@@ -1,13 +1,13 @@
 //! Kwami: its blob, the conversation, and a line to write to it. A project's Kwami panes share
 //! one Kwami, which ends with the last of them.
 
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use quantika_data::os::private_folder;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -423,8 +423,7 @@ impl Kwami {
     fn import_soul(&mut self, path: &str) {
         let path = path.trim();
         let path = match path.strip_prefix("~/") {
-            Some(rest) => std::env::var_os("HOME")
-                .map_or(PathBuf::from(path), |home| Path::new(&home).join(rest)),
+            Some(rest) => std::env::home_dir().map_or(PathBuf::from(path), |home| home.join(rest)),
             None => PathBuf::from(path),
         };
         let read = std::fs::read_to_string(&path).map_err(|err| err.to_string());
@@ -917,11 +916,7 @@ fn export_soul(kept: &Map<String, Value>) -> Result<PathBuf, String> {
     let dir = crate::session::config_path()
         .with_file_name("kwami")
         .join("souls");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|err| err.to_string())?;
+    private_folder(&dir).map_err(|err| err.to_string())?;
     let file = dir.join(format!(
         "{}.soul.json",
         if name.is_empty() { "soul" } else { name }

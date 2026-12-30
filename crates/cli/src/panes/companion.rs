@@ -5,12 +5,14 @@
 //! `email …` runs at once where it only reads, and else waits in a new pane for the user's `y`.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
+use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 use portable_pty::CommandBuilder;
+use quantika_data::os::alone;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -105,8 +107,8 @@ pub const EMAIL: Cli = Cli {
                                 can read it. The rest of email-cli is the user's to run.",
 };
 
-/// How long a command that only reads may take, in seconds.
-const READS: &str = "180";
+/// How long a command that only reads may take.
+const READS: Duration = Duration::from_secs(180);
 
 /// Whether `c` doesn't show, or moves the text around it: a mail that's shown to the user before it
 /// goes can't hold what they don't see. That's controls, spaces that aren't plain ones, and what
@@ -282,15 +284,10 @@ impl Cli {
 
     /// What `program` says to `words`, with no terminal to ask anything on.
     fn said(&self, program: &Path, words: &[String], path: &str) -> Result<String, String> {
-        let out = Command::new("setsid")
-            .args(["-w", "timeout", READS])
-            .arg(program)
-            .args(words)
-            .env("PATH", path)
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|err| format!("can't run {}: {err}", self.name))?;
+        let mut command = Command::new(program);
+        command.args(words).env("PATH", path).env("NO_COLOR", "1");
+        let out =
+            alone(&mut command, READS).map_err(|err| format!("can't run {}: {err}", self.name))?;
         let said = [&out.stdout[..], &out.stderr[..]].concat();
         let said = String::from_utf8_lossy(&said).trim().to_owned();
         match out.status.success() {
@@ -756,14 +753,9 @@ fn find(cli: &Cli, path: &str) -> Option<PathBuf> {
         .map(|dir| dir.join(cli.program))
         .filter(|program| program.is_file())
         .find(|program| {
-            let out = Command::new("timeout")
-                .arg("10")
-                .arg(program)
-                .arg("--version")
-                .env("PATH", path)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output();
+            let mut command = Command::new(program);
+            command.arg("--version").env("PATH", path);
+            let out = alone(&mut command, Duration::from_secs(10));
             out.is_ok_and(|out| fits(cli, &String::from_utf8_lossy(&out.stdout)))
         })
 }

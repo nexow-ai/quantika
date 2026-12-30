@@ -295,7 +295,7 @@ pub fn claude_dir() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))
+        .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))
         .unwrap_or_else(|| PathBuf::from(".claude"))
 }
 

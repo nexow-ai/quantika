@@ -12,10 +12,7 @@ mod own;
 mod tools;
 
 use std::collections::HashMap;
-use std::fs::{DirBuilder, File};
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -30,6 +27,7 @@ use quantika_core::{Money, Price, Qty, Side};
 use quantika_data::book::Book;
 use quantika_data::catalog::Watch;
 use quantika_data::live::{self, Following};
+use quantika_data::os::{self, UnixStream};
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog};
 use quantika_data::{binance, library};
@@ -49,6 +47,7 @@ use crate::control;
 use crate::kwami::{Kwami, Said};
 use crate::panes::companion::{self, Cli, EMAIL};
 use crate::panes::{self, live::LiveRun};
+use crate::programs;
 use crate::{session, usage};
 
 /// How far back the chart goes, each by its place in [`yahoo::TIMEFRAMES`].
@@ -322,8 +321,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
         None => None,
     };
     let dir = session::config_path().with_file_name("glass");
-    let made = DirBuilder::new().recursive(true).mode(0o700).create(&dir);
-    made.map_err(wrong)?;
+    os::private_folder(&dir).map_err(wrong)?;
     // One screen at a time, as they'd share a Chrome: another start shows the one that's open.
     let one = File::create(dir.join("lock")).map_err(wrong)?;
     if one.try_lock().is_err() {
@@ -453,7 +451,7 @@ fn run(root: &Path, dir: &Path, full: bool) -> Result<(), String> {
     if !full {
         again.arg("--window");
     }
-    Err(format!("{}: {}", next.display(), again.exec()))
+    Err(format!("{}: {}", next.display(), os::replace(&mut again)))
 }
 
 /// The page, with its fonts inside: a file can't load another.
@@ -1407,7 +1405,7 @@ impl Glass {
             let pid = request["pid"]
                 .as_u64()
                 .and_then(|pid| u32::try_from(pid).ok());
-            if !pid.is_some_and(|pid| control::descends(pid, std::process::id())) {
+            if !pid.is_some_and(|pid| programs::descends(pid, std::process::id())) {
                 return drop(answer.send(control::failed(control::NOT_MINE)));
             }
             return match verb.as_str() {

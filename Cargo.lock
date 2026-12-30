@@ -2622,6 +2622,7 @@ dependencies = [
  "bytemuck",
  "futures-util",
  "ibapi",
+ "libc",
  "memmap2",
  "miniz_oxide 0.9.1",
  "quantika-core",

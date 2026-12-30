@@ -12,6 +12,7 @@ use crate::control;
 use crate::layout::PaneId;
 use crate::panes::Companion;
 use crate::panes::companion::{Cli, EMAIL, path};
+use crate::programs;
 
 /// What an agent that reads the Email pane gets instead: it may show Gmail, or a private key.
 pub(super) const PRIVATE: &str = "Only the user sees this pane. quantika-cli email inbox lists the \
@@ -28,7 +29,7 @@ impl App {
         answer: control::Answer,
     ) {
         let pid = (request["pid"].as_u64()).and_then(|pid| u32::try_from(pid).ok());
-        if !pid.is_some_and(|pid| control::descends(pid, std::process::id())) {
+        if !pid.is_some_and(|pid| programs::descends(pid, std::process::id())) {
             return drop(answer.send(control::failed(control::NOT_MINE)));
         }
         let args: Vec<String> = (request["args"].as_array().into_iter().flatten())

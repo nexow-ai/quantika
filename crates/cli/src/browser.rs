@@ -6,9 +6,8 @@
 //! own, drawn from the frames `Page.startScreencast` sends.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,9 +17,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64ct::{Base64, Encoding};
+use quantika_data::os::private_folder;
 use serde_json::{Value, json};
 
 use crate::app::Event;
+use crate::programs;
 
 /// Chromes, by the names `PATH` has them under, the first found used.
 const PROGRAMS: [&str; 7] = [
@@ -84,12 +85,7 @@ pub fn profile(root: &Path) -> PathBuf {
 
 fn made(dir: &Path) -> Result<(), String> {
     let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(wrong)?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(wrong)
+    private_folder(dir).map_err(wrong)
 }
 
 /// The zoom `root`'s pages are drawn at, 1 unless the user changed it.
@@ -160,7 +156,6 @@ fn agent(program: &Path) -> Option<String> {
 }
 
 /// Whether another Chrome has `dir` open: another Quantika tab on the project, or a window.
-/// Where there's no `/proc` to tell, Chrome hands the other one its pages, and ends.
 fn locked(dir: &Path) -> bool {
     // Chrome's lock is a link to `host-pid`, left behind when it crashes.
     let Ok(to) = fs::read_link(dir.join("SingletonLock")) else {
@@ -172,8 +167,8 @@ fn locked(dir: &Path) -> bool {
         .next()
         .unwrap_or_default()
         .to_owned();
-    let command = fs::read(Path::new("/proc").join(pid).join("cmdline")).unwrap_or_default();
-    String::from_utf8_lossy(&command).contains(&*dir.to_string_lossy())
+    let pid = pid.parse().unwrap_or_default();
+    programs::started_with(pid, &dir.to_string_lossy())
 }
 
 /// A frame of a page, as Chrome drew it.

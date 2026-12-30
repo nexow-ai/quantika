@@ -28,6 +28,7 @@ mod modal;
 mod oanda;
 mod panes;
 mod portfolio;
+mod programs;
 mod projects;
 mod session;
 mod shell;

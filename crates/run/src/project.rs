@@ -8,12 +8,12 @@ use std::ffi::OsString;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use quantika_data::os;
 use quantika_data::shared_home;
 
 use crate::commands;
@@ -86,12 +86,9 @@ impl Project {
     pub fn exec(&self, command: &str, args: &[String]) -> String {
         match self.build() {
             Ok(program) => {
-                let failed = Command::new(&program)
-                    .arg0("quantika-cli")
-                    .arg(command)
-                    .args(args)
-                    .exec();
-                format!("{}: {failed}", program.display())
+                let mut run = Command::new(&program);
+                os::named(&mut run, "quantika-cli").arg(command).args(args);
+                format!("{}: {}", program.display(), os::replace(&mut run))
             }
             Err(err) => err,
         }
@@ -315,9 +312,7 @@ impl Running {
         if let Ok(process) = self.0.lock()
             && let Some(id) = *process
         {
-            // Its group, by the shell's kill, as std has none. Debian's sh takes no -- here.
-            let kill = format!("kill -TERM -{id}");
-            let _ = Command::new("/bin/sh").args(["-c", &kill]).status();
+            os::stop(id);
         }
     }
 }
@@ -338,13 +333,13 @@ pub fn start_without(
     for var in hidden {
         command.env_remove(var);
     }
-    let child = command
+    command
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
+        .stderr(Stdio::piped());
+    let child = os::apart(&mut command)
         .spawn()
         .map_err(|err| format!("{}: {err}", program.display()))?;
     let running = Running(Arc::new(Mutex::new(Some(child.id()))));
