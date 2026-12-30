@@ -110,8 +110,14 @@ pub fn notify_as(title: &str, text: &str) {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn show(title: &str, text: &str) {
+    /// The app it's of, as its installer names it: Windows shows no notice of one it doesn't know.
+    const APP: &str = "trade.quantika.desktop";
     let mut notice = notify_rust::Notification::new();
     notice.appname("Quantika").summary(title).body(text);
+    #[cfg(windows)]
+    notice.app_id(APP);
+    #[cfg(target_os = "macos")]
+    let _ = notify_rust::set_application(APP); // Set once: it fails the next times.
     // It can take the system a while.
     thread::spawn(move || notice.show().map(drop));
 }
