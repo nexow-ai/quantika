@@ -4,6 +4,16 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.59.0-dev.4](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.3...v0.59.0-dev.4) (2026-12-30)
+
+### Features
+
+* build a project's own strategies without a checkout of Quantika ([675daad](https://github.com/nexow-ai/quantika/commit/675daadce40fe2bbe3c47b96e0584b9b8d0d6056))
+
+### Bug Fixes
+
+* tell Quantika's own programs by name on Windows ([c155ca0](https://github.com/nexow-ai/quantika/commit/c155ca0e3c07c95e5329515ee168330088b2a099))
+
 ## [0.59.0-dev.3](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.2...v0.59.0-dev.3) (2026-12-30)
 
 ### Features
