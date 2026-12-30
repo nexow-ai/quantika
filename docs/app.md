@@ -25,7 +25,7 @@ half blocks elsewhere.
 
 `quantika [FOLDER]`, or its icon, opens it: a chart of markets as lines from the same start, with
 tools in panels around it, your accounts of virtual money, and Kwami's bar at the top. The system's
-own web engine draws it: WebKitGTK on Linux.
+own web engine draws it: WebView2 on Windows, Safari's on macOS and WebKitGTK on Linux.
 
 With no folder it opens the project it had last, and the first time ever, makes one. There's one
 such screen at a time: started again, it comes to the front, and opens the folder it's given. The
