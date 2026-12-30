@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://quantika.trade">Website</a> ·
-  <a href="https://quantika.trade/install/">Install</a> ·
+  <a href="https://quantika.trade/install/">Download</a> ·
   <a href="https://quantika.trade/docs/">Docs</a> ·
   <a href="https://quantika.trade/#lab">Research lab</a> ·
   <a href="./CHANGELOG.md">Changelog</a>
@@ -32,6 +32,9 @@ engine that runs it over ten years of history is the one that runs it against Bi
 a backtest and a live run cannot disagree about what the strategy would have done. Market making,
 multi-asset portfolios, perpetual futures and risk limits share that one set of types, and Claude
 Code and eleven other coding agents work in a pane beside the charts.
+
+**[Download Quantika desktop](https://quantika.trade/install/)** for Windows, macOS or Linux, or
+build it for your CPU on Linux:
 
 ```sh
 curl -fsSL https://quantika.trade/install.sh | sh
@@ -80,6 +83,19 @@ three, 100 instruments × 100,000 bars (10 million events):
 
 ## Install
 
+The latest release has Quantika desktop for each system, with `quantika-cli`, the terminal app, in it:
+
+| System | Download |
+|---|---|
+| Windows 10 or 11 | [`Quantika-windows-setup.exe`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-windows-setup.exe) |
+| macOS 11 or newer, Apple silicon | [`Quantika-mac-apple-silicon.dmg`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-mac-apple-silicon.dmg) |
+| macOS 11 or newer, Intel | [`Quantika-mac-intel.dmg`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-mac-intel.dmg) |
+| Linux, 64-bit, glibc 2.35 or newer | [`Quantika-linux.AppImage`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-linux.AppImage) |
+
+They aren't signed with a paid certificate yet, so Windows and macOS ask the first time:
+[the download page](https://quantika.trade/install/) has what to click. On Linux, make the file
+executable and open it: it puts Quantika in `~/.local/share/quantika/bin` and in your menu.
+
 On Linux, one line builds the latest release for your CPU, installing Rust with rustup first if
 you need it (it asks before doing so). Run it again to update.
 
@@ -100,7 +116,7 @@ git clone https://github.com/nexow-ai/quantika && cd quantika
 make install    # quantika-cli and quantika into ~/.cargo/bin, with a menu entry and its icon
 ```
 
-Binaries are built for the CPU they are built on (`target-cpu=native` in
+These are built for the CPU they are built on (`target-cpu=native` in
 [`.cargo/config.toml`](./.cargo/config.toml)), so build on the machine that runs them.
 
 ## Quick start

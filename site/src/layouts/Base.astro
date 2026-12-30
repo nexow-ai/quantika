@@ -20,11 +20,11 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 const tabs: [string, string, string][] = [
   ['home', '/', '~'],
   ['docs', '/docs/', 'docs'],
-  ['install', '/install/', 'install'],
+  ['install', '/install/', 'download'],
   ['changelog', '/changelog/', 'changelog'],
 ];
 const cols: [string, [string, string][]][] = [
-  ['Product', [['Tour', '/#tour'], ['Engine', '/#engine'], ['Research lab', '/#lab'], ['Install', '/install/']]],
+  ['Product', [['Tour', '/#tour'], ['Engine', '/#engine'], ['Research lab', '/#lab'], ['Download', '/install/']]],
   ['Learn', [['Docs', '/docs/'], ['The app', '/docs/app/'], ['Widgets', '/docs/widgets/'], ['Architecture', '/docs/architecture/'], ['Strategies', '/docs/strategies/'], ['Trading', '/docs/trading/'], ['Live trading', '/docs/live/']]],
   ['Project', [['GitHub', GITHUB], ['Releases', `${GITHUB}/releases`], ['Changelog', '/changelog/'], ['Security', `${GITHUB}/blob/main/SECURITY.md`], ['License', '/license/'], ['Privacy', '/privacy/']]],
 ];
@@ -83,7 +83,7 @@ const cols: [string, [string, string][]][] = [
   </footer>
 )}
 <footer class="foot">
-  <span class="btns"><a href="/docs/">Docs<i>▴</i></a><a href="/install/">Install<i>▴</i></a><a href="/#lab">Lab<i>▴</i></a></span>
+  <span class="btns"><a href="/docs/">Docs<i>▴</i></a><a href="/install/">Download<i>▴</i></a><a href="/#lab">Lab<i>▴</i></a></span>
   <span class="feedstate" id="feedstate" data-state="connecting"><b>●</b> <span>connecting</span></span>
   <span class="ticker" id="ticker" aria-live="off"></span>
   <a class="ver" id="ver" href="/changelog/" title="What changed">v{facts.version} ▴</a>
