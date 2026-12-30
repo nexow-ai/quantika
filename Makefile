@@ -6,6 +6,14 @@ MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 
 .DEFAULT_GOAL := check
 
+# What's checked: all of it, or less where not all of it builds yet.
+WORKSPACE ?= --workspace
+
+# A Mac's own temporary folder is a link, and too long for the path of a socket in it.
+ifeq ($(shell uname),Darwin)
+export TMPDIR := /private/tmp
+endif
+
 .PHONY: check
 check: fmt-check lint doc test
 
@@ -19,7 +27,7 @@ fmt-check:
 
 .PHONY: lint
 lint:
-	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy $(WORKSPACE) --all-targets --locked -- -D warnings
 
 .PHONY: doc
 doc:
@@ -31,12 +39,12 @@ test: test-unit test-e2e
 # Beside the code: each crate's #[cfg(test)] modules.
 .PHONY: test-unit
 test-unit:
-	cargo test --workspace --locked --lib --bins
+	cargo test $(WORKSPACE) --locked --lib --bins
 
 # Each crate's tests/: the real binaries against a QUANTIKA_HOME of their own. No network.
 .PHONY: test-e2e
 test-e2e:
-	cargo test --workspace --locked --test '*'
+	cargo test $(WORKSPACE) --locked --test '*'
 
 .PHONY: msrv
 msrv:
