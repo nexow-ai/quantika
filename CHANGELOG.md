@@ -4,6 +4,20 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.58.1-dev.1](https://github.com/nexow-ai/quantika/compare/v0.58.0...v0.58.1-dev.1) (2026-12-30)
+
+### Code Refactoring
+
+* keep what each system does its own way in one place ([750b932](https://github.com/nexow-ai/quantika/commit/750b932e55c216cbb41e20effea4c3321f0c9644))
+
+### Tests
+
+* run the terminal and socket tests as a Mac allows ([e0e8578](https://github.com/nexow-ai/quantika/commit/e0e8578e57a50d9e60dedceaec4a23aff8a8e43a))
+
+### Continuous Integration
+
+* test the engine on macOS ([d256326](https://github.com/nexow-ai/quantika/commit/d256326c3bb261655f82713b38806d18b576936c))
+
 ## [0.58.0](https://github.com/nexow-ai/quantika/compare/v0.57.0...v0.58.0) (2026-12-28)
 
 ### Features
