@@ -1,5 +1,4 @@
-// The opening intro's timeline and its sound, as the app's (desktop/src/intro.rs): the picture is
-// drawn by scripts/intro.ts.
+// The opening intro's timeline and its sound: the picture is drawn by scripts/intro.ts.
 
 /** How long it lasts, in seconds. */
 export const LENGTH = 3.0;

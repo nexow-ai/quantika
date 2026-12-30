@@ -3,8 +3,10 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use common::seed;
 
@@ -344,4 +346,65 @@ fn bench_runs_small() {
         &["bench", "--instruments", "2", "--bars", "500"],
     ));
     assert!(!text.trim().is_empty());
+}
+
+/// The glass screen in a window that isn't there: it hands over its page, hears the page, says what
+/// the window is to do, and ends once it's told to quit or the window is gone.
+#[test]
+fn the_glass_screen_ends_with_its_window() {
+    let home = home("glass");
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    for quits in [true, false] {
+        let mut engine = Command::new(env!("CARGO_BIN_EXE_quantika-cli"))
+            .arg("glass")
+            .arg(&project)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("QUANTIKA_HOME", home.join("data"))
+            .env("https_proxy", "http://127.0.0.1:9") // Its prices stay unread.
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut window = engine.stdin.take().unwrap();
+        let mut said = BufReader::new(engine.stdout.take().unwrap())
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(&line.unwrap()).unwrap());
+
+        let page = said.next().unwrap();
+        assert!(page["page"].as_str().unwrap().contains("window.glass"));
+        assert_eq!(page["full"], quits, "as the window last was");
+        writeln!(window, r#"{{"do": "ready"}}"#).unwrap();
+        assert!(said.any(|said| {
+            said["run"]
+                .as_str()
+                .is_some_and(|run| run.contains("glass.set("))
+        }));
+        writeln!(window, r#"{{"do": "full"}}"#).unwrap();
+        assert!(said.any(|said| said["fill"] == true));
+        writeln!(window, r#"{{"do": "filled", "full": false}}"#).unwrap();
+        if quits {
+            writeln!(window, r#"{{"do": "quit"}}"#).unwrap();
+        } else {
+            drop(window);
+        }
+
+        // What it still says is read, as a window does, so it never waits for that.
+        let rest = std::thread::spawn(move || said.count());
+        let until = Instant::now() + Duration::from_secs(20);
+        let ended = loop {
+            match engine.try_wait().unwrap() {
+                Some(ended) => break ended,
+                None if Instant::now() > until => {
+                    engine.kill().unwrap();
+                    panic!("it goes on without its window");
+                }
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        assert!(ended.success(), "{ended}");
+        rest.join().unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&home);
 }

@@ -717,7 +717,7 @@ pub fn decor(item: &str) -> Option<(Vec<Span<'static>>, &str, &'static str)> {
 }
 
 /// Sets user variable `name` to `value`: how quantika-cli tells the Quantika window things and asks
-/// it for others, see `desktop/src/tab.rs`. Other terminals ignore it.
+/// it for others. Other terminals ignore it.
 pub fn user_var(name: &str, value: &str) -> String {
     let value = base64(value.as_bytes());
     format!("\x1b]1337;SetUserVar={name}={value}\x07")

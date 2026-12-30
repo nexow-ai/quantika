@@ -1,62 +1,36 @@
 # The app
 
-`quantika` opens [the glass screen](#the-glass-screen): a chart that compares markets, every tool in
-panels around it, and Kwami to trade by voice.
+There are two, and they share your projects, accounts and data:
 
-Its terminal version is `quantika-cli` with no command: your projects on the left, and the one shown
-with its screens on the top row, each in panes you split as you like, showing a chart, a list, a
-run, a live account, a shell or a coding agent. `quantika --terminal` is the same in a window of its
-own. Both versions share your projects, accounts and data. Everything below but the glass screen is
-about the terminal version, in both, except where it says the window.
+- **Quantika desktop**, `quantika` or its icon: [the glass screen](#the-glass-screen), a chart that
+  compares markets, every tool in panels around it, and Kwami to trade by voice, in a window of its
+  own.
+- **The terminal app**, `quantika-cli` with no command: your projects on the left, and the one shown
+  with its screens on the top row, each in panes you split as you like, showing a chart, a list, a
+  run, a live account, a shell or a coding agent.
 
-## The window and the terminal
+Everything below but the glass screen is about the terminal app.
 
 ```sh
-quantika-cli [FOLDER]          # the terminal version, in any terminal
-quantika --terminal [FOLDER]   # the same, in its own window, with many projects open
+quantika [FOLDER]        # Quantika desktop
+quantika-cli [FOLDER]    # the terminal app, in any terminal
 ```
 
-`quantika-cli` needs a terminal. Started in a folder, it opens that folder as a project. Started
-with no folder from the home folder or `/`, as a desktop icon starts it, it opens the project you
-worked in last, or else the welcome.
-
-`quantika --terminal` is a window that runs a `quantika-cli` in a pty for each project, drawn with
-OpenGL; it links none of Quantika's other crates. A second one hands its folder to the one already
-running, which opens it in a new window. The window keeps its projects in
-`~/.config/quantika/window.json` and reopens them the next time it starts with no folder, as from a
-right click on Quantika's icon. It opens with a short intro and its sound, unless `config.json` has
-`"intro": false`.
-
-Charts, surfaces, globes and pictures are drawn in real pixels in the Quantika window, kitty,
-iTerm2 and terminals that take sixel, and in half blocks elsewhere.
-
-### The window's keys
-
-| Keys | What they do |
-|---|---|
-| `AltGr` held with `↑` or `↓` | The previous or next project |
-| `Ctrl+Shift+1…9` | The project with that number, 9 the last |
-| `AltGr` held with `←` or `→` | The previous or next screen, as [`Ctrl+Tab`](#screens) goes |
-| `AltGr` tapped, then `1…9` | The screen with that number, as `Ctrl+1…9` |
-| `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Larger text, smaller text, its own size |
-| `Ctrl+Shift+V`, `Shift+Insert` | Paste |
-| `Alt+Enter` | Full screen, and back to a smaller window |
-| `Ctrl+Q` | Quits, asking whether to quit this project or all of them when there are others |
-
-A file dropped on the window pastes its path, as in a terminal. Closing the window from the desktop
-asks first, as `Ctrl+Q` does; asked twice, it closes.
+Started in a folder, `quantika-cli` opens that folder as a project. Started with no folder from the
+home folder or `/`, it opens the project you worked in last, or else the welcome. It draws charts,
+surfaces, globes and pictures in real pixels in kitty, iTerm2 and terminals that take sixel, and in
+half blocks elsewhere.
 
 ## The glass screen
 
 `quantika [FOLDER]`, or its icon, opens it: a chart of markets as lines from the same start, with
-tools in panels around it, your accounts of virtual money, and Kwami's bar at the top. It needs a
-Chrome, Chromium, Brave or Edge, and without one the terminal version opens.
+tools in panels around it, your accounts of virtual money, and Kwami's bar at the top. The system's
+own web engine draws it: WebKitGTK on Linux.
 
 With no folder it opens the project it had last, and the first time ever, makes one. There's one
 such screen at a time: started again, it comes to the front, and opens the folder it's given. The
 buttons at the top right take it from full screen to a window and back, which it keeps, and quit it,
-as `Ctrl+Q` does: it asks first if a program runs in its panels. `quantika-cli glass [FOLDER]` is the
-same from a script, and `--window` opens it in a window that time.
+as `Ctrl+Q` does: it asks first if a program runs in its panels.
 
 - **Tools.** The icons on the left open and close them, and the last one lists every tool. Each opens
   beside the chart, or in its place as a tab. Drag one by its head to another side, or an edge to
@@ -138,10 +112,8 @@ folder too, in a shell, in the file manager or as a path to copy. The `+` opens 
 new project or any folder. The footer says where the project under the mouse is. `Alt+E` lists them
 all, to filter by typing, on a narrower screen too.
 
-In the window, each open project is a `quantika-cli` of its own: its terminals, agents, live run and
-accounts go on while another is in front, and its alerts still tell you. Its panes get nothing new
-until it's back, but for WhatsApp's, which tells of new messages. In a terminal there's one at a
-time: opening another closes this one, asking first if it runs a terminal or an agent.
+There's one open at a time: opening another closes this one, asking first if it runs a terminal or
+an agent.
 
 ### The welcome and the projects folder
 
@@ -163,8 +135,7 @@ working in it where its code goes and how to drive the app, and a `CLAUDE.md` th
 Code to it. It opens on the markets, a chart of the S&P 500 and the world's news.
 
 The Project menu, behind the version at the end of the footer, goes to a project too: the recent
-ones, another folder through the welcome, and in the window a new tab or window. Its first row,
-`Switch from a shell`, opens a
+ones, or another folder through the welcome. Its first row, `Switch from a shell`, opens a
 shell: `cd` somewhere, then `Ctrl+O` opens that folder as the project, and `Esc` closes the shell.
 It also opens the project in the file manager and copies its path.
 
@@ -181,8 +152,7 @@ It also opens the project in the file manager and copies its path.
 
 Some things are kept outside every project: the app's settings in `~/.config/quantika/config.json`
 (the theme, accent, background, opacity, the Claude model and effort, the projects folder, and the
-projects whose widgets you let run), the window's tabs in `window.json` beside it, the venues'
-keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, the browser's sign-ins in
+projects whose widgets you let run), the venues' keys in `~/.config/quantika/keys`, WhatsApp in `~/.config/quantika/whatsapp`, the browser's sign-ins in
 `~/.config/quantika/browser`, and the shared data,
 compiled strategies and map tiles in `~/.local/share/quantika`. `XDG_CONFIG_HOME` and
 `XDG_DATA_HOME` move them.
@@ -292,12 +262,7 @@ Claude Code with a new conversation.
 
 The Layout menu has the splits, zoom and move, and two layouts with no keys: even
 sizes for every pane, and classic three panes, with the lists, the programs and the rest in
-columns. In the window it also has full screen, whether full screen covers the desktop's bars
-(on by default; off, the window fills the screen up to them), and the window's opacity, from 40%
-to 100% (the default). The window draws the theme picked in the Theme menu, Quantika Pro until then:
-solid, with no wallpaper. Its text is in Inter, with figures that line up, and terminals and
-programs keep their own type. A pane's actions are buttons in its header, and the footer says the
-key of the one under the mouse; in any other terminal their keys show beside their names.
+columns. A pane's actions are in its header, with their keys beside their names.
 
 ### Saved per project
 
@@ -383,13 +348,10 @@ they're set beside it (by percent from the first bar shown, each on a scale of i
 divided by the first other's, or less it), `l` draws a low-pass filter over it, `+` and `-` zoom, `!` sets an alert at a price, `b` buys or sells it, and `r` fetches it
 again. Dragging it scrolls back in time and the wheel zooms where the pointer is; as you near its
 oldest bar, it fetches older ones. A market with live trades, Binance's, Hyperliquid's, Deribit's,
-Alpaca's or OANDA's, has its newest bar form as they come, and its bid and ask beside it, and in
-the Quantika window as lines across it. One of Yahoo's has its newest bar form with the prices of
+Alpaca's or OANDA's, has its newest bar form as they come, and its bid and ask beside it. One of Yahoo's has its newest bar form with the prices of
 its session that come live. It shows what your account of virtual money has there: what it holds and what that made, with
 lines at its average price, its stop loss (red), its target (green) and the orders that wait, and
-`▲` and `▼` where it bought and sold. In the Quantika window a crosshair follows the mouse over the
-chart, on the bar under it, with its price on the right and its time underneath; the line above the
-chart reads that bar, and its indicators and the other markets there. `h` draws a level, a price all
+`▲` and `▼` where it bought and sold. `h` draws a level, a price all
 across it, where the mouse is, or at the close of the bar under the cursor; `t` there starts a
 trend line and `t` again ends it (`Esc` drops it); `d` removes the level or line nearest. A chart
 keeps what's drawn on each market it shows, at every timeframe, and `!` asks for an alert at the
@@ -757,13 +719,13 @@ files kept here. Removing Quantika from your phone's linked devices does the sam
 ## Browser
 
 The browser pane shows any web page or app, drawn by the Chrome, Chromium, Brave or Edge installed
-here, which runs unseen. It needs the Quantika window or a terminal that draws pictures.
+here, which runs unseen. It needs a terminal that draws pictures.
 
 `F6` or `Ctrl+L` asks for an address: `https://` is added, or `http://` for local addresses, and
 anything else is searched on DuckDuckGo. Only `http` and `https` pages open. Keys go to the page,
 but the app's own and these: `F5` loads the page again, `F7` goes back, `F8` forward, `F4` closes
 a pop-up, `Alt+.` and `Alt+,` zoom, and `Alt+0` gives the pages their own size. The mouse clicks,
-drags, scrolls and hovers; in the Quantika window it points to the pixel. `Ctrl+C` copies what's
+drags, scrolls and hovers. `Ctrl+C` copies what's
 selected, and `Ctrl+Shift+V` pastes.
 
 A page's alerts and questions are asked in the pane's top line: `Enter` answers OK and `Esc`
@@ -846,8 +808,8 @@ for it, buttons in the footer:
 | Runs | A new backtest, a sweep or Monte Carlo of the last one, a walk-forward, a live run, every run to compare, and each past run with its return, Sharpe and drawdown |
 | Agent | A new terminal or agent, scrolling back, and the model and effort new Claude Code panes start with: `claude-opus-5-5` at `xhigh` until you pick others |
 | Skills | Every coding agent's skills: `Enter` types one in its agent's pane, and `Tab` or a click on its ✓ turns it on or off for that agent's new sessions, in the agent's own settings |
-| Layout | Splitting, zooming and moving panes, even sizes, the classic layout, the quotes, and in the window full screen and opacity |
-| Theme | The theme, the accent and, in the window, the background: see [Themes and backgrounds](#themes-and-backgrounds) |
+| Layout | Splitting, zooming and moving panes, even sizes, the classic layout and the quotes |
+| Theme | The theme and the accent: see [Themes](#themes) |
 | Stats | What the project's data holds on disk (the catalog, bars, and ticks venue by venue), and what the machine and Quantika use |
 
 The footer starts with your account of virtual money: what it's worth, what it made today and how
@@ -864,13 +826,11 @@ minutes old. They come from Yahoo every minute, and live in between, take turns 
 fit, and a click on them opens the watchlist. Messages and alerts take their place while they
 show. The Layout menu's `Show the watchlist's quotes in the footer` turns them off and on.
 
-## Themes and backgrounds
+## Themes
 
-The Theme menu has three tabs, which `←` and `→` switch: Theme, Accent and, in the Quantika
-window, Background. Moving through a tab shows each choice as you go, and `Enter` keeps it.
+The Theme menu has two tabs, which `←` and `→` switch: Theme and Accent. Moving through a tab shows each choice as you go, and `Enter` keeps it.
 
-There are 37 themes, tagged by kind: glow, glass, gradient and solid. In the Quantika window, glow
-themes have glows over their gradient, and glass themes milkier glass behind popups. Quantika Pro,
+There are 37 themes, tagged by kind: glow, glass, gradient and solid. Quantika Pro,
 a neutral near-black whose popups are plain cards, is worn until you pick another; `Terminal's own`
 gives the terminal its own colors back. A theme sets the terminal's colors, so everything in it follows,
 shells and Claude Code included, and quitting puts the terminal's own back. The accent, which
@@ -878,14 +838,6 @@ marks the focused pane and the selection, is cyan, magenta, green, yellow, blue 
 
 In every theme green is what goes up and what buys, and red what goes down, what sells and what
 failed. In the watchlist and Markets, a price that changes flashes in one or the other.
-
-The Quantika window draws more behind the text: the theme's gradient and glows, a background
-picture under them, a flat panel behind each pane, which covers more of them the higher the
-window's opacity, and glass behind popups, which elsewhere are solid. The Background tab offers
-none (`None (see-through)`, which lets the desktop through at the window's opacity, and is what
-Quantika Pro starts with), Quantika Glow Dark, the window's own and the one the other themes start
-with, your own pictures, and every PNG and JPEG in `~/Pictures/wallpapers` and its folders. `Your own picture…` asks for the path of a PNG or JPEG and
-adds it to the list.
 
 ## Alerts and notices
 

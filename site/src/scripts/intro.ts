@@ -1,4 +1,4 @@
-// The app's opening intro (desktop/src/intro.rs) over the home page: a HUD frames it, the cube's
+// The opening intro over the home page: a HUD frames it, the cube's
 // facets fly in and lock, its cyan edge flashes with a ring and sparks, the wordmark is written in
 // and glitches, a scan passes over it and the tagline is typed, then it all fades to the page.
 // Once a visit, never with reduced motion. The first click plays its sound, from where the
