@@ -130,6 +130,7 @@ fn the_launch_script_turns_the_install_question_on_and_off() {
     assert!(!p.callbacks().asks_install, "only its own sequence");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_click_on_install_runs_the_installer() {
     static FAKE: crate::claude::Agent = crate::claude::Agent {
@@ -177,10 +178,11 @@ fn a_click_on_install_runs_the_installer() {
     let runs = |term: &Term| term.contents().contains("fake agent 42");
     assert!(read_until(&mut term, &runs), "{}", term.contents());
     assert!(!asks(&term), "the question is over");
-    std::fs::remove_dir_all(&home).unwrap();
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Reads what the programs print until program `number` shows `wanted`.
+#[cfg(unix)]
 fn wait_for(terms: &mut Terminals, rx: &mpsc::Receiver<Event>, number: u64, wanted: &str) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -194,6 +196,7 @@ fn wait_for(terms: &mut Terminals, rx: &mpsc::Receiver<Event>, number: u64, want
     false
 }
 
+#[cfg(unix)]
 fn type_line(terms: &mut Terminals, number: u64, text: &str) {
     let term = terms.get_mut(number).unwrap();
     for c in text.chars() {
@@ -202,6 +205,7 @@ fn type_line(terms: &mut Terminals, number: u64, text: &str) {
     term.on_key(KeyCode::Enter.into());
 }
 
+#[cfg(unix)]
 #[test]
 fn programs_run_apart_and_tell_when_they_end() {
     let (tx, rx) = mpsc::sync_channel(64);

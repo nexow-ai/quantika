@@ -62,7 +62,7 @@ fn keys_are_kept_where_only_the_user_reads_them_and_never_listed_whole() {
             .contains("keys set gone --venue")
     );
     assert!(list(&temp("none")).starts_with("No keys yet"));
-    fs::remove_dir_all(keys.parent().unwrap()).unwrap();
+    let _ = fs::remove_dir_all(keys.parent().unwrap());
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn a_project_s_connections_give_its_venues_the_keys_they_name() {
     fs::create_dir_all(other.join(".quantika")).unwrap();
     assert_eq!(project(&other), Some(other.clone()));
     assert_eq!(project(&dir), None);
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -155,5 +155,5 @@ fn a_key_is_named_in_the_project_with_the_rest_of_its_file_kept() {
     fs::write(root.join(FILE), "{").unwrap();
     assert!(uses(&root, "alpaca", "test", "paper").is_err());
     assert_eq!(fs::read_to_string(root.join(FILE)).unwrap(), "{");
-    fs::remove_dir_all(&root).unwrap();
+    let _ = fs::remove_dir_all(&root);
 }

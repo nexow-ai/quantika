@@ -1718,7 +1718,9 @@ pub fn ring(setup: &Setup) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::path::Path;
+    #[cfg(unix)]
     use tokio::net::TcpListener;
 
     #[test]
@@ -1743,6 +1745,7 @@ mod tests {
 
     /// A stand-in for ElevenLabs on this machine: each connection's first line and messages,
     /// answered as `answer` says.
+    #[cfg(unix)]
     async fn elevenlabs(answer: fn(&str) -> Vec<Value>) -> (String, UnboundedReceiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("ws://{}", listener.local_addr().unwrap());
@@ -1774,6 +1777,7 @@ mod tests {
         (api, told)
     }
 
+    #[cfg(unix)]
     fn setup(api: String, dir: &Path) -> Setup {
         let shell = |script: String| vec!["sh".into(), "-c".into(), script];
         Setup {
@@ -1929,6 +1933,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Its stand-ins for the microphone and the speaker are shell's.
     #[test]
     fn a_question_spoken_is_heard_and_the_answer_comes_out_of_the_speaker() {
         let dir = std::env::temp_dir().join(format!("quantika-voice-{}", std::process::id()));

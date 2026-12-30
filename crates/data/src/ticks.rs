@@ -416,7 +416,7 @@ mod tests {
         let days = days(&home, "binance", "BTCUSDT").unwrap();
         assert_eq!(days.len(), 1, "no part file is listed");
         assert_eq!(Ticks::open(&days[0]).unwrap().ticks(), ticks);
-        fs::remove_dir_all(&home).unwrap();
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -461,7 +461,7 @@ mod tests {
         let sizes: Vec<f64> = ticks.ticks().iter().map(|tick| tick.qty.to_f64()).collect();
         assert_eq!(sizes, [5e9, 3e13]);
         assert_eq!(fs::metadata(&file).unwrap().len(), HEADER + 2 * RECORD);
-        fs::remove_dir_all(&home).unwrap();
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

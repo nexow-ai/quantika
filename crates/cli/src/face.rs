@@ -770,7 +770,7 @@ mod tests {
         );
         fs::write(&file, r#"{"kind": "", "voice": 3}"#).unwrap();
         assert_eq!(read(&file), Settings::default());
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

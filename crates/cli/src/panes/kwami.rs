@@ -1347,7 +1347,7 @@ mod tests {
             try_asking(&root),
             ["Which basket did best?", "Sweep its weights", ASKS[0]]
         );
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

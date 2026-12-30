@@ -7793,7 +7793,7 @@ mod tests {
         (rig.app.in_window, rig.app.window_pane) = (true, Some(7));
         // Next to the test's own settings file, in a temp folder of its own.
         let record = session::window_file(&rig.app.config_path);
-        fs::create_dir_all(home.join("projects/fx index")).unwrap();
+        fs::create_dir_all(home.join("projects").join("fx index")).unwrap();
         fs::create_dir_all(record.parent().unwrap()).unwrap();
         rig.app
             .save_setting("projects", json!(home.join("projects")));
@@ -7844,7 +7844,7 @@ mod tests {
         rig.mouse(MouseEventKind::Moved, 1, fx);
         assert!(rig.draw().contains("Open fx index  "));
         click(&mut rig, Left, fx);
-        let folder = home.join("projects/fx index");
+        let folder = home.join("projects").join("fx index");
         asked(&rig, &format!("project 7 {} 4", folder.display()));
 
         // Its menu acts on the one clicked, not on this one.
@@ -7947,7 +7947,7 @@ mod tests {
         rig.key(KeyCode::Down, NONE);
         rig.key(KeyCode::Enter, NONE);
         asked(&rig, "quit 10");
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -8291,11 +8291,7 @@ mod tests {
         assert!(asks, "it asks for the picture");
         let picture = rig.home.join("mine.png");
         fs::write(&picture, b"").unwrap();
-        let path = picture
-            .canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let path = os::real(&picture).unwrap().to_string_lossy().into_owned();
         rig.app.to_terminal.clear();
         rig.app.try_finish(Then::Picture, &path).unwrap();
         assert!(rig.app.to_terminal.contains(&theme::wallpaper(&path)));

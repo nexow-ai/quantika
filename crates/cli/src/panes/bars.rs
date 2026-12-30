@@ -292,7 +292,7 @@ mod tests {
         assert!(!cache.reach.contains_key(&key));
         let offline = cache.offline([key.clone(), ("QQQ".into(), Interval::D1)]);
         assert_eq!(offline.as_deref(), Some("offline, bars to 2024-10-04"));
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod tests {
             "all failed just now"
         );
         assert!(keys.iter().all(|key| cache.error(key).is_some()));
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -362,6 +362,6 @@ mod tests {
         assert!(!cache.tend(key.clone(), &catalog, &tx), "they're fresh");
         cache.refresh(&key);
         assert!(cache.get(&key).unwrap().at.is_none(), "due again");
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

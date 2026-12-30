@@ -494,9 +494,12 @@ mod tests {
     #[test]
     fn canceling_ends_what_the_command_started_too() {
         let dir = std::env::temp_dir();
-        let shell = Path::new("/bin/sh");
         // Its child holds the pipe open, as a compiler does.
-        let asked = start(shell, &dir, &["-c", "sleep 60 & echo started; wait"]).unwrap();
+        let words = match cfg!(windows) {
+            true => ["cmd", "/C", "echo started & ping -n 60 127.0.0.1"],
+            false => ["/bin/sh", "-c", "sleep 60 & echo started; wait"],
+        };
+        let asked = start(Path::new(words[0]), &dir, &words[1..]).unwrap();
         let running = asked.running();
         let waits = thread::spawn(move || asked.answer());
         thread::sleep(std::time::Duration::from_millis(100));
@@ -507,25 +510,29 @@ mod tests {
         assert!(at.elapsed().as_secs() < 30, "the sleep ended with it");
         running.cancel(); // Nothing left to end.
 
-        assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
-        let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
-        assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
-        // Line by line, as it comes, on both.
-        let heard = Mutex::new(Vec::new());
-        let says = "echo one; echo oops >&2; sleep 0.1; echo two; exit 3";
-        let ended = (start(shell, &dir, &["-c", says]).unwrap())
-            .follow(|line, error| heard.lock().unwrap().push((line.to_owned(), error)));
-        assert_eq!(ended, Err("oops".into()));
-        let mut heard = heard.into_inner().unwrap();
-        heard.sort();
-        let said = |line: &str, error| (line.to_owned(), error);
-        assert_eq!(
-            heard,
-            [said("one", false), said("oops", true), said("two", false)]
-        );
-        // More than a pipe holds, on both.
-        let much = "yes | head -c 300000 >&2; yes | head -c 300000";
-        assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);
+        #[cfg(unix)]
+        {
+            let shell = Path::new("/bin/sh");
+            assert_eq!(ask(shell, &dir, &["-c", "echo yes"]), Ok("yes\n".into()));
+            let failed = "echo noise >&2; echo 'quantika-cli: no bars' >&2; exit 1";
+            assert_eq!(ask(shell, &dir, &["-c", failed]), Err("no bars".into()));
+            // Line by line, as it comes, on both.
+            let heard = Mutex::new(Vec::new());
+            let says = "echo one; echo oops >&2; sleep 0.1; echo two; exit 3";
+            let ended = (start(shell, &dir, &["-c", says]).unwrap())
+                .follow(|line, error| heard.lock().unwrap().push((line.to_owned(), error)));
+            assert_eq!(ended, Err("oops".into()));
+            let mut heard = heard.into_inner().unwrap();
+            heard.sort();
+            let said = |line: &str, error| (line.to_owned(), error);
+            assert_eq!(
+                heard,
+                [said("one", false), said("oops", true), said("two", false)]
+            );
+            // More than a pipe holds, on both.
+            let much = "yes | head -c 300000 >&2; yes | head -c 300000";
+            assert_eq!(ask(shell, &dir, &["-c", much]).unwrap().len(), 300_000);
+        }
     }
 
     #[test]
@@ -563,11 +570,13 @@ mod tests {
         let root = PathBuf::from("/tmp/a \"quoted\" project");
         let names = vec!["loop".into(), "zscore".into()];
         let program = Project { root, names }.program().unwrap();
+        let program = program.replace(r"\\", "/"); // Windows' own between folders, escaped.
         assert!(program.contains(
             "#[path = \"/tmp/a \\\"quoted\\\" project/strategies/zscore.rs\"]\nmod r#zscore;"
         ));
         assert!(program.contains("(\"loop\", r#loop::ENTRY),"));
         let manifest = manifest("project-1", Path::new("/q \"x\"")).unwrap();
+        let manifest = manifest.replace(r"\\", "/");
         assert!(manifest.contains("quantika-run = { path = \"/q \\\"x\\\"/crates/run\" }"));
     }
 }

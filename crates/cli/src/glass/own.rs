@@ -455,7 +455,7 @@ mod tests {
         for path in ["../out.png", "notes.txt", "widgets/none.png", "/etc/hosts"] {
             assert!(picture(&root, path).is_err(), "{path}");
         }
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

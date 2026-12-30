@@ -105,6 +105,6 @@ mod tests {
         ] {
             assert_eq!(expand(dir, &words(args)), words(args));
         }
-        fs::remove_dir_all(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 }

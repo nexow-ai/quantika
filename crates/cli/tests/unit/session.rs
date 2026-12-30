@@ -14,12 +14,12 @@ fn recent_lists_existing_projects_last_worked_in_first() {
     for name in ["old", "new"] {
         fs::create_dir_all(dir.join(name)).unwrap();
     }
-    let dir = dir.canonicalize().unwrap();
-    let home = std::env::var("HOME").unwrap();
+    let dir = quantika_data::os::real(&dir).unwrap();
+    let home = std::env::home_dir().unwrap();
     let now = SystemTime::now();
     // Saved most recently first, so only the times can put them in order.
     for (name, root, ago) in [
-        ("home", home.as_str(), 0),
+        ("home", home.to_str().unwrap(), 0),
         ("top", "/", 0),
         ("gone", dir.join("gone").to_str().unwrap(), 0),
         ("new", dir.join("new").to_str().unwrap(), 10),
@@ -35,9 +35,9 @@ fn recent_lists_existing_projects_last_worked_in_first() {
     let config = dir.join("config.json");
     assert_eq!(recent(&config), [dir.join("new"), dir.join("old")]);
     assert!(nowhere(Path::new("/")));
-    assert!(nowhere(&Path::new(&home).canonicalize().unwrap()));
+    assert!(nowhere(&quantika_data::os::real(&home).unwrap()));
     assert!(!nowhere(&dir));
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A settings file in a folder of its own, for the window's record next to it.
@@ -211,5 +211,5 @@ fn a_session_moves_into_its_project_and_the_project_stays_among_the_recent() {
         (later, Value::Null)
     );
     assert_eq!(recent(&config), [root]);
-    fs::remove_dir_all(config.parent().unwrap()).unwrap();
+    let _ = fs::remove_dir_all(config.parent().unwrap());
 }

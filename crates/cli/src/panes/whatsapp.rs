@@ -1275,7 +1275,7 @@ mod tests {
         );
         assert_eq!(sent("see /nowhere/at/all.png"), None);
         assert_eq!(sent(&dir.to_string_lossy()), None, "a folder isn't sent");
-        fs::remove_dir_all(dir).unwrap();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

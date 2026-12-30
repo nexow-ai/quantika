@@ -588,7 +588,7 @@ mod tests {
                 .unwrap_err()
                 .contains("can't reach")
         );
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -637,6 +637,6 @@ mod tests {
             let shown = fs::read_to_string(&tty).unwrap();
             assert!(shown.ends_with("Type yes: "), "{shown}");
         }
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }
