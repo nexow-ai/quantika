@@ -1,7 +1,8 @@
 //! The glass screen: markets as lines from the same start, with the tools to trade them in panels
-//! around, the accounts of virtual money, and Kwami at the top to do it all by voice. It's a page of Quantika's own, `glass/page.html`, in a Chrome
-//! window with nothing around it, over the same engine as the terminal's panes. The page only draws
-//! what it's told and tells what the user touched: prices, accounts and orders are all here.
+//! around, the accounts of virtual money, and Kwami at the top to do it all by voice. It's a page of
+//! Quantika's own, `glass/page.html`, in Quantika desktop's window, over the same engine as the
+//! terminal's panes. The page only draws what it's told and tells what the user touched: prices,
+//! accounts and orders are all here.
 //!
 //! An order is shown first, with what it risks and makes, and goes once the user says yes: by touch,
 //! or aloud, as [`says`] understands it. Claude can only prepare one: no tool of its gives the yes.
@@ -9,12 +10,13 @@
 
 mod apps;
 mod own;
+mod screen;
 mod tools;
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
@@ -37,12 +39,12 @@ use quantika_run::{commands, prices};
 use serde_json::{Value, json};
 
 use self::apps::Apps;
+use self::screen::Screen;
 use self::tools::Tools;
 use crate::accounts::{self, Held, Seen, with_looks};
 use crate::alerts;
 use crate::app::{self, Event};
 use crate::blob::Mood;
-use crate::browser::{Chrome, Page};
 use crate::control;
 use crate::kwami::{Kwami, Said};
 use crate::panes::companion::{self, Cli, EMAIL};
@@ -238,8 +240,7 @@ enum Then {
 }
 
 struct Glass {
-    chrome: Chrome,
-    page: Page,
+    screen: Screen,
     kwami: Kwami,
     jobs: Sender<Job>,
     /// Where the accounts are, and what has them looked at again.
@@ -297,19 +298,16 @@ struct Glass {
     told: HashMap<&'static str, String>,
     /// Whether anything but Kwami changed since.
     stale: bool,
+    /// Whether the page is there to be told anything.
+    ready: bool,
 }
 
-/// Runs the screen: `glass [FOLDER] [--window]`.
+/// Runs the screen for the window that started this: `glass [FOLDER]`.
 pub fn command(args: &[String]) -> Result<(), String> {
-    let mut folder = None;
-    let mut full = session::load_config(&session::config_path())["full_screen"] != false;
-    for arg in args {
-        match arg.as_str() {
-            "--window" => full = false,
-            flag if flag.starts_with('-') => return Err(format!("glass has no option {flag}")),
-            path => folder = Some(PathBuf::from(path)),
-        }
+    if std::io::stdin().is_terminal() {
+        return Err("the glass screen is Quantika desktop's: run quantika".into());
     }
+    let folder = args.first().map(PathBuf::from);
     let wrong = |err: std::io::Error| err.to_string();
     let here = std::env::current_dir().map_err(wrong)?;
     let folder = folder.or_else(|| (!session::nowhere(&here)).then_some(here));
@@ -322,7 +320,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
     };
     let dir = session::config_path().with_file_name("glass");
     os::private_folder(&dir).map_err(wrong)?;
-    // One screen at a time, as they'd share a Chrome: another start shows the one that's open.
+    // One screen at a time: another start shows the one that's open.
     let one = File::create(dir.join("lock")).map_err(wrong)?;
     if one.try_lock().is_err() {
         let until = Instant::now() + SHOWS;
@@ -336,27 +334,26 @@ pub fn command(args: &[String]) -> Result<(), String> {
         None => own::last(&session::load_config(&dir.join(KEPT)))?,
     };
     std::env::set_current_dir(&root).map_err(wrong)?;
-    run(&root, &dir, full)
+    run(&root, &dir)
 }
 
-fn run(root: &Path, dir: &Path, full: bool) -> Result<(), String> {
+fn run(root: &Path, dir: &Path) -> Result<(), String> {
     let wrong = |err: std::io::Error| err.to_string();
-    let page = dir.join("page.html");
-    session::write_atomic(&page, html().as_bytes()).map_err(wrong)?;
     let (tx, events) = mpsc::sync_channel(32);
     let (jobs, done) = mpsc::channel::<Job>();
     // For the commands Kwami runs, which ask here for a yes.
     let listening = control::listen(tx.clone()).map_err(wrong)?;
     usage::watch(tx.clone(), false);
-    let url = format!("file://{}", page.display());
-    let (chrome, page) = Chrome::screen(&dir.join("profile"), &url, full, &tx);
+    let mut screen = Screen::new(std::io::stdin(), std::io::stdout(), tx.clone());
+    let full = session::load_config(&session::config_path())["full_screen"] != false;
+    screen.say(json!({"page": html(), "full": full, "keeps": dir.join("web")}));
     let quantika = std::env::current_exe().map_err(wrong)?;
     let (changed, look) = mpsc::channel();
     let kept = dir.join(KEPT);
     let saved = session::load_config(&kept);
     let apps = Apps::new(root, tx.clone());
     let kwami = Kwami::start(root, &quantika, tx, true);
-    let mut glass = Glass::new((chrome, page), kwami, jobs.clone(), changed, kept, apps);
+    let mut glass = Glass::new(screen, kwami, jobs.clone(), changed, kept, apps);
     let talks = saved["talks"].as_array().into_iter().flatten();
     glass.talks = talks
         .filter_map(|one| one.as_str().map(str::to_owned))
@@ -410,48 +407,28 @@ fn run(root: &Path, dir: &Path, full: bool) -> Result<(), String> {
             job(&mut glass);
             glass.stale = true;
         }
-        let (told, gone) = {
-            let mut heard = glass.page.heard();
-            (std::mem::take(&mut heard.told), heard.gone.is_some())
-        };
-        for told in told {
-            if let Ok(told) = serde_json::from_str::<Value>(&told) {
-                // What a panel asks for changes nothing here.
-                let asks = ["get", "follow", "leave", "term", "browse"]
-                    .contains(&told["do"].as_str().unwrap_or_default());
-                glass.stale |= !asks;
-                glass.on_touch(&told);
-            }
+        for told in glass.screen.told() {
+            // What a panel asks for changes nothing here.
+            let asks = ["get", "follow", "leave", "term", "browse"]
+                .contains(&told["do"].as_str().unwrap_or_default());
+            glass.stale |= !asks;
+            glass.on_touch(&told);
         }
         let over = |one: &Question| one.since.elapsed() > WAITS;
         if glass.question.as_ref().is_some_and(over) {
             glass.withdraw("they didn't answer in time");
             glass.stale = true;
         }
-        if glass.chrome.ended() {
-            // Closed by its user, unless it never opened.
-            return match glass.told.is_empty() {
-                true => Err(glass.chrome.why()),
-                false => Ok(()),
-            };
-        }
-        if gone || glass.next.is_some() {
+        if glass.screen.gone || glass.next.is_some() {
             break;
         }
         glass.show();
     }
-    let Some(Some(next)) = glass.next.take() else {
-        return Ok(());
-    };
-    // Its Chrome closes first: the next one uses the same profile.
-    drop(glass);
-    drop(listening);
-    let mut again = Command::new(quantika);
-    again.arg("glass").arg(&next);
-    if !full {
-        again.arg("--window");
+    if let Some(Some(next)) = glass.next.take() {
+        glass.screen.say(json!({"open": next}));
     }
-    Err(format!("{}: {}", next.display(), os::replace(&mut again)))
+    drop(listening);
+    Ok(())
 }
 
 /// The page, with its fonts inside: a file can't load another.
@@ -858,7 +835,7 @@ fn follow(run: &Arc<Mutex<LiveRun>>, stream: UnixStream) {
 
 impl Glass {
     fn new(
-        (chrome, page): (Chrome, Page),
+        screen: Screen,
         kwami: Kwami,
         jobs: Sender<Job>,
         changed: Sender<()>,
@@ -866,8 +843,7 @@ impl Glass {
         apps: Apps,
     ) -> Glass {
         Glass {
-            chrome,
-            page,
+            screen,
             kwami,
             jobs,
             accounts: prices::folder(),
@@ -909,6 +885,7 @@ impl Glass {
             spoke: Value::Null,
             told: HashMap::new(),
             stale: true,
+            ready: false,
         }
     }
 
@@ -1394,7 +1371,7 @@ impl Glass {
         let verb = word("verb");
         // Another start of it, by anyone: it opens a folder as this one's user does.
         if !ours && verb == "show" {
-            self.chrome.send(&self.page, "Page.bringToFront", json!({}));
+            self.screen.say(json!({"front": true}));
             let (root, here) = (PathBuf::from(word("root")), std::env::current_dir());
             if root.is_dir() && here.is_ok_and(|here| here != root) {
                 self.on_project("open", root, String::new());
@@ -1514,8 +1491,7 @@ impl Glass {
                             json!(name),
                             json!(word("find"))
                         );
-                        let params = json!({"expression": script});
-                        self.chrome.send(&self.page, "Runtime.evaluate", params);
+                        self.screen.run(&script);
                         Ok(format!(
                             "{name} is {}",
                             if open { "open" } else { "closed" }
@@ -1567,9 +1543,7 @@ impl Glass {
     fn on_event(&mut self, event: Event) {
         match event {
             Event::Control(request, answer) => self.control(&request, answer),
-            Event::Copy(text) => {
-                self.evaluate(&format!("navigator.clipboard.writeText({})", json!(text)));
-            }
+            Event::Copy(text) => self.copy(&text),
             Event::Usage(usage) => {
                 self.usage = own::tiles(&usage, self.measured == usage::QUANTIKA);
             }
@@ -1577,9 +1551,23 @@ impl Glass {
         }
     }
 
-    fn evaluate(&self, script: &str) {
-        let params = json!({"expression": script});
-        self.chrome.send(&self.page, "Runtime.evaluate", params);
+    /// Copies `text`, which a Mac's web engine does only at a touch.
+    fn copy(&mut self, text: &str) {
+        if !cfg!(target_os = "macos") {
+            let script = format!("navigator.clipboard.writeText({})", json!(text));
+            return self.screen.run(&script);
+        }
+        let started = std::process::Command::new("pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .spawn();
+        if let Ok(mut copies) = started {
+            // Its input closes as it's dropped, and then it copies.
+            let _ = copies
+                .stdin
+                .take()
+                .map(|mut to| to.write_all(text.as_bytes()));
+            let _ = copies.wait();
+        }
     }
 
     /// Measures what the computer does only while the panel that shows it is open.
@@ -1612,27 +1600,14 @@ impl Glass {
         self.ask(text, None, Value::Null, false, Then::Leave(to));
     }
 
-    /// Fills the screen, or comes down from it to a window, and starts that way from now on.
-    fn fill(&mut self) {
-        let jobs = self.jobs.clone();
-        let ask = "Browser.getWindowForTarget";
-        self.chrome.ask(&self.page, ask, json!({}), move |said| {
-            let Ok(said) = said else { return };
-            let _ = jobs.send(Box::new(move |glass| {
-                let full = said["bounds"]["windowState"] != "fullscreen";
-                let state = if full { "fullscreen" } else { "normal" };
-                let to = json!({"windowId": said["windowId"], "bounds": {"windowState": state}});
-                glass
-                    .chrome
-                    .send(&glass.page, "Browser.setWindowBounds", to);
-                let path = session::config_path();
-                let mut config = session::load_config(&path);
-                config["full_screen"] = json!(full);
-                if let Err(why) = session::save_config(&path, &config) {
-                    glass.note = why;
-                }
-            }));
-        });
+    /// Starts `full` screen from now on, or in a window.
+    fn filled(&mut self, full: bool) {
+        let path = session::config_path();
+        let mut config = session::load_config(&path);
+        config["full_screen"] = json!(full);
+        if let Err(why) = session::save_config(&path, &config) {
+            self.note = why;
+        }
     }
 
     /// Goes to the project in `root`, shows its folder, or changes it as `act` says.
@@ -1658,6 +1633,7 @@ impl Glass {
         match touched["do"].as_str().unwrap_or_default() {
             // The page has just been opened, or again.
             "ready" => {
+                self.ready = true;
                 self.told.clear();
                 self.tools.leave_all();
                 self.apps.forget();
@@ -1852,7 +1828,8 @@ impl Glass {
             }
             "voice" => self.kwami.voice(),
             "hush" => self.kwami.stop(),
-            "full" => self.fill(),
+            "full" => self.screen.say(json!({"fill": true})),
+            "filled" => self.filled(touched["full"] == true),
             "quit" => self.leave(None),
             _ => {}
         }
@@ -2063,7 +2040,7 @@ impl Glass {
 
     /// Tells the page what changed since it was last told.
     fn show(&mut self) {
-        if self.page.session().is_none() {
+        if !self.ready {
             return;
         }
         let kwami = self.kwami_now();
@@ -2106,20 +2083,21 @@ impl Glass {
         if self.open.iter().any(|one| one == "browser") {
             all.push(("browser", self.apps.site.state()));
             if let Some(script) = self.apps.site.script() {
-                self.evaluate(&script);
+                self.screen.run(&script);
             }
         }
         all.push(("usage", self.usage.clone()));
         for script in self.apps.scripts(&self.open) {
-            self.evaluate(&script);
+            self.screen.run(&script);
         }
         for script in self.tools.scripts() {
-            self.evaluate(&format!("window.glass&&{script}"));
+            self.screen.run(&format!("window.glass&&{script}"));
         }
         for (key, value) in all {
             let text = value.to_string();
             if self.told.get(key) != Some(&text) {
-                self.evaluate(&format!("window.glass&&glass.set({}, {text})", json!(key)));
+                self.screen
+                    .run(&format!("window.glass&&glass.set({}, {text})", json!(key)));
                 self.told.insert(key, text);
             }
         }
@@ -2324,16 +2302,16 @@ mod tests {
         }
     }
 
-    /// A screen with no page behind it, as no Chrome runs in the tests.
+    /// A screen with no window around it.
     fn screen() -> (Glass, mpsc::Receiver<Job>) {
         let dir = std::env::temp_dir().join(format!("quantika-glass-{}", std::process::id()));
         let (tx, _events) = mpsc::sync_channel(8);
-        let chrome = Chrome::screen(&dir, "file:///page", false, &tx);
+        let screen = Screen::new(std::io::empty(), std::io::sink(), tx.clone());
         let apps = Apps::new(&dir, tx.clone());
         let kwami = Kwami::start(&dir, Path::new("quantika-cli"), tx, true);
         let ((jobs, done), (changed, _look)) = (mpsc::channel(), mpsc::channel());
         (
-            Glass::new(chrome, kwami, jobs, changed, dir.join("screen.json"), apps),
+            Glass::new(screen, kwami, jobs, changed, dir.join("screen.json"), apps),
             done,
         )
     }

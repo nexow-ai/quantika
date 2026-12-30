@@ -65,13 +65,6 @@ const WAIT: Duration = Duration::from_secs(10);
 /// And the first, which waits for Chrome to start: long on a busy machine.
 const START: Duration = Duration::from_secs(30);
 
-/// And of Quantika's own screen, whose window its user sees by then: closing it on them, on a
-/// machine out of memory, would be worse than waiting.
-const SCREEN_START: Duration = Duration::from_secs(180);
-
-/// The function Quantika's own screen calls to tell it something, with a string.
-const TOLD: &str = "quantika";
-
 /// The lines it said as errors that are kept, the last, to say why it ended.
 const SAID: usize = 3;
 
@@ -236,8 +229,6 @@ pub struct Heard {
     pub dialog: Option<Dialog>,
     /// Pages it opened since it was last looked at: pop-ups, and links to open elsewhere.
     pub opened: Vec<Page>,
-    /// What it told Quantika since then through [`TOLD`], the oldest first.
-    pub told: Vec<String>,
     /// Why it isn't there, once it isn't: it closed, crashed, or never opened.
     pub gone: Option<String>,
 }
@@ -334,13 +325,6 @@ enum How {
     },
     /// Kwami's face, headless on the GPU, with a profile in this folder that's only its own.
     Face(PathBuf),
-    /// Quantika's own screen, the page at this URL in a window with nothing around it, `full`
-    /// screen or not, with a profile in this folder that's only its own.
-    Screen {
-        dir: PathBuf,
-        url: String,
-        full: bool,
-    },
 }
 
 /// A Chrome that runs, headless for the panes, or in a window of its own.
@@ -362,27 +346,6 @@ impl Chrome {
     /// Starts one for Kwami's face, its profile in `dir`.
     pub fn face(dir: &Path, tx: &SyncSender<Event>) -> Chrome {
         Chrome::begin(How::Face(dir.to_owned()), 1.0, tx)
-    }
-
-    /// Starts one that shows `url`, a page of Quantika's own, in a window with nothing around it,
-    /// its profile in `dir`. The page tells Quantika things by calling `quantika(text)`.
-    pub fn screen(dir: &Path, url: &str, full: bool, tx: &SyncSender<Event>) -> (Chrome, Page) {
-        let (dir, url) = (dir.to_owned(), url.to_owned());
-        let how = How::Screen {
-            dir,
-            url: url.clone(),
-            full,
-        };
-        let chrome = Chrome::begin(how, 1.0, tx);
-        let page = chrome.inner.page(Tab::default());
-        let (inner, tab) = (Arc::clone(&chrome.inner), Arc::clone(&page.tab));
-        thread::spawn(move || {
-            let shown = inner.started().and_then(|()| inner.shown(&tab, &url));
-            if let Err(why) = shown {
-                tab.tell(&inner.tx, |heard| heard.gone = Some(why));
-            }
-        });
-        (chrome, page)
     }
 
     fn begin(how: How, zoom: f64, tx: &SyncSender<Event>) -> Chrome {
@@ -546,12 +509,8 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
     let (dir, window) = match how {
         How::Pages { root, window, .. } => (profile(root), window.as_deref()),
         How::Face(dir) => (dir.clone(), None),
-        How::Screen { dir, url, .. } => (dir.clone(), Some(url.as_str())),
     };
     made(&dir)?;
-    if matches!(how, How::Screen { .. }) && locked(&dir) {
-        return Err("Quantika's glass screen is open already.".into());
-    }
     if matches!(how, How::Pages { .. }) && locked(&dir) {
         return Err(
             "This project's browser is open elsewhere: in another Quantika tab on the \
@@ -566,18 +525,6 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
         "--no-default-browser-check".into(),
     ];
     match (how, window) {
-        (How::Screen { full, .. }, _) => {
-            args.push(format!("--app={}", window.unwrap_or_default()));
-            // Nothing of its own goes on the network, nor asks for the keyring.
-            let flags = [
-                "--disable-sync",
-                "--disable-extensions",
-                "--password-store=basic",
-            ];
-            args.extend(flags.map(str::to_owned));
-            args.extend(["--disable-background-networking", "--class=quantika"].map(str::to_owned));
-            args.extend(full.then(|| "--start-fullscreen".to_owned()));
-        }
         (_, Some(url)) => args.push(url.to_owned()),
         // Drawn on the GPU, which headless Chrome leaves alone unless asked: in software, the
         // face takes several cores. Through EGL, with no display server: any, as Xvfb, can
@@ -628,12 +575,8 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
         }
         reader.end();
     });
-    let start = match how {
-        How::Screen { .. } => SCREEN_START,
-        _ => START,
-    };
     inner.call_within(
-        start,
+        START,
         None,
         "Target.setDiscoverTargets",
         json!({"discover": true}),
@@ -773,26 +716,6 @@ impl Inner {
         (rx.recv_timeout(wait)).map_err(|_| format!("Chrome didn't answer {method}"))?
     }
 
-    /// Finds the page at `url` that Chrome opened with, as `tab`, and lets it call [`TOLD`].
-    fn shown(&self, tab: &Tab, url: &str) -> Result<(), String> {
-        let until = Instant::now() + SCREEN_START;
-        let target = loop {
-            let targets = self.call(None, "Target.getTargets", json!({}))?;
-            let mut targets = targets["targetInfos"].as_array().into_iter().flatten();
-            let ours = targets.find(|one| one["type"] == "page" && one["url"] == url);
-            match ours.and_then(|one| one["targetId"].as_str()) {
-                Some(target) => break target.to_owned(),
-                None if Instant::now() > until => return Err("Chrome opened no window".into()),
-                None => thread::sleep(Duration::from_millis(50)),
-            }
-        };
-        let _ = tab.target.set(target);
-        let session = self.session(tab)?;
-        self.call(Some(session), "Runtime.enable", json!({}))?;
-        self.call(Some(session), "Runtime.addBinding", json!({"name": TOLD}))?;
-        Ok(())
-    }
-
     /// Attaches to `tab`'s target: its session.
     fn session<'a>(&self, tab: &'a Tab) -> Result<&'a str, String> {
         let target = tab.target.get().ok_or("no page to attach to")?;
@@ -895,12 +818,6 @@ impl Inner {
                     params,
                     Box::new(then),
                 );
-            }
-            "Runtime.bindingCalled" if params["name"] == TOLD => {
-                let (Some(tab), Some(told)) = (of_session(), params["payload"].as_str()) else {
-                    return;
-                };
-                tab.tell(&self.tx, |heard| heard.told.push(told.to_owned()));
             }
             "Page.javascriptDialogOpening" => {
                 let Some(tab) = of_session() else { return };
