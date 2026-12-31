@@ -4,6 +4,54 @@ All notable changes to Quantika are documented here. This file is generated from
 
 Every Conventional Commit type is listed. While Quantika is 0.x, a `feat` or a breaking change cuts a minor and every other type a patch; `1.0.0` is a tag the repo owner pushes by hand. `0.1.0` is the baseline tag the automation started from; its section is the history before it.
 
+## [0.59.0](https://github.com/nexow-ai/quantika/compare/v0.58.0...v0.59.0) (2026-12-31)
+
+### ⚠ BREAKING CHANGES
+
+* **desktop:** quantika --terminal and the OpenGL window it opened are gone. The
+terminal app is quantika-cli, in any terminal.
+
+### Features
+
+* build a project's own strategies without a checkout of Quantika ([675daad](https://github.com/nexow-ai/quantika/commit/675daadce40fe2bbe3c47b96e0584b9b8d0d6056))
+* **desktop:** draw the glass screen in a window of its own ([b159709](https://github.com/nexow-ai/quantika/commit/b159709f63f8ad0ec917bbed5bd580702f73a71e))
+* **desktop:** make installers for Linux, macOS and Windows ([b867256](https://github.com/nexow-ai/quantika/commit/b867256068957d2ba25d06188a6abfbc048ce3b5))
+* **glass:** speak to the window over the program's own pipes ([118ebdd](https://github.com/nexow-ai/quantika/commit/118ebdd34b6d91594b4c9a82d0906a7c4b2c0c77))
+* hear and speak on macOS and Windows, and show notices there ([290004b](https://github.com/nexow-ai/quantika/commit/290004bc68022f3e8585b465f1aae981ddfaa623))
+* run the engine on Windows ([389535e](https://github.com/nexow-ai/quantika/commit/389535e7e20c11bac2733ce1bcffac95e42ca48c))
+* **site:** offer Quantika desktop for Windows, macOS and Linux ([7c72ade](https://github.com/nexow-ai/quantika/commit/7c72ade9bd4d4965bce938ff735f040a10372429))
+
+### Bug Fixes
+
+* **data:** read Binance's spot prices where its main address refuses to ([c412e69](https://github.com/nexow-ai/quantika/commit/c412e69c04e9f28d81587b4ad8f59836e114c4ba))
+* **data:** write over a torn tick rather than cut it off ([4c9ba5d](https://github.com/nexow-ai/quantika/commit/4c9ba5d383d89fade6ad3c9763a6dafcdceb65e7))
+* **glass:** draw dark scroll bars on macOS ([507a121](https://github.com/nexow-ai/quantika/commit/507a12133e77bb8d69c36e326b6e87386ec84138))
+* take Windows' reused process numbers and its paths as they are ([9302dfe](https://github.com/nexow-ai/quantika/commit/9302dfea9839b6dcb955aabfc3da40dbcb7ab72a))
+* tell Quantika's own programs by name on Windows ([c155ca0](https://github.com/nexow-ai/quantika/commit/c155ca0e3c07c95e5329515ee168330088b2a099))
+
+### Code Refactoring
+
+* keep what each system does its own way in one place ([750b932](https://github.com/nexow-ai/quantika/commit/750b932e55c216cbb41e20effea4c3321f0c9644))
+
+### Documentation
+
+* say that only Linux needs notify-send and parec ([c53f3d1](https://github.com/nexow-ai/quantika/commit/c53f3d1c9011754633e2f5e8739a1fc5ab455106))
+* say where to download Quantika desktop ([3c45a1d](https://github.com/nexow-ai/quantika/commit/3c45a1db8c784f95c03cd621bc25e2596bce015f))
+* tell Quantika desktop from the terminal app ([399f60a](https://github.com/nexow-ai/quantika/commit/399f60ac14b8b40344152b765531f94ef5e8601a))
+
+### Tests
+
+* run the terminal and socket tests as a Mac allows ([e0e8578](https://github.com/nexow-ai/quantika/commit/e0e8578e57a50d9e60dedceaec4a23aff8a8e43a))
+* run the tests as Windows allows ([258f009](https://github.com/nexow-ai/quantika/commit/258f00915a7894e93983700b486871edc9b9dd0e))
+* type to cat rather than a shell as the screen changes size ([16e3b9e](https://github.com/nexow-ai/quantika/commit/16e3b9ecb270719502d8f94f37d1f43ae2783e22))
+
+### Continuous Integration
+
+* build and test the window on Linux, macOS and Windows ([0fe31ee](https://github.com/nexow-ai/quantika/commit/0fe31eea1c6d082dd31b1b2a8cd2ae735d9fdc95))
+* publish a release once its installers are in it ([41d6492](https://github.com/nexow-ai/quantika/commit/41d6492408b16a66c76303fced1c353047b3bee8))
+* test the engine on macOS ([d256326](https://github.com/nexow-ai/quantika/commit/d256326c3bb261655f82713b38806d18b576936c))
+* test the engine on Windows ([26e3a67](https://github.com/nexow-ai/quantika/commit/26e3a67a49b01f76021ee3f196d4945f171e0771))
+
 ## [0.59.0-dev.6](https://github.com/nexow-ai/quantika/compare/v0.59.0-dev.5...v0.59.0-dev.6) (2026-12-30)
 
 ### Features
