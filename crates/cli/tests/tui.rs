@@ -5,6 +5,8 @@
 //!
 //! Tests wait for what they expect to see rather than sleep, and fail with the screen as it was.
 
+#![cfg(unix)] // Its stand-ins for programs are shell scripts.
+
 mod common;
 
 use std::fs;
@@ -299,7 +301,9 @@ impl Tui {
             true => command.env("XDG_DATA_HOME", desk.0.join("share")),
             false => command.env("QUANTIKA_HOME", desk.data()),
         }
-        command.env("SHELL", "/bin/sh");
+        // Debian's `sh`, on a Mac too: the bash 3.2 there loses keys typed as it's resized.
+        let dash = Path::new("/bin/dash").is_file();
+        command.env("SHELL", if dash { "/bin/dash" } else { "/bin/sh" });
         command.env("PS1", "$ ");
         command.env("LANG", "C.UTF-8");
         command.env("TERM", "xterm-256color");
@@ -795,10 +799,13 @@ fn an_alert_fires_once_and_stays_fired() {
     let tui = desk.open();
     tui.sees("✓ ^GSPC").sees(" at 5,999.50").sees("BTC");
     tui.quit();
-    assert_eq!(
-        notified(),
-        "--app-name=Quantika -- Quantika alert ^GSPC under 6,000.00: 5,999.50 now\n"
-    );
+    // The others show it themselves, without a program to stand in for.
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            notified(),
+            "--app-name=Quantika -- Quantika alert ^GSPC under 6,000.00: 5,999.50 now\n"
+        );
+    }
 }
 
 #[test]
@@ -1018,7 +1025,12 @@ fn a_widget_asks_once_then_shows_its_frames_live_and_ends_with_its_pane() {
 
     // Closing its pane ends its program.
     let pid = fs::read_to_string(folder.join("pid")).unwrap();
-    let alive = || Path::new("/proc").join(pid.trim()).exists();
+    let alive = || {
+        let asked = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output();
+        asked.unwrap().status.success()
+    };
     assert!(alive());
     tui.send(&alt('w')).loses("BTC · 1d");
     let start = Instant::now();
@@ -1130,6 +1142,8 @@ fn what_is_typed_as_the_screen_changes_size_shows_at_once() {
     let desk = Desk::new("typed");
     let tui = desk.start();
     tui.send(&alt('t')).pick("Terminal").sees("$ ");
+    // In place of the shell, which may write its prompt again amid what's typed.
+    tui.send("exec cat\r").sees("exec cat");
     for turn in 0..60 {
         // Not at the next key, which never comes.
         tui.resize(if turn % 2 == 0 { 120 } else { 100 }, 30);

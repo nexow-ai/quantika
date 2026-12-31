@@ -3,14 +3,14 @@
 //! Kwami pane shows its frames. Without Chrome or a GPU the pane draws its own blob instead.
 
 use std::collections::HashSet;
-use std::fs::{self, DirBuilder, Permissions};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use quantika_data::os::{mine, private_folder};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use serde_json::{Map, Value, json};
@@ -20,6 +20,7 @@ use crate::blob::Mood;
 use crate::browser::{Chrome, Page};
 use crate::controls::{self, Choice, Field, Kind, Section, Tab};
 use crate::media::{self, Png};
+use crate::programs;
 
 const FACE: &str = include_str!("face.js");
 /// How often the page is told it's seen: it sleeps after three seconds unseen.
@@ -200,11 +201,7 @@ fn read(file: &Path) -> Settings {
 fn write(file: &Path, settings: &Settings) -> Result<(), String> {
     let wrong = |err: std::io::Error| format!("{}: {err}", file.display());
     if let Some(dir) = file.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(wrong)?;
+        private_folder(dir).map_err(wrong)?;
     }
     let kept = json!({
         "avatar": settings.avatar, "looks": settings.looks, "scene": settings.scene,
@@ -413,12 +410,7 @@ impl Face {
         }
         let dir = std::env::temp_dir().join(format!("quantika-kwami-{}-{n}", std::process::id()));
         let page = dir.join("face.html");
-        let made = DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .and_then(|()| fs::set_permissions(&dir, Permissions::from_mode(0o700)))
-            .and_then(|()| fs::write(&page, html()));
+        let made = private_folder(&dir).and_then(|()| fs::write(&page, html()));
         let mut face = Face {
             page: None,
             chrome: None,
@@ -677,10 +669,6 @@ impl Drop for Face {
 /// Takes away the folders in `temp` of this user's faces whose Quantika has ended: one that ends
 /// right after its face does leaves its folder, its drop's thread ending with it.
 fn sweep(temp: &Path) {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(me) = fs::metadata("/proc/self").map(|me| me.uid()) else {
-        return;
-    };
     for entry in fs::read_dir(temp).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(pid) = (name.strip_prefix("quantika-kwami-"))
@@ -689,10 +677,10 @@ fn sweep(temp: &Path) {
         else {
             continue;
         };
-        let ended = !Path::new(&format!("/proc/{pid}")).exists();
+        let ended = !programs::alive(pid);
         let mine = entry
             .metadata()
-            .is_ok_and(|folder| folder.is_dir() && folder.uid() == me);
+            .is_ok_and(|folder| folder.is_dir() && mine(&folder));
         if ended && mine {
             let _ = fs::remove_dir_all(entry.path());
         }
@@ -782,7 +770,7 @@ mod tests {
         );
         fs::write(&file, r#"{"kind": "", "voice": 3}"#).unwrap();
         assert_eq!(read(&file), Settings::default());
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

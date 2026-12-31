@@ -15,7 +15,6 @@ quantika-exec.workspace = true
 quantika-run.workspace = true
 quantika-agents.workspace = true
 crossterm.workspace = true
-libc.workspace = true
 portable-pty.workspace = true
 qrcode.workspace = true
 ratatui.workspace = true
@@ -35,6 +34,11 @@ tokio = { workspace = true, features = ["process", "io-util"] }
 base64ct.workspace = true
 futures-util.workspace = true
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal.workspace = true
+notify-rust.workspace = true
+
 [dev-dependencies]
+libc.workspace = true
 # A stand-in for ElevenLabs.
 tokio-tungstenite.workspace = true

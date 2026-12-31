@@ -536,7 +536,9 @@ impl Setup {
             }
         };
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
-        let record = if have("parec") {
+        let record = if OWN_SOUND {
+            own_sound("hear")?
+        } else if have("parec") {
             words(&[
                 "parec",
                 "--raw",
@@ -570,13 +572,25 @@ impl Setup {
 /// Whether `program` is on the PATH.
 fn have(program: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+    quantika_data::os::on_path(&path, program).is_some()
+}
+
+/// Whether this program is itself what hears and plays sound: see `sound.rs`.
+const OWN_SOUND: bool = cfg!(any(windows, target_os = "macos"));
+
+fn own_sound(does: &str) -> Result<Vec<String>, String> {
+    let this = std::env::current_exe().map_err(|err| err.to_string())?;
+    let this = this.into_os_string().into_string();
+    let this = this.map_err(|_| "quantika-cli is in a folder whose name isn't text")?;
+    Ok(vec![this, "sound".into(), does.into()])
 }
 
 /// What plays 24 kHz 16-bit mono sound from its input, or why nothing does.
 fn player() -> Result<Vec<String>, String> {
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
-    let play = if have("pacat") {
+    let play = if OWN_SOUND {
+        own_sound("say")?
+    } else if have("pacat") {
         words(&[
             "pacat",
             "--raw",
@@ -1718,7 +1732,9 @@ pub fn ring(setup: &Setup) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::path::Path;
+    #[cfg(unix)]
     use tokio::net::TcpListener;
 
     #[test]
@@ -1743,6 +1759,7 @@ mod tests {
 
     /// A stand-in for ElevenLabs on this machine: each connection's first line and messages,
     /// answered as `answer` says.
+    #[cfg(unix)]
     async fn elevenlabs(answer: fn(&str) -> Vec<Value>) -> (String, UnboundedReceiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let api = format!("ws://{}", listener.local_addr().unwrap());
@@ -1774,6 +1791,7 @@ mod tests {
         (api, told)
     }
 
+    #[cfg(unix)]
     fn setup(api: String, dir: &Path) -> Setup {
         let shell = |script: String| vec!["sh".into(), "-c".into(), script];
         Setup {
@@ -1929,6 +1947,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // Its stand-ins for the microphone and the speaker are shell's.
     #[test]
     fn a_question_spoken_is_heard_and_the_answer_comes_out_of_the_speaker() {
         let dir = std::env::temp_dir().join(format!("quantika-voice-{}", std::process::id()));

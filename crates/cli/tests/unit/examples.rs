@@ -15,7 +15,7 @@ fn every_example_is_made_once_with_its_panes_bots_and_prompts() {
     let dir = std::env::temp_dir().join(format!("quantika-examples-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = quantika_data::os::real(&dir).unwrap();
     let (config, folder) = (dir.join("config.json"), dir.join("projects"));
     assert_eq!(upgrade(&config), None, "nothing without a projects folder");
 
@@ -75,5 +75,5 @@ fn every_example_is_made_once_with_its_panes_bots_and_prompts() {
     let said = upgrade(&config).unwrap();
     assert!(said.starts_with("Seven example projects are in"), "{said}");
     assert!(path(&folder, &EXAMPLES[6]).join(PROJECT_HOME).is_dir());
-    fs::remove_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
 }

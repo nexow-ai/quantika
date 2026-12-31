@@ -112,7 +112,7 @@ Every number must be finite. Where a list of names is asked for (`labels`, `rows
 | [`png`](#png) | A picture file in the project |
 
 Lines, candles, surfaces, globes, SVGs and pictures are drawn in pixels where the terminal draws
-pictures (the Quantika window, kitty, iTerm2, sixel terminals), and in half blocks elsewhere; the
+pictures (Quantika desktop, kitty, iTerm2, sixel terminals), and in half blocks elsewhere; the
 rest is text. Each example below is one chart, an item of a frame's `charts`.
 
 ### Line and area

@@ -10,6 +10,9 @@ export const read = (path: string) => readFileSync(join(REPO, path), 'utf8');
 export const GITHUB = 'https://github.com/nexow-ai/quantika';
 export const INSTALL = 'curl -fsSL https://quantika.trade/install.sh | sh';
 
+/** Where GitHub keeps the newest release's `file`. */
+export const download = (file: string) => `${GITHUB}/releases/latest/download/${file}`;
+
 const between = (text: string, from: string, to = '\n];') => {
   const at = text.indexOf(from);
   return at < 0 ? '' : text.slice(at, text.indexOf(to, at));
@@ -36,6 +39,9 @@ function load() {
   const skills = Object.keys(JSON.parse(read('skills-lock.json')).skills ?? {});
   const rows = read('crates/data/src/library.tsv').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split('\t'));
   const library = { markets: rows.length, categories: new Set(rows.map((r) => r[0])).size, regions: new Set(rows.map((r) => r[1])).size };
+  const made = [...read('.github/workflows/installers.yml').matchAll(/- name: (Quantika-\S+)/g)].map(([, name]) => name);
+  const installer = (like: string) => made.find((name) => name.includes(like)) ?? '';
+  const installers = { windows: installer('windows'), silicon: installer('apple-silicon'), intel: installer('intel'), linux: installer('linux') };
   const problems = [
     !version && 'no version in Cargo.toml',
     venues.length < 3 && 'unreadable VENUE_ROWS in crates/cli/src/panes/data.rs',
@@ -43,11 +49,12 @@ function load() {
     agents.length < 10 && `${agents.length} agents in crates/cli/src/claude.rs, expected 10 or more`,
     metrics.length < 10 && 'unreadable metrics in crates/engine/src/stats.rs',
     !strategies.some((s) => s.name === 'sma_cross') && 'no sma_cross in crates/strategies/src',
+    Object.values(installers).includes('') && 'an installer missing in .github/workflows/installers.yml',
     !skills.length && 'no skills in skills-lock.json',
     (library.markets < 1000 || library.categories < 10) && `${library.markets} markets in ${library.categories} categories in crates/data/src/library.tsv, expected 1,000 in 10 or more`,
   ].filter(Boolean);
   if (problems.length) throw new Error(`site/src/lib/facts.ts can't read the code it describes: ${problems.join('; ')}`);
-  return { version, venues, footer, agents, metrics, strategies, skills, library };
+  return { version, venues, footer, agents, metrics, strategies, skills, library, installers };
 }
 
 export const facts = load();

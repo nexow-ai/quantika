@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://quantika.trade">Website</a> ·
-  <a href="https://quantika.trade/install/">Install</a> ·
+  <a href="https://quantika.trade/install/">Download</a> ·
   <a href="https://quantika.trade/docs/">Docs</a> ·
   <a href="https://quantika.trade/#lab">Research lab</a> ·
   <a href="./CHANGELOG.md">Changelog</a>
@@ -32,6 +32,9 @@ engine that runs it over ten years of history is the one that runs it against Bi
 a backtest and a live run cannot disagree about what the strategy would have done. Market making,
 multi-asset portfolios, perpetual futures and risk limits share that one set of types, and Claude
 Code and eleven other coding agents work in a pane beside the charts.
+
+**[Download Quantika desktop](https://quantika.trade/install/)** for Windows, macOS or Linux, or
+build it for your CPU on Linux:
 
 ```sh
 curl -fsSL https://quantika.trade/install.sh | sh
@@ -80,6 +83,19 @@ three, 100 instruments × 100,000 bars (10 million events):
 
 ## Install
 
+The latest release has Quantika desktop for each system, with `quantika-cli`, the terminal app, in it:
+
+| System | Download |
+|---|---|
+| Windows 10 or 11 | [`Quantika-windows-setup.exe`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-windows-setup.exe) |
+| macOS 11 or newer, Apple silicon | [`Quantika-mac-apple-silicon.dmg`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-mac-apple-silicon.dmg) |
+| macOS 11 or newer, Intel | [`Quantika-mac-intel.dmg`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-mac-intel.dmg) |
+| Linux, 64-bit, glibc 2.35 or newer | [`Quantika-linux.AppImage`](https://github.com/nexow-ai/quantika/releases/latest/download/Quantika-linux.AppImage) |
+
+They aren't signed with a paid certificate yet, so Windows and macOS ask the first time:
+[the download page](https://quantika.trade/install/) has what to click. On Linux, make the file
+executable and open it: it puts Quantika in `~/.local/share/quantika/bin` and in your menu.
+
 On Linux, one line builds the latest release for your CPU, installing Rust with rustup first if
 you need it (it asks before doing so). Run it again to update.
 
@@ -88,7 +104,8 @@ curl -fsSL https://quantika.trade/install.sh | sh
 ```
 
 The installer is [`install.sh`](./install.sh), about a hundred lines of POSIX shell; read it first
-if you like. It checks for `git`, `make`, `curl` and a C compiler (SQLite is built from source),
+if you like. It checks for `git`, `make`, `curl` and a C compiler (SQLite is built from source) and
+WebKitGTK's build files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu), which draw the window,
 clones the latest release tag into `~/quantika` (`QUANTIKA_SRC` picks another folder), and runs
 `make install`. It never touches a checkout with changes of your own.
 
@@ -99,7 +116,7 @@ git clone https://github.com/nexow-ai/quantika && cd quantika
 make install    # quantika-cli and quantika into ~/.cargo/bin, with a menu entry and its icon
 ```
 
-Binaries are built for the CPU they are built on (`target-cpu=native` in
+These are built for the CPU they are built on (`target-cpu=native` in
 [`.cargo/config.toml`](./.cargo/config.toml)), so build on the machine that runs them.
 
 ## Quick start
@@ -117,15 +134,15 @@ quantika-cli live sma_cross --symbols AAPL,MSFT --interval 1h --account Main  # 
 quantika-cli library stocks --region JP                      # Japan's largest stocks, of 7,400 markets
 quantika-cli options SPY                                     # its expiries, implied volatility and open interest
 quantika                                                     # the app: the glass screen
-quantika-cli                                                 # its terminal version
+quantika-cli                                                 # the terminal app
 ```
 
 ## The app
 
 `quantika`, or its icon, opens one full screen: a chart that compares markets as lines from the same
 start, every tool in panels you open and drag around it, and Kwami, who charts, opens tools and
-prepares orders as you speak or type. Nothing is sent until you say yes. It's drawn by the Chrome,
-Chromium, Brave or Edge you have, and without one the terminal app opens in its place.
+prepares orders as you speak or type. Nothing is sent until you say yes. It has a window of its
+own, drawn by the system's web engine.
 [More about it](./docs/app.md#the-glass-screen).
 
 ## The terminal app
@@ -187,7 +204,7 @@ stay open. A pane shows one of these:
 | Email | [email-cli](https://github.com/alexcolls/email-cli) in a pane: addresses of your own with no provider, encrypted between them, and ordinary email through your Gmail or a bridge; read, write and reply. Agents can read the mail at your own addresses, never Gmail, and send one only once you've seen it whole and pressed `y` |
 | VPN | [vpn-cli](https://github.com/alexcolls/vpn-cli) in a pane: free, open source and paid VPNs, Proton VPN, Windscribe, AdGuard VPN, Cloudflare WARP, Tailscale, Mullvad, IVPN, NordVPN, ExpressVPN, PIA, VPN Gate's free servers, and your own WireGuard or OpenVPN files, on and off for the whole computer, with the best one picked for you, a kill switch, and where the internet sees you |
 | Terminal, Agent | A shell, or a coding agent: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI, Aider, Qwen Code, Cursor CLI, Amp, Crush, Goose or Droid, each in its own pty. Each shows what its agent is doing: ● working, ? waiting on you, ✓ done, ✗ failed. Quantika never sees your agents' credentials |
-| Kwami | An AI to write to, drawn as a breathing wire blob in your accent. It answers about markets, your project and Quantika, and works the app for you: it runs quantika-cli's commands, opens and arranges panes, and searches the web. Code, like a strategy or a widget, it hands to a Claude Code pane it opens, where you watch it being made. It uses Claude (Opus 5.6) through `ant auth login` or `ANTHROPIC_API_KEY`, billed to that account. It never types in a terminal, never reads your keys, and real money still waits for your typed yes. Its conversation is kept, readable only by you, in `~/.config/quantika/kwami/`. Ctrl+N starts a new one. To talk with it, add an ElevenLabs key once, `quantika-cli keys set voice --venue elevenlabs` (its secret is the API key, its key a voice ID, or Enter for the default), then press Alt+K in any pane: a chime, you speak, it answers aloud and listens again. Alt+K cuts it off, or stops it listening, and 20 seconds of silence end it. The microphone is `parec` or `pw-record`, closed while it speaks, and the footer says whenever it's open |
+| Kwami | An AI to write to, drawn as a breathing wire blob in your accent. It answers about markets, your project and Quantika, and works the app for you: it runs quantika-cli's commands, opens and arranges panes, and searches the web. Code, like a strategy or a widget, it hands to a Claude Code pane it opens, where you watch it being made. It uses Claude (Opus 5.6) through `ant auth login` or `ANTHROPIC_API_KEY`, billed to that account. It never types in a terminal, never reads your keys, and real money still waits for your typed yes. Its conversation is kept, readable only by you, in `~/.config/quantika/kwami/`. Ctrl+N starts a new one. To talk with it, add an ElevenLabs key once, `quantika-cli keys set voice --venue elevenlabs` (its secret is the API key, its key a voice ID, or Enter for the default), then press Alt+K in any pane: a chime, you speak, it answers aloud and listens again. Alt+K cuts it off, or stops it listening, and 20 seconds of silence end it. The microphone, on Linux through `parec` or `pw-record`, is closed while it speaks, and the footer says whenever it's open |
 | Widget | Charts an agent made for the project, live: see below |
 | System | What the machine and Quantika are using |
 
@@ -232,17 +249,6 @@ catalog, bars, layout and live run, is in `.quantika/`, which git skips: it star
 Quantika's shared data the first time you open the project. Keys never are in the project: they're
 kept in `~/.config/quantika/keys`, which only you can read, by `quantika-cli keys set`. Terminal
 panes and widgets never see them.
-
-`quantika --terminal` is the same app in a window of its own, with many projects open at once and
-nothing else to install. The first time, it asks where to save your projects
-(`~/Documents/quantika`, say): a name typed there later starts a project in a folder of its own
-inside, and Ctrl+P changes where. Your projects are on a bar on the left, thin or with their names, each with what its agents are
-doing: a click goes to one or opens it, a right click opens its menu, and Alt+E finds one by name.
-AltGr held with ↑/↓ goes between the open ones, which go on running their agents while another is in
-front. The window reopens them the next time, and Ctrl+Q asks whether to quit one or
-all of them. The window opens in full screen, over the desktop's bars, and Alt+Enter brings it down
-to a smaller window and back. Turn off "Full screen over the desktop's bars" in the Layout menu to
-fill the screen only up to them.
 
 ## Venues and data
 
@@ -356,7 +362,7 @@ The same documents are on [quantika.trade/docs](https://quantika.trade/docs/).
 
 | Document | Contents |
 |---|---|
-| [The app](./docs/app.md) | The window and the terminal, projects, the split layout and its keys, every pane, WhatsApp, the footer, themes and backgrounds, alerts, and `quantika-cli app` for agents |
+| [The app](./docs/app.md) | Quantika desktop and the terminal app, projects, the split layout and its keys, every pane, WhatsApp, the footer, themes, alerts, and `quantika-cli app` for agents |
 | [Widgets](./docs/widgets.md) | The widget file and its program, every chart type with an example, the 3D globe and its maps |
 | [Architecture](./docs/architecture.md) | The crates, the one engine loop, events, the simulated venue, risk, metrics |
 | [Data](./docs/data.md) | A project's data and the shared data, the bar and tick file formats, the catalog, the symbols, the library of markets, options, figures, curves, the calendar and news, what `fetch` does per source |
@@ -379,7 +385,7 @@ crates/
   strategies/   the strategies that ship, and their registry; yours go in your project
   run/          the commands, and building and running a project's own strategies
   cli/          quantika-cli: the terminal app; tests/cli.rs is the end-to-end lane
-desktop/        quantika: the app's own window, running quantika-cli, a project per tab
+desktop/        quantika: the app's own window, with the glass screen of quantika-cli in it
 site/           quantika.trade: the website, in Astro, built from this repository
 docs/           the documentation, also served at quantika.trade/docs
 install.sh      the one-line installer, served at quantika.trade/install.sh

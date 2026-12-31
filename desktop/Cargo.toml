@@ -1,29 +1,66 @@
 [package]
 name = "quantika"
-description = "The Quantika app: a window of its own for quantika-cli, a project per tab"
+description = "Quantika desktop: the window of the glass screen, which quantika-cli runs behind it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
-base64ct.workspace = true
-# Text: fonts, the system's for what ours lacks, shaping and emoji.
-cosmic-text = "0.19"
-# The window's surface. OpenGL only shows the finished picture: it's what lets the desktop
-# through, which winit's plain buffers (softbuffer) can't.
-glow = "0.18"
-glutin = { version = "0.32", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
-glutin-winit = { version = "0.5", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
-# quantika-cli sends its pictures as PNG; backgrounds may be JPEGs too.
-image = { workspace = true, features = ["png", "jpeg"] }
-portable-pty.workspace = true
-# The logo, for the welcome when the app opens.
-resvg.workspace = true
+image = { workspace = true, features = ["png"] }
 serde_json.workspace = true
-# Lines and blocks that meet from cell to cell, which fonts' don't.
-tiny-skia = "0.12"
-unicode-width.workspace = true
-vt100.workspace = true
-winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+# The window, and in it the page, drawn by the system's own web engine: WebView2 on Windows,
+# WKWebView on macOS and WebKitGTK on Linux.
+tao = "0.37"
+wry = "0.57"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The menu bar, without which a Mac has no copy, paste nor quit.
+muda = { version = "0.21", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+# The program's icon, in it.
+winresource = "0.1"
+
+# The installers for macOS and Windows, which cargo-packager makes: see
+# .github/workflows/installers.yml. Linux' is made by installer/appimage.sh.
+[package.metadata.packager]
+product-name = "Quantika"
+identifier = "trade.quantika.desktop"
+publisher = "Quantika"
+homepage = "https://quantika.trade"
+category = "Finance"
+icons = ["../assets/brand/icon.png", "../assets/brand/icon.ico"]
+binaries = [{ path = "quantika", main = true }, { path = "quantika-cli" }]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+info-plist-path = "installer/Info.plist"
+# Signed by nobody, which macOS lets its user open, where one not signed at all is "damaged".
+signing-identity = "-"
+entitlements = "installer/entitlements.plist"
+
+[package.metadata.packager.nsis]
+installer-icon = "../assets/brand/icon.ico"
+# Windows 11 has the WebView2 that draws the window, and nearly every Windows 10. For the others,
+# Microsoft's own installer of it.
+preinstall-section = '''
+Section WebView2
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+    DetailPrint "Installing Microsoft WebView2"
+    nsExec::ExecToLog 'curl.exe -fsSL --proto-redir =https -o "$TEMP\MicrosoftEdgeWebview2Setup.exe" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"'
+    Pop $0
+    ${If} $0 == 0
+      ExecWait '"$TEMP\MicrosoftEdgeWebview2Setup.exe" /silent /install' $0
+      Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"
+    ${EndIf}
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Quantika's window needs Microsoft WebView2, which couldn't be installed. Get it from Microsoft's site before you open Quantika." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+SectionEnd
+'''

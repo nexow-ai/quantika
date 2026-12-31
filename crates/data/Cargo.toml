@@ -14,12 +14,17 @@ miniz_oxide.workspace = true
 rusqlite.workspace = true
 futures-util.workspace = true
 ibapi.workspace = true
+libc.workspace = true
 time.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 base64ct.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+uds_windows.workspace = true
+windows-sys.workspace = true
 
 [dev-dependencies]
 # Paused time, for what a connection does after a minute of silence.

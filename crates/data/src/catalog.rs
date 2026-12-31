@@ -26,22 +26,16 @@ pub fn default_home() -> PathBuf {
     (here.as_deref().and_then(project_home)).unwrap_or_else(shared_home)
 }
 
-/// Quantika's own data, no project's: `$XDG_DATA_HOME/quantika`, else
-/// `~/.local/share/quantika`. What a project's data starts as a copy of, and where its
-/// strategies are built.
+/// Quantika's own data, no project's: [`crate::os::data`]. What a project's data starts as a copy
+/// of, and where its strategies are built.
 pub fn shared_home() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("quantika")
+    crate::os::data()
 }
 
 /// The data of the project `dir` is in: the nearest [`PROJECT_HOME`] from it up. The home folder
 /// and `/` are no project, so it stops short of them.
 pub fn project_home(dir: &Path) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     project_home_under(dir, home.as_deref())
 }
 
@@ -144,10 +138,12 @@ fn copy(from: &Path, to: &Path, link: bool) -> std::io::Result<()> {
 /// left behind.
 pub fn copy_one(entry: &std::fs::DirEntry, to: &Path, link: bool) -> std::io::Result<()> {
     let (kind, from) = (entry.file_type()?, entry.path());
-    if kind.is_dir() {
+    if from.extension().is_some_and(|kind| kind == "sock") {
+        Ok(()) // Windows takes one for a file.
+    } else if kind.is_dir() {
         copy(&from, to, link)
     } else if kind.is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(&from)?, to)
+        crate::os::link(&from, to)
     } else if kind.is_file() && !(link && std::fs::hard_link(&from, to).is_ok()) {
         std::fs::copy(&from, to).map(drop)
     } else {
@@ -912,7 +908,7 @@ mod tests {
         assert_eq!(project_home_under(&deep, Some(&home)), data);
         assert_eq!(project_home_under(&project, Some(&home)), data);
         assert_eq!(project_home_under(&home.join("work"), Some(&home)), None);
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -959,7 +955,7 @@ mod tests {
         let home = adopt(&fresh, &temp("none")).unwrap();
         assert!(home.join(".gitignore").is_file() && !home.join("catalog.db").exists());
         for dir in [shared, root, fresh] {
-            std::fs::remove_dir_all(dir).unwrap();
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -971,8 +967,9 @@ mod tests {
         std::fs::create_dir_all(from.join("ticks/binance")).unwrap();
         std::fs::write(from.join("ticks/binance/BTCUSDT.bin"), "ticks").unwrap();
         std::fs::write(from.join("layout.json"), "{}").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("layout.json", from.join("linked")).unwrap();
-        let socket = std::os::unix::net::UnixListener::bind(from.join("live.sock")).unwrap();
+        let socket = crate::os::UnixListener::bind(from.join("live.sock")).unwrap();
         assert_eq!(runs_in(&from), Some(0));
         assert_eq!(runs_in(&to), None, "nothing made where none was");
         assert!(!to.exists());
@@ -985,13 +982,14 @@ mod tests {
             1,
             "the project copied keeps its own"
         );
+        #[cfg(unix)]
         assert_eq!(std::fs::read_to_string(to.join("linked")).unwrap(), "{}");
         let ticks = to.join("ticks/binance/BTCUSDT.bin");
         assert_eq!(std::fs::read_to_string(ticks).unwrap(), "ticks");
         assert!(!to.join("live.sock").exists());
         drop(socket);
         for dir in [from, to] {
-            std::fs::remove_dir_all(dir).unwrap();
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -1018,7 +1016,7 @@ mod tests {
         );
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         std::fs::remove_dir_all(&root).unwrap();
-        std::fs::remove_dir_all(&shared).unwrap();
+        let _ = std::fs::remove_dir_all(&shared);
     }
 
     #[test]
@@ -1032,7 +1030,7 @@ mod tests {
             let opened = [open(home.clone()), open(home.clone()), open(home.clone())];
             let opened = opened.map(|thread| thread.join().unwrap());
             assert!(opened.iter().all(std::result::Result::is_ok), "{opened:?}");
-            std::fs::remove_dir_all(&home).unwrap();
+            let _ = std::fs::remove_dir_all(&home);
         }
     }
 
@@ -1082,7 +1080,7 @@ mod tests {
         catalog.conn.pragma_update(None, "user_version", 5).unwrap();
         drop(catalog);
         assert_eq!(version(&Catalog::open(&home).unwrap()), 5);
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -1127,6 +1125,6 @@ mod tests {
         one.remove_alert(id).unwrap();
         assert!(!other.fire_alert(id, 702.0).unwrap());
         assert_eq!(ids(&other), [later]);
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

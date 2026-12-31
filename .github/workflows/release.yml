@@ -1,7 +1,9 @@
 # Commit-driven releases. semantic-release reads the Conventional Commits since the last `v*` tag,
 # works out the next version, writes it into Cargo.toml and Cargo.lock, regenerates CHANGELOG.md,
-# commits that as `chore(release): vX.Y.Z [skip actions]`, tags it and, on main, creates a GitHub
-# Release. A prerelease is a version and a tag only, so the Releases page lists stable versions.
+# commits that as `chore(release): vX.Y.Z [skip actions]`, tags it and, on main, drafts a GitHub
+# Release, which installers.yml publishes once Quantika desktop's installers are in it: until then
+# the links to the latest release's keep giving the one before. A prerelease is a version and a tag
+# only, so the Releases page lists stable versions.
 #
 #   main  0.2.0         a `feat` or a breaking change is a minor while Quantika is 0.x,
 #                       anything else a patch (.releaserc.json)
@@ -45,6 +47,8 @@ jobs:
     name: semantic-release
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     env:
       BRANCH: ${{ inputs.branch || github.ref_name }}
       # Empty on a manual run: there is no tested commit to compare against.
@@ -92,6 +96,7 @@ jobs:
       # Pinned to the majors .releaserc.json was checked against. The tag it created is read back
       # as the difference between the tag list before and after: semantic-release has no output.
       - name: semantic-release
+        id: release
         if: env.skip != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -119,3 +124,14 @@ jobs:
             echo ''
             echo "${tag:-No releasable changes.}"
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  installers:
+    name: installers
+    needs: release
+    if: needs.release.outputs.tag && (inputs.branch || github.ref_name) == 'main'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/installers.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}

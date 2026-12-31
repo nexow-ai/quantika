@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "desktop"]
 
 [workspace.package]
-version = "0.58.0"
+version = "0.59.0-dev.6"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -19,6 +19,8 @@ quantika-run = { path = "crates/run" }
 quantika-strategies = { path = "crates/strategies" }
 base64ct = { version = "1", features = ["alloc"] }
 bytemuck = { version = "1", features = ["derive"] }
+# The microphone and the speaker on macOS and Windows. Linux has programs for both.
+cpal = "0.18"
 # use-dev-tty: its other reader loses keys that come with a resize, until the next one.
 crossterm = { version = "0.29", features = ["osc52", "use-dev-tty"] }
 ed25519-dalek = { version = "3", features = ["pkcs8", "pem"] }
@@ -34,6 +36,8 @@ libc = "0.2"
 memmap2 = "0.9"
 # Binance's archives are zips. Already built, under flate2.
 miniz_oxide = "0.9"
+# Notices on macOS and Windows, as notify-send shows them on Linux.
+notify-rust = "4"
 portable-pty = "0.9"
 # Without underline-color, which Quantika doesn't use and locks the crates of every other backend.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
@@ -60,9 +64,12 @@ tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "sig
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 # Without its vt100 feature: 0.3 is built on vt100 0.16, so term.rs draws 0.18 itself.
 tui-term = { version = "0.3", default-features = false }
+# Unix sockets on Windows, which has them though Rust's library leaves them out there.
+uds_windows = "1"
 unicode-width = "0.2"
 # The terminal pane's emulator.
 vt100 = "=0.18.1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
 
 [profile.release]
 lto = "fat"

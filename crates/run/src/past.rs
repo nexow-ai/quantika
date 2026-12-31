@@ -378,7 +378,7 @@ mod tests {
                 .equity
                 .to_f64();
             let over = (desk.now(), play(&dir, "TST", 1).is_ok());
-            fs::remove_dir_all(&dir).unwrap();
+            let _ = fs::remove_dir_all(&dir);
             (over, equity, told)
         };
         let slow = played("slow", &[1, 1, 1, 1, 1], None);

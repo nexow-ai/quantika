@@ -3,10 +3,9 @@
 //! talking, with Baileys: the pane runs it, and they say JSON lines to each other.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -16,6 +15,7 @@ use std::thread;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use image::{DynamicImage, GrayImage, Luma};
 use qrcode::{EcLevel, QrCode};
+use quantika_data::os::{open, private_folder};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -93,12 +93,7 @@ impl Bridge {
         }
         let dir = folder();
         let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(wrong)?;
-        fs::set_permissions(&dir, Permissions::from_mode(0o700)).map_err(wrong)?;
+        private_folder(&dir).map_err(wrong)?;
         fs::write(dir.join("bridge.mjs"), BRIDGE).map_err(wrong)?;
         let mut command = Command::new("node");
         // Without the keys the project's connections put in this one's environment.
@@ -284,7 +279,7 @@ fn attachment(draft: &str) -> Option<(PathBuf, String)> {
             .unwrap_or(path)
             .replace("\\ ", " ");
         let path = match path.strip_prefix("~/") {
-            Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+            Some(rest) => std::env::home_dir()?.join(rest),
             None => PathBuf::from(path),
         };
         (path.is_absolute() && path.is_file()).then_some(path)
@@ -300,20 +295,10 @@ fn attachment(draft: &str) -> Option<(PathBuf, String)> {
 
 /// Opens `file` with the program the desktop opens it with.
 pub fn view(file: &str) -> Result<(), String> {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = (Command::new(opener).arg(file))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| format!("{opener}: {err}"))?;
-    // Waited for, or it stays as a zombie.
-    thread::spawn(move || child.wait());
-    Ok(())
+    // Windows runs a file that's a program, whoever sent it: there, its folder opens.
+    let folder = Path::new(file).parent().and_then(Path::to_str);
+    let what = folder.filter(|_| cfg!(windows)).unwrap_or(file);
+    open(what).map_err(|err| format!("can't open it: {err}"))
 }
 
 /// Plays a sound without a window where ffplay is, else opens it as any file.
@@ -1290,7 +1275,7 @@ mod tests {
         );
         assert_eq!(sent("see /nowhere/at/all.png"), None);
         assert_eq!(sent(&dir.to_string_lossy()), None, "a folder isn't sent");
-        fs::remove_dir_all(dir).unwrap();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

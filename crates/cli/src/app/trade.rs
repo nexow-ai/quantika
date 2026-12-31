@@ -2,7 +2,6 @@
 //! they are, and has them do what the user's keys ask and the commands that come from its
 //! terminals.
 
-use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::Instant;
@@ -23,6 +22,7 @@ use crate::control;
 use crate::form::Form;
 use crate::modal::Modal;
 use crate::panes::{Account, Cmd, Pane, Words, ask_cash};
+use crate::programs;
 use crate::theme;
 
 /// How much of what happened to the accounts a notice says.
@@ -52,7 +52,7 @@ fn asked(tx: &SyncSender<Event>, pid: Option<u32>, what: &str) -> Result<bool, S
         Some(control::BUSY) => Ok(false),
         Some(why) => Err(why.to_owned()),
         // Whoever gave up waiting for the yes may have asked again.
-        None if pid.is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists()) => {
+        None if pid.is_some_and(|pid| !programs::alive(pid)) => {
             Err("the command was stopped".to_owned())
         }
         None => Ok(true),
@@ -127,7 +127,7 @@ impl App {
     /// here, on a thread of its own, as the sandbox of a Claude pane can't write them.
     pub(super) fn trade(&self, request: Value, answer: control::Answer) {
         let pid = (request["pid"].as_u64()).and_then(|pid| u32::try_from(pid).ok());
-        let Some(pid) = pid.filter(|&pid| control::descends(pid, std::process::id())) else {
+        let Some(pid) = pid.filter(|&pid| programs::descends(pid, std::process::id())) else {
             return drop(answer.send(control::failed(control::NOT_MINE)));
         };
         let (dir, tx) = (self.shared.accounts.dir.clone(), self.shared.tx.clone());

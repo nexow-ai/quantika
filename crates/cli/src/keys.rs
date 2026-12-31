@@ -2,13 +2,12 @@
 //! folder only the user opens; and a project's connections, in its `quantika.json`, which name
 //! the keys it uses. A quantika-cli in a project puts them in the variables the venues read.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use quantika_data::os::{echo, private_file, private_folder};
 use serde_json::{Value, json};
 
 pub const USAGE: &str =
@@ -202,20 +201,13 @@ fn set(keys: &Path, name: &str, venue: &str, key: &str, secret: &[u8]) -> Result
     }
     let wrong = |err: io::Error| format!("{}: {err}", keys.display());
     let dir = keys.join(name);
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(wrong)?;
+    private_folder(&dir).map_err(wrong)?;
     for (file, bytes) in [
         ("venue", venue.as_bytes()),
         ("key", key.as_bytes()),
         ("secret", secret),
     ] {
-        let mut out = (OpenOptions::new().write(true).create(true).truncate(true))
-            .mode(0o600)
-            .open(dir.join(file))
-            .map_err(wrong)?;
+        let mut out = private_file(&dir.join(file)).map_err(wrong)?;
         out.write_all(bytes).map_err(wrong)?;
     }
     Ok(())
@@ -231,19 +223,13 @@ fn ask(question: &str, shown: bool) -> Result<String, String> {
         return Ok(text.trim().to_owned());
     }
     eprint!("{question}");
-    let stty = |arg: &str| {
-        Command::new("stty")
-            .arg(arg)
-            .stdin(Stdio::inherit())
-            .status()
-    };
     if !shown {
-        stty("-echo").map_err(wrong)?;
+        echo(false).map_err(wrong)?;
     }
     let mut line = String::new();
     let read = io::stdin().lock().read_line(&mut line);
     if !shown {
-        let _ = stty("echo");
+        let _ = echo(true);
         eprintln!();
     }
     read.map_err(wrong)?;
@@ -253,7 +239,7 @@ fn ask(question: &str, shown: bool) -> Result<String, String> {
 /// The project the folder `dir` is in: the nearest with a `quantika.json`, or data of its own,
 /// short of the home folder.
 pub fn project(dir: &Path) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     (dir.ancestors())
         .take_while(|dir| Some(*dir) != home.as_deref() && dir.parent().is_some())
         .find(|dir| dir.join(FILE).is_file() || dir.join(quantika_data::PROJECT_HOME).is_dir())

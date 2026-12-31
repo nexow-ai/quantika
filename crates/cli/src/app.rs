@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -22,6 +21,7 @@ use quantika_core::{Bar, Interval, Ts};
 use quantika_data::library::{self, Market};
 use quantika_data::live::{Following, Tick};
 use quantika_data::oanda::Env;
+use quantika_data::os::{self, UnixStream};
 use quantika_data::yahoo::{self, LastPrice, Quote};
 use quantika_data::{Alert, Catalog, RunInfo, Watch};
 use quantika_engine::stats;
@@ -56,6 +56,7 @@ use crate::oanda;
 use crate::panes::{
     self, Chart, Cmd, MonteCarlo, Pane, Program, Replay, RunPane, Shared, Sweep, Tape, Widget,
 };
+use crate::programs;
 use crate::session;
 use crate::skills;
 use crate::term::{self, Term};
@@ -1497,9 +1498,7 @@ impl App {
 
     fn skill_dirs(&self) -> skills::Dirs {
         skills::Dirs {
-            home: std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            home: std::env::home_dir().unwrap_or_default(),
             claude: claude::claude_dir(),
             root: self.shared.root.clone(),
         }
@@ -3416,7 +3415,7 @@ impl App {
                 self.approved.swap_remove(at);
                 return drop(answer.send(json!({"ok": true, "text": "confirmed"})));
             }
-            if !control::descends(pid, std::process::id()) {
+            if !programs::descends(pid, std::process::id()) {
                 return drop(answer.send(control::failed(control::NOT_MINE)));
             }
         }
@@ -4036,8 +4035,7 @@ impl App {
             }
             Then::Picture => {
                 let typed = value.trim();
-                let path =
-                    (typed_path(typed).canonicalize()).map_err(|err| format!("{typed}: {err}"))?;
+                let path = os::real(&typed_path(typed)).map_err(|err| format!("{typed}: {err}"))?;
                 if !path.is_file() || !theme::is_picture(&path) {
                     return Err(format!("{typed} isn't a PNG or a JPEG"));
                 }
@@ -7795,7 +7793,7 @@ mod tests {
         (rig.app.in_window, rig.app.window_pane) = (true, Some(7));
         // Next to the test's own settings file, in a temp folder of its own.
         let record = session::window_file(&rig.app.config_path);
-        fs::create_dir_all(home.join("projects/fx index")).unwrap();
+        fs::create_dir_all(home.join("projects").join("fx index")).unwrap();
         fs::create_dir_all(record.parent().unwrap()).unwrap();
         rig.app
             .save_setting("projects", json!(home.join("projects")));
@@ -7846,7 +7844,7 @@ mod tests {
         rig.mouse(MouseEventKind::Moved, 1, fx);
         assert!(rig.draw().contains("Open fx index  "));
         click(&mut rig, Left, fx);
-        let folder = home.join("projects/fx index");
+        let folder = home.join("projects").join("fx index");
         asked(&rig, &format!("project 7 {} 4", folder.display()));
 
         // Its menu acts on the one clicked, not on this one.
@@ -7949,7 +7947,7 @@ mod tests {
         rig.key(KeyCode::Down, NONE);
         rig.key(KeyCode::Enter, NONE);
         asked(&rig, "quit 10");
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -8032,6 +8030,7 @@ mod tests {
     }
 
     /// Puts a `program` on the PATH of `rig`'s programs that notes what it's told, and nothing else.
+    #[cfg(unix)]
     fn stand_in(rig: &mut Rig, program: &str, version: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let bin = rig.home.join("bin");
@@ -8048,6 +8047,7 @@ mod tests {
     }
 
     /// Handles what comes, and lets the panes get on, until the screen shows `text`.
+    #[cfg(unix)]
     fn until(rig: &mut Rig, text: &str) {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while !rig.draw().contains(text) {
@@ -8061,6 +8061,7 @@ mod tests {
     }
 
     /// What `request` is answered, once the threads it takes are done.
+    #[cfg(unix)]
     fn answered(rig: &mut Rig, request: Value) -> Value {
         let (answer, answered) = std::sync::mpsc::channel();
         rig.app.handle(Event::Control(request, answer));
@@ -8077,6 +8078,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn agents_read_mail_and_ask_to_send_it_but_never_see_the_email_pane() {
         let mut rig = Rig::new("mail");
@@ -8142,6 +8144,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_an_agent_asks_of_vpn_cli_waits_in_a_pane_it_cant_answer_or_put_under_the_users_keys() {
         let mut rig = Rig::new("vpn-asks");
@@ -8208,6 +8211,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_agent_opens_the_vpn_pane_but_never_turns_one_on() {
         let mut rig = Rig::new("vpn");
@@ -8287,11 +8291,7 @@ mod tests {
         assert!(asks, "it asks for the picture");
         let picture = rig.home.join("mine.png");
         fs::write(&picture, b"").unwrap();
-        let path = picture
-            .canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let path = os::real(&picture).unwrap().to_string_lossy().into_owned();
         rig.app.to_terminal.clear();
         rig.app.try_finish(Then::Picture, &path).unwrap();
         assert!(rig.app.to_terminal.contains(&theme::wallpaper(&path)));

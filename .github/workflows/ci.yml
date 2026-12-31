@@ -33,6 +33,8 @@ env:
   # CPU, and a cache built on one would crash on another with an illegal instruction: CI builds
   # for any x86-64. An empty RUSTFLAGS replaces the config's flags.
   RUSTFLAGS: ""
+  # What the window is built with on Linux.
+  WEBKIT: libwebkit2gtk-4.1-dev
 
 jobs:
   lint:
@@ -46,6 +48,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -qy "$WEBKIT"
       - run: make fmt-check
       - run: make lint
       - run: make doc
@@ -60,6 +63,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -qy "$WEBKIT"
       - run: make test-unit
 
   # The real quantika-cli against a QUANTIKA_HOME of its own, seeded without the network.
@@ -72,7 +76,26 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -qy "$WEBKIT"
       - run: make test-e2e
+
+  # The same on the other systems: their own sockets, folders, programs and web engine.
+  systems:
+    name: ${{ matrix.system }}
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos, windows]
+    runs-on: ${{ matrix.system }}-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: make -k lint test-unit test-e2e
 
   # Keeps Cargo.toml's rust-version true: the code and the lockfile build with it.
   msrv:
@@ -88,6 +111,7 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -qy "$WEBKIT"
       - run: cargo check --workspace --all-targets --locked
 
   # RustSec advisories against Cargo.lock. Needs the network, so it is not part of `make check`.
@@ -113,6 +137,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -qy "$WEBKIT"
       - run: make build
 
   # Reported, not gated: the per-crate numbers go to the run's summary.
@@ -130,6 +155,7 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -qy "$WEBKIT"
       - run: |
           {
             echo '### Coverage'

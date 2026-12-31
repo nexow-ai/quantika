@@ -1131,6 +1131,7 @@ fn muted<'a>(text: impl Into<Span<'a>>) -> Cell<'a> {
     Cell::from(text.into().style(Style::new().fg(MUTED)))
 }
 
-#[cfg(test)]
+// Their stand-ins for programs are shell scripts.
+#[cfg(all(test, unix))]
 #[path = "../../tests/unit/panes.rs"]
 mod tests;

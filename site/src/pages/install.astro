@@ -1,17 +1,57 @@
 ---
 import Base from '../layouts/Base.astro';
-import { GITHUB, INSTALL, facts } from '../lib/facts.ts';
+import { GITHUB, INSTALL, download, facts } from '../lib/facts.ts';
 import { icon } from '../lib/icons.ts';
 ---
-<Base title="Install · Quantika" desc="One line builds Quantika for your CPU from the latest release. Linux, Rust 1.90 or newer." tab="install">
+<Base title="Download · Quantika" desc="Quantika desktop for Windows, macOS and Linux, or one line that builds it for your CPU." tab="install">
 <main id="main" class="page">
 <section class="block">
-  <b class="ptitle"><span>01</span>install</b>
-  <h1 class="big">Install<em class="cursor"></em></h1>
-  <p class="lede">One line. Quantika is compiled for the exact CPU it runs on, so the installer builds it from the latest release, <span data-release>v{facts.version}</span>, with Rust if you need it. Run the same line again to update.</p>
+  <b class="ptitle"><span>01</span>download</b>
+  <h1 class="big">Download<em class="cursor"></em></h1>
+  <p class="lede">Quantika desktop, <span data-release>v{facts.version}</span>, for Windows, macOS and Linux. Each comes with <code>quantika-cli</code>, the terminal app. To update, download it again.</p>
+  <div class="fgrid">
+    <article class="feature" id="windows">
+      <h3><Fragment set:html={icon('windows')} />Windows</h3>
+      <p>Windows 10 or 11, 64-bit.</p>
+      <div class="ctas"><a class="btn primary" href={download(facts.installers.windows)}><Fragment set:html={icon('download')} />Download</a></div>
+      <ol class="open">
+        <li>Open the file. If Windows says it protected your PC, click <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Quantika is then in your Start menu.</li>
+      </ol>
+    </article>
+    <article class="feature" id="mac">
+      <h3><Fragment set:html={icon('mac')} />macOS</h3>
+      <p>macOS 11 or newer. Apple menu → About This Mac says which chip yours has.</p>
+      <div class="ctas">
+        <a class="btn primary" href={download(facts.installers.silicon)}><Fragment set:html={icon('download')} />Apple silicon</a>
+        <a class="btn" href={download(facts.installers.intel)}><Fragment set:html={icon('download')} />Intel</a>
+      </div>
+      <ol class="open">
+        <li>Open the file and drag Quantika to Applications.</li>
+        <li>Open Quantika. macOS says it can’t check it: click <b>Done</b>.</li>
+        <li>In System Settings → Privacy &amp; Security, click <b>Open Anyway</b>. It asks once for each version.</li>
+      </ol>
+    </article>
+    <article class="feature" id="linux">
+      <h3><Fragment set:html={icon('linux')} />Linux</h3>
+      <p>64-bit, with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later.</p>
+      <div class="ctas"><a class="btn primary" href={download(facts.installers.linux)}><Fragment set:html={icon('download')} />Download</a></div>
+      <ol class="open">
+        <li>Make the file executable: in its Properties, or with <code>chmod +x</code>.</li>
+        <li>Open it. Quantika is in your menu from then on.</li>
+        <li>If your system has no WebKitGTK 4.1, it tells you how to get it.</li>
+      </ol>
+    </article>
+  </div>
+  <p class="note">Windows and macOS ask because these installers aren’t signed with a paid certificate yet. They’re built in the open, by <a href={`${GITHUB}/blob/main/.github/workflows/installers.yml`}>this workflow ↗</a>, from the release’s source. Inside Quantika, Claude Code runs on macOS and Linux only for now, as it needs a sandbox that Windows doesn’t have. Kwami works on all three.</p>
+</section>
+
+<section class="block">
+  <b class="ptitle"><span>02</span>one line</b>
+  <header class="head"><h2>Built for<br><em>your CPU.</em></h2><p>On Linux, one line compiles the latest release for the exact CPU it runs on, with Rust if you need it. Run the same line again to update.</p></header>
   <div class="code" data-lang="sh · linux"><pre><code><span class="ps">$ </span>{INSTALL}</code></pre></div>
   <ul class="steps">
-    <li>Checks for <code>git</code>, <code>make</code>, <code>curl</code> and a C compiler (SQLite is built from source)</li>
+    <li>Checks for <code>git</code>, <code>make</code>, <code>curl</code>, a C compiler (SQLite is built from source) and WebKitGTK’s build files, which draw the window</li>
     <li>Uses your Rust 1.90+, or offers to install it with rustup, and asks first</li>
     <li>Clones the latest release tag into <code>~/quantika</code> (<code>QUANTIKA_SRC</code> picks another folder)</li>
     <li>Runs <code>make install</code>: <code>quantika-cli</code> and <code>quantika</code> into <code>~/.cargo/bin</code>, with a menu entry and its icon</li>
@@ -21,8 +61,8 @@ import { icon } from '../lib/icons.ts';
 </section>
 
 <section class="block">
-  <b class="ptitle"><span>02</span>by hand</b>
-  <header class="head"><h2>Or from<br><em>source.</em></h2><p>The same thing, step by step. You need Linux, Rust 1.90 or newer, <code>curl</code> and a C compiler.</p></header>
+  <b class="ptitle"><span>03</span>by hand</b>
+  <header class="head"><h2>Or from<br><em>source.</em></h2><p>The same thing, step by step. You need Rust 1.90 or newer, <code>curl</code>, a C compiler and, on Linux, WebKitGTK’s build files: <code>libwebkit2gtk-4.1-dev</code> on Debian and Ubuntu.</p></header>
   <div class="twocol">
     <div>
       <h3>Build and install</h3>
@@ -42,18 +82,18 @@ rm ~/.local/share/applications/quantika.desktop</code></pre></div>
 </section>
 
 <section class="block">
-  <b class="ptitle"><span>03</span>after</b>
+  <b class="ptitle"><span>04</span>after</b>
   <header class="head"><h2>Then<br><em>what?</em></h2></header>
   <ol class="next">
     <li data-reveal><b>Bring in history.</b> <code>quantika-cli fetch SPY QQQ binance:BTCUSDT</code> stores daily bars; <code>--interval 1m</code> to <code>1wk</code> for others. <code>quantika-cli ls</code> lists what you have.</li>
     <li data-reveal><b>Run a backtest.</b> <code>quantika-cli backtest sma_cross --symbols SPY,QQQ fast=20 slow=100</code> prints fifteen metrics and keeps the run, its equity curve and fills.</li>
-    <li data-reveal><b>Open the app.</b> <code>quantika</code>, or Quantika in your menu: a chart that compares markets, every tool in panels around it, and Kwami to trade by voice. Chrome, Chromium, Brave or Edge draws it. <code>quantika-cli</code> is its terminal version.</li>
+    <li data-reveal><b>Open the app.</b> <code>quantika</code>, or Quantika in your menu: a chart that compares markets, every tool in panels around it, and Kwami to trade by voice. <code>quantika-cli</code> is the app for your terminal.</li>
     <li data-reveal><b>Write a strategy.</b> A Rust file in your project’s <code>strategies/</code> folder, run by its name: <a href="/docs/strategies/">Strategies</a>. Ask Claude Code in the Terminal pane to write one.</li>
     <li data-reveal><b>Go live, carefully.</b> Testnet by default, <code>--paper</code> to simulate fills on live ticks, <code>--mainnet</code> when you mean it: <a href="/docs/live/">Live trading</a>.</li>
   </ol>
   <ul class="trust" style="justify-content:flex-start">
-    <li><Fragment set:html={icon('linux')} />Linux</li>
-    <li><Fragment set:html={icon('cpu')} />built with target-cpu=native</li>
+    <li><Fragment set:html={icon('disk')} />Windows, macOS and Linux</li>
+    <li><Fragment set:html={icon('eyeoff')} />No telemetry</li>
     <li><Fragment set:html={icon('scale')} />Apache-2.0</li>
   </ul>
 </section>

@@ -2,6 +2,8 @@
 //! use, as small charts. From kalipso's stats.rs, with a Data tab in place of its Repo tab.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::env::consts::EXE_SUFFIX;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -215,11 +217,12 @@ impl Sampler {
         system.refresh_cpu_usage();
         system.refresh_processes_specifics(ProcessesToUpdate::All, true, measured());
         let me = Pid::from_u32(std::process::id());
-        let window =
-            std::iter::successors(Some(me), |pid| system.process(*pid)?.parent()).find(|pid| {
-                let name = system.process(*pid).map(|p| p.name().to_string_lossy());
-                name.is_some_and(|name| name == "quantika")
-            });
+        // No further than this: on Windows, where numbers are used again, parents can go in a circle.
+        let above = std::iter::successors(Some(me), |pid| system.process(*pid)?.parent()).take(64);
+        let window = above.into_iter().find(|pid| {
+            let process = system.process(*pid);
+            process.is_some_and(|p| is(p.name(), "quantika"))
+        });
         Sampler {
             system,
             disks: Disks::new_with_refreshed_list(),
@@ -285,7 +288,7 @@ impl Sampler {
             .sum();
         // Each project tab is a quantika-cli, in its project's folder.
         let tabs: Vec<String> = (processes())
-            .filter(|p| p.name() == "quantika-cli")
+            .filter(|p| is(p.name(), "quantika-cli"))
             .map(|p| {
                 let tab = family(system, p.pid());
                 let tab = || tab.iter().filter_map(|pid| system.process(*pid));
@@ -455,6 +458,11 @@ fn measured() -> ProcessRefreshKind {
         .without_tasks() // Threads, which share their process's memory.
 }
 
+/// Whether a process's `name` is that of our `program`, which on Windows ends in `.exe`.
+fn is(name: &OsStr, program: &str) -> bool {
+    name.to_string_lossy().strip_suffix(EXE_SUFFIX) == Some(program)
+}
+
 /// `root` and every process under it.
 fn family(system: &System, root: Pid) -> Vec<Pid> {
     let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
@@ -466,7 +474,8 @@ fn family(system: &System, root: Pid) -> Vec<Pid> {
     let mut family = vec![root];
     let mut next = 0;
     while let Some(pid) = family.get(next) {
-        family.extend(children.get(pid).into_iter().flatten());
+        // Taken once: they can go in a circle on Windows, where numbers are used again.
+        family.extend(children.remove(pid).into_iter().flatten());
         next += 1;
     }
     family

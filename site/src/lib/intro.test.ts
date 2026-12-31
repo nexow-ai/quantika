@@ -1,4 +1,4 @@
-// node --test src/lib/*.test.ts: the intro's sound against what the app's makes (desktop/src/intro.rs).
+// node --test src/lib/*.test.ts: the intro's sound.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLASH, LENGTH, RATE, sound } from './intro.ts';

@@ -75,11 +75,13 @@ impl Strategy for BuyHold {
    my_strategy …` runs it. So do `sweep`, `walk`, `mc`, `live` and the app's forms.
 
 There is nothing to register or install. Running one of a project's strategies compiles them all,
-with the engine from the Quantika checkout `quantika-cli` was built from, into a program of the
-project's own, kept in Quantika's shared data, `~/.local/share/quantika/build`. The first build after installing or updating Quantika
-takes a few minutes; after that, an edited strategy takes a second or two, and an unchanged one
-less. A file that doesn't compile stops the project's other strategies too, and says where it's
-wrong.
+with the engine from Quantika's source, into a program of the project's own, kept in Quantika's
+shared data, `~/.local/share/quantika/build`. The source is the checkout `quantika-cli` was built
+from. An installed Quantika desktop has none, so it fetches a copy of its version from GitHub the
+first time and after each update, and needs [Rust](https://rustup.rs). The first build after
+installing or updating Quantika takes a few minutes; after that, an edited strategy takes a second
+or two, and an unchanged one less. A file that doesn't compile stops the project's other strategies
+too, and says where it's wrong.
 
 Building in seconds leaves out the slowest optimizations Quantika's own strategies get, so a
 project's run about a quarter slower: 4.9 against 6.4 million events a second on one machine.

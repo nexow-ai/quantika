@@ -8,7 +8,6 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -18,6 +17,7 @@ use std::time::{Duration, Instant};
 use quantika_core::time::now;
 use quantika_core::{Event, OrderKind, Ts};
 use quantika_data::Catalog;
+use quantika_data::os::{UnixListener, UnixStream};
 use quantika_engine::Ctx;
 use serde::{Deserialize, Serialize};
 

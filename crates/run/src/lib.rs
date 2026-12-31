@@ -25,7 +25,6 @@ use std::thread;
 
 use quantika_data::{Catalog, default_home};
 use quantika_strategies::Entry;
-use tokio::signal::unix::{SignalKind, signal};
 
 pub fn catalog() -> Result<Catalog, String> {
     let home = default_home();
@@ -100,7 +99,7 @@ fn run_here(command: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Set by Ctrl+C or SIGTERM, which stop the run and keep it, as the TUI's s does.
+/// Set by Ctrl+C, or SIGTERM or on Windows its console closing, which stop the run and keep it, as the TUI's s does.
 fn stop_on_signal() -> &'static AtomicBool {
     static STOP: AtomicBool = AtomicBool::new(false);
     thread::spawn(|| {
@@ -108,7 +107,13 @@ fn stop_on_signal() -> &'static AtomicBool {
             return;
         };
         let stopped = runtime.block_on(async {
-            let mut term = signal(SignalKind::terminate()).ok()?;
+            #[cfg(unix)]
+            let mut term = {
+                use tokio::signal::unix::{SignalKind, signal};
+                signal(SignalKind::terminate()).ok()?
+            };
+            #[cfg(windows)]
+            let mut term = tokio::signal::windows::ctrl_close().ok()?;
             tokio::select! {
                 said = tokio::signal::ctrl_c() => said.ok(),
                 _ = term.recv() => Some(()),

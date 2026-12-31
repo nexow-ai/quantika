@@ -19,6 +19,7 @@ pub mod news;
 pub mod oanda;
 pub mod odds;
 pub mod options;
+pub mod os;
 pub mod perps;
 pub mod store;
 pub mod ticks;
@@ -517,7 +518,7 @@ mod tests {
             .map(|f| f.file_name())
             .collect();
         assert_eq!(names.len(), 1, "no part file left: {names:?}");
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn every_source_s_dates_are_read() {

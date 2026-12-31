@@ -69,7 +69,7 @@ impl BasketPane {
     }
 
     /// Shows `worked` as if it had just worked it out.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn worked(&mut self, worked: Worked) {
         self.worked = Some((Instant::now(), worked));
     }

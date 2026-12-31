@@ -2,8 +2,6 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -11,6 +9,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use quantika_core::time::now;
+use quantika_data::os::{self, UnixStream};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -96,16 +95,15 @@ pub fn launch(
 ) -> std::io::Result<u32> {
     let (path, log) = (live::socket(home), live::log(home));
     let out = File::create(&log)?;
-    let mut child = std::process::Command::new(std::env::current_exe()?)
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command
         .arg("live")
         .args(words)
         .env("QUANTIKA_HOME", home)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
-        .stderr(out)
-        // Out of the terminal's process group, so closing the terminal leaves it be.
-        .process_group(0)
-        .spawn()?;
+        .stderr(out);
+    let mut child = os::apart(&mut command).spawn()?;
     let id = child.id();
     thread::spawn(move || {
         let came = loop {

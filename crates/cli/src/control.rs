@@ -5,17 +5,15 @@
 //! One JSON request a line and one JSON answer a line: `{"verb": "state"}` gets
 //! `{"ok": true, "text": "…", …}`, or `{"ok": false, "error": "…"}`.
 
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
 
+use quantika_data::os::{self, UnixListener, UnixStream};
 use quantika_run::{account, prices};
 use serde_json::{Value, json};
 
@@ -79,8 +77,7 @@ pub fn listen(tx: SyncSender<Event>) -> io::Result<Listening> {
 }
 
 fn listen_in(dir: &Path, tx: SyncSender<Event>) -> io::Result<Listening> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+    os::private_folder(dir)?;
     // Those of apps that ended without taking theirs away.
     for entry in fs::read_dir(dir)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -105,7 +102,7 @@ fn serve(stream: UnixStream, tx: &SyncSender<Event>) {
     let Ok(mut out) = stream.try_clone() else {
         return;
     };
-    let pid = peer(&stream);
+    let pid = os::peer(&stream);
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
         let answer = match serde_json::from_str::<Value>(&line) {
             Ok(mut request) => {
@@ -149,7 +146,7 @@ pub fn allow(what: &str) -> Result<(), String> {
         "{what} trades real money, and there's no one to say yes: run it in Quantika or in a \
          terminal"
     );
-    ask_on(Path::new("/dev/tty"), &asks, &no_one)
+    ask_on(&os::tty(), &asks, &no_one)
 }
 
 /// Runs `command` on the accounts of virtual money, and returns what it says. The Quantika it was
@@ -179,7 +176,7 @@ pub fn trade(command: &str, args: &[String]) -> Result<String, String> {
         let no_one =
             format!("there's no one to type yes to {what}: run it in Quantika or in a terminal");
         let asks = format!("Type yes to {what}: ");
-        ask_on(Path::new("/dev/tty"), &asks, &no_one).map(|()| true)
+        ask_on(&os::tty(), &asks, &no_one).map(|()| true)
     };
     account::run(&prices::folder(), command, args, &who, Some(&ask))
 }
@@ -235,9 +232,7 @@ pub const NOT_MINE: &str = "not started from this Quantika";
 /// XDG_RUNTIME_DIR be unset or changed. QUANTIKA_SOCKET's first, if it's set.
 fn sockets() -> Vec<PathBuf> {
     let mut dirs = vec![folder()];
-    if let Ok(me) = fs::metadata("/proc/self") {
-        dirs.push(PathBuf::from(format!("/run/user/{}/quantika", me.uid())));
-    }
+    dirs.extend(os::me().map(|me| PathBuf::from(format!("/run/user/{me}/quantika"))));
     let mut paths: Vec<PathBuf> = std::env::var_os(VAR)
         .map(PathBuf::from)
         .into_iter()
@@ -264,16 +259,16 @@ fn sockets() -> Vec<PathBuf> {
     paths
 }
 
-/// Asks on `tty`, the terminal the command runs in, for a typed yes to what `asks` says, or fails
-/// with `no_one` where there's none to ask on.
-fn ask_on(tty: &Path, asks: &str, no_one: &str) -> Result<(), String> {
+/// Asks on the terminal the command runs in, written at `to` and read at `from`, for a typed yes
+/// to what `asks` says, or fails with `no_one` where there's none to ask on.
+fn ask_on((to, from): &(PathBuf, PathBuf), asks: &str, no_one: &str) -> Result<(), String> {
     let no_one = || no_one.to_owned();
     // Apart: on a file, as in tests, the prompt goes after what's read.
     let mut out = fs::OpenOptions::new()
         .append(true)
-        .open(tty)
+        .open(to)
         .map_err(|_| no_one())?;
-    let input = fs::File::open(tty).map_err(|_| no_one())?;
+    let input = fs::File::open(from).map_err(|_| no_one())?;
     write!(out, "{asks}").map_err(|_| no_one())?;
     let mut line = String::new();
     BufReader::new(input)
@@ -283,56 +278,6 @@ fn ask_on(tty: &Path, asks: &str, no_one: &str) -> Result<(), String> {
         "yes" => Ok(()),
         _ => Err("not run: yes wasn't typed".to_owned()),
     }
-}
-
-/// Whether process `pid` is `from`, or was started by it however far down: from its parents in
-/// /proc. A process whose parent ended is taken by another, and isn't `from`'s any more.
-pub fn descends(mut pid: u32, from: u32) -> bool {
-    for _ in 0..256 {
-        if pid == from {
-            return true;
-        }
-        if pid <= 1 {
-            return false;
-        }
-        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return false;
-        };
-        // After its name, which may hold spaces and parentheses: its state, then its parent.
-        let parent = stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-            .and_then(|parent| parent.parse().ok());
-        match parent {
-            Some(parent) => pid = parent,
-            None => return false,
-        }
-    }
-    false
-}
-
-/// The process on the other end of `stream`, as the kernel says: what it sends can't change it.
-fn peer(stream: &UnixStream) -> Option<u32> {
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: SO_PEERCRED writes one ucred, which `cred` is, and `len` says so.
-    let done = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut cred).cast(),
-            &raw mut len,
-        )
-    };
-    (done == 0)
-        .then(|| u32::try_from(cred.pid).ok())
-        .flatten()
-        .filter(|&pid| pid > 0)
 }
 
 pub fn command(args: &[String]) -> Result<(), String> {
@@ -603,8 +548,12 @@ mod tests {
         fs::write(dir.join("notes"), "kept").unwrap();
         let (tx, rx) = mpsc::sync_channel(4);
         let listening = listen_in(&dir, tx).unwrap();
-        let mode = fs::metadata(&dir).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
         assert!(!dir.join("app-1.sock").exists() && dir.join("notes").exists());
 
         let app = thread::spawn(move || {
@@ -639,17 +588,23 @@ mod tests {
                 .unwrap_err()
                 .contains("can't reach")
         );
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn real_money_asks_whoever_started_it_and_with_no_one_it_doesnt_run() {
+        use crate::programs::descends;
+
         // A process and its own: however far down, and not the other way.
         let me = std::process::id();
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", "sleep 30"])
-            .spawn()
-            .unwrap();
+        let waits = os::shell(match cfg!(windows) {
+            true => "ping -n 30 127.0.0.1 >NUL",
+            false => "sleep 30",
+        });
+        let mut child = (std::process::Command::new(waits[0])
+            .args(&waits[1..])
+            .spawn())
+        .unwrap();
         assert!(descends(child.id(), me) && descends(me, me));
         assert!(!descends(me, child.id()) && !descends(1, me));
         assert!(!descends(u32::MAX, me), "a process that isn't there");
@@ -659,7 +614,11 @@ mod tests {
         // Started from no Quantika: its terminal is asked, and with none it doesn't run.
         let dir = std::env::temp_dir().join(format!("quantika-tty-{me}"));
         fs::create_dir_all(&dir).unwrap();
-        let none = ask_on(&dir.join("none"), "Type yes: ", "there's no one to say yes");
+        let none = ask_on(
+            &(dir.join("none"), dir.join("none")),
+            "Type yes: ",
+            "there's no one to say yes",
+        );
         assert_eq!(none.unwrap_err(), "there's no one to say yes");
         let tty = dir.join("tty");
         for (typed, runs) in [
@@ -669,11 +628,15 @@ mod tests {
             ("", false),
         ] {
             fs::write(&tty, typed).unwrap();
-            let said = ask_on(&tty, "Type yes: ", "there's no one to say yes");
+            let said = ask_on(
+                &(tty.clone(), tty.clone()),
+                "Type yes: ",
+                "there's no one to say yes",
+            );
             assert_eq!(said.is_ok(), runs, "{typed:?}");
             let shown = fs::read_to_string(&tty).unwrap();
             assert!(shown.ends_with("Type yes: "), "{shown}");
         }
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -28,11 +28,14 @@ mod modal;
 mod oanda;
 mod panes;
 mod portfolio;
+mod programs;
 mod projects;
 mod session;
 mod shell;
 mod skills;
 mod soul;
+#[cfg(any(windows, target_os = "macos", test))]
+mod sound;
 mod surface;
 mod term;
 mod theme;
@@ -61,6 +64,7 @@ use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTit
 use quantika_core::time::{SECOND, fmt_rfc3339, fmt_ts, now, parse_date};
 use quantika_core::{Bar, Interval, Price};
 use quantika_data::library::{self, Category};
+use quantika_data::os;
 use quantika_data::yahoo::Action;
 use quantika_data::{Catalog, PROJECT_HOME, adopt, shared_home};
 use quantika_run::commands::To;
@@ -71,9 +75,6 @@ use app::{App, Event};
 
 const USAGE: &str = "usage:
   quantika-cli [FOLDER]         the terminal app, in a project folder
-  quantika-cli glass [FOLDER] [--window]
-                                the glass screen, which `quantika` opens: lines that compare
-                                markets, and Kwami to trade by voice. Full screen, or in a window
   quantika-cli fetch SYMBOL… [--interval 1d] [--from YYYY-MM-DD]
                                 Yahoo's SPY, or binance:BTCUSDT, binance-usdm:BTCUSDT,
                                 hyperliquid:BTC, deribit:BTC-PERPETUAL, dex:solana:POOL,
@@ -215,6 +216,8 @@ fn main() -> ExitCode {
             }
             run(command, &rest)
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        Some("sound") => sound::command(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{}", help());
             Ok(())
@@ -472,7 +475,7 @@ fn tui(folder: Option<String>) -> Result<(), String> {
     // SAFETY: as above. One started in another's terminal answers its own agents, not that one's.
     unsafe { std::env::remove_var(control::VAR) };
     let root = PathBuf::from(folder.as_deref().unwrap_or("."));
-    let root = match root.canonicalize() {
+    let root = match os::real(&root) {
         Ok(root) if root.is_dir() => root,
         _ => return Err(format!("{} isn't a folder\n{USAGE}", root.display())),
     };

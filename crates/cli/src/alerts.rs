@@ -1,6 +1,5 @@
 //! Price alerts: what's typed for one, whether its price has come, and telling so.
 
-use std::process::{Command, Stdio};
 use std::thread;
 
 use quantika_data::yahoo::{LastPrice, format_price};
@@ -96,7 +95,7 @@ pub fn target(alert: &Alert, decimals: usize) -> String {
     format_price(alert.price, decimals.max(given))
 }
 
-/// Shows `text` as a desktop notification, where there's `notify-send` to do it.
+/// Shows `text` as a desktop notification: on Linux, where there's `notify-send` to do it.
 pub fn notify(text: &str) {
     notify_as("Quantika alert", text);
 }
@@ -106,6 +105,26 @@ pub fn notify_as(title: &str, text: &str) {
     if cfg!(test) {
         return;
     }
+    show(title, text);
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn show(title: &str, text: &str) {
+    /// The app it's of, as its installer names it: Windows shows no notice of one it doesn't know.
+    const APP: &str = "trade.quantika.desktop";
+    let mut notice = notify_rust::Notification::new();
+    notice.appname("Quantika").summary(title).body(text);
+    #[cfg(windows)]
+    notice.app_id(APP);
+    #[cfg(target_os = "macos")]
+    let _ = notify_rust::set_application(APP); // Set once: it fails the next times.
+    // It can take the system a while.
+    thread::spawn(move || notice.show().map(drop));
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn show(title: &str, text: &str) {
+    use std::process::{Command, Stdio};
     let sent = Command::new("notify-send")
         .args(["--app-name=Quantika", "--", title, text])
         .stdin(Stdio::null())
@@ -222,6 +241,6 @@ mod tests {
             waiting.map(|alert| alert.symbol).collect::<Vec<_>>(),
             ["GONE"]
         );
-        std::fs::remove_dir_all(&home).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

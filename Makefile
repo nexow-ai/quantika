@@ -6,6 +6,11 @@ MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 
 .DEFAULT_GOAL := check
 
+# A Mac's own temporary folder is a link, and too long for the path of a socket in it.
+ifeq ($(shell uname),Darwin)
+export TMPDIR := /private/tmp
+endif
+
 .PHONY: check
 check: fmt-check lint doc test
 
@@ -31,12 +36,12 @@ test: test-unit test-e2e
 # Beside the code: each crate's #[cfg(test)] modules.
 .PHONY: test-unit
 test-unit:
-	cargo test --workspace --locked --lib --bins
+	cargo test --workspace --locked --no-fail-fast --lib --bins
 
 # Each crate's tests/: the real binaries against a QUANTIKA_HOME of their own. No network.
 .PHONY: test-e2e
 test-e2e:
-	cargo test --workspace --locked --test '*'
+	cargo test --workspace --locked --no-fail-fast --test '*'
 
 .PHONY: msrv
 msrv:

@@ -6,11 +6,10 @@
 //! own, drawn from the frames `Page.startScreencast` sends.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, DirBuilder, Permissions};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs;
+use std::io::{BufRead, BufReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -18,9 +17,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64ct::{Base64, Encoding};
+use quantika_data::os::{self, private_folder};
 use serde_json::{Value, json};
 
 use crate::app::Event;
+use crate::programs;
 
 /// Chromes, by the names `PATH` has them under, the first found used.
 const PROGRAMS: [&str; 7] = [
@@ -34,11 +35,21 @@ const PROGRAMS: [&str; 7] = [
 ];
 
 /// And where macOS keeps them.
+#[cfg(not(windows))]
 const APPS: [&str; 4] = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+];
+
+/// And Windows, in one of the folders it has for programs.
+#[cfg(windows)]
+const APPS: [&str; 4] = [
+    r"Google\Chrome\Application\chrome.exe",
+    r"Chromium\Application\chrome.exe",
+    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"Microsoft\Edge\Application\msedge.exe",
 ];
 
 pub const NO_CHROME: &str = "This runs in the Chrome, Chromium, Brave or Edge installed here, and \
@@ -53,13 +64,6 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// And the first, which waits for Chrome to start: long on a busy machine.
 const START: Duration = Duration::from_secs(30);
-
-/// And of Quantika's own screen, whose window its user sees by then: closing it on them, on a
-/// machine out of memory, would be worse than waiting.
-const SCREEN_START: Duration = Duration::from_secs(180);
-
-/// The function Quantika's own screen calls to tell it something, with a string.
-const TOLD: &str = "quantika";
 
 /// The lines it said as errors that are kept, the last, to say why it ended.
 const SAID: usize = 3;
@@ -84,12 +88,7 @@ pub fn profile(root: &Path) -> PathBuf {
 
 fn made(dir: &Path) -> Result<(), String> {
     let wrong = |err: std::io::Error| format!("{}: {err}", dir.display());
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(wrong)?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700)).map_err(wrong)
+    private_folder(dir).map_err(wrong)
 }
 
 /// The zoom `root`'s pages are drawn at, 1 unless the user changed it.
@@ -120,26 +119,34 @@ pub fn step(zoom: f64, closer: bool) -> f64 {
 
 fn program() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let folders: Vec<PathBuf> = match cfg!(windows) {
+        true => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+            .collect(),
+        false => vec![PathBuf::new()],
+    };
+    let mut apps = (APPS.iter()).flat_map(|app| folders.iter().map(move |folder| folder.join(app)));
     (PROGRAMS.iter())
-        .find_map(|name| {
-            (dirs.iter())
-                .map(|dir| dir.join(name))
-                .find(|path| path.is_file())
-        })
-        .or_else(|| APPS.iter().map(PathBuf::from).find(|path| path.is_file()))
+        .find_map(|name| os::on_path(&path, name))
+        .or_else(|| apps.find(|path| path.is_file()))
 }
 
 /// What the user agent says once it doesn't say Chrome runs headless: what Chrome itself says,
 /// as it's said since Chrome 110, by its major version. A person browses here, and sites refuse
 /// `HeadlessChrome`.
 fn agent(program: &Path) -> Option<String> {
-    let said = (Command::new(program).arg("--version"))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&said.stdout);
+    let text = match cfg!(windows) {
+        // It opens a window there, whatever it's asked. Its version is the name of a folder.
+        true => (program.parent()?.read_dir().ok()?.flatten())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.split('.').count() == 4 && name.starts_with(char::is_numeric))?,
+        false => {
+            let mut asks = Command::new(program);
+            let said = os::alone(asks.arg("--version"), Duration::from_secs(20)).ok()?;
+            String::from_utf8_lossy(&said.stdout).into_owned()
+        }
+    };
     let major: u32 = text
         .split_whitespace()
         .find(|word| word.contains('.'))?
@@ -149,9 +156,10 @@ fn agent(program: &Path) -> Option<String> {
         .ok()
         // Not Chromium's version, as Brave's may be: Chrome's own user agent then.
         .filter(|&major| major >= 100)?;
-    let platform = match cfg!(target_os = "macos") {
-        true => "Macintosh; Intel Mac OS X 10_15_7",
-        false => "X11; Linux x86_64",
+    let platform = match std::env::consts::OS {
+        "macos" => "Macintosh; Intel Mac OS X 10_15_7",
+        "windows" => "Windows NT 10.0; Win64; x64",
+        _ => "X11; Linux x86_64",
     };
     Some(format!(
         "Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 \
@@ -160,8 +168,11 @@ fn agent(program: &Path) -> Option<String> {
 }
 
 /// Whether another Chrome has `dir` open: another Quantika tab on the project, or a window.
-/// Where there's no `/proc` to tell, Chrome hands the other one its pages, and ends.
 fn locked(dir: &Path) -> bool {
+    // On Windows a file, there while Chrome has it open.
+    if cfg!(windows) {
+        return dir.join("lockfile").exists();
+    }
     // Chrome's lock is a link to `host-pid`, left behind when it crashes.
     let Ok(to) = fs::read_link(dir.join("SingletonLock")) else {
         return false;
@@ -172,8 +183,8 @@ fn locked(dir: &Path) -> bool {
         .next()
         .unwrap_or_default()
         .to_owned();
-    let command = fs::read(Path::new("/proc").join(pid).join("cmdline")).unwrap_or_default();
-    String::from_utf8_lossy(&command).contains(&*dir.to_string_lossy())
+    let pid = pid.parse().unwrap_or_default();
+    programs::started_with(pid, &dir.to_string_lossy())
 }
 
 /// A frame of a page, as Chrome drew it.
@@ -218,8 +229,6 @@ pub struct Heard {
     pub dialog: Option<Dialog>,
     /// Pages it opened since it was last looked at: pop-ups, and links to open elsewhere.
     pub opened: Vec<Page>,
-    /// What it told Quantika since then through [`TOLD`], the oldest first.
-    pub told: Vec<String>,
     /// Why it isn't there, once it isn't: it closed, crashed, or never opened.
     pub gone: Option<String>,
 }
@@ -291,7 +300,7 @@ type Then = Box<dyn FnOnce(Result<Value, String>) + Send>;
 
 struct Inner {
     tx: SyncSender<Event>,
-    input: OnceLock<Mutex<ChildStdin>>,
+    input: OnceLock<Mutex<PipeWriter>>,
     child: Mutex<Option<Child>>,
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, Then>>,
@@ -316,13 +325,6 @@ enum How {
     },
     /// Kwami's face, headless on the GPU, with a profile in this folder that's only its own.
     Face(PathBuf),
-    /// Quantika's own screen, the page at this URL in a window with nothing around it, `full`
-    /// screen or not, with a profile in this folder that's only its own.
-    Screen {
-        dir: PathBuf,
-        url: String,
-        full: bool,
-    },
 }
 
 /// A Chrome that runs, headless for the panes, or in a window of its own.
@@ -344,27 +346,6 @@ impl Chrome {
     /// Starts one for Kwami's face, its profile in `dir`.
     pub fn face(dir: &Path, tx: &SyncSender<Event>) -> Chrome {
         Chrome::begin(How::Face(dir.to_owned()), 1.0, tx)
-    }
-
-    /// Starts one that shows `url`, a page of Quantika's own, in a window with nothing around it,
-    /// its profile in `dir`. The page tells Quantika things by calling `quantika(text)`.
-    pub fn screen(dir: &Path, url: &str, full: bool, tx: &SyncSender<Event>) -> (Chrome, Page) {
-        let (dir, url) = (dir.to_owned(), url.to_owned());
-        let how = How::Screen {
-            dir,
-            url: url.clone(),
-            full,
-        };
-        let chrome = Chrome::begin(how, 1.0, tx);
-        let page = chrome.inner.page(Tab::default());
-        let (inner, tab) = (Arc::clone(&chrome.inner), Arc::clone(&page.tab));
-        thread::spawn(move || {
-            let shown = inner.started().and_then(|()| inner.shown(&tab, &url));
-            if let Err(why) = shown {
-                tab.tell(&inner.tx, |heard| heard.gone = Some(why));
-            }
-        });
-        (chrome, page)
     }
 
     fn begin(how: How, zoom: f64, tx: &SyncSender<Event>) -> Chrome {
@@ -528,12 +509,8 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
     let (dir, window) = match how {
         How::Pages { root, window, .. } => (profile(root), window.as_deref()),
         How::Face(dir) => (dir.clone(), None),
-        How::Screen { dir, url, .. } => (dir.clone(), Some(url.as_str())),
     };
     made(&dir)?;
-    if matches!(how, How::Screen { .. }) && locked(&dir) {
-        return Err("Quantika's glass screen is open already.".into());
-    }
     if matches!(how, How::Pages { .. }) && locked(&dir) {
         return Err(
             "This project's browser is open elsewhere: in another Quantika tab on the \
@@ -548,25 +525,13 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
         "--no-default-browser-check".into(),
     ];
     match (how, window) {
-        (How::Screen { full, .. }, _) => {
-            args.push(format!("--app={}", window.unwrap_or_default()));
-            // Nothing of its own goes on the network, nor asks for the keyring.
-            let flags = [
-                "--disable-sync",
-                "--disable-extensions",
-                "--password-store=basic",
-            ];
-            args.extend(flags.map(str::to_owned));
-            args.extend(["--disable-background-networking", "--class=quantika"].map(str::to_owned));
-            args.extend(full.then(|| "--start-fullscreen".to_owned()));
-        }
         (_, Some(url)) => args.push(url.to_owned()),
         // Drawn on the GPU, which headless Chrome leaves alone unless asked: in software, the
         // face takes several cores. Through EGL, with no display server: any, as Xvfb, can
         // leave it without WebGL.
         (How::Face(_), None) => {
-            let flags = ["--headless=new", "--enable-gpu", "--use-angle=gles-egl"];
-            args.extend(flags.map(str::to_owned));
+            args.extend(["--headless=new", "--enable-gpu"].map(str::to_owned));
+            args.extend(cfg!(target_os = "linux").then(|| "--use-angle=gles-egl".to_owned()));
             args.extend(["--force-device-scale-factor=1", "--mute-audio"].map(str::to_owned));
         }
         (How::Pages { zoom, .. }, None) => {
@@ -578,31 +543,19 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
             }
         }
     }
-    // Chrome reads the pipe from its descriptor 3 and writes to 4: this one's stdin and stdout.
-    let mut command = Command::new("sh");
-    command
-        .args(["-c", r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#])
-        .arg(&program)
-        .args(&args);
-    // Without the keys the project's connections put in this one's environment, or the way to
-    // drive the app: pages are the web's.
-    for var in crate::keys::applied() {
-        command.env_remove(var);
-    }
-    command.env_remove(crate::control::VAR);
-    if let How::Face(_) = how {
-        command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
-    }
-    let mut child = (command.stdin(Stdio::piped()))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("{}: {err}", program.display()))?;
-    let (Some(input), Some(out), Some(errors)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return Err("Chrome started without its pipes".into());
-    };
+    let started = os::over_pipes(&program, &args, |command| {
+        // Without the keys the project's connections put in this one's environment, or the way to
+        // drive the app: pages are the web's.
+        for var in crate::keys::applied() {
+            command.env_remove(var);
+        }
+        command.env_remove(crate::control::VAR);
+        if let How::Face(_) = how {
+            command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+        }
+    });
+    let (mut child, input, out) = started.map_err(|err| format!("{}: {err}", program.display()))?;
+    let errors = (child.stderr.take()).ok_or("Chrome started without its pipes")?;
     let _ = inner.input.set(Mutex::new(input));
     *lock(&inner.child) = Some(child);
     let said = Arc::clone(inner);
@@ -622,12 +575,8 @@ fn launch(inner: &Arc<Inner>, how: &How) -> Result<(), String> {
         }
         reader.end();
     });
-    let start = match how {
-        How::Screen { .. } => SCREEN_START,
-        _ => START,
-    };
     inner.call_within(
-        start,
+        START,
         None,
         "Target.setDiscoverTargets",
         json!({"discover": true}),
@@ -767,26 +716,6 @@ impl Inner {
         (rx.recv_timeout(wait)).map_err(|_| format!("Chrome didn't answer {method}"))?
     }
 
-    /// Finds the page at `url` that Chrome opened with, as `tab`, and lets it call [`TOLD`].
-    fn shown(&self, tab: &Tab, url: &str) -> Result<(), String> {
-        let until = Instant::now() + SCREEN_START;
-        let target = loop {
-            let targets = self.call(None, "Target.getTargets", json!({}))?;
-            let mut targets = targets["targetInfos"].as_array().into_iter().flatten();
-            let ours = targets.find(|one| one["type"] == "page" && one["url"] == url);
-            match ours.and_then(|one| one["targetId"].as_str()) {
-                Some(target) => break target.to_owned(),
-                None if Instant::now() > until => return Err("Chrome opened no window".into()),
-                None => thread::sleep(Duration::from_millis(50)),
-            }
-        };
-        let _ = tab.target.set(target);
-        let session = self.session(tab)?;
-        self.call(Some(session), "Runtime.enable", json!({}))?;
-        self.call(Some(session), "Runtime.addBinding", json!({"name": TOLD}))?;
-        Ok(())
-    }
-
     /// Attaches to `tab`'s target: its session.
     fn session<'a>(&self, tab: &'a Tab) -> Result<&'a str, String> {
         let target = tab.target.get().ok_or("no page to attach to")?;
@@ -889,12 +818,6 @@ impl Inner {
                     params,
                     Box::new(then),
                 );
-            }
-            "Runtime.bindingCalled" if params["name"] == TOLD => {
-                let (Some(tab), Some(told)) = (of_session(), params["payload"].as_str()) else {
-                    return;
-                };
-                tab.tell(&self.tx, |heard| heard.told.push(told.to_owned()));
             }
             "Page.javascriptDialogOpening" => {
                 let Some(tab) = of_session() else { return };

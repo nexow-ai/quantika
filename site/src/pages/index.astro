@@ -141,19 +141,19 @@ const footer = facts.footer.join('|');
     <p class="sub">Research, backtest, replay ticks and trade live through <b>one event loop</b>, in Rust, on your own machine. Market making, portfolios, derivatives and risk, with <b>Claude Code</b> and {AGENTS} more coding agents beside the charts. Behind this text: Binance’s BTCUSDT book, live.</p>
   </div>
   <div class="island" id="install">
-    <div class="code" data-lang="install · linux"><pre><code><span class="ps">$ </span>{INSTALL}</code></pre></div>
-    <p>Builds Quantika for this CPU from the latest release, with Rust if you need it. Run it again to update.</p>
     <div class="ctas">
-      <a class="btn primary" href="/install/"><Fragment set:html={icon('download')} />Install</a>
+      <a class="btn primary" href="/install/"><Fragment set:html={icon('download')} />Download for Windows, macOS or Linux</a>
       <a class="btn" href="#tour"><Fragment set:html={icon('play')} />Take the tour</a>
       <a class="btn" href="/docs/"><Fragment set:html={icon('book')} />Read the docs</a>
     </div>
+    <div class="code" data-lang="or build it · linux"><pre><code><span class="ps">$ </span>{INSTALL}</code></pre></div>
+    <p>Builds the latest release for this CPU, with Rust if you need it. Run it again to update.</p>
     <ul class="trust">
       <li><Fragment set:html={icon('scale')} />Apache-2.0</li>
-      <li><Fragment set:html={icon('cpu')} />Rust, built for your CPU</li>
+      <li><Fragment set:html={icon('cpu')} />Written in Rust</li>
       <li><Fragment set:html={icon('disk')} />Local-first data</li>
       <li><Fragment set:html={icon('eyeoff')} />No telemetry</li>
-      <li><Fragment set:html={icon('linux')} />Linux</li>
+      <li><Fragment set:html={icon('windows')} />Windows, macOS and Linux</li>
     </ul>
   </div>
   <a class="scroll" href="#tour">scroll ↓</a>
@@ -369,7 +369,7 @@ const footer = facts.footer.join('|');
   <h2>Own your <em>edge</em>.</h2>
   <p>Apache-2.0, built in the open, your data on your disk.</p>
   <div class="ctas">
-    <a class="btn primary" href="/install/"><Fragment set:html={icon('download')} />Install</a>
+    <a class="btn primary" href="/install/"><Fragment set:html={icon('download')} />Download</a>
     <a class="btn" href="/docs/"><Fragment set:html={icon('book')} />Docs</a>
     <a class="btn" href={GITHUB}><Fragment set:html={icon('github')} />GitHub ↗</a>
   </div>

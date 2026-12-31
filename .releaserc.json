@@ -62,6 +62,7 @@
     [
       "@semantic-release/github",
       {
+        "draftRelease": true,
         "successComment": false,
         "releasedLabels": false,
         "failTitle": "The automated release is failing 🚨"

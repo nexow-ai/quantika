@@ -264,7 +264,7 @@ fn widgets_are_read_from_the_project_s_folder_by_name() {
     // A spec without a title goes by its name.
     fs::write(path(&root, "plain"), r#"{"run": ["true"]}"#).unwrap();
     assert_eq!(spec(&root, "plain").unwrap().title, "plain");
-    fs::remove_dir_all(&root).unwrap();
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -298,7 +298,7 @@ fn checking_runs_a_widget_until_its_first_frame_and_says_what_is_wrong() {
         let said = check(&root, name).unwrap_err();
         assert!(said.contains(why), "{name}: {said}");
     }
-    fs::remove_dir_all(&root).unwrap();
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
